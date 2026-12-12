@@ -27,7 +27,7 @@ endpoints, first-class **timeout, retry and fallback**, a **request-graph execut
 inside the Router instead of looping back through Envoy, and a **configuration system** built on immutable,
 versioned snapshots with warming, atomic activation, drain, history and rollback.
 
-This proposal supersedes [Standalone HTTP Gateway](./standalone-http-gateway). That design kept the gateway as a
+This proposal supersedes [Standalone HTTP Gateway](./standalone-http-gateway.md). That design kept the gateway as a
 separate experimental binary; this one makes the Router binary serve both roles, keeps a single configuration
 document, and makes standalone mode the default. Its analysis of the shared engine, the response pipeline
 and the Looper executor carries over.
@@ -649,14 +649,14 @@ backends:
 
 ## Relationship to other proposals
 
-- [Standalone HTTP Gateway](./standalone-http-gateway): superseded by this proposal. Its shared-engine analysis,
+- [Standalone HTTP Gateway](./standalone-http-gateway.md): superseded by this proposal. Its shared-engine analysis,
   the single neutral response pipeline and the in-process Looper executor carry over; the separate binary, the
   separate bootstrap configuration and the experimental-only scope do not.
-- [Model Execution Fallback](./model-execution-fallback): the fallback chain here is that boundary made concrete,
+- [Model Execution Fallback](./model-execution-fallback.md): the fallback chain here is that boundary made concrete,
   with one fallback authority per request.
-- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor): both adapters consume the same neutral codecs.
-- [Router Flow Workflows](./router-flow-workflows): workflows become request graphs with the same behavior.
-- [Unified Config Contract v0.3](./unified-config-contract-v0-3): the canonical document stays the only authoring
+- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor.md): both adapters consume the same neutral codecs.
+- [Router Flow Workflows](./router-flow-workflows.md): workflows become request graphs with the same behavior.
+- [Unified Config Contract v0.3](./unified-config-contract-v0-3.md): the canonical document stays the only authoring
   format; snapshots are compiled from it.
-- [vLLM Production Stack Integration](./production-stack-integration): the layering stands; standalone mode
+- [vLLM Production Stack Integration](./production-stack-integration.md): the layering stands; standalone mode
   owns transport and backend selection for a logical model, while serving platforms keep replica lifecycle.

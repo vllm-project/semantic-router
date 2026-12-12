@@ -91,7 +91,7 @@ surface has two parts:
 
 Do not assume an arbitrary local `config.yaml` key is valid directly under
 `spec.config`. Use the CRD schema and
-[Configuration Workflows](../installation/configuration-workflows) when moving
+[Configuration Workflows](../installation/configuration-workflows.md) when moving
 between local YAML and the Operator.
 
 The deprecated `semantic_cache` adapter is retained for compatibility;
@@ -144,6 +144,6 @@ kubectl get semanticrouter <name> -o jsonpath='{.status.observedGeneration}'
 
 ## Related guides
 
-- [Deploy with the Kubernetes Operator](../installation/k8s/operator)
-- [Operate an Operator deployment](../installation/k8s/operator-operations)
-- [Configuration](../installation/configuration)
+- [Deploy with the Kubernetes Operator](../installation/k8s/operator.md)
+- [Operate an Operator deployment](../installation/k8s/operator-operations.md)
+- [Configuration](../installation/configuration.md)

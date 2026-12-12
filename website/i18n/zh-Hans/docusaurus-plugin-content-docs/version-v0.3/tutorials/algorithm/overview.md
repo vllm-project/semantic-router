@@ -61,20 +61,20 @@ routing:
 
 ### 选择类算法
 
-- [Automix](./selection/automix)
-- [Elo](./selection/elo)
-- [GMT Router](./selection/gmtrouter)
-- [Hybrid](./selection/hybrid)
-- [KMeans](./selection/kmeans)
-- [KNN](./selection/knn)
-- [Latency Aware](./selection/latency-aware)
-- [RL Driven](./selection/rl-driven)
-- [Router DC](./selection/router-dc)
-- [Static](./selection/static)
-- [SVM](./selection/svm)
+- [Automix](./selection/automix.md)
+- [Elo](./selection/elo.md)
+- [GMT Router](./selection/gmtrouter.md)
+- [Hybrid](./selection/hybrid.md)
+- [KMeans](./selection/kmeans.md)
+- [KNN](./selection/knn.md)
+- [Latency Aware](./selection/latency-aware.md)
+- [RL Driven](./selection/rl-driven.md)
+- [Router DC](./selection/router-dc.md)
+- [Static](./selection/static.md)
+- [SVM](./selection/svm.md)
 
 ### 循环类算法
 
-- [Confidence](./looper/confidence)
-- [Ratings](./looper/ratings)
-- [ReMoM](./looper/remom)
+- [Confidence](./looper/confidence.md)
+- [Ratings](./looper/ratings.md)
+- [ReMoM](./looper/remom.md)

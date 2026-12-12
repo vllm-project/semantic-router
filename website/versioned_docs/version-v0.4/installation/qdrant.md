@@ -239,7 +239,7 @@ global:
 
 This enables the router-wide replay policy. Add a route-local `router_replay`
 plugin only when a decision needs to override capture or retention behavior;
-see the [Router Replay plugin](../tutorials/plugin/router-replay).
+see the [Router Replay plugin](../tutorials/plugin/router-replay.md).
 
 ### Configuration reference
 

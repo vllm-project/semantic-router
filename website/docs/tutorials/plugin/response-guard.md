@@ -91,7 +91,7 @@ that matched, or among all of them when the rule could not be decided. A
 blocked answer is replaced with a message that names what was found, never
 that a check failed. An answer that was not streamed is refused with a `400`,
 as a provider's content filter answers and as a
-[blocking `fast_response`](./fast-response#block-a-request) refuses a request:
+[blocking `fast_response`](./fast-response.md#block-a-request) refuses a request:
 Claude Code re-runs its `apiKeyHelper` and retries a `401` or `403` up to ten
 times, and shows a `403` as a failed login.
 
@@ -133,7 +133,7 @@ receives one of:
 - for a blocked answer, the block's message as the answer, in a stream that
   ends the way a finished answer does (`end_turn` on Messages, `stop` on
   Chat, `response.completed` on Responses) and the ids a model's answer has
-  there, as a [blocking `fast_response`](./fast-response#block-a-request)
+  there, as a [blocking `fast_response`](./fast-response.md#block-a-request)
   answers, with `x-vsr-response-path: blocked`, standalone and behind Envoy. A stream that fails does not end an
   agent harness's turn: given the protocol's stream error, Claude Code
   2.1.325 sends the request eight times in all, falling back to requests that
@@ -156,7 +156,7 @@ receives one of:
 The refused answer never reaches the client, so the history a harness sends
 with its next prompt holds the prompt and the block's message, not the
 answer. The next request is routed by its own newest turn; see
-[Later Requests Carry the Blocked Prompt](./fast-response#later-requests-carry-the-blocked-prompt).
+[Later Requests Carry the Blocked Prompt](./fast-response.md#later-requests-carry-the-blocked-prompt).
 
 Behind Envoy the Router asks for the response body buffered for these
 requests only, and Envoy holds the response headers with the body, so the
@@ -178,7 +178,7 @@ for its codes in `x-vsr-warnings`.
 A guard whose rules only `annotate` without `details` or record (`none`)
 keeps true streaming by default. The client receives the answer as it is
 generated; the guard reads it once the stream ends and records the outcome in
-[Router Replay](./router-replay), but its codes cannot reach
+[Router Replay](./router-replay.md), but its codes cannot reach
 `x-vsr-warnings`, which left with the first token. Set `hold_stream: true` on
 such a guard to hold its streamed answers as described above: the client then
 gets the model's events with the guard's codes in `x-vsr-warnings`, at the

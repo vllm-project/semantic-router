@@ -36,7 +36,7 @@ shows how to select Shield instead.
 
 Embedding and Reranker offer four encoder depths and five dimensions so you
 can balance quality, latency, and memory. See
-[embedding and reranking](./mmbert-32k-models) for how to choose.
+[embedding and reranking](./mmbert-32k-models.md) for how to choose.
 
 ## Deploy or customize
 
@@ -45,7 +45,7 @@ That guide covers default downloads and router configuration. Model cards
 provide standalone quickstarts and evaluation results.
 
 To adapt a model to your own data, start with the
-[training overview](./training-overview). The shared Encoder is a training
+[training overview](./training-overview.md). The shared Encoder is a training
 foundation; use a task checkpoint for a routing signal.
 
 ## Earlier releases and multimodal models
@@ -57,4 +57,4 @@ training entrypoints are listed in
 [the artifact index](https://github.com/vllm-project/semantic-router/blob/main/src/training/model_artifacts.json).
 
 Vela 1.0 contains text models. Image and audio embedding models have their own
-[multimodal training guide](./multimodal-embeddings).
+[multimodal training guide](./multimodal-embeddings.md).

@@ -82,6 +82,6 @@ Reconsider the boundary if:
 
 ## References
 
-- [Fleet Simulator overview](../fleet-sim/overview)
-- [Latency-aware selection](../tutorials/algorithm/selection/latency-aware)
-- [Model execution fallback](./model-execution-fallback)
+- [Fleet Simulator overview](../fleet-sim/overview.md)
+- [Latency-aware selection](../tutorials/algorithm/selection/latency-aware.md)
+- [Model execution fallback](./model-execution-fallback.md)

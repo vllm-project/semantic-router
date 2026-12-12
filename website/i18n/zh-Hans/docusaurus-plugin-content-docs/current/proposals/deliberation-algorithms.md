@@ -73,7 +73,7 @@ flowchart LR
 
 ## 参考资料 {#references}
 
-- [当前 Fusion 指南](../tutorials/algorithm/looper/fusion)
-- [TruthLens 提案](./hallucination-mitigation-milestone)
+- [当前 Fusion 指南](../tutorials/algorithm/looper/fusion.md)
+- [TruthLens 提案](./hallucination-mitigation-milestone.md)
 - [SelfCheckGPT](https://arxiv.org/abs/2303.08896)
 - [Multiagent debate](https://arxiv.org/abs/2305.14325)

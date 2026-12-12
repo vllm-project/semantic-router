@@ -58,7 +58,7 @@ recipes:
 
 对于由内置卡片支撑的别名，将 `model` 设为规范的 `providers.models[].catalog` ID，而不是面向请求的别名。因此同一检查点的多个别名共享同一份模型证据。
 
-该配置是路由证据，与 [sr-bench 1.0](sr-bench) 的执行账本分开。sr-bench 固定自身的目标、数据和价格身份。应先审查完整 live 报告，再显式发布运维评测记录；目录值不能代替当前部署的新测量。
+该配置是路由证据，与 [sr-bench 1.0](./sr-bench/index.md) 的执行账本分开。sr-bench 固定自身的目标、数据和价格身份。应先审查完整 live 报告，再显式发布运维评测记录；目录值不能代替当前部署的新测量。
 
 ## 定义基准和指数 {#define-a-benchmark-and-index}
 
@@ -141,6 +141,6 @@ algorithm:
         - {factor: cost, tolerance: 0.05}
 ```
 
-Router 使用候选精确推理力度的 `available` 结果，然后应用路由级覆盖率和分数门槛。平衡、质量优先和成本优先目标见 [Multi Factor](../tutorials/algorithm/selection/multi-factor)。
+Router 使用候选精确推理力度的 `available` 结果，然后应用路由级覆盖率和分数门槛。平衡、质量优先和成本优先目标见 [Multi Factor](../tutorials/algorithm/selection/multi-factor.md)。
 
 在控制面板中打开 **Models → Backend models**，从页面的 **⋯** 菜单选择 **Manage evaluation records** 以添加或编辑记录。基准和指数定义仍保持为显式 YAML，因为更改其语义会创建版本化评分契约，而不是普通 Model Card 元数据。

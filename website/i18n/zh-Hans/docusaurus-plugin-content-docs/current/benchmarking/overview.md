@@ -5,13 +5,13 @@ title: 基准测试
 
 # 基准测试 {#benchmarking}
 
-使用 [sr-bench 1.0](sr-bench) 在可复用的冻结题目上比较实际 MoM 入口与单模型。CLI 与 Dashboard 共用能力、成本、token、延迟和 wall time 证据。先用有界开发集迭代，再用不相交的保留集验收。
+使用 [sr-bench 1.0](./sr-bench/index.md) 在可复用的冻结题目上比较实际 MoM 入口与单模型。CLI 与 Dashboard 共用能力、成本、token、延迟和 wall time 证据。先用有界开发集迭代，再用不相交的保留集验收。
 
 | 问题 | 入口 |
 | --- | --- |
-| Balance 能否持平最强单模型并降低成本？ | [sr-bench 1.0](sr-bench) |
-| 如何预览路由并改进 Recipe？ | [调优与验证](agent-evaluation-loop) |
-| 如何把已测模型证据加入路由配置？ | [自定义评测记录](custom-evaluations) |
+| Balance 能否持平最强单模型并降低成本？ | [sr-bench 1.0](./sr-bench/index.md) |
+| 如何预览路由并改进 Recipe？ | [调优与验证](./agent-evaluation-loop.md) |
+| 如何把已测模型证据加入路由配置？ | [自定义评测记录](./custom-evaluations.md) |
 | 代码是否导致组件性能回归？ | [组件微基准](#component-microbenchmarks) |
 | 哪种缓存或推理实现更合适？ | [后端比较](#backend-comparisons) |
 
@@ -70,4 +70,4 @@ make benchmark-valkey
 
 在同一工作负载和环境上比较备选方案。没有这些上下文的 QPS、延迟、准确率、成本或节省数字只是本地观察，不是 Semantic Router 的预期属性。
 
-训练期间使用的模型选择评测单独记录在[模型性能评测](../training/model-performance-eval)。
+训练期间使用的模型选择评测单独记录在[模型性能评测](../training/model-performance-eval.md)。

@@ -10,7 +10,7 @@ translation:
 
 # 运维 Operator 部署
 
-本指南覆盖 `SemanticRouter` 资源的日常运维。安装和首次部署见[使用 Kubernetes Operator 部署](operator)。
+本指南覆盖 `SemanticRouter` 资源的日常运维。安装和首次部署见[使用 Kubernetes Operator 部署](./operator.md)。
 
 ## 读取协调状态
 
@@ -83,7 +83,7 @@ kubectl describe inferenceservice <name> -n <backend-namespace>
 
 Operator 不会创建 `HTTPRoute`。对于普通 Gateway HTTP 转发，省略 `spec.gateway.existingRef`，保留 Envoy sidecar，并将 `/v1` 路由到 Router Service 的 `envoy-http` 端口 **8801**。检查 Gateway 允许来自 Router 命名空间的路由，且路由报告 `Accepted=True` 和 `ResolvedRefs=True`。
 
-若设置了 `spec.gateway.existingRef`，则省略 sidecar。验证网关特定的 ExtProc 策略指向 Router Service 的 gRPC 端口（默认 **50051**），且其模型路由指向真实的后端 Service。Router `api` 端口（默认 **8080**）是管理端点，不能服务推理 completions。见两条[现有 Gateway 部署路径](operator#existing-gateway)。
+若设置了 `spec.gateway.existingRef`，则省略 sidecar。验证网关特定的 ExtProc 策略指向 Router Service 的 gRPC 端口（默认 **50051**），且其模型路由指向真实的后端 Service。Router `api` 端口（默认 **8080**）是管理端点，不能服务推理 completions。见两条[现有 Gateway 部署路径](./operator.md#existing-gateway)。
 
 ```bash
 kubectl get gateway -A
@@ -98,7 +98,7 @@ kubectl get httproute -A
 kubectl describe pod <pod-name>
 ```
 
-仓库镜像和集群出口指引见[受限网络环境](../../troubleshooting/network-tips)。
+仓库镜像和集群出口指引见[受限网络环境](../../troubleshooting/network-tips.md)。
 
 ### PVC 一直处于 pending
 
@@ -123,7 +123,7 @@ kubectl describe pvc <pvc-name>
 
 ## 参考
 
-- [使用 Kubernetes Operator 部署](operator)
-- [SemanticRouter CRD 参考](../../api/semantic-router-crd)
-- [API 与可观测性](../../tutorials/global/api-and-observability)
-- [升级与回滚](../upgrade-rollback)
+- [使用 Kubernetes Operator 部署](./operator.md)
+- [SemanticRouter CRD 参考](../../api/semantic-router-crd.md)
+- [API 与可观测性](../../tutorials/global/api-and-observability.md)
+- [升级与回滚](../upgrade-rollback.md)

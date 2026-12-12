@@ -17,9 +17,9 @@ model protocol.
 
 | Question | Source of truth |
 | --- | --- |
-| Which client endpoints and backend wire protocols work together? | [Protocol Compatibility](protocol-compatibility) |
+| Which client endpoints and backend wire protocols work together? | [Protocol Compatibility](./protocol-compatibility.md) |
 | Which target fields survive CLI, Helm, Operator, Dashboard, and recipe workflows? | This page |
-| Which deployment stacks and integrations does the project maintain? | [Deployment Support](support-matrix) |
+| Which deployment stacks and integrations does the project maintain? | [Deployment Support](./support-matrix.md) |
 
 The same canonical document can move through the CLI, Helm, and Dashboard. The
 Operator instead accepts Kubernetes discovery inputs and translates its
@@ -59,7 +59,7 @@ a logical model. Route-level headers, Host rewriting, paths, and TLS behavior
 must remain compatible across its weighted refs. The default standalone
 frontend builds upstream pools directly from the canonical references. In
 both modes, use separate model aliases for different upstream contracts; see
-[Custom models](custom-models#use-replicas-only-for-the-same-upstream-contract). Endpoint or replica selection
+[Custom models](./custom-models.md#use-replicas-only-for-the-same-upstream-contract). Endpoint or replica selection
 using live inference telemetry is a separate data-plane contract tracked in
 [#2332](https://github.com/vllm-project/semantic-router/issues/2332).
 
@@ -109,7 +109,7 @@ from `auth.api_key_env` or `auth.api_key_file`, and is always verified (see
 
 `api_format` belongs to the model, not to an individual backend ref. It selects
 the backend request and response codec; `protocol` on a backend ref selects the
-HTTP transport. See [Protocol Compatibility](protocol-compatibility) before
+HTTP transport. See [Protocol Compatibility](./protocol-compatibility.md) before
 choosing `api_format`.
 
 ## Trust a private CA

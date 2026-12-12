@@ -79,7 +79,7 @@ vllm-sr serve --config config.yaml --replace-active-config
 | `restart_required` | 变更需要重启，例如 standalone listener 的新地址或端口。 |
 | `unsupported` | 变更需要当前网关模式缺少的能力；消息会指出具备该能力的 `--gateway` 模式。 |
 | `artifact_unavailable` | 变更所需的模型制品不可用。 |
-| `storage_unavailable` | Router 无法写入变更使用的本地目录；`path` 指出对应的设置。见 [Router 本地磁盘上的文件](storage-overview#router-local-files)。 |
+| `storage_unavailable` | Router 无法写入变更使用的本地目录；`path` 指出对应的设置。见 [Router 本地磁盘上的文件](./storage-overview.md#router-local-files)。 |
 | `model_unavailable` | 变更所需的模型无法准备好。 |
 | `build_failed` | 路由流水线或上游层无法构建。 |
 | `warmup_failed` | 某个组件预热失败。 |
@@ -106,7 +106,7 @@ vllm-sr config versions
 vllm-sr config rollback 3
 ```
 
-`vllm-sr config rollback` 接受版本号，或更早备份的时间戳。通过 API 时，用 `GET /api/v1/config/versions` 列出历史，再把版本提交给 `POST /api/v1/config/rollback`。和每一次配置变更一样，回滚必须在 `If-Match` 中带上已持久化文档的 `ETag`，否则会以 `428` 被拒绝（见[读取和更改 Router 配置](../api/apiserver#read-and-change-router-configuration)）：
+`vllm-sr config rollback` 接受版本号，或更早备份的时间戳。通过 API 时，用 `GET /api/v1/config/versions` 列出历史，再把版本提交给 `POST /api/v1/config/rollback`。和每一次配置变更一样，回滚必须在 `If-Match` 中带上已持久化文档的 `ETag`，否则会以 `428` 被拒绝（见[读取和更改 Router 配置](../api/apiserver.md#read-and-change-router-configuration)）：
 
 ```bash
 etag=$(curl -s -o /dev/null -D - http://localhost:8080/api/v1/config \

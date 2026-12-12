@@ -7,7 +7,7 @@ example, a signal can identify a long prompt, a tool-heavy conversation, a
 language, or a likely prompt-injection attempt. A decision then chooses what to
 do when that signal matches.
 
-Use [Projections](../projection/overview) when you need to combine several
+Use [Projections](../projection/overview.md) when you need to combine several
 signals into a score, partition, or routing band before a decision runs.
 
 ## Key Advantages
@@ -83,15 +83,15 @@ detectors. They do not require a general-purpose classifier model.
 
 | Signal | Use it to |
 | ------ | --------- |
-| [Authz](./heuristic/authz) | route from trusted identity, role, or tenant policy |
-| [Conversation](./heuristic/conversation) | detect multi-turn, tool-heavy, or agentic request structure |
-| [Context](./heuristic/context) | route by effective context-window needs |
-| [Event](./heuristic/event) | detect structured events by type, severity, action code, or urgency |
-| [Input Modality](./heuristic/input-modality) | detect which input modalities (text, image, audio, video) are present |
-| [Keyword](./heuristic/keyword) | match explicit words, phrases, BM25 terms, or n-grams |
-| [Language](./heuristic/language) | route by detected request language |
-| [Metadata](./heuristic/metadata) | use bounded, caller-provided application hints |
-| [Structure](./heuristic/structure) | detect counts, density, and ordered markers in a prompt |
+| [Authz](./heuristic/authz.md) | route from trusted identity, role, or tenant policy |
+| [Conversation](./heuristic/conversation.md) | detect multi-turn, tool-heavy, or agentic request structure |
+| [Context](./heuristic/context.md) | route by effective context-window needs |
+| [Event](./heuristic/event.md) | detect structured events by type, severity, action code, or urgency |
+| [Input Modality](./heuristic/input-modality.md) | detect which input modalities (text, image, audio, video) are present |
+| [Keyword](./heuristic/keyword.md) | match explicit words, phrases, BM25 terms, or n-grams |
+| [Language](./heuristic/language.md) | route by detected request language |
+| [Metadata](./heuristic/metadata.md) | use bounded, caller-provided application hints |
+| [Structure](./heuristic/structure.md) | detect counts, density, and ordered markers in a prompt |
 
 ### Learned Signals
 
@@ -100,20 +100,20 @@ each page's data-handling notes before choosing a remote provider.
 
 | Signal | Use it to |
 | ------ | --------- |
-| [Classifier](./learned/classifier) | expose labels from a custom local classifier or external LLM |
-| [Complexity](./learned/complexity) | estimate easy, medium, or hard reasoning traffic |
-| [Domain](./learned/domain) | classify the request topic |
-| [Embedding](./learned/embedding) | match semantic intent from representative examples |
-| [Modality](./learned/modality) | classify text, image-generation, or mixed output intent |
-| [Fact Check](./learned/fact-check) | detect prompts that may need evidence verification |
-| [Hallucination](./learned/hallucination) | check the model's answer against the grounding context it was given |
-| [Jailbreak](./learned/jailbreak) | detect prompt-injection or jailbreak attempts |
-| [Safety](./learned/safety) | detect unsafe content and optional risk categories |
-| [PII](./learned/pii) | detect sensitive personal data |
-| [Preference](./learned/preference) | infer response-style preferences |
-| [Reask](./learned/reask) | detect a repeated question in recent conversation history |
-| [Knowledge Base](./learned/kb) | match labels or groups from a reusable exemplar set |
-| [User Feedback](./learned/user-feedback) | detect correction, dissatisfaction, or escalation feedback |
+| [Classifier](./learned/classifier.md) | expose labels from a custom local classifier or external LLM |
+| [Complexity](./learned/complexity.md) | estimate easy, medium, or hard reasoning traffic |
+| [Domain](./learned/domain.md) | classify the request topic |
+| [Embedding](./learned/embedding.md) | match semantic intent from representative examples |
+| [Modality](./learned/modality.md) | classify text, image-generation, or mixed output intent |
+| [Fact Check](./learned/fact-check.md) | detect prompts that may need evidence verification |
+| [Hallucination](./learned/hallucination.md) | check the model's answer against the grounding context it was given |
+| [Jailbreak](./learned/jailbreak.md) | detect prompt-injection or jailbreak attempts |
+| [Safety](./learned/safety.md) | detect unsafe content and optional risk categories |
+| [PII](./learned/pii.md) | detect sensitive personal data |
+| [Preference](./learned/preference.md) | infer response-style preferences |
+| [Reask](./learned/reask.md) | detect a repeated question in recent conversation history |
+| [Knowledge Base](./learned/kb.md) | match labels or groups from a reusable exemplar set |
+| [User Feedback](./learned/user-feedback.md) | detect correction, dissatisfaction, or escalation feedback |
 
 Keep these rules in mind:
 
@@ -125,7 +125,7 @@ Keep these rules in mind:
 
 ## Next Steps
 
-- Read [Projections](../projection/overview) when you need `PROJECTION partition`, weighted score aggregation, or named routing bands.
+- Read [Projections](../projection/overview.md) when you need `PROJECTION partition`, weighted score aggregation, or named routing bands.
 - Start from [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml) for the exhaustive public contract.
 - See the `balance` recipe for a complete routing strategy:
   - [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)

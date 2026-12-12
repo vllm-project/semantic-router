@@ -145,7 +145,7 @@ retention:
   move: up
 ```
 
-从第一级 `move: up` 时仍是 Claude Sonnet，并以 `high` 发送请求：会话持有同一模型，不计为模型切换，保留其提示缓存，protection 记录这次移动。下一次 `move: up` 才到 Claude Opus；越过最高一级后，Opus 继续升到其家族接受的下一级 effort。`move: down` 先降低 effort 再换模型，`move: next_model` 直接换到下一个模型，keep 让模型保持会话持有的 effort；参见[沿阶梯移动](../tutorials/decision/retention#move-along-a-ladder)。
+从第一级 `move: up` 时仍是 Claude Sonnet，并以 `high` 发送请求：会话持有同一模型，不计为模型切换，保留其提示缓存，protection 记录这次移动。下一次 `move: up` 才到 Claude Opus；越过最高一级后，Opus 继续升到其家族接受的下一级 effort。`move: down` 先降低 effort 再换模型，`move: next_model` 直接换到下一个模型，keep 让模型保持会话持有的 effort；参见[沿阶梯移动](../tutorials/decision/retention.md#move-along-a-ladder)。
 
 ## 查看请求使用的 effort {#see-the-effort-a-request-ran-at}
 

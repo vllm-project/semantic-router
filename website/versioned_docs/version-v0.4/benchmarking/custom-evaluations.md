@@ -69,7 +69,7 @@ For an alias backed by a built-in card, set `model` to the canonical
 for the same checkpoint therefore share the same model evidence.
 
 This configuration is routing evidence, separate from the execution ledger in
-[sr-bench 1.0](sr-bench). sr-bench freezes its own target, dataset and price
+[sr-bench 1.0](./sr-bench/index.md). sr-bench freezes its own target, dataset and price
 identities. Inspect a complete live report before explicitly publishing an
 operator evaluation record; a catalog value is not a fresh measurement.
 
@@ -163,7 +163,7 @@ algorithm:
 
 The Router uses an `available` result for the candidate's exact reasoning
 effort, then applies route-level coverage and score gates. See
-[Multi Factor](../tutorials/algorithm/selection/multi-factor) for balanced,
+[Multi Factor](../tutorials/algorithm/selection/multi-factor.md) for balanced,
 quality-first, and cost-first objectives.
 
 In the Dashboard, open **Build → Models → Evaluation Records** to add or edit

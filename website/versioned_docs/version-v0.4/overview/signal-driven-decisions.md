@@ -32,7 +32,7 @@ models for semantic intent, domain, complexity, PII, or jailbreak detection.
 Signals describe facts; they do not choose the backend. The same signal can be
 reused by several decisions inside one recipe.
 
-See the [signal overview](../tutorials/signal/overview) for the maintained
+See the [signal overview](../tutorials/signal/overview.md) for the maintained
 heuristic and learned families.
 
 ## Projections: coordinate evidence
@@ -48,7 +48,7 @@ complexity, context, and verification evidence form a difficulty score. Several
 decisions can then reference those results without repeating the combination
 logic.
 
-See [Projections](../tutorials/projection/overview).
+See [Projections](../tutorials/projection/overview.md).
 
 ## Decisions: apply policy
 
@@ -61,7 +61,7 @@ Keep hard requirements visible here. Authorization, local-only processing,
 modality, context capacity, and tool compatibility should make a route eligible
 or ineligible before an optimizer compares cost or latency.
 
-See [Decisions](../tutorials/decision/overview).
+See [Decisions](../tutorials/decision/overview.md).
 
 ## Algorithms: select or coordinate models
 
@@ -76,7 +76,7 @@ When a decision has one candidate, the simplest static behavior is often the
 right choice. Orchestration should be reserved for tasks where its additional
 latency and compute have measured value.
 
-See [Algorithms](../tutorials/algorithm/overview).
+See [Algorithms](../tutorials/algorithm/overview.md).
 
 ## Plugins: apply route-specific behavior
 
@@ -90,7 +90,7 @@ Detection and enforcement are different. For example, a PII signal reports a
 match; the decision and plugin policy determine whether to block, reroute,
 transform, or simply observe it.
 
-See [Plugins](../tutorials/plugin/overview).
+See [Plugins](../tutorials/plugin/overview.md).
 
 ## Model pools: execute the request
 
@@ -115,7 +115,7 @@ recipe signals, decisions, route-local plugins, cache, learning, and session
 routing. If a virtual entrypoint's recipe has no matching decision, the Router
 uses the configured default provider model.
 
-See [Virtual Models](../tutorials/global/entrypoints-and-recipes)
+See [Virtual Models](../tutorials/global/entrypoints-and-recipes.md)
 for the complete configuration contract.
 
 ## Workload, Router, and pool

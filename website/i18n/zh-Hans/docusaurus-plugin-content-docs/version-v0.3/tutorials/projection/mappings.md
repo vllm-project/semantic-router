@@ -161,5 +161,5 @@ ROUTE reasoning_deep {
 
 ## 下一步
 
-- 需要为映射构建数值源时，阅读 [Scores](./scores)。
-- 完整 `routing.projections` 工作流及与信号、决策的关系见 [Overview](./overview)。
+- 需要为映射构建数值源时，阅读 [Scores](./scores.md)。
+- 完整 `routing.projections` 工作流及与信号、决策的关系见 [Overview](./overview.md)。

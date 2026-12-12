@@ -8,7 +8,7 @@ description: Monitor, update, scale, and troubleshoot a SemanticRouter managed b
 
 This guide covers the day-two tasks for a `SemanticRouter` resource. For
 installation and a first deployment, see
-[Deploy with the Kubernetes Operator](operator).
+[Deploy with the Kubernetes Operator](./operator.md).
 
 ## Read reconciliation status
 
@@ -111,7 +111,7 @@ Gateway-specific ExtProc policy targets the Router Service's gRPC port
 (default **50051**) and its model routes target the real backend Services.
 The Router `api` port (default **8080**) is a management endpoint and cannot
 serve inference completions. See the two
-[existing Gateway deployment paths](operator#existing-gateway).
+[existing Gateway deployment paths](./operator.md#existing-gateway).
 
 ```bash
 kubectl get gateway -A
@@ -127,7 +127,7 @@ Inspect pod events, confirm that the image exists, and provide an
 kubectl describe pod <pod-name>
 ```
 
-See [Restricted Network Environments](../../troubleshooting/network-tips) for
+See [Restricted Network Environments](../../troubleshooting/network-tips.md) for
 registry-mirror and cluster-egress guidance.
 
 ### PVC remains pending
@@ -162,7 +162,7 @@ claims or namespaces.
 
 ## References
 
-- [Deploy with the Kubernetes Operator](operator)
-- [SemanticRouter CRD reference](../../api/semantic-router-crd)
-- [API and Observability](../../tutorials/global/api-and-observability)
-- [Upgrade and Rollback](../upgrade-rollback)
+- [Deploy with the Kubernetes Operator](./operator.md)
+- [SemanticRouter CRD reference](../../api/semantic-router-crd.md)
+- [API and Observability](../../tutorials/global/api-and-observability.md)
+- [Upgrade and Rollback](../upgrade-rollback.md)

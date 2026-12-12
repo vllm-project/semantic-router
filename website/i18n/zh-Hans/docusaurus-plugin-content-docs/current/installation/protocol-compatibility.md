@@ -18,10 +18,10 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 
 协议兼容性与目标配置和部署支持是两回事：
 
-- URL、权重、请求头、发现以及 producer 保留，请参阅[后端目标兼容性](backend-target-compatibility)；
-- 项目维护的技术栈、集成和硬件配置，请参阅[部署支持](support-matrix)。
+- URL、权重、请求头、发现以及 producer 保留，请参阅[后端目标兼容性](./backend-target-compatibility.md)；
+- 项目维护的技术栈、集成和硬件配置，请参阅[部署支持](./support-matrix.md)。
 
-客户端连接设置、虚拟模型限制以及工具循环检查，请从[连接 agent harness](agent-harness) 开始。
+客户端连接设置、虚拟模型限制以及工具循环检查，请从[连接 agent harness](./agent-harness.md) 开始。
 
 ## 面向客户端的协议 {#client-facing-protocols}
 
@@ -30,10 +30,10 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 | OpenAI Chat Completions | `POST /v1/chat/completions` | 支持 | 支持 | 在公开推理监听器上可用。 |
 | OpenAI Responses | `POST /v1/responses` | 支持 | 支持 | 需要 `global.services.response_api` 及其存储可用。Router 自己负责的对象操作不会转发给模型后端。 |
 | Anthropic Messages | `POST /v1/messages` | 支持 | 支持 | 发送 Anthropic 请求结构和合适的 `anthropic-version` 请求头。客户端认证仍取决于具体部署。 |
-| OpenAI Images | `POST /v1/images/generations` | 支持 | 不支持 | 只由 `output` 为图像的决策作答。参见 [Images API](../api/router#images-api)。 |
-| OpenAI Speech | `POST /v1/audio/speech` | 支持 | 不支持 | 按输入文本路由到 `api_format: speech` 的模型。音频字节原样转发。参见 [Speech API](../api/router#speech-api)。 |
+| OpenAI Images | `POST /v1/images/generations` | 支持 | 不支持 | 只由 `output` 为图像的决策作答。参见 [Images API](../api/router.md#images-api)。 |
+| OpenAI Speech | `POST /v1/audio/speech` | 支持 | 不支持 | 按输入文本路由到 `api_format: speech` 的模型。音频字节原样转发。参见 [Speech API](../api/router.md#speech-api)。 |
 
-公开监听器还提供 `GET /v1/models` 和 Anthropic 的 `POST /v1/messages/count_tokens`，编码 agent 在读取文件之前用后者估算文件大小。完整的方法与路径清单、Responses 对象操作和请求示例，请参阅 [Router API](../api/router)。
+公开监听器还提供 `GET /v1/models` 和 Anthropic 的 `POST /v1/messages/count_tokens`，编码 agent 在读取文件之前用后者估算文件大小。完整的方法与路径清单、Responses 对象操作和请求示例，请参阅 [Router API](../api/router.md)。
 
 System One 是一个独立的类型化 API：
 
@@ -52,7 +52,7 @@ System One 是一个独立的类型化 API：
 | `openai` | OpenAI Chat Completions | `/v1/chat/completions` | 省略 `api_format` 时的默认值。`backend_refs[].chat_path` 可以覆盖 Chat 路径。 |
 | `responses` | OpenAI Responses | `/v1/responses` | 后端本身必须实现 Responses 线路契约；启用 Router 的 Responses 服务不会给后端增加这个 API。 |
 | `anthropic` | Anthropic Messages | `/v1/messages` | 在 backend ref 上配置提供方认证和必需的版本请求头。vLLM 从 0.11.1 起提供该 API，因此 vLLM 后端保持 `provider: vllm`，它会发送 vLLM 为 `--api-key` 校验的 bearer token。 |
-| `images` | OpenAI Images | `/v1/images/generations` | 只生成图像，供[输出](../tutorials/decision/output)为图像的决策使用；从不流式返回。 |
+| `images` | OpenAI Images | `/v1/images/generations` | 只生成图像，供[输出](../tutorials/decision/output.md)为图像的决策使用；从不流式返回。 |
 | `speech` | OpenAI Speech | `/v1/audio/speech` | 朗读输入文本。`stream: true` 和 `stream_format` 会被拒绝。响应是后端的音频，而不是 JSON 补全，因此响应策略、响应缓存、token 限制和成本估算都不适用。请求文本检查仍会运行，但只针对 `input`：`instructions`、`ref_text` 和其他字段不经检查直接转发。不能朗读的模型会以 `unsupported_capability` 失败关闭。 |
 
 这几个字段容易混淆：
@@ -67,7 +67,7 @@ System One 是一个独立的类型化 API：
 
 - **每个池一个主机名。** 受支持的 Envoy 运行时在一个 cluster 内共享 TLS 上下文，因此一个 HTTPS 副本池必须保持同一个主机名和同一个 `tls` 块。不同的 HTTPS 主机请使用不同的模型别名。
 - **不接受 IP 字面量。** IP 字面量形式的 HTTPS 目标会被拒绝，而不是悄悄削弱主机名校验。
-- **CA 证书包。** 后端的 `tls.ca_file`（否则为 `providers.defaults.tls.ca_file`）指定其证书必须链接到的证书包；参见[信任私有 CA](backend-target-compatibility#trust-a-private-ca)。两者都没有时，与 `vllm-sr serve` 一起使用的自定义 Envoy 镜像必须在 `/etc/ssl/certs/ca-certificates.crt` 提供系统 CA 证书包。缺少该信任库时，启动校验会失败，而不是悄悄关闭校验。
+- **CA 证书包。** 后端的 `tls.ca_file`（否则为 `providers.defaults.tls.ca_file`）指定其证书必须链接到的证书包；参见[信任私有 CA](./backend-target-compatibility.md#trust-a-private-ca)。两者都没有时，与 `vllm-sr serve` 一起使用的自定义 Envoy 镜像必须在 `/etc/ssl/certs/ca-certificates.crt` 提供系统 CA 证书包。缺少该信任库时，启动校验会失败，而不是悄悄关闭校验。
 
 ### Router 不建模的响应字段 {#response-fields-the-router-does-not-model}
 
@@ -249,9 +249,9 @@ Messages 客户端经由 `anthropic` 后端流式读取推理时，仍按后端�
 
 其他不受支持的控制会以类型化的请求错误失败。
 
-在每种后端上，`max_tokens` 都同时涵盖 thinking 和回答。没有 `thinking`、而其决策打开了推理的请求，可能把较小的 `max_tokens` 花在 thinking 上，返回时没有文本。设置了 `providers.defaults.reasoning_min_output_tokens` 时，低于该上限的此类请求会在关闭模型推理的情况下到达后端；参见[模型推理](model-reasoning#turn-reasoning-off-for-small-output-limits)。
+在每种后端上，`max_tokens` 都同时涵盖 thinking 和回答。没有 `thinking`、而其决策打开了推理的请求，可能把较小的 `max_tokens` 花在 thinking 上，返回时没有文本。设置了 `providers.defaults.reasoning_min_output_tokens` 时，低于该上限的此类请求会在关闭模型推理的情况下到达后端；参见[模型推理](./model-reasoning.md#turn-reasoning-off-for-small-output-limits)。
 
-停止序列也可能在产生任何文本之前就结束此类请求，因为 vLLM 等后端会把 `stop_sequences` 与 thinking 和回答一起匹配。因此，设置了 `stop_sequences` 的此类请求会在关闭模型推理的情况下到达后端；参见[模型推理](model-reasoning#turn-reasoning-off-for-requests-with-stop-sequences)。
+停止序列也可能在产生任何文本之前就结束此类请求，因为 vLLM 等后端会把 `stop_sequences` 与 thinking 和回答一起匹配。因此，设置了 `stop_sequences` 的此类请求会在关闭模型推理的情况下到达后端；参见[模型推理](./model-reasoning.md#turn-reasoning-off-for-requests-with-stop-sequences)。
 
 回复以 `anthropic` 后端给出的结构到达这些客户端：
 
@@ -356,7 +356,7 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为每个被省略的字段报告一条 `dropped` 诊断，原因为 `the selected model does not support min_p`。
 - **其他模型不受影响。** 同一决策的其他模型仍会收到这些字段。
 
-该列表接受各项可选的采样控制，即 `sampling_seed`、`sampling_top_k`、`sampling_penalties`（两种惩罚）、`repetition_penalty`、`sampling_min_p` 和 `sampling_logit_bias`，以及 `developer_role`（[见下文](#developer-messages-a-backend-drops)）；其他任何名称都会在加载时失败。例如，位于拒绝 `seed` 的模型前面的 Chat Completions 网关会列出 `sampling_seed`。网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个控制，就应列出它。要为决策路由到的每个模型移除某个控制，请改为在决策的 [`request_params`](../tutorials/plugin/request-params) `blocked_params` 中列出它。
+该列表接受各项可选的采样控制，即 `sampling_seed`、`sampling_top_k`、`sampling_penalties`（两种惩罚）、`repetition_penalty`、`sampling_min_p` 和 `sampling_logit_bias`，以及 `developer_role`（[见下文](#developer-messages-a-backend-drops)）；其他任何名称都会在加载时失败。例如，位于拒绝 `seed` 的模型前面的 Chat Completions 网关会列出 `sampling_seed`。网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个控制，就应列出它。要为决策路由到的每个模型移除某个控制，请改为在决策的 [`request_params`](../tutorials/plugin/request-params.md) `blocked_params` 中列出它。
 
 ### 聊天模板拒绝的 system 消息 {#system-messages-a-chat-template-refuses}
 
@@ -403,7 +403,7 @@ providers:
 
 vLLM 等模型服务器会把聊天模板渲染成一个字符串，并在识别分词器附加 token 的情况下对其分词，因此拼写出这些 token 之一的文本会变成该 token。用户输入的、或在工具结果中返回的 `<think>` 和 `</think>`，会变成 Qwen3.5 模型的推理分隔符（其分词器甚至没有把它们标记为特殊 token），输入的 `<|im_end|>` 会结束用户的轮次。
 
-Router 会让这类文本保持为文本。对于 Router 拥有其自身分词器的模型（`providers.models[].tokenizer`，或它用于计数的 Hugging Face 仓库：参见[根据上下文窗口检查提示词](model-configuration#check-prompts-against-the-context-window)），Router 会在请求发出之前，在用户和工具文本中每个附加 token 文本的第一个字符之后插入 U+2060 WORD JOINER，这是一个没有宽度的字符：
+Router 会让这类文本保持为文本。对于 Router 拥有其自身分词器的模型（`providers.models[].tokenizer`，或它用于计数的 Hugging Face 仓库：参见[根据上下文窗口检查提示词](./model-configuration.md#check-prompts-against-the-context-window)），Router 会在请求发出之前，在用户和工具文本中每个附加 token 文本的第一个字符之后插入 U+2060 WORD JOINER，这是一个没有宽度的字符：
 
 - **每个附加 token，每种协议。** 无论是否特殊，按模型服务器分词器的匹配方式处理，适用于 Chat、Responses 和 Messages 请求，适用于决策的模型和每个回退候选。
 - **只处理用户和工具文本。** 转义的是用户消息和工具结果的文本。system 和 developer 指令、助手的轮次以及工具调用按客户端发送的原样发出。跨越同一消息中两个文本部分的 token 会在两部分相接处被断开。
@@ -542,7 +542,7 @@ providers:
   | Anthropic Messages | 无 | ``messages.1: `tool_use` ids were found without `tool_result` blocks immediately after: toolu_1. Each `tool_use` block must have a corresponding `tool_result` block in the next message.`` |
 
   历史中之后任意位置的结果都可以作答一个调用；中断或拒绝某个调用的客户端会以说明这一点的结果作答它。带有 `previous_response_id` 的 Responses 请求按存储的历史判断：存储的响应以之结尾的函数调用，由请求 `input` 中的 `function_call_output` 作答。
-- 后端的 `4xx` 错误以客户端的错误格式到达客户端，使用 Router 的错误码和客户端发送的字段名；参见[请求预算错误](../api/router#request-budget-errors)。
+- 后端的 `4xx` 错误以客户端的错误格式到达客户端，使用 Router 的错误码和客户端发送的字段名；参见[请求预算错误](../api/router.md#request-budget-errors)。
 - Chat 请求接受、但不转发客户端库添加到其重放的助手消息中的字段：LiteLLM 的 `provider_specific_fields`（保存其消息类型缺少的回复字段），以及 openai SDK 自己的解析结果 `parsed` 和 `tool_calls[].function.parsed_arguments`。带有值的此类字段报告为 `dropped`。与其他 Responses 输入条目一样，推理条目可以带有 `status`，openai SDK 的流辅助函数会设置它。
 - `parameters` 为 `null` 的函数工具（类型化的 OpenAI 客户端对不接受参数的工具会这样发送），在 Responses 的 `tools[]` 和 Chat 的 `tools[].function` 中都按没有 `parameters` 的工具读取：每种后端都会收到 schema `{"type":"object"}` 代替 `null`。
 - 后端回复会被解码为同一契约。其 `api_format` 未定义的回复字段会被丢弃并报告，而不会使回复失败；参见 [Router 不建模的响应字段](#response-fields-the-router-does-not-model)。
@@ -555,7 +555,7 @@ providers:
       allow_lossy_translation: [tool_result.is_error]
   ```
 
-  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）和 `reasoning_budget_tokens`（见上文的 Chat 推理预算）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
+  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）和 `reasoning_budget_tokens`（见上文的 Chat 推理预算）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](./agent-harness.md)。
 - 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。不是可读错误的提供方错误体（例如空响应体）会带着提供方的 HTTP 状态码到达客户端，消息写明该状态码以及收到的内容；错误体的文本不会被转发，因为提供方可能在其中回显提示词，开启响应捕获时 Router Replay 会保留它。
 - 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会被解释为 null，并附带一条有界的兼容性诊断。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。显式的 null 不需要诊断；`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
 - 当 OpenAI 兼容的 Chat 提供方在 `choices[].stop_reason` 中给出匹配到的停止字符串时（vLLM 就是这样），Anthropic Messages 客户端会收到带有该序列的 `stop_sequence` 停止原因。Chat 和 Responses 客户端不受影响。
@@ -577,9 +577,9 @@ providers:
 - 当输出上限在流式工具调用的参数内部，或者恰好在其名称之后、尚无参数时结束该调用，Router 会以上限停止原因把这个部分调用传递下去，与各提供方相同：Messages 为 `max_tokens`，Chat 为 `length`，Responses 为带有 `max_output_tokens` 的 `incomplete`。仅对于 Chat 到 Responses 的流式翻译，确认已正常结束、而参数被省略、为空或只有空白字符的函数调用会被规范化为 `{}`。拼接后的参数增量、参数完成事件、完成的条目和终止输出保持一致；只有空白字符的参数前缀会被保留，直到之后出现对象或调用结束。这是线路层面的保证，而不是工具 schema 校验：必填字段的校验仍由工具的使用方负责。线路上的 `arguments: null` 可能是流式占位符：之后出现的对象参数文本会被接受，但正常结束、只有 null 而没有任何非空白参数文本的调用会被拒绝。数组、其他非对象以及格式错误的非空 JSON 仍会以 `invalid_stream_tool_arguments` 结束流；其他翻译方向保留现有的校验。被截断的响应不会被缓存、存储，也不会作为回放响应体保存。
 - Responses 推理条目在 `response.output_item.done` 中和 `response.completed` 或 `response.incomplete` 中对应的输出条目里，可以携带不同的非空 `encrypted_content` 字符串。Router 接受这种差异，同时检查其他每个条目字段、输出数量和输出顺序。非空字符串变为缺失、null 或空，仍会以 `stream_terminal_output_mismatch` 失败。对于 Responses 客户端，Router 保留条目完成事件中的密文，并在终止输出中复用它。其他客户端格式会省略它，并给出推理连续性诊断。
 - `output` 列表为空的 Responses 终止事件会正常结束流。ChatGPT 的 Codex 后端会为携带 namespace 工具的请求发送这样的事件，而在它之前流式发送的条目就是回答，因此 Responses 客户端会在其终止事件中收到这些条目。列出部分而非全部已流式发送条目的终止输出，仍会以 `stream_terminal_output_mismatch` 失败。
-- 适用时，`x-vsr-warnings` 以及 `x-vsr-trace` 的 `client_protocol` 和 `upstream_protocol` 成员会给出翻译细节。参见 [VSR 路由头](../api/headers)。在流式响应头发送之后才发现的诊断会记录在翻译警告指标和结构化 debug 日志中；它们无法再加入已发送的响应头。
+- 适用时，`x-vsr-warnings` 以及 `x-vsr-trace` 的 `client_protocol` 和 `upstream_protocol` 成员会给出翻译细节。参见 [VSR 路由头](api/headers.md)。在流式响应头发送之后才发现的诊断会记录在翻译警告指标和结构化 debug 日志中；它们无法再加入已发送的响应头。
 
-仓库在编解码器测试中、在 Envoy ExtProc 边界上，以及在一个 18 格的部署矩阵中（三种客户端格式乘三种后端格式，再乘非流式或流式模式）两两验证全部三种协议。完整的验证和扩展契约，请参阅[已实现的编解码器设计](../proposals/multi-protocol-adaptor)。
+仓库在编解码器测试中、在 Envoy ExtProc 边界上，以及在一个 18 格的部署矩阵中（三种客户端格式乘三种后端格式，再乘非流式或流式模式）两两验证全部三种协议。完整的验证和扩展契约，请参阅[已实现的编解码器设计](../proposals/multi-protocol-adaptor.md)。
 
 ## Codex CLI {#codex-cli}
 
@@ -616,7 +616,7 @@ web_search = "disabled"
 
 - **原因。** 内置的 `openai` 提供方会先打开 Responses WebSocket，而 Router 不提供它。Codex CLI 0.163.0 会在每次运行开始时重试约六秒，然后才通过 HTTP 发送第一个轮次，并在之后的轮次之前再次尝试。在 `config.toml` 中定义的提供方从一开始就使用 HTTP，因为 `supports_websockets` 默认为 `false`。
 - **模型。** 同时把 `model` 设为一个 Router 入口，例如 `vllm-sr/auto`；不匹配任何入口的名称会被发往同名的后端模型。
-- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent Harness](agent-harness)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
+- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent Harness](./agent-harness.md)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
 
 ```toml
 model = "vllm-sr/auto"

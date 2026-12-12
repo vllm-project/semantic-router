@@ -112,7 +112,7 @@ runtime activation, and returns a new `ETag`. Activation may continue after a
 
 The `default` recipe cannot be deleted. Before deleting another recipe, remove
 or move every entrypoint that refers to it. See the
-[management API reference](../../api/apiserver) for endpoint details.
+[management API reference](../../api/apiserver.md) for endpoint details.
 
 ## Limits and security boundaries
 
@@ -132,4 +132,4 @@ or move every entrypoint that refers to it. See the
 Browse the
 [complete recipe examples and their Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes).
 For the catalog, CLI, backend binding, and serving workflow, start with
-[Models, Entrypoints, and Serving](models-entrypoints-serving).
+[Models, Entrypoints, and Serving](./models-entrypoints-serving.md).

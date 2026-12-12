@@ -17,16 +17,16 @@ This section covers creating and evaluating your own task models.
 
 | Your goal | Workflow | What you train |
 | --- | --- | --- |
-| Improve semantic search or request similarity | [Embedding](./mmbert-32k-models#embedding-model-bi-encoder) | Vectors for queries and documents |
-| Improve the order of retrieved candidates | [Reranking](./mmbert-32k-models#reranking-model-cross-encoder) | A relevance score for each query-document pair |
-| Adapt domain, feedback, prompt-attack, fact-check or output-modality detection | [Classifiers](./classifier-models) | A request label |
-| Detect personal information | [PII](./classifier-models#pii-detector) | Entity spans |
-| Apply a content-risk policy | [Safety and Hazard](./mmbert-safety-classifier) | Safe/unsafe and risk categories |
+| Improve semantic search or request similarity | [Embedding](./mmbert-32k-models.md#embedding-model-bi-encoder) | Vectors for queries and documents |
+| Improve the order of retrieved candidates | [Reranking](./mmbert-32k-models.md#reranking-model-cross-encoder) | A relevance score for each query-document pair |
+| Adapt domain, feedback, prompt-attack, fact-check or output-modality detection | [Classifiers](./classifier-models.md) | A request label |
+| Detect personal information | [PII](./classifier-models.md#pii-detector) | Entity spans |
+| Apply a content-risk policy | [Safety and Hazard](./mmbert-safety-classifier.md) | Safe/unsafe and risk categories |
 
-[Vela's model catalog](./model-catalog) lists all eleven releases. Vela 1.0
-accepts text; [multimodal embeddings](./multimodal-embeddings) are a separate
-family. [Provider model evaluation](./model-performance-eval) and
-[learned model selection](./ml-model-selection) help choose the downstream LLM.
+[Vela's model catalog](./model-catalog.md) lists all eleven releases. Vela 1.0
+accepts text; [multimodal embeddings](./multimodal-embeddings.md) are a separate
+family. [Provider model evaluation](./model-performance-eval.md) and
+[learned model selection](./ml-model-selection.md) help choose the downstream LLM.
 
 ## Choose your starting checkpoint {#record-the-base-and-task-lineage}
 

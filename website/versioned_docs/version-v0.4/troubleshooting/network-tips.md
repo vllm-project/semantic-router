@@ -59,7 +59,7 @@ VLLM_SR_IMAGE=ghcr.io/vllm-project/semantic-router/vllm-sr:latest \
 For AMD or NVIDIA builds, select the corresponding `vllm-sr-rocm` or
 `vllm-sr-cuda` image and pass `--platform amd` or `--platform nvidia`. Use the
 actual tag and registry if you customized the build; see the
-[Development Guide](../community/development) for the full local workflow.
+[Development Guide](../community/development.md) for the full local workflow.
 
 When you build the project from source, configure the package manager and
 container runtime through your organization's approved proxy or mirror. Avoid
@@ -106,7 +106,7 @@ Use one of these patterns:
 - a Kubernetes Service DNS name; or
 - a routable private or public provider endpoint.
 
-See [Container Connectivity](./container-connectivity) for a step-by-step
+See [Container Connectivity](./container-connectivity.md) for a step-by-step
 endpoint and firewall checklist.
 
 ## Kubernetes image pulls
@@ -141,6 +141,6 @@ kubectl get events -n <namespace> --sort-by=.lastTimestamp
 
 ## Related guides
 
-- [Container Connectivity](./container-connectivity)
-- [Security Hardening](../installation/security-hardening)
+- [Container Connectivity](./container-connectivity.md)
+- [Security Hardening](../installation/security-hardening.md)
 - [Quickstart](/docs/v0.4/installation)

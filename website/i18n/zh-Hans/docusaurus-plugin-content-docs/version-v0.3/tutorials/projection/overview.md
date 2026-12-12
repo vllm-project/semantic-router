@@ -91,9 +91,9 @@ sidebar_position: 1
 ## 工作流
 
 1. 在 `routing.signals` 下定义可复用检测器。
-2. 当一个领域或嵌入族在决策读取前应归一为胜者时，使用 [Partitions](./partitions)。
-3. 将匹配信号合成为加权分数时，使用 [Scores](./scores)。
-4. 将分数转为命名路由档位时，使用 [Mappings](./mappings)。
+2. 当一个领域或嵌入族在决策读取前应归一为胜者时，使用 [Partitions](./partitions.md)。
+3. 将匹配信号合成为加权分数时，使用 [Scores](./scores.md)。
+4. 将分数转为命名路由档位时，使用 [Mappings](./mappings.md)。
 5. 在 `routing.decisions[*].rules.conditions[*]` 中用 `type: projection` 引用这些档位。
 
 ## Balance 配方示例
@@ -220,6 +220,6 @@ PROJECTION mapping request_band {
 
 ## 下一步
 
-- 阅读 [Partitions](./partitions)：独占领域或嵌入胜者选择。
-- 阅读 [Scores](./scores)：对匹配信号加权聚合。
-- 阅读 [Mappings](./mappings)：命名路由档位与 `type: projection` 的决策引用。
+- 阅读 [Partitions](./partitions.md)：独占领域或嵌入胜者选择。
+- 阅读 [Scores](./scores.md)：对匹配信号加权聚合。
+- 阅读 [Mappings](./mappings.md)：命名路由档位与 `type: projection` 的决策引用。

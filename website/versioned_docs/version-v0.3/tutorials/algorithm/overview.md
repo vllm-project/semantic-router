@@ -58,27 +58,27 @@ The repo now keeps one tutorial page per algorithm.
 
 | Algorithm | Type | Feedback | Personalization | Key Paper | Best For |
 |-----------|------|----------|-----------------|-----------|----------|
-| **[Static](./selection/static)** | Fixed | No | No | — | Simplest possible selection, curated ordering |
-| **[Elo](./selection/elo)** | Feedback-driven | Yes | Per-category | [RouteLLM (2406.18665)](https://arxiv.org/abs/2406.18665) | Online learning from pairwise comparisons |
-| **[Router DC](./selection/router-dc)** | Semantic | Yes | No | [Dual Contrastive (2409.19886)](https://arxiv.org/abs/2409.19886) | Query-to-model semantic matching |
-| **[AutoMix](./selection/automix)** | POMDP | Via logprob | No | [AutoMix (2310.12963)](https://arxiv.org/abs/2310.12963) | Cost-quality cascaded routing |
-| **[Hybrid](./selection/hybrid)** | Composite | Yes (3 sub) | No | [Hybrid LLM (2404.14618)](https://arxiv.org/abs/2404.14618) | Blending multiple ranking signals |
-| **[RL Driven](./selection/rl-driven)** | RL | Yes | Per-user | [Router-R1 (2506.09033)](https://arxiv.org/abs/2506.09033) | Exploration + personalization |
-| **[GMT Router](./selection/gmtrouter)** | GNN | Yes | Per-user | [GMTRouter (2511.08590)](https://arxiv.org/abs/2511.08590) | Multi-turn personalized routing |
-| **[KNN](./selection/knn)** | ML (Rust) | No (offline) | No | — | Interpretable example-based routing |
-| **[KMeans](./selection/kmeans)** | ML (Rust) | No (offline) | No | — | Cluster-based routing |
-| **[SVM](./selection/svm)** | ML (Rust) | No (offline) | No | — | Decision boundary classification |
-| **[MLP](./selection/mlp)** | ML (GPU) | No (offline) | No | — | Non-linear neural network routing |
-| **[Latency Aware](./selection/latency-aware)** | Metrics | No | No | — | Fastest model selection by TPOT/TTFT |
-| **[Session Aware](./selection/session-aware)** | Session policy | No | Session | — | Agentic multi-turn routing with tool-loop and prefix-cache stay policy |
+| **[Static](./selection/static.md)** | Fixed | No | No | — | Simplest possible selection, curated ordering |
+| **[Elo](./selection/elo.md)** | Feedback-driven | Yes | Per-category | [RouteLLM (2406.18665)](https://arxiv.org/abs/2406.18665) | Online learning from pairwise comparisons |
+| **[Router DC](./selection/router-dc.md)** | Semantic | Yes | No | [Dual Contrastive (2409.19886)](https://arxiv.org/abs/2409.19886) | Query-to-model semantic matching |
+| **[AutoMix](./selection/automix.md)** | POMDP | Via logprob | No | [AutoMix (2310.12963)](https://arxiv.org/abs/2310.12963) | Cost-quality cascaded routing |
+| **[Hybrid](./selection/hybrid.md)** | Composite | Yes (3 sub) | No | [Hybrid LLM (2404.14618)](https://arxiv.org/abs/2404.14618) | Blending multiple ranking signals |
+| **[RL Driven](./selection/rl-driven.md)** | RL | Yes | Per-user | [Router-R1 (2506.09033)](https://arxiv.org/abs/2506.09033) | Exploration + personalization |
+| **[GMT Router](./selection/gmtrouter.md)** | GNN | Yes | Per-user | [GMTRouter (2511.08590)](https://arxiv.org/abs/2511.08590) | Multi-turn personalized routing |
+| **[KNN](./selection/knn.md)** | ML (Rust) | No (offline) | No | — | Interpretable example-based routing |
+| **[KMeans](./selection/kmeans.md)** | ML (Rust) | No (offline) | No | — | Cluster-based routing |
+| **[SVM](./selection/svm.md)** | ML (Rust) | No (offline) | No | — | Decision boundary classification |
+| **[MLP](./selection/mlp.md)** | ML (GPU) | No (offline) | No | — | Non-linear neural network routing |
+| **[Latency Aware](./selection/latency-aware.md)** | Metrics | No | No | — | Fastest model selection by TPOT/TTFT |
+| **[Session Aware](./selection/session-aware.md)** | Session policy | No | Session | — | Agentic multi-turn routing with tool-loop and prefix-cache stay policy |
 
 ### Looper Algorithms (multi-model orchestration)
 
 | Algorithm | Description | Key Feature |
 |-----------|-------------|-------------|
-| **[Confidence](./looper/confidence)** | Small-to-large escalation | Logprob-based confidence evaluation |
-| **[Ratings](./looper/ratings)** | Bounded concurrent execution | Concurrency cap + rating aggregation |
-| **[ReMoM](./looper/remom)** | Multi-round parallel reasoning | Breadth schedule + intelligent synthesis |
+| **[Confidence](./looper/confidence.md)** | Small-to-large escalation | Logprob-based confidence evaluation |
+| **[Ratings](./looper/ratings.md)** | Bounded concurrent execution | Concurrency cap + rating aggregation |
+| **[ReMoM](./looper/remom.md)** | Multi-round parallel reasoning | Breadth schedule + intelligent synthesis |
 
 ## Algorithm Decision Guide
 
@@ -115,22 +115,22 @@ flowchart TD
 
 ### Selection Algorithms
 
-- [Automix](./selection/automix)
-- [Elo](./selection/elo)
-- [GMT Router](./selection/gmtrouter)
-- [Hybrid](./selection/hybrid)
-- [KMeans](./selection/kmeans)
-- [KNN](./selection/knn)
-- [Latency Aware](./selection/latency-aware)
-- [MLP](./selection/mlp)
-- [RL Driven](./selection/rl-driven)
-- [Router DC](./selection/router-dc)
-- [Session Aware](./selection/session-aware)
-- [Static](./selection/static)
-- [SVM](./selection/svm)
+- [Automix](./selection/automix.md)
+- [Elo](./selection/elo.md)
+- [GMT Router](./selection/gmtrouter.md)
+- [Hybrid](./selection/hybrid.md)
+- [KMeans](./selection/kmeans.md)
+- [KNN](./selection/knn.md)
+- [Latency Aware](./selection/latency-aware.md)
+- [MLP](./selection/mlp.md)
+- [RL Driven](./selection/rl-driven.md)
+- [Router DC](./selection/router-dc.md)
+- [Session Aware](./selection/session-aware.md)
+- [Static](./selection/static.md)
+- [SVM](./selection/svm.md)
 
 ### Looper Algorithms
 
-- [Confidence](./looper/confidence)
-- [Ratings](./looper/ratings)
-- [ReMoM](./looper/remom)
+- [Confidence](./looper/confidence.md)
+- [Ratings](./looper/ratings.md)
+- [ReMoM](./looper/remom.md)

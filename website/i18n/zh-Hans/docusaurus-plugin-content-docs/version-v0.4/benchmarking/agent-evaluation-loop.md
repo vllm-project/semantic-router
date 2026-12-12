@@ -11,7 +11,7 @@ translation:
 
 好的 recipe 能为请求选择合适的处理路径，并在时延、成本和安全要求内交付更好的结果。本指南介绍如何结合真实 Preview 请求、路由响应和会话轨迹来改进配方。
 
-开始前需要一个运行中的部署和可访问的模型端点。新部署请先阅读 [Agent 安装指南](../installation/agent)。配置与 Preview 使用管理地址，真实模型请求使用推理地址。
+开始前需要一个运行中的部署和可访问的模型端点。新部署请先阅读 [Agent 安装指南](../installation/agent.md)。配置与 Preview 使用管理地址，真实模型请求使用推理地址。
 
 ## 选择目标并保留基线 {#choose-an-objective-and-a-baseline}
 
@@ -101,11 +101,11 @@ vllm-sr route probe \
 
 ## 测试检索、风险处理和 Agent 连续性 {#test-retrieval-risk-handling-and-agent-continuity}
 
-**检索。** 将 [RAG 与神经重排](../tutorials/plugin/rag#neural-reranking) 配置到有真实知识库的路径。先检索较多候选，再使用 `rag.rerank` 保留最相关文档。检查文档标识、检索覆盖、排序、基于证据的回答和新增时延。Preview 选择插件，真实路由请求执行插件。先验证单模型路径，再考虑为多模型工作流的每个阶段添加检索。
+**检索。** 将 [RAG 与神经重排](../tutorials/plugin/rag.md#neural-reranking) 配置到有真实知识库的路径。先检索较多候选，再使用 `rag.rerank` 保留最相关文档。检查文档标识、检索覆盖、排序、基于证据的回答和新增时延。Preview 选择插件，真实路由请求执行插件。先验证单模型路径，再考虑为多模型工作流的每个阶段添加检索。
 
-**风险处理。** [Guard](../tutorials/signal/learned/jailbreak) 检测提示词攻击；[Safety 和 Hazard](../tutorials/signal/learned/safety) 识别内容风险及类别。设计拒绝规则前，需要对照测试有害协助、求助和正常分析。PII 可以选择受限的模型池，但不会自动脱敏，也不能证明供应商的数据保留策略。
+**风险处理。** [Guard](../tutorials/signal/learned/jailbreak.md) 检测提示词攻击；[Safety 和 Hazard](tutorials/signal/learned/safety.md) 识别内容风险及类别。设计拒绝规则前，需要对照测试有害协助、求助和正常分析。PII 可以选择受限的模型池，但不会自动脱敏，也不能证明供应商的数据保留策略。
 
-**Agent 连续性。** 配合稳定的 session 和 conversation 标识使用 [Router Learning protection](../tutorials/learning/protection)。测试完整工具循环、连续追问、明确纠错、后端失败、decision 变化和新对话。对比 `apply`、`observe` 和 `bypass`：观测到的保持模型建议与真正的 hold 不同。联合检查选中的后端、路由响应头、Replay API 和 Dashboard。在不同 recipe 中复用同一个 session ID，验证隔离性。保持策略不能保留已经不符合候选要求的模型。
+**Agent 连续性。** 配合稳定的 session 和 conversation 标识使用 [Router Learning protection](../tutorials/learning/protection.md)。测试完整工具循环、连续追问、明确纠错、后端失败、decision 变化和新对话。对比 `apply`、`observe` 和 `bypass`：观测到的保持模型建议与真正的 hold 不同。联合检查选中的后端、路由响应头、Replay API 和 Dashboard。在不同 recipe 中复用同一个 session ID，验证隔离性。保持策略不能保留已经不符合候选要求的模型。
 
 初始化内置 recipe 时，会开启 conversation protection，并关闭在线 adaptation，同时保留基础配置中已有的设置。protection 保持模型需要客户端提供稳定标识。在评估应用中的实际结果后再开启 adaptation。
 
@@ -117,6 +117,6 @@ vllm-sr route probe \
 
 用同一数据集运行基线和候选版本，按语言、输入长度、用例和会话阶段检查回归。候选版本改善目标且没有违反质量底线和硬约束时保留它，否则恢复基线并保存证据。
 
-使用 [sr-bench 1.0](sr-bench) 构建冻结 dev/holdout 数据并复用单模型/MoM 对比。`benchmark preview` 记录真实路由，`benchmark replay` 从保存的单模型答案估计可支持的直接路由变更。`benchmark run` 测量真实生成；`benchmark compare` 给出最强已测单模型基线下的成对质量区间和成本节省。Replay 只是诊断估计；MoM 必须通过真实入口评测。部分结果和未知成本不能冒充完整分数或零成本成功。
+使用 [sr-bench 1.0](./sr-bench/index.md) 构建冻结 dev/holdout 数据并复用单模型/MoM 对比。`benchmark preview` 记录真实路由，`benchmark replay` 从保存的单模型答案估计可支持的直接路由变更。`benchmark run` 测量真实生成；`benchmark compare` 给出最强已测单模型基线下的成对质量区间和成本节省。Replay 只是诊断估计；MoM 必须通过真实入口评测。部分结果和未知成本不能冒充完整分数或零成本成功。
 
 [Agent 调优参考](https://vllm-sr.ai/install/agent/vllm-sr/references/recipe-tuning.md) 提供可复用的检查步骤。原始评测输出保留在 Git 之外，凭据放在 `--token-env` 或 `--api-key-env` 指定名称的环境变量中。

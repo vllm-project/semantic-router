@@ -8,10 +8,10 @@ description: Rewrite a v0.3 configuration for v0.5, where the decision model ans
 
 v0.5 is one breaking release. The configuration schema is `v0.5`, the
 decision model answers every routing judgment through
-[System One](../system-one/overview), and every form the Router no longer
+[System One](../system-one/get-started/overview.md), and every form the Router no longer
 reads fails at load with one line that says what to do.
 `vllm-sr config migrate` rewrites every such form; you migrate once, then
-review the notes it prints. The [release note](../release-notes/decision-model-first-class)
+review the notes it prints. The [release note](../release-notes/decision-model-first-class.md)
 summarizes what changed and why.
 
 ## 1. Run the migration
@@ -184,19 +184,19 @@ recipes:
 | A `domains` rule without `labels` or `mmlu_categories` named for a domain in another case, such as `Math` | The domain in lower case, in the rule and each condition, score input and partition that names it |
 | A `domains` rule without `labels` or `mmlu_categories` whose name is no domain | Dropped: the classifier reported domains, so it never matched; so are a decision that needs it, its term of an `OR` and a score input on it (migrate notes each). A rule a projection partition names stays, with `labels: [other]`, since the partition's default matched it. A name the load suggests a domain for, such as `maths`, keeps that error while a condition reads it |
 | `jailbreak` `threshold`, `direction`, `include_history` | `predicate`, `stage`, `input.history`; a `method: contrastive` threshold bounded a similarity gap, not a probability, and migrate notes to re-fit it |
-| `jailbreak` `method`, `jailbreak_patterns`, `benign_patterns` | Removed: the decision model reads the request. For a deterministic hard block, write the patterns as a [`keywords`](../tutorials/signal/heuristic/keyword) rule that a blocking decision reads |
+| `jailbreak` `method`, `jailbreak_patterns`, `benign_patterns` | Removed: the decision model reads the request. For a deterministic hard block, write the patterns as a [`keywords`](../tutorials/signal/heuristic/keyword.md) rule that a blocking decision reads |
 | `jailbreak` and `pii` rules under `on_error: block` | `on_unknown: match` on the rules |
 | `jailbreak` and `pii` rules under `on_error: allow` | `on_unknown: no_match` on the rules, since v0.5's rules fail closed by default |
 | `jailbreak` and `pii` rules under `on_unscanned: allow` or `block` | `on_unscanned: best_effort` (decide on the windows read) or `match` on the rules |
-| `safety` `threshold`, `labels`, `unsafe_labels`, `model` | `predicate`; `labels` name [harm categories](../system-one/reference/presets#harm-categories); `deployment` |
-| `safety` `hazard` | The [harm categories](../system-one/reference/presets#harm-categories) its `categories` name, in the rule's `labels`, with `hazard.threshold` as the `predicate`; the unsafe `threshold` has no counterpart, and a rule whose categories name none keeps the unsafe verdict (migrate notes both) |
+| `safety` `threshold`, `labels`, `unsafe_labels`, `model` | `predicate`; `labels` name [harm categories](../system-one/reference/presets.md#harm-categories); `deployment` |
+| `safety` `hazard` | The [harm categories](../system-one/reference/presets.md#harm-categories) its `categories` name, in the rule's `labels`, with `hazard.threshold` as the `predicate`; the unsafe `threshold` has no counterpart, and a rule whose categories name none keeps the unsafe verdict (migrate notes both) |
 | `pii` `threshold`, `pii_types_allowed`, `include_history`, `source: tool_result` | `predicate`, `ignore_labels`, `input.history`, `input.tool_results`; `source: tool_result` read the tool results alone, so it becomes `input: {tool_results: true, request: false}` and drops `include_history` |
 | `fact_check` rule named `no_fact_check_needed` without labels | `labels: [NO_FACT_CHECK_NEEDED]` with a predicate |
 | `user_feedbacks` and `modality` rules without `labels` whose name chose the option | The option in `labels`, unless a condition names one of the rule's options as its `label`, or a score input as `<rule>:<label>`: that rule is written for v0.5 and stays as it is |
 | `reasks`, `topic_continuity` | `turn_relation` with `labels`; a reask rule's streak over a `lookback_turns` above 1 has no counterpart, `input.previous_turns` stops at 32, and migrate notes both |
 | `complexity` example banks and thresholds; `name: difficulty:hard` conditions | `complexity`; `{name: difficulty, label: hard}` |
 | `modality` names `AR`, `DIFFUSION`, `BOTH`; the keyword fallback | `labels` `text`, `image`, `text_image`; the fallback becomes a `keywords` rule (review) |
-| `classifiers`, `preferences`, text `embeddings` rules | [`systemone` questions](../system-one/use/custom-questions#questions-that-replace-removed-signals) |
+| `classifiers`, `preferences`, text `embeddings` rules | [`systemone` questions](../system-one/use/custom-questions.md#questions-that-replace-removed-signals) |
 | Image `embeddings` rules with text anchors | `systemone` questions with `input.image` |
 | `kb` rules, `kb` conditions and `kb_metric` score inputs | Dropped: a `kb` rule never matches, so migrate drops a decision that needs it, its term of an `OR`, and a score input on it; each rule's note names the `systemone` `set` question over its labels that replaces it |
 | Image-anchor and audio `embeddings` rules | No rewrite: write a `systemone` question (the error says which) |
@@ -272,20 +272,20 @@ recipes:
 
 | Before | After |
 | --- | --- |
-| `tool_selection`, `global.integrations.tools` | The `select` block of the [`tools`](../tutorials/plugin/tools) plugin, with `tools_db_path` and `match.judge` |
+| `tool_selection`, `global.integrations.tools` | The `select` block of the [`tools`](../tutorials/plugin/tools.md) plugin, with `tools_db_path` and `match.judge` |
 | `tools` fields at the top of its configuration (`mode`, `allow_tools`, ...) | Under `policy` |
-| `rag`, `memory`, `context_compression` | Sources, `compress` and `budget` of the [`context`](../tutorials/plugin/context) plugin |
+| `rag`, `memory`, `context_compression` | Sources, `compress` and `budget` of the [`context`](../tutorials/plugin/context.md) plugin |
 | `global.model_catalog.modules.prompt_compression` | `compress.signals` of the `context` plugin in `global.plugins` |
 | RAG `top_k`, `similarity_threshold`, `rerank`; memory `retrieval_limit`; compression `scoring` | `match.recall` and `match.judge` |
 | RAG `min_confidence_threshold` | A `fact_check` condition in the decision's `rules` |
 | The `rag.reranker` binding and `provider: rerank` deployments | Removed: the `relevance` judge on the decision model |
 | An enabled RAG source on `backend: mcp`, or a hybrid's `mcp` fallback | Dropped: the Router has no MCP tool invoker (a disabled plugin's source stays); serve the retrieval over HTTP and read it with `backend: external_api` |
-| `hallucination`, `response_jailbreak` | [`response_guard`](../tutorials/plugin/response-guard) rules over response-stage signals |
-| `semantic-cache`, `semantic_cache`, `response-cache`; flat cache fields | [`response_cache`](../tutorials/plugin/response-cache) with `semantic.match` |
+| `hallucination`, `response_jailbreak` | [`response_guard`](../tutorials/plugin/response-guard.md) rules over response-stage signals |
+| `semantic-cache`, `semantic_cache`, `response-cache`; flat cache fields | [`response_cache`](../tutorials/plugin/response-cache.md) with `semantic.match` |
 | `global.stores.semantic_cache` | `global.stores.response_cache` |
-| `shadow_dispatch` | The `shadow` block of [`router_replay`](../tutorials/plugin/router-replay) |
+| `shadow_dispatch` | The `shadow` block of [`router_replay`](../tutorials/plugin/router-replay.md) |
 | A recipe's `data_policy` | The recipe's `router_replay` plugin: `enabled: false` for `replay: false`, `prompt_capture: verified` for `replay_personal_data: false`, on its decisions too |
-| `emits[].retention` | The decision's [`retention`](../tutorials/decision/retention) attribute |
+| `emits[].retention` | The decision's [`retention`](../tutorials/decision/retention.md) attribute |
 | `masking` `threshold` | `masking.signal`, naming a `pii` rule whose `predicate` applies |
 | `system_prompt` `mode: append` | `mode: replace`, which drops every system and developer instruction the caller sent, where `append` replaced only the first system message |
 | `request_params` `strip_unknown` | Removed: the Router never read it, and it refuses a request field the client's wire format does not declare |
@@ -448,7 +448,7 @@ providers:
 | A deployment's `question_types` | `capabilities.question_types` |
 | `served_name` on a deployment or a replica | `model` |
 | A `provider: classify` or `http` deployment | Dropped: no signal asks a classifier service |
-| `provider: candle`, `ort` or `openvino` | `provider: model_runtime`, on its device, with its artifact's Hub repository; see [Migrate to the model runtime](../model-runtime/deploy/migrate) for `precision`, `profile` and the other engine fields |
+| `provider: candle`, `ort` or `openvino` | `provider: model_runtime`, on its device, with its artifact's Hub repository; see [Migrate to the model runtime](../model-runtime/deploy/migrate.md) for `precision`, `profile` and the other engine fields |
 | `global.model_catalog.external[]` | Removed; the `memory_rewrite` model becomes an `openai_chat` deployment that `global.stores.memory.query_rewrite` names, and its access key an environment variable |
 | A backend's `base_url`, `api_key_env`, `auth_header`, `auth_prefix`, `extra_headers` | `endpoint` (a full URL), `auth: {header, prefix, api_key_env}`, `headers` |
 | `global.router.auto_model_names`, `auto_model_name` | An entrypoint of the default recipe with the names the earlier release served: `auto_model_names`, or else `vllm-sr/auto`, `auto` and the `auto_model_name`, `MoM` unless set, so a file of an earlier release that writes neither gets `vllm-sr/auto`, `auto` and `MoM`, less a name a configured model takes, which a request for it now reaches; beside the file's own entrypoint of the default recipe, whose names stay its own, as does a name another entrypoint serves |
@@ -459,8 +459,8 @@ providers:
 
 A backend's inline `api_key` still loads; it cannot be combined with
 `auth.api_key_env` or `auth.api_key_file`, and a Dashboard save moves it into
-a key file ([Move an existing literal key](./security-hardening#move-an-existing-literal-key)).
-[Migrate model resources](./model-resource-migration) shows each form in full.
+a key file ([Move an existing literal key](./security-hardening.md#move-an-existing-literal-key)).
+[Migrate model resources](./model-resource-migration.md) shows each form in full.
 
 A Looper algorithm's `model_names` sent a request for one of those names
 through the default recipe's decisions of that algorithm alone (`workflows`
@@ -510,7 +510,7 @@ entrypoints:
 
 A model's `modality` keyword becomes the facts it stood for, and a decision
 that answers with a generated image declares it in an
-[output contract](../tutorials/decision/output):
+[output contract](../tutorials/decision/output.md):
 
 ```yaml removed
 providers:
@@ -560,7 +560,7 @@ reads them. Update gateways and clients:
 | `x-vsr-selected-modality` | The trace's `modality` member |
 | `x-session-id`, `x-claude-code-session-id` | `x-vsr-session-id`; `global.router.headers.session_id_headers` keeps the others accepted |
 
-The [VSR routing headers](../api/headers) page lists the
+The [VSR routing headers](../api/headers.md) page lists the
 public set and every trace member.
 
 ## 4. Validate and start
@@ -602,12 +602,12 @@ vllm-sr serve --config config.migrated.yaml --replace-active-config
   never an error.
 - **System One batch calls use the `states` form only**, and a Router needs
   a model runtime of contract 4.0.0; see
-  [the batch request](../system-one/use/api#the-batch-request).
+  [the batch request](../system-one/use/api.md#the-batch-request).
 - **Image decisions declare an `output` contract**, and every model they name
   declares the capabilities it needs. `POST /v1/images/generations` reaches
   only such a decision; anything else there gets `image_route_required`.
 - **Response headers are a public set**, with debug detail in one
-  `x-vsr-trace` header; the [release note](../release-notes/decision-model-first-class#headers)
+  `x-vsr-trace` header; the [release note](../release-notes/decision-model-first-class.md#headers)
   maps every old header to its replacement.
 - **A Looper algorithm's names fall back to the default model.** A request
   for a name a Looper algorithm's `model_names` listed, which none of that

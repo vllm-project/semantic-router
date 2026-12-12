@@ -12,8 +12,8 @@ is_mtpe: true
 
 `vllm-sr recipe` 命令是 CLI 对 canonical Router 配置的有状态写入路径：它们读取配方文件、校验它，然后比较并交换进活跃配置。本页讲这些命令的生命周期。
 
-- **配方是什么**，以及配方与入口和模型的关系：见[配方](../tutorials/global/recipes)。
-- **CLI 如何与**其他配置界面配合：见[配置工作流](./configuration-workflows)。
+- **配方是什么**，以及配方与入口和模型的关系：见[配方](../tutorials/global/recipes.md)。
+- **CLI 如何与**其他配置界面配合：见[配置工作流](./configuration-workflows.md)。
 
 操作活跃配置的配方命令通过 Router 管理 API 通信，并共享相同的连接选项：
 

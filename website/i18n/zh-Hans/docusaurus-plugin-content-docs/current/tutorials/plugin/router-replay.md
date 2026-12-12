@@ -24,7 +24,7 @@ translation:
 
 ### 重启后保留记录 {#keep-records-across-restarts}
 
-五个内置 MoM 配方（包括 Vault）都默认启用 PostgreSQL 回放。本地 `vllm-sr serve` 会管理 PostgreSQL 及其持久卷。使用其他部署方式时，请在[共享的回放服务](../learning/memory-and-replay#configuration)中配置 PostgreSQL 连接。
+五个内置 MoM 配方（包括 Vault）都默认启用 PostgreSQL 回放。本地 `vllm-sr serve` 会管理 PostgreSQL 及其持久卷。使用其他部署方式时，请在[共享的回放服务](../learning/memory-and-replay.md#configuration)中配置 PostgreSQL 连接。
 
 通用的 `memory` 存储适合临时检查，但 Router 重启或重新加载配置时会丢失记录。需要持久的历史时，请使用 PostgreSQL 或 Redis，并为打算保留的数据设置保留期限。
 
@@ -226,7 +226,7 @@ plugins:
 除非这些记录本就是有意保留的审计存储，否则生产环境请保持该选项关闭。
 
 :::caution
-请求体、响应和工具轨迹可能包含密钥或个人数据。只采集需要的内容，并用 `replay.read` 和 `replay.detail` 限制访问。参见[回放 API 和隐私控制](../../api/router#router-replay)。
+请求体、响应和工具轨迹可能包含密钥或个人数据。只采集需要的内容，并用 `replay.read` 和 `replay.detail` 限制访问。参见[回放 API 和隐私控制](../../api/router.md#router-replay)。
 :::
 
 ## 影子请求 {#shadow}
@@ -442,7 +442,7 @@ make run-shadow-dataset GO_TOOL_ARGS="--dest /mnt/shadow-datasets \
 
 ## 查看结果 {#read-the-results}
 
-在 Dashboard 中打开 **Observe → Requests**，或使用[回放 API](../../api/router#router-replay) 过滤记录并查看会话。每个请求都会标明发送它的编码 Agent Harness、所属会话，以及调用来自主 Agent 还是子代理。**Client** 过滤器保留所选 Harness 或普通 API 客户端的请求；Router 在全部历史上应用它，并在其他过滤器选出的全部请求上统计每个客户端，因此发送大部分流量的脚本不会掩盖较早的 Agent 请求。搜索按请求 ID、配方或会话 ID 查找记录，因此 Agent Harness 发送的会话 ID（例如 Claude Code 的 `x-claude-code-session-id`）能找到该会话的每次调用。记录的页头会说明该请求在会话中的位置。会话路由历史先给出摘要：发起调用的 Agent、作答的模型及次数、模型切换次数、调用的结束情况，以及从第一次调用开始到最后一次调用结束的时长。其下每次调用占一行，当前页面的请求会被标出，模型切换会被高亮。子代理按首次调用的顺序显示为 `subagent 1`、`subagent 2` 等，Agent 身份标头的短哈希在该行的提示中，主对话显示为 `main`。只有 `identity.headers.agent` 指定了该标头时才会记录哈希（见[会话标识](../../api/session-identification)）；未设置时每次调用都显示为 `main`。Codex 的根线程（Agent ID 与会话 ID 相同）显示为 `main`。没有 `replay.detail` 权限的查看者拿不到哈希（与被脱敏的会话策略一致），因此子代理的调用在那里显示为 `hidden`。成本是[根据记录的 token 和配置的费率得出的估算](../../api/router#router-replay)，不是账单。缺失的价格和用量保持未知。
+在 Dashboard 中打开 **Observe → Requests**，或使用[回放 API](../../api/router.md#router-replay) 过滤记录并查看会话。每个请求都会标明发送它的编码 Agent Harness、所属会话，以及调用来自主 Agent 还是子代理。**Client** 过滤器保留所选 Harness 或普通 API 客户端的请求；Router 在全部历史上应用它，并在其他过滤器选出的全部请求上统计每个客户端，因此发送大部分流量的脚本不会掩盖较早的 Agent 请求。搜索按请求 ID、配方或会话 ID 查找记录，因此 Agent Harness 发送的会话 ID（例如 Claude Code 的 `x-claude-code-session-id`）能找到该会话的每次调用。记录的页头会说明该请求在会话中的位置。会话路由历史先给出摘要：发起调用的 Agent、作答的模型及次数、模型切换次数、调用的结束情况，以及从第一次调用开始到最后一次调用结束的时长。其下每次调用占一行，当前页面的请求会被标出，模型切换会被高亮。子代理按首次调用的顺序显示为 `subagent 1`、`subagent 2` 等，Agent 身份标头的短哈希在该行的提示中，主对话显示为 `main`。只有 `identity.headers.agent` 指定了该标头时才会记录哈希（见[会话标识](../../api/session-identification.md)）；未设置时每次调用都显示为 `main`。Codex 的根线程（Agent ID 与会话 ID 相同）显示为 `main`。没有 `replay.detail` 权限的查看者拿不到哈希（与被脱敏的会话策略一致），因此子代理的调用在那里显示为 `hidden`。成本是[根据记录的 token 和配置的费率得出的估算](../../api/router.md#router-replay)，不是账单。缺失的价格和用量保持未知。
 
 该页面的 **Sessions** 视图按 Harness 会话归组记录。每个会话展开为其 Agent：主 Agent 在前，每个子代理位于启动它的 Agent 之下并显示其类型；每个 Agent 再展开为各轮调用及其决策、模型、耗时和 token。运行标记的调用在请求列表、会话视图和运行页面中共用同一组事件标签：子代理的首次调用、上下文压缩、会话标题或其他内务调用、工具循环、最新一轮中的图片、Guard 拒绝和失败。**Signals by harness** 显示每个 Harness 在已加载的会话中给出了哪些 Agent 信号（会话 ID、子代理及其类型、请求类别、上下文压缩、会话标题或其他内务调用以及图片）、哪些信号其请求从不携带，以及哪些会话因客户端未发送会话 ID 而由 Router 自行标识。工具循环对每个 Harness 都从请求体中识别，因此显示在每一轮调用上，而不在该表中。成本数字按参考模型的标价比较每个请求：它们只是成本估算，不是质量比较；记录的数据不足以支撑的数字显示为短横线并说明原因。
 
@@ -453,7 +453,7 @@ make run-shadow-dataset GO_TOOL_ARGS="--dest /mnt/shadow-datasets \
 | `decision_ranking` | 每条记录都有：策略、胜出者的层级、候选池是否按置信度排序以及由哪个决策终止、`runner_up` 及区分两者的键，以及列出比较值的 `reason`。它与 eval API 的报告一致。 |
 | `prepared_dispatch` | 仅在详情响应中：主请求派发时发往提供方的确切请求体的带版本回执，包含其线格式、SHA-256 摘要和字节长度，但不含请求体副本。执行器调用和回退尝试不属于它。 |
 | `looper` | 保留执行轨迹的执行器请求，例如 `escalate`：有上限的尝试、token 和成本统计、耗时、处置原因和最终尝试。 |
-| `signal_deployments` | 对于启用了[部署故障切换](../../system-one/reference/configuration#decision-deployment-fallbacks)且已收到答案的请求阶段自定义 System One 信号，将 `systemone:<rule>` 映射到实际应答的部署。 |
+| `signal_deployments` | 对于启用了[部署故障切换](../../system-one/reference/configuration.md#decision-deployment-fallbacks)且已收到答案的请求阶段自定义 System One 信号，将 `systemone:<rule>` 映射到实际应答的部署。 |
 
 - `prepared_dispatch` 来源于内容，因此没有 `replay.detail` 的响应会省略它。
 - `looper` 不包含提示词、工具参数、凭据和原始错误。它的尝试详情需要 `replay.detail`，任何截断都会被标注。

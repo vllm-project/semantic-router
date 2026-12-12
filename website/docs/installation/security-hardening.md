@@ -38,7 +38,7 @@ Review each boundary separately:
 
 The standalone frontend strips untrusted identity and proxy-control headers.
 Configure listener API keys, Chat model allowlists, and native model grants
-separately; see [Gateway Modes](gateway-modes). Do not treat a Dashboard login
+separately; see [Gateway Modes](./gateway-modes.md). Do not treat a Dashboard login
 as a public inference credential.
 
 The maintained Envoy configuration also removes internal control headers. Keep
@@ -70,7 +70,7 @@ The Dashboard service can retrieve complete records, then removes captured
 bodies and tool payloads for users who do not have configuration-write access.
 It does not receive permission to reveal stored secret values.
 
-See the [management API reference](../api/apiserver) for endpoints and response
+See the [management API reference](../api/apiserver.md) for endpoints and response
 contracts.
 
 ## Keep credentials out of configuration
@@ -448,7 +448,7 @@ someone else, or be used without the person's request:
   of one model share one credential, so failing over between them never moves
   a request from the person's plan to a key. Other models may sit beside the
   caller's, with a key of their own or none, such as a local model for easy
-  turns ([mixing a login with other models](agent-harness#mixing-a-login-with-other-models)).
+  turns ([mixing a login with other models](./agent-harness.md#mixing-a-login-with-other-models)).
   They never receive the login, nor the `chatgpt-account-id` that names the
   ChatGPT account it acts for.
 - **The issuer only.** The endpoint is `https://api.anthropic.com` for
@@ -519,7 +519,7 @@ For code and agent evaluation, use an independently prepared worker host, and
 set `SR_BENCH_URL` to an authenticated origin the Dashboard can reach. The
 standalone service binds loopback by default and needs a service token to bind
 anything else; keep its source, sandbox and model credentials on that host.
-See [sr-bench 1.0](../benchmarking/sr-bench) for setup and limits.
+See [sr-bench 1.0](../benchmarking/sr-bench/index.md) for setup and limits.
 
 ## Secure the local stack's storage credentials
 
@@ -703,7 +703,7 @@ For every enabled store:
 - test behavior when the store is unavailable.
 
 Recipe Model Cards describe the checked-in replay and cache behavior for each
-maintained recipe. See [Data and Storage](storage-overview) for deployment
+maintained recipe. See [Data and Storage](./storage-overview.md) for deployment
 guides.
 
 ## Review what the decision model reads
@@ -718,7 +718,7 @@ question resolves to sees the parts of the request the question reads:
 - **Remote models receive what they judge.** A `systemone` deployment receives
   the state parts its questions read: the request, the earlier turns, the
   tool results, the model's answer, a candidate, and the images of image
-  questions. [What leaves the host](../system-one/deploy/deployments#what-leaves-the-host)
+  questions. [What leaves the host](../system-one/deploy/deployments.md#what-leaves-the-host)
   lists them per signal. A remote embedding provider receives the text it
   embeds.
 - **Guards fail closed by default.** A request-stage `jailbreak` or `pii` rule
@@ -761,11 +761,11 @@ administrators, and do not mount it into a stack container.
 | Authenticate the public inference listener and the management surface | Listener API keys; bearer authentication on the management API | [Protect the public listener](#protect-the-public-listener) |
 | Strip internal control and identity headers at the trusted proxy | `request_headers_to_remove`; remove the delegated credential ahead of ext_proc | [Delegate the user's credential](#delegate-the-users-credential-to-an-upstream) |
 | Bind Router management, ExtProc, metrics and store ports to private interfaces | Expose only the inference listener | [Protect the public listener](#protect-the-public-listener) |
-| Restrict model access and rate limits by role or tenant | Chat model allowlists, native model grants, `role_bindings` | [Gateway Modes](gateway-modes) |
+| Restrict model access and rate limits by role or tenant | Chat model allowlists, native model grants, `role_bindings` | [Gateway Modes](./gateway-modes.md) |
 | Keep provider and store credentials in a secret manager or Kubernetes Secret | `${ENV}` references or `auth.api_key_file` in YAML | [Keep credentials out of configuration](#keep-credentials-out-of-configuration) |
 | Review every route's provider locality, tools and data retention | Where each question's decision model runs; which stores each route writes | [Review what the decision model reads](#review-what-the-decision-model-reads), [Review stored request data](#review-stored-request-data) |
 | Grant replay detail, logs and configuration writes only to trusted operators | `replay.read`, `logs.read`, configuration-write access | [Protect the public listener](#protect-the-public-listener) |
 | Set strict failure behavior where bypassing a policy is unacceptable | `on_unscanned: match` on `jailbreak` and `pii` rules, which keep the default `on_unknown: match` | [Review what the decision model reads](#review-what-the-decision-model-reads) |
 | Rotate the local stack's storage credentials with every other credential | `vllm-sr storage rotate` | [Rotate](#rotate) |
-| Test backup, restore, credential rotation, upgrade and rollback | A rehearsal before each production change | [Upgrade and Rollback](upgrade-rollback) |
+| Test backup, restore, credential rotation, upgrade and rollback | A rehearsal before each production change | [Upgrade and Rollback](./upgrade-rollback.md) |
 | Keep the container-runtime socket out of every stack container | Only `vllm-sr serve` uses the runtime | [Limit container-runtime access](#limit-container-runtime-access) |

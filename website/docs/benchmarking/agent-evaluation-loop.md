@@ -11,7 +11,7 @@ how to improve one using real Preview requests, routed responses, and session
 traces.
 
 Start with a running deployment and reachable model endpoints. Follow the
-[agent installation guide](../installation/agent) to set up a new deployment.
+[agent installation guide](../installation/agent.md) to set up a new deployment.
 Use the management origin for configuration and Preview, and the inference
 origin for real model requests.
 
@@ -167,7 +167,7 @@ final answer:
   `request_params.default_max_tokens` supplies the decision default; otherwise
   the backend default applies.
 - **On supported vLLM deployments,**
-  [`default_max_tokens: auto`](../installation/configuration#recipe-candidate-requirements)
+  [`default_max_tokens: auto`](../installation/configuration.md#recipe-candidate-requirements)
   uses each model's remaining native capacity.
 - **Keep the forecast separate.** Keep the selector's output cost forecast
   separate from this capacity, and report the effective deployment limits.
@@ -185,7 +185,7 @@ actually ran.
 
 ### Retrieval
 
-Attach a [context plugin with a RAG source](../tutorials/plugin/context#rag-sources)
+Attach a [context plugin with a RAG source](../tutorials/plugin/context.md#rag-sources)
 to a path with a real knowledge base, recall a wider candidate set, and let
 the source's relevance judge keep the most relevant documents:
 
@@ -197,15 +197,15 @@ the source's relevance judge keep the most relevant documents:
 
 ### Risk handling
 
-[Jailbreak](../tutorials/signal/application/jailbreak) detects prompt
-attacks; [Safety](../tutorials/signal/application/safety) identifies content
+[Jailbreak](../tutorials/signal/application/jailbreak.md) detects prompt
+attacks; [Safety](../tutorials/signal/application/safety.md) identifies content
 risks and harm categories. Test harmful facilitation against help-seeking and benign
 analysis before choosing refusal rules. PII can select a restricted model pool;
 it does not redact content or establish a provider's retention policy.
 
 ### Agent continuity
 
-Use [Router Learning protection](../tutorials/learning/protection) with stable
+Use [Router Learning protection](../tutorials/learning/protection.md) with stable
 session and conversation identities:
 
 - **Test** a full tool cycle, continuation, explicit correction, backend
@@ -228,7 +228,7 @@ actual hold or switch through a routed request and its Replay record.
 
 Inspect Replay and the Dashboard before activating the next candidate.
 Records that keep prompt text stay in memory unless a store is configured
-([where Replay keeps records](../tutorials/plugin/router-replay#keep-records-across-restarts)), and memory is cleared by
+([where Replay keeps records](../tutorials/plugin/router-replay.md#keep-records-across-restarts)), and memory is cleared by
 configuration reloads and restarts; save the traces needed for comparison
 first.
 
@@ -239,7 +239,7 @@ language, input length, use case, and session stage. Keep the candidate when it
 improves the chosen outcome without violating the quality floor or hard
 constraints; otherwise restore the baseline and preserve the evidence.
 
-Use [sr-bench 1.0](sr-bench) for frozen development and holdout datasets, and
+Use [sr-bench 1.0](./sr-bench/index.md) for frozen development and holdout datasets, and
 reusable single-model and MoM comparisons:
 
 | Command | Does |

@@ -87,5 +87,5 @@ Reconsider the boundary if:
 
 ## References
 
-- [Latency-aware selection](../tutorials/algorithm/selection/latency-aware)
-- [Model execution fallback](./model-execution-fallback)
+- [Latency-aware selection](../tutorials/algorithm/selection/latency-aware.md)
+- [Model execution fallback](./model-execution-fallback.md)

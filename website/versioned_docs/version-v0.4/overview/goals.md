@@ -83,6 +83,6 @@ vLLM Semantic Router is designed around five goals:
 
 ## Next
 
-Read the [System Overview](semantic-router-overview) for the components and
-request lifecycle, then see [Use Cases](use-cases) for concrete routing
+Read the [System Overview](./semantic-router-overview.md) for the components and
+request lifecycle, then see [Use Cases](./use-cases.md) for concrete routing
 patterns.

@@ -113,23 +113,23 @@ client
 
 | Layer | What it owns | Examples |
 | --- | --- | --- |
-| **AI Gateway** | Client ingress, provider translation, credentials, rate limits, and traffic policy. | [Envoy AI Gateway](../installation/k8s/ai-gateway), [LiteLLM](https://docs.litellm.ai/docs/simple_proxy), [agentgateway](../installation/k8s/agentgateway) |
+| **AI Gateway** | Client ingress, provider translation, credentials, rate limits, and traffic policy. | [Envoy AI Gateway](../installation/k8s/ai-gateway.md), [LiteLLM](https://docs.litellm.ai/docs/simple_proxy), [agentgateway](../installation/k8s/agentgateway.md) |
 | **Semantic Router** | Logical model or model pool selection from request intent and policy, through recipes and decisions. The choice is written to `x-selected-model`. | vLLM Semantic Router |
-| **Inference Router** | Healthy replica or endpoint selection inside the selected pool. | [llm-d](../installation/k8s/llm-d), [vLLM Router](https://github.com/vllm-project/router), [AIBrix gateway](../installation/k8s/aibrix) |
+| **Inference Router** | Healthy replica or endpoint selection inside the selected pool. | [llm-d](../installation/k8s/llm-d.md), [vLLM Router](https://github.com/vllm-project/router), [AIBrix gateway](../installation/k8s/aibrix.md) |
 
 Envoy AI Gateway and agentgateway call Semantic Router through ExtProc.
-[Kubernetes Gateways](../installation/k8s/gateways) and
-[Inference Platforms](../installation/k8s/inference-platforms) list the
+[Kubernetes Gateways](../installation/k8s/gateways.md) and
+[Inference Platforms](../installation/k8s/inference-platforms.md) list the
 integrations this project maintains.
 
 The client and selected backend do not need to use the same wire format. See
-[Protocol Compatibility](../installation/protocol-compatibility) for the
+[Protocol Compatibility](../installation/protocol-compatibility.md) for the
 supported client endpoints, backend formats, and pairwise translation matrix.
 
 ## Next
 
-- [Use Cases](use-cases) for practical deployment patterns.
-- [Routing Pipeline](signal-driven-decisions) for the policy layers.
-- [Mixture of Models](mom-model-family) for virtual models and multi-model
+- [Use Cases](./use-cases.md) for practical deployment patterns.
+- [Routing Pipeline](./signal-driven-decisions.md) for the policy layers.
+- [Mixture of Models](./mom-model-family.md) for virtual models and multi-model
   execution.
 - [Quickstart](/docs/v0.4/installation) to run the local stack.

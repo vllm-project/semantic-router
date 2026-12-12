@@ -138,7 +138,7 @@ kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/
 
 ## 步骤 8：测试部署
 
-按[测试 Kubernetes Gateway 部署](gateway-testing) 解析实际网关 URL，比较直接请求和已路由模型请求，检查路由头，并验证所选后端。不要复制示例 IP 或端口；它们由集群分配。
+按[测试 Kubernetes Gateway 部署](./gateway-testing.md) 解析实际网关 URL，比较直接请求和已路由模型请求，检查路由头，并验证所选后端。不要复制示例 IP 或端口；它们由集群分配。
 
 ## 故障排查
 
@@ -200,4 +200,4 @@ kubectl delete -f https://raw.githubusercontent.com/vllm-project/semantic-router
 
 - 用已固定、由生产运维的后端替换示例模型。
 - 添加认证、网络策略、可观测性和容量控制。
-- 当每个所选模型需要 endpoint picker 而不是直接 Service 后端时，使用 [Gateway API Inference Extension 指南](gateway-api-inference-extension)。
+- 当每个所选模型需要 endpoint picker 而不是直接 Service 后端时，使用 [Gateway API Inference Extension 指南](./gateway-api-inference-extension.md)。

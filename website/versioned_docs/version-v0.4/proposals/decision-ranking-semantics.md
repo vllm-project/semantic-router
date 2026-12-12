@@ -144,6 +144,6 @@ adopted. DR-02 carries the only observable ranking change in a shipped config.
 
 ## References
 
-- [Prompt Classification Routing](./prompt-classification-routing)
-- [Router Learning](./router-learning-memory-and-adaptations)
-- [Decision overview](../tutorials/decision/overview)
+- [Prompt Classification Routing](proposals/prompt-classification-routing.md)
+- [Router Learning](proposals/router-learning-memory-and-adaptations.md)
+- [Decision overview](tutorials/decision/overview.md)

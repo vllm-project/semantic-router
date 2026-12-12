@@ -94,7 +94,7 @@ recipes:
 | `turn_index` | — | 会话内从零开始的用户轮次索引。工具延续（工具结果，包括客户端作为用户内容发送的工具结果文本）归入发起它们的用户消息，与 router-replay 的轮次语义一致。看不到用户历史时为 0。 |
 | `session_history_tokens` | — | 请求携带的对话历史（不含当前用户消息）的估计 token 数。看不到历史时为 0。 |
 
-要按请求中的图像路由，请使用 `modality: image` 的 [`input_modality`](./input-modality) 规则。
+要按请求中的图像路由，请使用 `modality: image` 的 [`input_modality`](./input-modality.md) 规则。
 
 ### 会话位置示例 {#session-position-example}
 

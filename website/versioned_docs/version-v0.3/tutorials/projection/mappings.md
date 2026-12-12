@@ -161,5 +161,5 @@ Do not use mappings when:
 
 ## Next Steps
 
-- Read [Scores](./scores) when you need to build the numeric source for a mapping.
-- Read [Overview](./overview) for the full `routing.projections` workflow and signal/decision relationship.
+- Read [Scores](./scores.md) when you need to build the numeric source for a mapping.
+- Read [Overview](./overview.md) for the full `routing.projections` workflow and signal/decision relationship.

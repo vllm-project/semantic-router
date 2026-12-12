@@ -10,7 +10,7 @@ translation:
 
 # 开放智能指数 {#open-intelligence-index}
 
-开放智能指数是 Model Hub、Model Arena 和路由共用的目录证据图，保留版本化的已报告测量和缺失覆盖。它不是 [sr-bench 1.0](sr-bench) 的实时评测分数。新的单模型/MoM 能力、成本和延迟应由 sr-bench 实测；目录记录不能证明当前部署的新结果。
+开放智能指数是 Model Hub、Model Arena 和路由共用的目录证据图，保留版本化的已报告测量和缺失覆盖。它不是 [sr-bench 1.0](./sr-bench/index.md) 的实时评测分数。新的单模型/MoM 能力、成本和延迟应由 sr-bench 实测；目录记录不能证明当前部署的新结果。
 
 ## Intelligence 1.0 {#intelligence-10}
 
@@ -96,10 +96,10 @@ algorithm:
 
 `exclude` 只接纳具有可用精确力度结果的候选。`disable_quality` 保留完整候选池，但若任一候选缺少所选指数，则从整个比较中移除质量。运维 SLO、延迟、成本和负载继续生效；不会做候选本地的权重更改。
 
-`quality.min_coverage` 可以要求比指数自身缺失数据策略更多的证据，`quality.min_score` 是硬质量下限。这让部署可以在有意部分的运维指数上路由，而不削弱完整情形的 1.0 Overall 契约。YAML 契约见[自定义评测](custom-evaluations)，Balanced、Accuracy-first 和 Cost-first 目标见 [Multi Factor](../tutorials/algorithm/selection/multi-factor)。
+`quality.min_coverage` 可以要求比指数自身缺失数据策略更多的证据，`quality.min_score` 是硬质量下限。这让部署可以在有意部分的运维指数上路由，而不削弱完整情形的 1.0 Overall 契约。YAML 契约见[自定义评测](./custom-evaluations.md)，Balanced、Accuracy-first 和 Cost-first 目标见 [Multi Factor](../tutorials/algorithm/selection/multi-factor.md)。
 
 ## 新测量
 
-通过 [sr-bench](sr-bench) 的真实路由入口评测 MoM。模型池分数或逐题 oracle 不能证明路由策略质量。发布运维评测记录前保留数据、模型、配置和价格身份。
+通过 [sr-bench](./sr-bench/index.md) 的真实路由入口评测 MoM。模型池分数或逐题 oracle 不能证明路由策略质量。发布运维评测记录前保留数据、模型、配置和价格身份。
 
 目录图由 `config/catalog/resources/indices.yaml` 定义。改变权重或基准契约需要新的版本身份。

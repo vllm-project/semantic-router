@@ -17,9 +17,9 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 Protocol compatibility is separate from target configuration and deployment
 support:
 
-- use [Backend Target Compatibility](backend-target-compatibility) for URLs,
+- use [Backend Target Compatibility](./backend-target-compatibility.md) for URLs,
   weights, headers, discovery, and producer preservation; and
-- use [Deployment Support](support-matrix) for
+- use [Deployment Support](./support-matrix.md) for
   project-maintained stacks, integrations, and hardware profiles.
 
 ## Client-facing protocols
@@ -31,7 +31,7 @@ support:
 | Anthropic Messages | `POST /v1/messages` | Supported | Supported | Send the Anthropic request shape and an appropriate `anthropic-version` header. Client authentication remains deployment-specific. |
 
 The public listener also serves `GET /v1/models`. See the
-[Router API](../api/router) for the complete method and path inventory,
+[Router API](../api/router.md) for the complete method and path inventory,
 Responses object operations, and request examples.
 
 ## Backend model protocols
@@ -193,7 +193,7 @@ schema, streaming, tools, or error translation.
   `stop_reason`.
 - `x-vsr-client-protocol`, `x-vsr-upstream-protocol`, and
   `x-vsr-protocol-warnings` expose translation details when applicable. See
-  [VSR routing headers](../troubleshooting/vsr-headers).
+  [VSR routing headers](../troubleshooting/vsr-headers.md).
   Diagnostics discovered after streaming headers have been sent are recorded
   in translation-warning metrics and structured debug logs; they cannot be
   added to the already-sent response header.
@@ -201,7 +201,7 @@ schema, streaming, tools, or error translation.
 The repository verifies all three protocols pairwise in codec tests, at the
 Envoy ExtProc boundary, and in an 18-cell deployment matrix: three client
 formats by three backend formats by buffered or streaming mode. See the
-[implemented codec design](../proposals/multi-protocol-adaptor) for the full
+[implemented codec design](../proposals/multi-protocol-adaptor.md) for the full
 verification and extension contract.
 
 ## Codex CLI

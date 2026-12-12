@@ -316,7 +316,7 @@ Providers whose own operation path already carries the version, such as
 `https://provider.example/v1` and `https://provider.example` resolve to the
 same upstream path.
 
-See [Container connectivity](./container-connectivity) for end-to-end checks.
+See [Container connectivity](./container-connectivity.md) for end-to-end checks.
 
 ## A classifier or embedding model cannot load
 
@@ -401,5 +401,5 @@ curl -sS http://localhost:9190/metrics | head
 ```
 
 If a provider succeeds from the host but fails from the Router, continue with
-[Container connectivity](./container-connectivity). For image and artifact
-downloads, see [Restricted network environments](./network-tips).
+[Container connectivity](./container-connectivity.md). For image and artifact
+downloads, see [Restricted network environments](./network-tips.md).

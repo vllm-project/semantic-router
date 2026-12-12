@@ -15,7 +15,7 @@ translation:
 
 | 服务 | `provider` | 使用方 |
 | --- | --- | --- |
-| System One API（`POST <endpoint>`） | `systemone` | 每个 System One 问题：应用信号、`systemone` 规则、System One 选择器、评审和检查。见[远程 System One API](../../system-one/deploy/deployments#remote-system-one-apis) |
+| System One API（`POST <endpoint>`） | `systemone` | 每个 System One 问题：应用信号、`systemone` 规则、System One 选择器、评审和检查。见[远程 System One API](../../system-one/deploy/deployments.md#remote-system-one-apis) |
 | 兼容 OpenAI 的嵌入 API（`POST <endpoint>/embeddings`） | `openai_embeddings` | 仅用于召回：响应缓存、记忆、RAG 和向量库，通过 `embeddings.default: {deployment}` 或存储的 `embedding` 块指定。它的 `capabilities` 声明向量的 `dimensions` 和 `modalities`。见[远程嵌入](../../model-runtime/guides/embeddings.md#use-an-external-embedding-service) |
 | Chat API（`POST <endpoint>/chat/completions`） | `openai_chat` | `global.stores.memory.query_rewrite` 指定的记忆查询改写 |
 
@@ -42,7 +42,7 @@ global:
       domain: remote-decider
 ```
 
-`remote-decider` 是连接；这两个绑定让它回答各配方的越狱和领域规则，其他问题仍由决策模型回答。配方自己的 `model_bindings` 只对该配方生效；把部署写进 `global.model_catalog.system.decision_model`，它就会回答每个问题。添加一条[越狱规则和决策](../../tutorials/signal/application/jailbreak)，选择检测到攻击时的处理方式。
+`remote-decider` 是连接；这两个绑定让它回答各配方的越狱和领域规则，其他问题仍由决策模型回答。配方自己的 `model_bindings` 只对该配方生效；把部署写进 `global.model_catalog.system.decision_model`，它就会回答每个问题。添加一条[越狱规则和决策](../../tutorials/signal/application/jailbreak.md)，选择检测到攻击时的处理方式。
 
 ## 测试连接 {#test-the-connection}
 
@@ -63,4 +63,4 @@ curl -fsS 'http://localhost:8080/api/v1/routing/preview?trace=true' \
 - 不发布模型卡的 `systemone` 服务，回答其部署的 `capabilities` 声明的问题类型和预设。
 - 缓慢或失败的服务会让它的问题变为未知，但本身绝不会让请求失败。请按规则决定未知答案的含义：`jailbreak` 和 `pii` 规则上的 `on_unknown`，决策上的 `rules.on_unknown`。
 - 远程模型没有校准阈值。在规则写出自己的 `predicate` 之前，它的预设使用 0.5，并给出 `uncalibrated_preset` 警告。
-- 问题读取的请求部分会离开本机；[哪些数据会离开本机](../../system-one/deploy/deployments#what-leaves-the-host)按信号列出了这些部分。
+- 问题读取的请求部分会离开本机；[哪些数据会离开本机](../../system-one/deploy/deployments.md#what-leaves-the-host)按信号列出了这些部分。

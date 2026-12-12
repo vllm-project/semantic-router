@@ -118,4 +118,4 @@ entries.
 
 - [Tracking issue #1422](https://github.com/vllm-project/semantic-router/issues/1422)
 - [PRISM white paper](https://github.com/user-attachments/files/25750911/PRISM-Vllm-SR-whitepaper-COMPLET-EN.pdf)
-- [Signals, decisions, and model selection](../overview/signal-driven-decisions)
+- [Signals, decisions, and model selection](../overview/signal-driven-decisions.md)

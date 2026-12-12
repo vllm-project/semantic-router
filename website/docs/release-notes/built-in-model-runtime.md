@@ -28,7 +28,7 @@ vllm-sr serve vllm-sr/Decision-2.0-Kai-0.6B --engine --platform cpu
 `vllm-sr-cuda` image with the GPUs passed through. The images carry the
 release's pinned PyTorch build. Numerical equivalence depends on the model,
 its engine arguments and the hardware; validate it before changing precision or execution settings. See the
-[model runtime Quickstart](../model-runtime/get-started/quickstart).
+[model runtime Quickstart](model-runtime/get-started/quickstart.md).
 
 Builds of `main` between
 [#4481](https://github.com/vllm-project/semantic-router/pull/4481) and #4618
@@ -60,7 +60,7 @@ own settings. See
   and their execution fields (`precision`, `custom_ops_profile`,
   `compilation_cache_dir`, `variant`, `use_mmbert_32k` and the like), stop the
   router at startup. `vllm-sr config migrate` rewrites them; see
-  [Migrate from the native bindings](../model-runtime/deploy/migrate).
+  [Migrate from the native bindings](model-runtime/deploy/migrate.md).
 - **Retired router keys are refused.** The router and the CLI refuse
   `gemma_model_path` and `bert_model_path`, even when empty, and point to
   `vllm-sr config migrate`, which drops them.
@@ -68,7 +68,7 @@ own settings. See
   MiniLM, `mmbert-embed-32k-2d-matryoshka` and `multi-modal-embed-small` /
   `-large` are replaced by Vela Embedding and Omni. Vectors they stored in the
   semantic cache, memory, vector stores or RAG must be
-  [re-embedded](../model-runtime/deploy/migrate#re-embed-when-the-embedding-model-changes).
+  [re-embedded](model-runtime/deploy/migrate.md#re-embed-when-the-embedding-model-changes).
   Older classifier names map to the Vela 1.0 model for the same task, with the
   same labels.
 - **The operator CRD no longer has `gemma_model_path`.** kubectl's default
@@ -83,7 +83,7 @@ own settings. See
   1.0 Omni runs on the native engine from its published repository, which the
   runtime downloads (Nano 0.67 GB, Mini 4.3 GB) and verifies like every model.
   An air-gapped cluster that routes images fetches it into the model volume
-  first ([Troubleshooting](../model-runtime/deploy/troubleshooting#the-runtime-stays-in-loading-or-warming)).
+  first ([Troubleshooting](model-runtime/deploy/troubleshooting.md#the-runtime-stays-in-loading-or-warming)).
   `vllm-sr config migrate` moves deployments off the retired
   `/opt/router-model-artifacts/vela-1.0-omni-*` paths. ONNX Runtime is the
   optional `onnx` extra of `vllm-srun`, for ONNX packages and prepared Omni

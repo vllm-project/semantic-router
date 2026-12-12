@@ -36,7 +36,7 @@ negations of the media rules to express text-only precisely.
 
 Use `input_modality` when the routing decision depends on what kinds of input
 are present — not on what the media contains. To route on what an image or a
-video shows, ask a [`systemone`](../systemone#read-more-than-the-current-turn)
+video shows, ask a [`systemone`](../systemone.md#read-more-than-the-current-turn)
 question with `input.image` or `input.video` instead; its deployment must read
 that medium, or the configuration is refused with
 `input_modality_unsupported`.

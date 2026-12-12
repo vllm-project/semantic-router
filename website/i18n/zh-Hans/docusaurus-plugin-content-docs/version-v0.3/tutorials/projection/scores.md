@@ -149,5 +149,5 @@ PROJECTION score difficulty_score {
 
 ## 下一步
 
-- 阅读 [Mappings](./mappings)，将分数转为决策可用的命名档位。
-- 阅读 [Overview](./overview) 了解完整投影工作流及与信号、决策的关系。
+- 阅读 [Mappings](./mappings.md)，将分数转为决策可用的命名档位。
+- 阅读 [Overview](./overview.md) 了解完整投影工作流及与信号、决策的关系。

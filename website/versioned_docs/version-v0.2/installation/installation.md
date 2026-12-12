@@ -206,7 +206,7 @@ kubectl apply -f config/samples/vllm_v1alpha1_semanticrouter.yaml
 - ✅ Integrated monitoring and observability
 - ✅ Lifecycle management and upgrades
 
-See the **[Kubernetes Operator Guide](k8s/operator)** for complete documentation.
+See the **[Kubernetes Operator Guide](./k8s/operator.md)** for complete documentation.
 
 ### Other Kubernetes Deployment Options
 
@@ -224,7 +224,7 @@ For local development and testing:
 ## Next Steps
 
 - **[Configuration Guide](configuration.md)** - Advanced routing and signal configuration
-- **[Kubernetes Operator](k8s/operator)** - Production Kubernetes deployment
+- **[Kubernetes Operator](./k8s/operator.md)** - Production Kubernetes deployment
 - **[API Documentation](../api/router.md)** - Complete API reference
 - **[Tutorials](../tutorials/intelligent-route/keyword-routing.md)** - Learn by example
 

@@ -110,8 +110,8 @@ evaluation script are available.
 
 ## References
 
-- [Signals, decisions, and model selection](../overview/signal-driven-decisions)
-- [Signal overview](../tutorials/signal/overview)
-- [Keyword signal](../tutorials/signal/heuristic/keyword)
+- [Signals, decisions, and model selection](../overview/signal-driven-decisions.md)
+- [Signal overview](../tutorials/signal/overview.md)
+- [Keyword signal](../tutorials/signal/heuristic/keyword.md)
 - [Systemone signal](../tutorials/signal/systemone.md)
 - [Related issue #313](https://github.com/vllm-project/semantic-router/issues/313)

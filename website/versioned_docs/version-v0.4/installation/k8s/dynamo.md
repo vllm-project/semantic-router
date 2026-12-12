@@ -225,7 +225,7 @@ is programmed.
 ## 5. Verify the complete request path
 
 Resolve the real Gateway address for your cluster and set `GATEWAY_URL`. The
-[gateway test checklist](./gateway-testing) covers LoadBalancer, local cluster,
+[gateway test checklist](./gateway-testing.md) covers LoadBalancer, local cluster,
 route-status, and log checks.
 
 Send a request through the Gateway using an entrypoint configured in Semantic

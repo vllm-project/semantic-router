@@ -67,7 +67,7 @@ global:
 - **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
 - **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
-如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，携带完整对话的请求（带有 `store: false` 且没有 `previous_response_id`，Codex 就是这样发送的）以这两种方式之一命名。延续存储状态的请求按其谱系的根命名：即 `store: true` 请求创建的响应，它的每个 `previous_response_id` 延续请求都会把该响应读回为其链路的第一个响应。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
+如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，携带完整对话的请求（带有 `store: false` 且没有 `previous_response_id`，Codex 就是这样发送的）以这两种方式之一命名。延续存储状态的请求按其谱系的根命名：即 `store: true` 请求创建的响应，它的每个 `previous_response_id` 延续请求都会把该响应读回为其链路的第一个响应。详见[会话标识](../../api/session-identification.md#choose-the-identity-you-need)。
 
 ### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
 
@@ -86,11 +86,11 @@ protection:
 - **Claude Code 的旁路请求**，例如会话标题和上下文压缩，携带它们所服务的 agent 的 session ID。设置 `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` 时，Claude Code 还会发送 `x-claude-code-request-class`，类别不是 `main`、`subagent` 或 `workflow` 的请求，会在其 agent 的键旁边、以自己类别的键保持。每个类别保持其第一个请求获得的模型；旁路请求绝不会设置或移动其 agent 的模型，也不会替换其缓存回执，即使标题请求是会话的第一次调用也是如此。可以用 `agent` 信号的 `request_classes` 路由它们。
 - **OpenCode** 在每个请求上用 `x-session-id` 发送其会话。子代理运行在自己的子会话中，并在 `x-parent-session-id` 中发送派生它的会话。除非请求在 `x-vsr-session-id` 中固定了会话，子代理会以自己的子会话 ID 作为该会话的一个 agent 来生成键，而主代理保留会话键。
 
-[会话识别](../../api/session-identification#choose-the-identity-you-need)列出了默认读取的请求头。`identity.headers` 会替换它们：指定 `agent` 后只按该请求头区分 agent；如果指定的 `agent` 请求头是你的 harness 不发送的，每个子代理都会保持在其父代理获得的模型上，即使某个决策把子代理的请求路由到别处。
+[会话识别](../../api/session-identification.md#choose-the-identity-you-need)列出了默认读取的请求头。`identity.headers` 会替换它们：指定 `agent` 后只按该请求头区分 agent；如果指定的 `agent` 请求头是你的 harness 不发送的，每个子代理都会保持在其父代理获得的模型上，即使某个决策把子代理的请求路由到别处。
 
-这些请求头已在 Codex CLI 0.167.0 和 0.166.0、Claude Code 2.1.325 以及 OpenCode 1.18.10 上验证，配置方式见[协议兼容性指南](../../installation/protocol-compatibility)。
+这些请求头已在 Codex CLI 0.167.0 和 0.166.0、Claude Code 2.1.325 以及 OpenCode 1.18.10 上验证，配置方式见[协议兼容性指南](../../installation/protocol-compatibility.md)。
 
-要按子代理的类型选择其模型和推理强度，例如让探索类子代理使用小模型、低推理强度，让评审使用强模型、高推理强度，请基于 [`agent`](../signal/heuristic/agent) 信号路由。它读取同样的 agent 身份，因此防护随后会把每个子代理保持在其第一个请求获得的模型上。
+要按子代理的类型选择其模型和推理强度，例如让探索类子代理使用小模型、低推理强度，让评审使用强模型、高推理强度，请基于 [`agent`](tutorials/signal/heuristic/agent.md) 信号路由。它读取同样的 agent 身份，因此防护随后会把每个子代理保持在其第一个请求获得的模型上。
 
 ### 显式释放 {#explicit-release}
 
@@ -157,7 +157,7 @@ global:
 开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
 
 - **不询问路由问题。** 该轮次的路由信号和决策的算法都不会运行。决策的插件和响应阶段守卫照常运行。
-- **在被保持模型的梯级上回退。** 在 [`retention.move`](../decision/retention#move-along-a-ladder) 阶梯上，被保持的轮次故障转移到被保持模型所在梯级上的其他模型，与 `keep` 相同；梯级上只有这一个模型时，则故障转移到最近的梯级，先是上一级；没有阶梯的决策故障转移到它的其他模型。作答的模型保持该指令余下的部分，因此模型失败的循环只遇到一次失败，而不是每个工具轮次一次，下一条指令则重新从该指令被保持的模型开始。
+- **在被保持模型的梯级上回退。** 在 [`retention.move`](../decision/retention.md#move-along-a-ladder) 阶梯上，被保持的轮次故障转移到被保持模型所在梯级上的其他模型，与 `keep` 相同；梯级上只有这一个模型时，则故障转移到最近的梯级，先是上一级；没有阶梯的决策故障转移到它的其他模型。作答的模型保持该指令余下的部分，因此模型失败的循环只遇到一次失败，而不是每个工具轮次一次，下一条指令则重新从该指令被保持的模型开始。
 - **工具结果仍要经过守卫。** 设置了 `input.tool_results`、且决策只读取其是否匹配的 `keyword`、`jailbreak` 或 `pii` 规则，会在被保持的轮次上运行。`jailbreak` 规则读取该轮次新增这一步的工具结果；`keyword` 和 `pii` 规则与任何请求上一样，读取请求中的全部工具结果。规则无法读取的工具结果按其 `on_unscanned` 处理，因此在 `best_effort` 下轮次保持不变。规则结果干净时，轮次保持不变。某条规则匹配或失败时，该轮次会像任何请求一样完整评估：带 `fast_response` 的守卫决策会拒绝请求且不调用模型，`on_unknown` 与用户轮次上的行为相同。在 `NOT` 下读取，或按值、按标签、由投影读取的规则会按工具结果路由，因此该轮次会完整评估。基于工具结果的 `keyword` 规则是被保持轮次上唯一的行为变化：以前被保持的轮次会跳过它们。
 - **新的指令就是新的决策。** 用户消息为新的请求照常评估，其决策可以与上一个不同。
 - **可追踪。** Replay 和 `x-vsr-trace` 记录 `action=hold_decision`，原因为 `tool_loop_continuation`，路由的选择方法为 `hold_decision`。
@@ -178,8 +178,8 @@ global:
 对于智能体 harness，以下三个选项让每条用户指令只做一次路由决策：
 
 - `hold_decision_on_tool_turns: true` 让每条指令只询问一次路由问题，并在该指令的整个工具循环中保持模型。
-- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的那一级（某个推理强度下的模型）出发路由：续接（“continue”、“looks good”）或澄清用 `keep`；用户否定回答（“that's wrong”、“think harder”）时用 `up`，它先提高被保持模型的推理强度，再更换模型；用户想换一种做法时用 `next_model`；用户明确要求更快或更浅（“quicker”、“just the answer”、“skip the explanation”）时用 `down`，它先降低推理强度，再更换模型。对回答长度或格式的限制（“at most 120 words”、Slack 版本、要点列表）属于续接，不是向下移动。新任务则重新选择它所匹配的决策，使用该决策的推理强度。
-- 在判断指令的 `systemone`、`user_feedbacks` 和 `turn_relation` 规则上设置 [`input.history_turns: 1` 和 `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)，让它们以纯文本读取上一条指令、较短的上一条回答和当前指令，纯文本决策部署也能接受这种输入。读取相同输入的规则共享这段文本：在该阶段的一次调用中只有一个状态。`config/fragments/signal/systemone/pace.yaml` 中的节奏问题就在这次调用中提问，不单独发起调用：指令是明确要求更快或更浅（`faster`）、要求更仔细的推理（`deeper`），还是两者都不是（`normal`）。对回答长度或格式的限制，例如字数、更短的回答、Slack 版本或要点列表，属于 `normal`；每个选项都会向决策模型引用其提示语和反例。
+- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention.md#move-along-a-ladder)，会在任一范围下从对话持有的那一级（某个推理强度下的模型）出发路由：续接（“continue”、“looks good”）或澄清用 `keep`；用户否定回答（“that's wrong”、“think harder”）时用 `up`，它先提高被保持模型的推理强度，再更换模型；用户想换一种做法时用 `next_model`；用户明确要求更快或更浅（“quicker”、“just the answer”、“skip the explanation”）时用 `down`，它先降低推理强度，再更换模型。对回答长度或格式的限制（“at most 120 words”、Slack 版本、要点列表）属于续接，不是向下移动。新任务则重新选择它所匹配的决策，使用该决策的推理强度。
+- 在判断指令的 `systemone`、`user_feedbacks` 和 `turn_relation` 规则上设置 [`input.history_turns: 1` 和 `input.render: text`](../signal/systemone.md#send-the-conversation-as-one-text)，让它们以纯文本读取上一条指令、较短的上一条回答和当前指令，纯文本决策部署也能接受这种输入。读取相同输入的规则共享这段文本：在该阶段的一次调用中只有一个状态。`config/fragments/signal/systemone/pace.yaml` 中的节奏问题就在这次调用中提问，不单独发起调用：指令是明确要求更快或更浅（`faster`）、要求更仔细的推理（`deeper`），还是两者都不是（`normal`）。对回答长度或格式的限制，例如字数、更短的回答、Slack 版本或要点列表，属于 `normal`；每个选项都会向决策模型引用其提示语和反例。
 
 ```yaml
 recipes:
@@ -306,7 +306,7 @@ switch if proposal_gain >= switch_margin + stability_weight * switch_cost
 - **失败证据。** 存在防护身份时，后端的 `429` 和 `5xx` 响应会提供失败观测，即使自适应被关闭。这不会启用自适应模型选择或质量更新。
 - **不是结果。** 仅有纠正或重试提示并不是归属于模型的结果，不过它的信号可以改变匹配的决策。
 - **不是故障转移。** 救援需要另一个合格的提议和足够的证据；它不是即时的后端故障转移。
-- **回退之后。** 当决策的[回退](../../installation/model-configuration#fall-back-to-another-model)候选代替失败的模型作答时，该键转给这个候选，因此下一个请求会保持在实际作答、并持有其缓存的模型上，而不会再次发往失败的模型。
+- **回退之后。** 当决策的[回退](../../installation/model-configuration.md#fall-back-to-another-model)候选代替失败的模型作答时，该键转给这个候选，因此下一个请求会保持在实际作答、并持有其缓存的模型上，而不会再次发往失败的模型。
 
 救援的边界：
 

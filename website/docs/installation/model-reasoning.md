@@ -232,7 +232,7 @@ to Claude Opus, and past the top rung Opus steps on to the next effort its
 family accepts. `move: down` lowers the effort before it changes model,
 `move: next_model` goes to the next model directly, and a keep holds the
 model at the effort the session holds; see
-[Move along a ladder](../tutorials/decision/retention#move-along-a-ladder).
+[Move along a ladder](../tutorials/decision/retention.md#move-along-a-ladder).
 
 ## See the effort a request ran at
 

@@ -60,7 +60,7 @@ request_headers_to_remove:
 
 Router 管理 API 区分回放元数据和回放详情。控制面板服务可以检索完整记录，然后为没有配置写入权限的用户移除已捕获的正文和工具载荷。它没有权限揭示已存储的密钥值。
 
-端点和响应契约见[管理 API 参考](../api/apiserver)。
+端点和响应契约见[管理 API 参考](../api/apiserver.md)。
 
 ## 将凭据排除在配置之外
 
@@ -82,7 +82,7 @@ Dashboard 代理服务器配置的 sr-bench origin，并传递已认证的用户
 
 托管核心 worker 通过继承环境变量接收已登记模型的凭据和服务 token，密钥值不进入命令参数。私有 store 与相邻 token 文件位于 Router/Dashboard 共享挂载之外；worker 不挂载 Docker socket 或 GPU。Dashboard 只接收服务 token，不接收模型密钥。
 
-代码和 Agent 任务应使用单独准备的 worker 主机，通过 `SR_BENCH_URL` 连接已认证且容器可达的地址。独立服务默认监听回环，非回环监听必须设置服务 token。参阅 [sr-bench 1.0](../benchmarking/sr-bench) 的前置条件和限额说明。
+代码和 Agent 任务应使用单独准备的 worker 主机，通过 `SR_BENCH_URL` 连接已认证且容器可达的地址。独立服务默认监听回环，非回环监听必须设置服务 token。参阅 [sr-bench 1.0](../benchmarking/sr-bench/index.md) 的前置条件和限额说明。
 
 ## 保护本地栈的存储凭据
 
@@ -167,7 +167,7 @@ docker run --rm -v <volume>:/v:ro alpine ls /v
 - 使用与数据相称的加密和传输安全；以及
 - 在存储不可用时测试行为。
 
-配方 Model Card 描述每个维护中配方的签入回放和缓存行为。部署指南见[数据与存储](storage-overview)。
+配方 Model Card 描述每个维护中配方的签入回放和缓存行为。部署指南见[数据与存储](./storage-overview.md)。
 
 ## 限制容器运行时访问 {#limit-container-runtime-access}
 

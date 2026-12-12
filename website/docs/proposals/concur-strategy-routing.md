@@ -97,7 +97,7 @@ flowchart TD
 
 ## Fit with v0.5
 
-v0.5 ([Decision Model as the First-Class Model](./decision-model-first-class))
+v0.5 ([Decision Model as the First-Class Model](./decision-model-first-class.md))
 makes the decision model answer every learned routing judgment, keeps
 embeddings for recall only, and removed the trained selectors (`knn`, `kmeans`,
 `svm`, `mlp`) together with their offline training pipeline. This proposal keeps
@@ -122,7 +122,7 @@ to those rules:
   absorbed `automix`, `hybrid` and `latency_aware` as weights. The selector
   count stays at four.
 - **Per-query scope.** The
-  [routing-scope decision record](./batch-and-capacity-aware-routing) keeps
+  [routing-scope decision record](proposals/batch-and-capacity-aware-routing.md) keeps
   joint batch assignment off the request path. CONCUR's global budget dynamic
   program stays offline; see [Budgets](#budgets).
 
@@ -330,7 +330,7 @@ with the follow-up [#7147](https://github.com/vllm-project/semantic-router/pull/
 PR 2 as [#7307](https://github.com/vllm-project/semantic-router/pull/7307),
 and PRs 3 and 4 together as [#7857](https://github.com/vllm-project/semantic-router/pull/7857).
 The CONCUR reference-predictor baseline script listed under PR 1 has not been
-added yet. The [multi-factor tutorial](../tutorials/algorithm/selection/multi-factor#candidate-estimates)
+added yet. The [multi-factor tutorial](tutorials/algorithm/selection/multi-factor.md#candidate-estimates)
 already covers PRs 2 to 4, so PR 7 is left with the holdout results and
 removing the experimental marker.
 
@@ -455,9 +455,9 @@ It does **not**:
 - [PR #3518: Add typed success estimates and immutable evidence snapshots](https://github.com/vllm-project/semantic-router/pull/3518)
 - [Feature #2341: Add adaptive thresholding and policy calibration](https://github.com/vllm-project/semantic-router/issues/2341)
 - [Research #2346: Compare Router Learning algorithms under a shared benchmark protocol](https://github.com/vllm-project/semantic-router/issues/2346)
-- [Decision Model as the First-Class Model](./decision-model-first-class)
-- [Success-Constrained Model Selection](./success-constrained-selection)
-- [Routing Scope: Per-Query and Capacity-Aware Routing](./batch-and-capacity-aware-routing)
-- [Open Intelligence Index 1.0 and Unified Model Arena](./open-intelligence-index-and-model-arena)
-- [Multi-factor selection tutorial](../tutorials/algorithm/selection/multi-factor)
-- [sr-bench](../benchmarking/sr-bench/)
+- [Decision Model as the First-Class Model](./decision-model-first-class.md)
+- [Success-Constrained Model Selection](./success-constrained-selection.md)
+- [Routing Scope: Per-Query and Capacity-Aware Routing](proposals/batch-and-capacity-aware-routing.md)
+- [Open Intelligence Index 1.0 and Unified Model Arena](proposals/open-intelligence-index-and-model-arena.md)
+- [Multi-factor selection tutorial](tutorials/algorithm/selection/multi-factor.md)
+- [sr-bench](benchmarking/sr-bench/index.md)

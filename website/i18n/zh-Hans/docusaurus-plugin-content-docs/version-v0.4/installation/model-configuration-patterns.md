@@ -100,4 +100,4 @@ translation:
 - 决策的 effort 或 mode 不被 Model 家族或 Provider 映射支持；以及
 - 同一副本池内存在异构的 Provider、协议、凭据、原生 ID、路径或 TLS 语义。
 
-组合模式后运行 `vllm-sr config validate --config config.yaml`。身份模型见[配置模型](model-configuration)，完整推理字段见[推理配置](model-reasoning)。
+组合模式后运行 `vllm-sr config validate --config config.yaml`。身份模型见[配置模型](./model-configuration.md)，完整推理字段见[推理配置](./model-reasoning.md)。

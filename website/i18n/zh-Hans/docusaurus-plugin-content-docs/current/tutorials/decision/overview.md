@@ -95,14 +95,14 @@ decision "billing": rules.conditions[1]: NOT requires exactly one child conditio
 
 | 决策形态 | 最适合 | 指南 |
 |----------------|----------|-------|
-| 单条件 | 一个决定性信号 | [Single Condition](./single) |
-| `AND` | 必须全部匹配的多个条件 | [AND 决策](./and) |
-| `OR` | 由多个备选条件共享的一条路由 | [OR 决策](./or) |
-| `NOT` | 显式排除或安全防护 | [NOT 决策](./not) |
-| 复合 | `AND`、`OR` 和 `NOT` 的嵌套组合 | [Composite 决策](./composite) |
-| 保留指令 | 决策匹配后的缓存或会话副作用 | [Retention Directives](./retention) |
+| 单条件 | 一个决定性信号 | [Single Condition](./single.md) |
+| `AND` | 必须全部匹配的多个条件 | [AND 决策](./and.md) |
+| `OR` | 由多个备选条件共享的一条路由 | [OR 决策](./or.md) |
+| `NOT` | 显式排除或安全防护 | [NOT 决策](./not.md) |
+| 复合 | `AND`、`OR` 和 `NOT` 的嵌套组合 | [Composite 决策](./composite.md) |
+| 保留指令 | 决策匹配后的缓存或会话副作用 | [Retention Directives](./retention.md) |
 
-当 `modelRefs` 包含多个候选时添加[算法](../algorithm/overview)，当路由需要选择后的行为时添加[插件](../plugin/overview)。
+当 `modelRefs` 包含多个候选时添加[算法](../algorithm/overview.md)，当路由需要选择后的行为时添加[插件](../plugin/overview.md)。
 
 ## 选择顺序 {#selection-order}
 
@@ -139,7 +139,7 @@ Eval API 在 `decision_ranking` 下报告一个请求是如何排序的：
 - 排在胜出者之后的决策（`runner_up`），以及区分两者的排序键；
 - 说明所比较数值的 `reason`，例如 `priority 150 > 100`。
 
-[Decision Ranking Semantics](../../proposals/decision-ranking-semantics) 提案解释了这份契约的设计。
+[Decision Ranking Semantics](../../proposals/decision-ranking-semantics.md) 提案解释了这份契约的设计。
 
 ## 运维边界 {#operational-boundaries}
 

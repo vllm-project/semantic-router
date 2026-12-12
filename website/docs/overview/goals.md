@@ -64,14 +64,14 @@ without letting either one become the whole policy.
 
 :::tip Serve decisions without a chat backend
 Applications can also ask the decision model directly, through the
-[System One](../system-one/overview) API.
+[System One](../system-one/get-started/overview.md) API.
 :::
 
 ## Next
 
-- [System Overview](semantic-router-overview): the components and the request
+- [System Overview](./semantic-router-overview.md): the components and the request
   lifecycle.
-- [Use Cases](use-cases): routing patterns for cloud, data-center, edge and
+- [Use Cases](./use-cases.md): routing patterns for cloud, data-center, edge and
   enterprise pools.
-- [Connect an agent harness](../installation/agent-harness): integrate your
+- [Connect an agent harness](../installation/agent-harness.md): integrate your
   harness.

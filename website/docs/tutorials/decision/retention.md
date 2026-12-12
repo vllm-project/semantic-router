@@ -76,7 +76,7 @@ ROUTE sensitive-turn {
 |---|---|---|
 | `drop: true` | Skips the response-cache write for the matched decision | It does not prevent a cache read earlier in the same request |
 | `ttl_turns` | Shortens the response-cache entry lifetime to at most `ttl_turns` turns, using the Router's turn-to-time mapping; a shorter `ttl_seconds` (the plugin's, else the store's) or caller `ttl` still applies, and a `0` from either still stores nothing | It is a cache TTL hint, not durable conversation retention |
-| `keep_current_model: true` | [Protection](../learning/protection) keeps the model its key holds for the conversation or session, at the reasoning effort it holds, under either scope, even when the decision lists another candidate first or lists the model at another effort, and after the idle timeout or a release | It needs protection identity in `apply` mode and a held model that is one of the decision's candidates; a qualified rescue can still move it |
+| `keep_current_model: true` | [Protection](../learning/protection.md) keeps the model its key holds for the conversation or session, at the reasoning effort it holds, under either scope, even when the decision lists another candidate first or lists the model at another effort, and after the idle timeout or a release | It needs protection identity in `apply` mode and a held model that is one of the decision's candidates; a qualified rescue can still move it |
 | `prefer_prefix_retention: true` | Reported as `prefer_prefix` in the `retention` member of `x-vsr-trace` | The Router does not itself manage a provider's KV-cache eviction |
 | `move: up`, `down`, `keep` or `next_model` | Routes to the step of the decision's ladder above, below or at the step protection holds, or to the next model; see [Move along a ladder](#move-along-a-ladder) | It needs a held model on the ladder; otherwise the decision does not apply |
 
@@ -142,7 +142,7 @@ ROUTE escalate {
 }
 ```
 
-A move starts from the step [protection](../learning/protection) holds for
+A move starts from the step [protection](../learning/protection.md) holds for
 the conversation or session, the model and the effort its request was sent
 with:
 

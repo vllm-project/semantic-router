@@ -30,7 +30,7 @@ flowchart LR
 
 信号描述事实，不选择后端。同一信号可被同一配方内的多个决策复用。
 
-维护中的启发式与学习型家族见[信号概览](../tutorials/signal/overview)。
+维护中的启发式与学习型家族见[信号概览](../tutorials/signal/overview.md)。
 
 ## 投影：协调证据
 
@@ -42,7 +42,7 @@ flowchart LR
 
 例如，领域证据可以形成互斥的领域分区，复杂度、上下文和校验证据可以形成难度分数。多个决策随后可以引用这些结果，而不必重复组合逻辑。
 
-见[投影](../tutorials/projection/overview)。
+见[投影](../tutorials/projection/overview.md)。
 
 ## 决策：应用策略
 
@@ -50,7 +50,7 @@ flowchart LR
 
 在这里把硬要求写清楚。授权、仅本地处理、模态、上下文容量和工具兼容性应在优化器比较成本或延迟之前，决定路由是否合格。
 
-见[决策](../tutorials/decision/overview)。
+见[决策](../tutorials/decision/overview.md)。
 
 ## 算法：选择或协调模型
 
@@ -61,7 +61,7 @@ flowchart LR
 
 当决策只有一个候选时，最简单的静态行为往往就是正确选择。编排应留给额外延迟和算力已有可度量价值的任务。
 
-见[算法](../tutorials/algorithm/overview)。
+见[算法](../tutorials/algorithm/overview.md)。
 
 ## 插件：应用路由特定行为
 
@@ -69,7 +69,7 @@ flowchart LR
 
 检测和执行是不同的。例如，PII 信号报告一次匹配；决策和插件策略决定是拦截、改路、转换，还是仅观察。
 
-见[插件](../tutorials/plugin/overview)。
+见[插件](../tutorials/plugin/overview.md)。
 
 ## 模型池：执行请求
 
@@ -83,7 +83,7 @@ flowchart LR
 
 具体后端模型名是直通请求。它们绕过配方信号、决策、路由局部插件、缓存、学习和会话路由。若虚拟入口的配方没有匹配决策，Router 使用已配置的默认提供方模型。
 
-完整配置约定见[虚拟模型](../tutorials/global/entrypoints-and-recipes)。
+完整配置约定见[虚拟模型](../tutorials/global/entrypoints-and-recipes.md)。
 
 ## 工作负载、Router 与模型池
 

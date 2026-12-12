@@ -135,7 +135,7 @@ Back to the cache module: add eviction.
 | 事件 | 记忆记录什么 |
 | --- | --- |
 | 一条用户指令，在其决策之后 | 新记录：匹配的决策和各个答案。上一条记录以这条指令的反馈答案、打断和重复结束。指令被放到一个任务上：`continues` 和 `related` 保留打开的任务，`returns:1` 到 `returns:3` 重新打开摘要列表中该编号的更早任务，不带编号的 `returns` 重新打开最近的更早任务，`new` 打开一个新任务，没有答案时保留打开的任务。 |
-| 其工具循环的一轮 | 这一轮到目前为止的工具结果和失败数，以及最后一次测试运行（见[了解本轮进展](../signal/heuristic/conversation#read-how-the-turn-is-going)）。不提出任何问题。 |
+| 其工具循环的一轮 | 这一轮到目前为止的工具结果和失败数，以及最后一次测试运行（见[了解本轮进展](../signal/heuristic/conversation.md#read-how-the-turn-is-going)）。不提出任何问题。 |
 | 开启 `failover` 时，某个厂商上游返回的服务端错误 | 该厂商，在冷却期结束前一直避开。 |
 | 每个响应 | 它的模型、effort、token 和成本，以及该模型温热的提示缓存：最近使用时间、持有的前缀和从缓存读取的比例。 |
 

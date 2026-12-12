@@ -409,7 +409,7 @@ Public mode-trace transport is tracked in
 
 ## Grounding-Aware Synthesis
 
-By default the judge reads raw panel text with no grounding oracle. Grounding-aware synthesis scores each panel response for **faithfulness** *before* the judge runs, then uses those scores to guide synthesis toward the better-grounded responses. It makes **no extra LLM calls** — it asks the decision model's [hallucination](../../signal/application/hallucination) question, which needs a span-capable deployment.
+By default the judge reads raw panel text with no grounding oracle. Grounding-aware synthesis scores each panel response for **faithfulness** *before* the judge runs, then uses those scores to guide synthesis toward the better-grounded responses. It makes **no extra LLM calls** — it asks the decision model's [hallucination](../../signal/application/hallucination.md) question, which needs a span-capable deployment.
 
 Reference selection (what each answer is scored against):
 
@@ -436,7 +436,7 @@ dissenter is right. That is why the default is `weight`; see
 `bench/grounded_fusion/FINDINGS.md` for the evaluation.
 :::
 
-Grounding asks the decision model's [hallucination](../../signal/application/hallucination) question, which needs a span-capable deployment. If it is unavailable, `on_error: skip` falls back to plain Fusion.
+Grounding asks the decision model's [hallucination](../../signal/application/hallucination.md) question, which needs a span-capable deployment. If it is unavailable, `on_error: skip` falls back to plain Fusion.
 
 ```yaml
 algorithm:

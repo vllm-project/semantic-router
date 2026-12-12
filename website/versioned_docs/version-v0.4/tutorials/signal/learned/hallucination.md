@@ -75,7 +75,7 @@ for the request, which applies `hallucination_action` to a match and
 against.
 
 The detector only has something to check when the request-stage
-[fact-check](./fact-check) signal said the prompt makes claims worth grounding
+[fact-check](./fact-check.md) signal said the prompt makes claims worth grounding
 and the request carried context to ground them against:
 
 - the answer had grounding context and was checked: `detected` or

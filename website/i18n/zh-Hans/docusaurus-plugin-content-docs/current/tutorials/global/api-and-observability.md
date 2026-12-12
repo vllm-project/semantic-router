@@ -107,7 +107,7 @@ global:
 - **只有委托上游会收到它。**认证方式为 `credential: delegated` 的上游（`backend_refs` 条目或部署）会在自己的认证头中收到它，且只在为该请求发出的调用中收到。
 - **缺少该凭据的请求**会在调用前收到 `401`。
 
-参见[安全加固](../../installation/security-hardening#delegate-the-users-credential-to-an-upstream)。
+参见[安全加固](../../installation/security-hardening.md#delegate-the-users-credential-to-an-upstream)。
 
 ### 支出预算 {#spend-budgets}
 
@@ -220,7 +220,7 @@ global:
 
 推荐的 tracing 采样类型是 `probabilistic`。已有配置若使用 `traceidratio` 或 `trace_id_ratio`，仍可作为兼容别名继续工作。
 
-一次 agent 运行是一个 trace。携带 `traceparent` 的请求留在其 harness 的 trace 中；不携带它但指定了会话的请求，会挂在 Router 为该运行创建的 `semantic_router.run` 根 span 之下，每个子代理各有一个 `semantic_router.agent` span，因此该运行的所有调用共享同一个 trace。参见 [Agent 运行](../plugin/router-replay)。
+一次 agent 运行是一个 trace。携带 `traceparent` 的请求留在其 harness 的 trace 中；不携带它但指定了会话的请求，会挂在 Router 为该运行创建的 `semantic_router.run` 根 span 之下，每个子代理各有一个 `semantic_router.agent` span，因此该运行的所有调用共享同一个 trace。参见 [Agent 运行](../plugin/router-replay.md)。
 
 常见 Prometheus 指标族：
 
@@ -243,13 +243,13 @@ global:
 | 配置生命周期 | `llm_config_updates_total` （`source`、`result`、`stage`）, `llm_config_update_duration_seconds`, `llm_config_active_version`, `llm_config_active_info` （`version`、`hash`）, `llm_config_last_rejection_timestamp_seconds` |
 | 远程模型调用 | `llm_remote_connector_requests_total` （按 `operation`、`outcome`）, `llm_remote_connector_request_duration_seconds`, `llm_remote_connector_retries_total` |
 | Recipe 路由 | `llm_entrypoint_requests_total`, `llm_recipe_selections_total`, `llm_routing_stage_duration_seconds` （阶段 `signals`、`decision`、`algorithm`、`prompt_compression`）, `llm_prompt_compression_total` （按 `recipe` 和 `outcome`：`compressed`、`skipped_disabled`、`skipped_min_length`、`skipped_max_tokens`） |
-| 上下文窗口 | `llm_context_window_checks_total` （按 `count`：`exact` 或 `proxy`，以及 `verdict`：`fits`、`in_band` 或 `exceeds`）, `llm_context_window_refusals_total` （按 `count`）, `llm_context_window_margin` （按 `count`）, `llm_context_window_wait_seconds`, `llm_context_window_tokenizer_loaded` （按 `tokenizer`），来自[上下文窗口检查](../../installation/model-configuration#check-prompts-against-the-context-window) |
-| 路由输入 | `llm_routing_input_removed_total` （按 `kind`：`skipped_message`、`stripped_block`），来自 [`global.router.routing_input`](../signal/overview#choose-the-user-text-signals-read) |
+| 上下文窗口 | `llm_context_window_checks_total` （按 `count`：`exact` 或 `proxy`，以及 `verdict`：`fits`、`in_band` 或 `exceeds`）, `llm_context_window_refusals_total` （按 `count`）, `llm_context_window_margin` （按 `count`）, `llm_context_window_wait_seconds`, `llm_context_window_tokenizer_loaded` （按 `tokenizer`），来自[上下文窗口检查](../../installation/model-configuration.md#check-prompts-against-the-context-window) |
+| 路由输入 | `llm_routing_input_removed_total` （按 `kind`：`skipped_message`、`stripped_block`），来自 [`global.router.routing_input`](../signal/overview.md#choose-the-user-text-signals-read) |
 | 流式请求体 | `llm_streamed_body_arrival_seconds`, `llm_streamed_body_bytes`, `llm_streamed_body_chunks` （按 `recipe`；仅 STREAMED 和 FULL_DUPLEX_STREAMED 模式） |
 | 投影 | `llm_projection_score` （按配置中的 Recipe 和投影名称） |
 | Trace 导出 | `llm_trace_export_spans_total` （按导出批次结果） |
 
-Router Memory 计数器只使用有界标签。参见 [Router Memory Prometheus 标签发布说明](../../release-notes/router-memory-prometheus-labels)。
+Router Memory 计数器只使用有界标签。参见 [Router Memory Prometheus 标签发布说明](../../release-notes/router-memory-prometheus-labels.md)。
 
 请求指定了配置中不提供的模型时，`llm_request_errors_total` 以 `model="unknown"`、`reason="model_not_found"` 计数；
 `specified_model_not_found` 日志事件保留请求中发送的模型名。
@@ -388,7 +388,7 @@ global:
         groups: [platform-sre]
 ```
 
-追踪头包含哪些内容，见 [VSR 路由头](../../api/headers#the-trace)。
+追踪头包含哪些内容，见 [VSR 路由头](api/headers.md#the-trace)。
 
 ### 路由回放 {#router-replay}
 
@@ -414,7 +414,7 @@ global:
 
 - **整台路由器。** 任何地方都没有 `router_replay` 插件时，每个请求都会保留一条记录，包含其路由数据，但不包含任何文本。`global.plugins` 中的 `router_replay` 插件设置采集的默认值，在那里设置 `enabled: false` 会关闭 Replay。
 - **按配方或决策。** 配方或决策的 `router_replay` 插件会覆盖它：`enabled: false` 在该处关闭采集，默认关闭时 `enabled: true` 可单独开启。
-- **存储。** 没有配置后端时，记录写入 `file` 存储，它会[在重启之后保留记录](../plugin/router-replay#keep-records-across-restarts)。
+- **存储。** 没有配置后端时，记录写入 `file` 存储，它会[在重启之后保留记录](../plugin/router-replay.md#keep-records-across-restarts)。
 
 `store_backend` 控制路由决策回放记录的持久化位置。可用后端：
 

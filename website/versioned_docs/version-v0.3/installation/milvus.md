@@ -721,8 +721,8 @@ kubectl exec -it milvus-cluster-minio-0 -n vllm-semantic-router-system -- mc adm
 
 ## Next Steps
 
-- [Configuration Guide](./configuration) - Semantic cache configuration options
-- [Global Observability](../tutorials/global/api-and-observability) - Monitoring and metrics
+- [Configuration Guide](installation/configuration.md) - Semantic cache configuration options
+- [Global Observability](tutorials/global/api-and-observability.md) - Monitoring and metrics
 
 ## References
 

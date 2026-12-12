@@ -178,7 +178,7 @@ harness compacted it, gets a line with its labels only.
 | Event | What the memory records |
 | --- | --- |
 | A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns:1` to `returns:3` reopen the earlier task of that number in the summary's list, a bare `returns` the most recent one, `new` opens one, and no answer keeps the open task. |
-| A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation#read-how-the-turn-is-going)). It asks nothing. |
+| A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation.md#read-how-the-turn-is-going)). It asks nothing. |
 | A server error from a vendor's upstream, with `failover` on | The vendor, kept off until its cool-down ends. |
 | Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
 

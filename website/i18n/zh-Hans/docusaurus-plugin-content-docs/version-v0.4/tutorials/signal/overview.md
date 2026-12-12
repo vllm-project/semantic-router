@@ -11,7 +11,7 @@ translation:
 
 信号把请求事实变成决策可复用的名称。例如，信号可以识别长提示、工具密集的对话、某种语言，或可能的提示注入。决策再根据该信号是否匹配来选择动作。
 
-需要在决策运行前把多个信号组合成分数、分区或路由档位时，使用[投影](../projection/overview)。
+需要在决策运行前把多个信号组合成分数、分区或路由档位时，使用[投影](../projection/overview.md)。
 
 ## 主要优势 {#key-advantages}
 
@@ -85,15 +85,15 @@ routing:
 
 | 信号 | 用于 |
 | ------ | --------- |
-| [Authz](./heuristic/authz) | 按可信身份、角色或租户策略路由 |
-| [Conversation](./heuristic/conversation) | 检测多轮、工具密集或智能体式请求结构 |
-| [Context](./heuristic/context) | 按有效上下文窗口需求路由 |
-| [Event](./heuristic/event) | 按类型、严重级别、动作码或紧急程度检测结构化事件 |
-| [Input Modality](./heuristic/input-modality) | 检测存在哪些输入模态（文本、图像、音频、视频） |
-| [Keyword](./heuristic/keyword) | 匹配显式词、短语、BM25 词项或 n-gram |
-| [Language](./heuristic/language) | 按检测到的请求语言路由 |
-| [Metadata](./heuristic/metadata) | 使用有界、调用方提供的应用提示 |
-| [Structure](./heuristic/structure) | 检测提示中的计数、密度与有序标记 |
+| [Authz](./heuristic/authz.md) | 按可信身份、角色或租户策略路由 |
+| [Conversation](./heuristic/conversation.md) | 检测多轮、工具密集或智能体式请求结构 |
+| [Context](./heuristic/context.md) | 按有效上下文窗口需求路由 |
+| [Event](./heuristic/event.md) | 按类型、严重级别、动作码或紧急程度检测结构化事件 |
+| [Input Modality](./heuristic/input-modality.md) | 检测存在哪些输入模态（文本、图像、音频、视频） |
+| [Keyword](./heuristic/keyword.md) | 匹配显式词、短语、BM25 词项或 n-gram |
+| [Language](./heuristic/language.md) | 按检测到的请求语言路由 |
+| [Metadata](./heuristic/metadata.md) | 使用有界、调用方提供的应用提示 |
+| [Structure](./heuristic/structure.md) | 检测提示中的计数、密度与有序标记 |
 
 ### 学习型信号 {#learned-signals}
 
@@ -101,20 +101,20 @@ routing:
 
 | 信号 | 用于 |
 | ------ | --------- |
-| [Classifier](./learned/classifier) | 暴露自定义本地分类器或外部 LLM 的标签 |
-| [Complexity](./learned/complexity) | 估计 easy、medium 或 hard 推理流量 |
-| [Domain](./learned/domain) | 对请求主题分类 |
-| [Embedding](./learned/embedding) | 用代表性示例匹配语义意图 |
-| [Modality](./learned/modality) | 分类文本、图像生成或混合输出意图 |
-| [Fact Check](./learned/fact-check) | 检测可能需要证据核验的提示 |
-| [Hallucination](./learned/hallucination) | 对照给定依据上下文检查模型回答 |
-| [Jailbreak](./learned/jailbreak) | 检测提示注入或越狱企图 |
-| [Safety](./learned/safety) | 检测不安全内容及可选风险类别 |
-| [PII](./learned/pii) | 检测敏感个人数据 |
-| [Preference](./learned/preference) | 推断响应风格偏好 |
-| [Reask](./learned/reask) | 检测近期对话历史中的重复提问 |
-| [Knowledge Base](./learned/kb) | 匹配可复用示例集中的标签或分组 |
-| [User Feedback](./learned/user-feedback) | 检测纠正、不满或升级反馈 |
+| [Classifier](./learned/classifier.md) | 暴露自定义本地分类器或外部 LLM 的标签 |
+| [Complexity](./learned/complexity.md) | 估计 easy、medium 或 hard 推理流量 |
+| [Domain](./learned/domain.md) | 对请求主题分类 |
+| [Embedding](./learned/embedding.md) | 用代表性示例匹配语义意图 |
+| [Modality](./learned/modality.md) | 分类文本、图像生成或混合输出意图 |
+| [Fact Check](./learned/fact-check.md) | 检测可能需要证据核验的提示 |
+| [Hallucination](./learned/hallucination.md) | 对照给定依据上下文检查模型回答 |
+| [Jailbreak](./learned/jailbreak.md) | 检测提示注入或越狱企图 |
+| [Safety](tutorials/signal/learned/safety.md) | 检测不安全内容及可选风险类别 |
+| [PII](./learned/pii.md) | 检测敏感个人数据 |
+| [Preference](./learned/preference.md) | 推断响应风格偏好 |
+| [Reask](./learned/reask.md) | 检测近期对话历史中的重复提问 |
+| [Knowledge Base](./learned/kb.md) | 匹配可复用示例集中的标签或分组 |
+| [User Feedback](./learned/user-feedback.md) | 检测纠正、不满或升级反馈 |
 
 请遵守：
 
@@ -126,7 +126,7 @@ routing:
 
 ## 下一步 {#next-steps}
 
-- 需要 `PROJECTION partition`、加权分数聚合或命名路由档位时，阅读[投影](../projection/overview)。
+- 需要 `PROJECTION partition`、加权分数聚合或命名路由档位时，阅读[投影](../projection/overview.md)。
 - 完整公开约定见 [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)。
 - 完整路由策略见 `balance` 配方：
   - [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)

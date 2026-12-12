@@ -107,7 +107,7 @@ add 模式的目录是一个 JSON 列表，每个条目为
 工具时阅读的内容，缺省时使用函数自己的描述。相对的 `tools_db_path` 从 Router 的工作目录读取。加载时会检查
 能读取到的目录，大小不限：名称不能重复（`duplicate_tool_name`），且策略至少允许一个工具。Router 在构建要服务的配置时会再次读取目录，并拒绝无法读取的目录。
 
-每次选择都会记录在请求的 [router replay](./router-replay) 记录中：保留的工具、P(`tool_need`) 和结果。
+每次选择都会记录在请求的 [router replay](./router-replay.md) 记录中：保留的工具、P(`tool_need`) 和结果。
 它的 judge 计入 `vsr_match_judge_total{feature="tools"}`。
 
 ### 迁移

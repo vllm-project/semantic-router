@@ -80,11 +80,11 @@ Semantic Router 可以位于直接的 Envoy listener 之后，也可以与 Kuber
 
 Router 可以考虑请求语义和已配置的运行时观测；它不替代后端调度器。因此，一次部署可以用 Semantic Router 选择模型类别，再用另一个组件选择该模型的健康副本。
 
-客户端和所选后端不必使用相同的线格式。支持的客户端端点、后端格式和成对转换矩阵见[协议兼容性](../installation/protocol-compatibility)。
+客户端和所选后端不必使用相同的线格式。支持的客户端端点、后端格式和成对转换矩阵见[协议兼容性](../installation/protocol-compatibility.md)。
 
 ## 下一步
 
-- [使用场景](use-cases)：实用部署模式。
-- [路由流水线](signal-driven-decisions)：策略分层。
-- [Mixture of Models](mom-model-family)：虚拟模型与多模型执行。
+- [使用场景](./use-cases.md)：实用部署模式。
+- [路由流水线](./signal-driven-decisions.md)：策略分层。
+- [Mixture of Models](./mom-model-family.md)：虚拟模型与多模型执行。
 - [快速开始](/docs/v0.4/installation)：运行本地协议栈。

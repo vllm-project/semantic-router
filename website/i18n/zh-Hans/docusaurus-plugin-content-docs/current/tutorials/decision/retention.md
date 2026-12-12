@@ -75,7 +75,7 @@ ROUTE sensitive-turn {
 |---|---|---|
 | `drop: true` | 跳过匹配决策的响应缓存写入 | 它不会阻止同一请求更早的缓存读取 |
 | `ttl_turns` | 用 Router 的回合到时间映射把响应缓存条目存活时间缩短到最多 `ttl_turns` 个回合；更短的 `ttl_seconds`（插件的，否则是存储的）或调用方 `ttl` 仍然生效，其中任一为 `0` 时仍不写入 | 它是缓存 TTL 提示，不是持久会话保留 |
-| `keep_current_model: true` | [防护](../learning/protection)在任一范围下，以其持有的推理强度保持其键为对话或会话持有的模型，即使决策把另一个候选排在前面，或以另一推理强度列出该模型，在空闲超时或释放之后也是如此 | 需要 `apply` 模式下的防护身份，且被保持的模型是该决策的候选之一；合格的救援仍可移动它 |
+| `keep_current_model: true` | [防护](../learning/protection.md)在任一范围下，以其持有的推理强度保持其键为对话或会话持有的模型，即使决策把另一个候选排在前面，或以另一推理强度列出该模型，在空闲超时或释放之后也是如此 | 需要 `apply` 模式下的防护身份，且被保持的模型是该决策的候选之一；合格的救援仍可移动它 |
 | `prefer_prefix_retention: true` | 在 `x-vsr-trace` 的 `retention` 成员中报告为 `prefer_prefix` | Router 本身不管理提供商的 KV-cache 驱逐 |
 | `move: up`、`down`、`keep` 或 `next_model` | 路由到决策阶梯上位于防护所保持的那一级之上、之下或就是该级的一级，或路由到下一个模型；见[沿阶梯移动](#move-along-a-ladder) | 需要阶梯上有被保持的模型，否则该决策不适用 |
 
@@ -123,7 +123,7 @@ ROUTE escalate {
 }
 ```
 
-移动从[防护](../learning/protection)为对话或会话保持的那一级开始，即其请求发送时所用的模型和推理强度：
+移动从[防护](../learning/protection.md)为对话或会话保持的那一级开始，即其请求发送时所用的模型和推理强度：
 
 | 移动 | 路由到 | 在阶梯尽头 |
 | --- | --- | --- |

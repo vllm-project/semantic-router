@@ -70,7 +70,7 @@ Where each view of the schema comes from:
 | --- | --- |
 | Dashboard, `GET /api/router/config/schema` | The deployed Router's contract, proxied. If that Router endpoint is unavailable, the schema embedded in the Dashboard build, marked `X-Vllm-Sr-Schema-Source: bundled`. |
 | Dashboard, **Settings → Schema reference** | Shows which of the two it uses, and warns when the deployed and bundled contracts differ. |
-| Website, [Configuration Schema Reference](../api/configuration-schema) | The current documentation release, not any deployment. |
+| Website, [Configuration Schema Reference](../api/configuration-schema.mdx) | The current documentation release, not any deployment. |
 
 An Agent does not need the Dashboard. Query `GET /api/v1` on the Router for the
 compact endpoint inventory, then request one operation with

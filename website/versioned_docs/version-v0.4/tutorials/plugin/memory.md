@@ -12,7 +12,7 @@
 
 ## What Problem Does It Solve?
 
-Not every route should pay the complexity or privacy cost of retrieval memory. `memory` lets one matched route retrieve and store conversation context while the shared store remains configured under `global.stores.memory`. Session-aware model stability is a separate Router Learning adaptation configured under [Protection](../learning/protection) (via `global.router.learning.protection`).
+Not every route should pay the complexity or privacy cost of retrieval memory. `memory` lets one matched route retrieve and store conversation context while the shared store remains configured under `global.stores.memory`. Session-aware model stability is a separate Router Learning adaptation configured under [Protection](../learning/protection.md) (via `global.router.learning.protection`).
 
 ## When to Use
 
@@ -28,7 +28,7 @@ The memory plugin requires a backing store configured under `global.stores.memor
 - **Valkey** — lightweight single-binary option using the Search module, best for dev/test or existing Valkey infra
 - **Qdrant** — single-binary with gRPC, simpler ops than Milvus, good for small-to-large workloads
 
-See the [Stores and Tools](../global/stores-and-tools) tutorial for global memory configuration, the [Valkey Memory deployment guide](../../installation/valkey-memory) for Valkey-specific setup, or the [Qdrant deployment guide](../../installation/qdrant) for Qdrant-specific setup.
+See the [Stores and Tools](../global/stores-and-tools.md) tutorial for global memory configuration, the [Valkey Memory deployment guide](../../installation/valkey-memory.md) for Valkey-specific setup, or the [Qdrant deployment guide](../../installation/qdrant.md) for Qdrant-specific setup.
 
 Add the plugin under `routing.decisions[].plugins`:
 

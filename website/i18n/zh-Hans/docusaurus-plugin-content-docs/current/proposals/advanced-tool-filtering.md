@@ -10,7 +10,7 @@ translation:
   outdated: false
 ---
 
-> **状态：** 已被[工具插件](../tutorials/plugin/tools)的 `select` 块取代，由决策模型选择工具 · **创建日期：** 2026-01-14
+> **状态：** 已被[工具插件](../tutorials/plugin/tools.md)的 `select` 块取代，由决策模型选择工具 · **创建日期：** 2026-01-14
 
 ## 问题 {#problem}
 
@@ -70,5 +70,5 @@ flowchart LR
 
 ## 参考资料 {#references}
 
-- [工具插件指南](../tutorials/plugin/tools)
+- [工具插件指南](../tutorials/plugin/tools.md)
 - [相关议题 #1002](https://github.com/vllm-project/semantic-router/issues/1002)

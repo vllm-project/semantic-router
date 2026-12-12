@@ -83,9 +83,9 @@ spec:
    vllm-sr config validate --config config.yaml
    ```
 
-2. 按[配置工作流](../configuration-workflows) 中的 Helm 或 Operator 工作流部署 Semantic Router。直接使用 Helm 时，使用 `configOverride`，以便原子替换 chart 示例配置。
+2. 按[配置工作流](../configuration-workflows.md) 中的 Helm 或 Operator 工作流部署 Semantic Router。直接使用 Helm 时，使用 `configOverride`，以便原子替换 chart 示例配置。
 
-3. 将 Semantic Router 作为 ExtProc 服务接入网关。确切资源因网关而异；受支持的接入模式见 [Gateway API Inference Extension](gateway-api-inference-extension)。
+3. 将 Semantic Router 作为 ExtProc 服务接入网关。确切资源因网关而异；受支持的接入模式见 [Gateway API Inference Extension](./gateway-api-inference-extension.md)。
 
 4. 在规范 Router 配置中保持 `global.router.clear_route_cache: true`。网关必须在下游请求路径中调用 ExtProc，保留其清除路由缓存的响应，然后在 Semantic Router 写入 `x-vsr-route-model` 后重新评估 `HTTPRoute`。
 

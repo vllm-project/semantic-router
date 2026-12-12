@@ -344,7 +344,7 @@ signals:
 - `include_history`: Analyse all conversation messages — essential for multi-turn contrastive detection
 - `jailbreak_patterns` / `benign_patterns`: Exemplar phrases for contrastive knowledge bases (contrastive method only)
 
-> Requires `prompt_guard` for BERT method. Contrastive uses the global embedding model. See [Jailbreak](../tutorials/signal/learned/jailbreak).
+> Requires `prompt_guard` for BERT method. Contrastive uses the global embedding model. See [Jailbreak](../tutorials/signal/learned/jailbreak.md).
 
 ### 14. PII Signals
 
@@ -374,7 +374,7 @@ signals:
 - `pii_types_allowed`: PII types that are **permitted** (not blocked). When empty, ALL detected PII types trigger the signal
 - `include_history`: When `true`, all conversation messages are analysed
 
-> Requires the learned PII detector configuration. See [PII](../tutorials/signal/learned/pii).
+> Requires the learned PII detector configuration. See [PII](../tutorials/signal/learned/pii.md).
 
 ### 15. Knowledge Base Signals
 
@@ -413,7 +413,7 @@ signals:
 3. `routing.signals.kb[]` binds the matched label or group into a reusable routing signal
 4. Decisions and projections consume that named fact like any other signal
 
-> See [Knowledge Base](../tutorials/signal/learned/kb) for the full signal contract and projection semantics.
+> See [Knowledge Base](../tutorials/signal/learned/kb.md) for the full signal contract and projection semantics.
 
 ## How Signals Combine
 
@@ -594,8 +594,8 @@ selected_model: "qwen-math"
 
 ## Next Steps
 
-- [Configuration Guide](../installation/configuration) - Configure signals and decisions
-- [Signal Overview](../tutorials/signal/overview) - Learn the signal catalog
-- [Heuristic Signals](../tutorials/signal/overview#heuristic-signals) - Start with keyword, authz, context, language, and structure
-- [Learned Signals](../tutorials/signal/overview#learned-signals) - Add domain, embedding, modality, safety, reask, and feedback classifiers
-- [Decision Overview](../tutorials/decision/overview) - Learn how signals map into route decisions
+- [Configuration Guide](../installation/configuration.md) - Configure signals and decisions
+- [Signal Overview](../tutorials/signal/overview.md) - Learn the signal catalog
+- [Heuristic Signals](../tutorials/signal/overview.md#heuristic-signals) - Start with keyword, authz, context, language, and structure
+- [Learned Signals](../tutorials/signal/overview.md#learned-signals) - Add domain, embedding, modality, safety, reask, and feedback classifiers
+- [Decision Overview](../tutorials/decision/overview.md) - Learn how signals map into route decisions

@@ -134,8 +134,8 @@ effects, failure recovery, and stability within declared identities. Compare
 
 ## References
 
-- [Router Learning overview](../tutorials/learning/overview)
-- [Adaptation](../tutorials/learning/adaptations)
-- [Protection](../tutorials/learning/protection)
-- [Decision-level controls](../tutorials/learning/decision-adaptations)
-- [Memory and replay](../tutorials/learning/memory-and-replay)
+- [Router Learning overview](../tutorials/learning/overview.md)
+- [Adaptation](../tutorials/learning/adaptations.md)
+- [Protection](../tutorials/learning/protection.md)
+- [Decision-level controls](../tutorials/learning/decision-adaptations.md)
+- [Memory and replay](../tutorials/learning/memory-and-replay.md)

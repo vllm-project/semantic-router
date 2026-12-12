@@ -9,7 +9,7 @@ translation:
 
 Router 管理 API 提供配置、路由预览、插件检查、模型诊断、存储和可观测性操作。默认监听端口 `8080`，本地栈将其绑定到 `127.0.0.1`。
 
-模型流量请使用配置的 Envoy 监听器，见 [Router API](./router)。
+模型流量请使用配置的 Envoy 监听器，见 [Router API](./router.md)。
 
 ## 从实时 schema 开始 {#start-with-the-live-schema}
 
@@ -30,7 +30,7 @@ curl -sS http://localhost:8080/openapi.json
 curl -sS 'http://localhost:8080/openapi.json?path=/api/v1/config&method=PATCH'
 ```
 
-Agent 应直接调用这些 Router 端点；控制面板不属于发现路径。Website 也会在[可检索的 OpenAPI 参考](./openapi)中渲染生成的契约。
+Agent 应直接调用这些 Router 端点；控制面板不属于发现路径。Website 也会在[可检索的 OpenAPI 参考](./openapi.mdx)中渲染生成的契约。
 
 ## 资源边界 {#resource-boundaries}
 
@@ -281,7 +281,7 @@ Header 预览中的值需要 `secret_view`。
 
 ## 检查回放并提交结果 {#inspect-replay-and-submit-outcomes}
 
-路由回放仅用于管理。其查询端点和脱敏模型见 [Router API](./router#router-replay)。
+路由回放仅用于管理。其查询端点和脱敏模型见 [Router API](./router.md#router-replay)。
 
 路由学习可以摄入与其拥有的回放记录关联的结果：
 
@@ -311,7 +311,7 @@ curl -sS http://localhost:8080/api/v1/observability/outcomes \
 
 以下参考由 Router 已注册路由目录生成。用它扫描每个端点；用上面面向任务的章节获取指引，用运行中的 `/openapi.json` 获取精确 schema。
 
-完整路由、权限、请求及响应契约见[生成的 OpenAPI 参考](./openapi)。英文参考中的端点表直接从路由目录生成，中文页面不维护另一份完整路由清单。
+完整路由、权限、请求及响应契约见[生成的 OpenAPI 参考](./openapi.mdx)。英文参考中的端点表直接从路由目录生成，中文页面不维护另一份完整路由清单。
 
 旧 `/api/v1/response-cache/*` 和 `/api/v1/context-compression/*` 已移除。请从 `/api/v1`
 或 `/api/v1/plugins` 重新发现操作：缓存迁至 `/api/v1/storage/response-cache/*`，

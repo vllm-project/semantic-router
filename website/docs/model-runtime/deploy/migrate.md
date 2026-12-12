@@ -18,7 +18,7 @@ each earlier field next to the deployment-and-binding form that replaces it.
 Earlier releases ran models inside the router with three back ends: candle,
 ONNX Runtime (`ort`) and OpenVINO. Those in-process back ends are gone. Local
 routing models now run in the [model runtime](../get-started/overview.md), and
-remote ones are [System One APIs](../../system-one/deploy/deployments#remote-system-one-apis)
+remote ones are [System One APIs](../../system-one/deploy/deployments.md#remote-system-one-apis)
 or embedding services.
 `vllm-sr serve --platform auto` detects the host or target; use `--platform cpu`
 to select the CPU image explicitly. The [release note](release-notes/built-in-model-runtime.md)
@@ -29,7 +29,7 @@ the decision model, vela3-fast unless you choose another. A historical
 configuration that relied on Vela 1.0 classifiers therefore changes answers
 even when it migrates cleanly. Review
 [model and threshold choices](../get-started/choose-a-model.md#built-in-signals) and test
-representative requests before rollout. [Migrate to v0.5](../../installation/migrate-to-v0-5)
+representative requests before rollout. [Migrate to v0.5](../../installation/migrate-to-v0-5.md)
 covers the configuration changes of the current release.
 
 You need to migrate if your configuration contains any of these:
@@ -102,7 +102,7 @@ or stored vectors to re-embed because their embedding model changed (see
 The Router no longer runs task classifiers: a domain, PII, jailbreak,
 fact-check, feedback, modality or hallucination model of an earlier release,
 whether an older name such as `mom-domain-classifier` or a Vela 1.0 task
-model, is replaced by the [decision model](../../system-one/overview), which
+model, is replaced by the [decision model](../../system-one/get-started/overview.md), which
 asks that signal's question. Its labels are the ones your rules already use.
 Embedding models are replaced as follows:
 

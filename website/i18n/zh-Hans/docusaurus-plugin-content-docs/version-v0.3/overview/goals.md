@@ -98,6 +98,6 @@ LLM 系统面临特有的安全挑战：
 
 进一步了解核心概念：
 
-- [什么是语义路由器？](semantic-router-overview) — 理解语义路由
-- [什么是集体智能？](collective-intelligence) — 信号如何形成系统级智能
-- [什么是信号驱动决策？](signal-driven-decisions) — 深入决策引擎
+- [什么是语义路由器？](./semantic-router-overview.md) — 理解语义路由
+- [什么是集体智能？](./collective-intelligence.md) — 信号如何形成系统级智能
+- [什么是信号驱动决策？](./signal-driven-decisions.md) — 深入决策引擎

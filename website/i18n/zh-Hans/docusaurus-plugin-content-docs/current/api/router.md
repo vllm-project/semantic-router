@@ -10,7 +10,7 @@ translation:
 
 路由器数据面在配置的监听器上接收模型请求。在默认的独立模式下，由 Router 自己提供服务；使用 `--gateway extproc` 时，由 Envoy 提供服务并通过 ext_proc 调用 Router。在标准本地技术栈中，监听器为 `http://localhost:8899`；配方可以在 `listeners` 下选择其他地址或端口。
 
-推理使用数据面。健康检查、配置、诊断和回放查询使用管理 API，它通常绑定在 `127.0.0.1:8080`。参见 [Router 管理 API](./apiserver)。
+推理使用数据面。健康检查、配置、诊断和回放查询使用管理 API，它通常绑定在 `127.0.0.1:8080`。参见 [Router 管理 API](./apiserver.md)。
 
 ## 支持的推理路径 {#supported-inference-paths}
 
@@ -90,7 +90,7 @@ Auto 执行按配置的算法、阶段和模型导出 `sr_systemone_stage_total`
 
 上面的每个 `POST` 路径都要求 JSON 请求体。请求体为空的请求会由 Router 返回 `400`，永远不会转发给后端。
 
-客户端到后端的翻译矩阵、后端的 `api_format` 取值以及字段级的可移植性边界，参见[协议兼容性](../installation/protocol-compatibility)。
+客户端到后端的翻译矩阵、后端的 `api_format` 取值以及字段级的可移植性边界，参见[协议兼容性](../installation/protocol-compatibility.md)。
 
 ### System One API 稳定性 {#system-one-api-stability}
 
@@ -121,7 +121,7 @@ curl -sS http://localhost:8899/v1/chat/completions \
   }'
 ```
 
-响应保持客户端协议的结构。其模型、内容、token 用量以及可选的路由器响应头取决于所选的后端和配方。由后端产生的回复按后端报告的方式给出模型名，无论是否流式，也无论后端使用什么格式。后端在第一个事件中没有给出模型名的流保留逻辑名称。由 Router 自己组成的回复（来自 Looper 算法或它自己的拒绝）给出逻辑模型名，即 `x-vsr-selected-model` 报告的名称。稳定的可观测性契约参见 [VSR 路由头](../api/headers)。
+响应保持客户端协议的结构。其模型、内容、token 用量以及可选的路由器响应头取决于所选的后端和配方。由后端产生的回复按后端报告的方式给出模型名，无论是否流式，也无论后端使用什么格式。后端在第一个事件中没有给出模型名的流保留逻辑名称。由 Router 自己组成的回复（来自 Looper 算法或它自己的拒绝）给出逻辑模型名，即 `x-vsr-selected-model` 报告的名称。稳定的可观测性契约参见 [VSR 路由头](api/headers.md)。
 
 客户端可以在模型作答之前得知路由结果。请求带有 `x-vsr-early-hints: 1` 时，原生网关会在完成路由之后、调用提供方之前发送一个 `103 Early Hints` 响应。该响应带有 `x-vsr-selected-recipe`、`x-vsr-selected-decision` 和 `x-vsr-selected-model`，对获准的调用方还带有 `x-vsr-trace`。最终响应仍会写明实际提供服务的模型，回退可能会改变它。在 Envoy 之后，该请求头不起作用。
 
@@ -162,7 +162,7 @@ providers:
 
 `cache_salt` 在不改变提示词的情况下选择后端前缀缓存的命名空间。对可能共享缓存前缀的请求复用同一个 salt。Router 还会保留 `chat_template_kwargs`，例如 `enable_thinking`。当目标协议无法表示这两者时，它们会被拒绝。
 
-`logit_bias`（把 token ID 映射到 -100 到 100 之间的偏置）以同样的方式到达 Chat 后端。`top_k`、`min_p`、`repetition_penalty` 和 `logit_bias`，与 `seed` 以及 frequency 和 presence 惩罚一样，都是[可选的采样控制](../installation/protocol-compatibility#optional-sampling-controls)：发往无法携带它们的 Responses 或 Messages 后端时，Router 会省略它们，并在 `x-vsr-warnings` 中把每一项报告为 `dropped`（Messages 可以携带 `top_k`，`-1` 除外）。运行推测解码的 vLLM 后端会拒绝 `min_p` 和 `logit_bias`；[在模型的 `unsupported_capabilities` 中列出它们](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)，即可向该模型发送不含它们的请求。
+`logit_bias`（把 token ID 映射到 -100 到 100 之间的偏置）以同样的方式到达 Chat 后端。`top_k`、`min_p`、`repetition_penalty` 和 `logit_bias`，与 `seed` 以及 frequency 和 presence 惩罚一样，都是[可选的采样控制](../installation/protocol-compatibility.md#optional-sampling-controls)：发往无法携带它们的 Responses 或 Messages 后端时，Router 会省略它们，并在 `x-vsr-warnings` 中把每一项报告为 `dropped`（Messages 可以携带 `top_k`，`-1` 除外）。运行推测解码的 vLLM 后端会拒绝 `min_p` 和 `logit_bias`；[在模型的 `unsupported_capabilities` 中列出它们](../installation/protocol-compatibility.md#sampling-controls-a-backend-rejects)，即可向该模型发送不含它们的请求。
 
 ### Responses API {#responses-api}
 
@@ -207,13 +207,13 @@ curl -sS http://localhost:8899/v1/images/generations \
   }'
 ```
 
-Router 与任何文本请求一样，按提示词路由 Images API 请求。请求必须到达[输出契约](../tutorials/decision/output)为图像的决策，例如 `output: {kind: image, action: generate}`。该决策的模型生成图像，无论它是在 Images API（`api_format: images`）上作答，还是在 Responses API 上通过托管的 `image_generation` 操作作答，客户端都会以 Images API 自己的结构收到图像：
+Router 与任何文本请求一样，按提示词路由 Images API 请求。请求必须到达[输出契约](../tutorials/decision/output.md)为图像的决策，例如 `output: {kind: image, action: generate}`。该决策的模型生成图像，无论它是在 Images API（`api_format: images`）上作答，还是在 Responses API 上通过托管的 `image_generation` 操作作答，客户端都会以 Images API 自己的结构收到图像：
 
 ```json
 {"created": 1700000000, "data": [{"b64_json": "iVBORw0KGgo..."}]}
 ```
 
-请求接受 `model`、`prompt`、`n`、`size`、`quality`、`background`、`moderation`、`output_format` 和 `output_compression`。`response_format` 必须为 `b64_json`，该 API 不支持流式。没有到达任何图像决策的请求（没有匹配任何决策、匹配的决策以文本作答，或者直接指定了模型而不是 `vllm-sr/auto` 这样的入口）会在调用任何模型之前得到 `400` `image_route_required`。到达图像决策的 Chat Completions 或 Anthropic Messages 请求会得到 `400` `unsupported_capability`，因为这两种 API 都无法返回图像。一次 Responses API 调用只生成一张图像，因此 `n` 大于 1 需要决策中有一个使用 Images API 的模型；模型全部使用 Responses API 的决策会在调用任何模型之前以 `400` `unsupported_capability` 作答，除非其 [`request_params`](../tutorials/plugin/request-params) 的 `max_n` 把 `n` 限制为 1，或其 `blocked_params` 移除了 `n`。
+请求接受 `model`、`prompt`、`n`、`size`、`quality`、`background`、`moderation`、`output_format` 和 `output_compression`。`response_format` 必须为 `b64_json`，该 API 不支持流式。没有到达任何图像决策的请求（没有匹配任何决策、匹配的决策以文本作答，或者直接指定了模型而不是 `vllm-sr/auto` 这样的入口）会在调用任何模型之前得到 `400` `image_route_required`。到达图像决策的 Chat Completions 或 Anthropic Messages 请求会得到 `400` `unsupported_capability`，因为这两种 API 都无法返回图像。一次 Responses API 调用只生成一张图像，因此 `n` 大于 1 需要决策中有一个使用 Images API 的模型；模型全部使用 Responses API 的决策会在调用任何模型之前以 `400` `unsupported_capability` 作答，除非其 [`request_params`](../tutorials/plugin/request-params.md) 的 `max_n` 把 `n` 限制为 1，或其 `blocked_params` 移除了 `n`。
 
 ### Speech API {#speech-api}
 
@@ -278,11 +278,11 @@ Chat Completions 还接受非流式助手回复和流式增量上的 Mistral 结
 | 错误码 | 状态 | `error.type` | 含义 |
 | --- | --- | --- | --- |
 | `model_not_found` | 404 | `invalid_request_error` | 请求指定的模型在本 Router 的任何监听器上都不提供：既不是入口名称、提供方模型，也不是 LoRA 适配器。消息与 OpenAI 的相同，即 ``The model `x` does not exist or you do not have access to it.``，OpenAI SDK 会把它读作未知模型。Anthropic Messages 客户端收到 `not_found_error`。 |
-| `model_not_allowed` | 403 | `permission_error` | 监听器的[模型允许列表](../installation/gateway-modes#model-allow-list)不包含 Router 在其他监听器上提供的某个模型。消息会指出该模型。 |
+| `model_not_allowed` | 403 | `permission_error` | 监听器的[模型允许列表](../installation/gateway-modes.md#model-allow-list)不包含 Router 在其他监听器上提供的某个模型。消息会指出该模型。 |
 | `no_route` | 400 | `invalid_request_error` | 没有匹配的决策，也没有适用的默认模型。配置了 `providers.defaults.model` 时，配方入口会回退到它。Looper 入口遵循同样的配方规则；它们的名称不会选择算法。 |
-| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可能为其提供服务的模型的 `context_window_size` 附近的容差带（使用模型自身的分词器时为 3%，使用代理分词器时为 30%）：要么在信号旁、针对请求能到达的每个模型（这会取消仍在运行的信号），要么在决策之后、针对其候选。`param` 为 `messages`，消息与 OpenAI 的一样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。参见[上下文窗口检查](../installation/model-configuration#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也会回答同一错误码。 |
+| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可能为其提供服务的模型的 `context_window_size` 附近的容差带（使用模型自身的分词器时为 3%，使用代理分词器时为 30%）：要么在信号旁、针对请求能到达的每个模型（这会取消仍在运行的信号），要么在决策之后、针对其候选。`param` 为 `messages`，消息与 OpenAI 的一样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。参见[上下文窗口检查](../installation/model-configuration.md#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也会回答同一错误码。 |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | 请求的输出超过配置的模型上限。参见[请求预算错误](#request-budget-errors)。 |
-| `overloaded` | 429 | `rate_limit_error` | 由于决策模型过载，无法读取请求的防护规则，且 `global.model_catalog.on_signal_overload` 为 `retry`。要么只有在过载时失败关闭的规则拒绝该请求，要么一条无法读取的规则会拒绝它，即使这条规则是失败开放的。Anthropic Messages 客户端收到 `529` 和 `overloaded_error`。响应带有 `Retry-After` 和 `x-vsr-warnings: guard_overloaded`。参见[决策模型过载时](../system-one/deploy/performance#when-the-decision-model-is-overloaded)。 |
+| `overloaded` | 429 | `rate_limit_error` | 由于决策模型过载，无法读取请求的防护规则，且 `global.model_catalog.on_signal_overload` 为 `retry`。要么只有在过载时失败关闭的规则拒绝该请求，要么一条无法读取的规则会拒绝它，即使这条规则是失败开放的。Anthropic Messages 客户端收到 `529` 和 `overloaded_error`。响应带有 `Retry-After` 和 `x-vsr-warnings: guard_overloaded`。参见[决策模型过载时](../system-one/deploy/performance.md#when-the-decision-model-is-overloaded)。 |
 | `decision_unresolved` | 503 | `server_error` | 由于决策所需的某个信号不可用，且其 `rules.on_unknown` 为 `fail_request`，该决策无法被评估。`x-vsr-trace` 的 `on_unknown` 成员会指出该决策。 |
 | `no_eligible_model` | 503 | `server_error` | 选择策略拒绝了匹配决策的每个候选模型。 |
 | `image_route_required` | 400 | `invalid_request_error` | [Images API](#images-api) 请求没有到达任何输出为图像的决策。 |
@@ -328,7 +328,7 @@ Router 生成的即时响应保留 Envoy 支持的 HTTP 状态码。不受支持
 
 Router Replay 记录路由决策和选定的请求生命周期数据。它对调试、评估和 Router Learning 很有用，但仅仅读取记录并不会改变路由。
 
-没有 `router_replay` 插件时，Replay 会把每个请求的路由数据（不含任何请求或响应文本）记录到 `file` 存储中，该存储会[在重启之后保留记录](../tutorials/plugin/router-replay#keep-records-across-restarts)。`global.plugins` 中的 `router_replay` 插件会替换这个默认值，`enabled: false` 会关闭 Replay：
+没有 `router_replay` 插件时，Replay 会把每个请求的路由数据（不含任何请求或响应文本）记录到 `file` 存储中，该存储会[在重启之后保留记录](../tutorials/plugin/router-replay.md#keep-records-across-restarts)。`global.plugins` 中的 `router_replay` 插件会替换这个默认值，`enabled: false` 会关闭 Replay：
 
 ```yaml
 global:
@@ -357,11 +357,11 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | 以其 agent 和调用构成的树读取一次 agent 运行 |
 | `GET` | `/api/v1/observability/replays/models` | 列出配置的模型，以及 Dashboard **Requests** 页面为每个模型显示的标签，任意两个都不相同 |
 
-运行列表接受列表的过滤条件、`limit` 和 `offset`；一次运行会读取其会话的每个配方。两种响应参见 [Agent 运行](../tutorials/plugin/router-replay)，标签参见[模型标签](../tutorials/plugin/router-replay)。
+运行列表接受列表的过滤条件、`limit` 和 `offset`；一次运行会读取其会话的每个配方。两种响应参见 [Agent 运行](../tutorials/plugin/router-replay.md)，标签参见[模型标签](../tutorials/plugin/router-replay.md)。
 
-列表和聚合请求接受 `recipe`、`decision`、`model`、`session_id`、`turn_id`、`cache_status` 和 `search` 等过滤条件，对于 agent 审批评审，还接受 `request_kind=codex_approval_review`、`review_status`、`review_outcome` 和 `review_risk`。`turn_id` 匹配记录的 `turn_id` 或 `parent_turn_id`：即一个 Codex 轮次发出的调用，以及它启动的审批评审和子代理调用。`has_session=true` 保留属于某个会话的记录，即运行列表合并为 agent 运行的那些记录，因此合计值可以恰好涵盖会话视图列出的内容。`since` 保留时间等于或晚于某个 RFC 3339 时间戳（例如 `2026-11-15T15:00:00Z`，偏移量中的 `+` 请写作 `%2B`）的记录，因此列表和聚合覆盖同一个时间窗口；[`vllm-sr usage`](../tutorials/plugin/router-replay) 就是这样读取两者的。分页使用 `limit` 和 `offset`；`limit` 上限为 100。`showDetails=true` 会请求较大的正文字段，因此只在需要这些字段时使用。评审记录和聚合中的 `reviews` 摘要，参见 [Agent 审批评审](../tutorials/plugin/router-replay)。
+列表和聚合请求接受 `recipe`、`decision`、`model`、`session_id`、`turn_id`、`cache_status` 和 `search` 等过滤条件，对于 agent 审批评审，还接受 `request_kind=codex_approval_review`、`review_status`、`review_outcome` 和 `review_risk`。`turn_id` 匹配记录的 `turn_id` 或 `parent_turn_id`：即一个 Codex 轮次发出的调用，以及它启动的审批评审和子代理调用。`has_session=true` 保留属于某个会话的记录，即运行列表合并为 agent 运行的那些记录，因此合计值可以恰好涵盖会话视图列出的内容。`since` 保留时间等于或晚于某个 RFC 3339 时间戳（例如 `2026-11-15T15:00:00Z`，偏移量中的 `+` 请写作 `%2B`）的记录，因此列表和聚合覆盖同一个时间窗口；[`vllm-sr usage`](../tutorials/plugin/router-replay.md) 就是这样读取两者的。分页使用 `limit` 和 `offset`；`limit` 上限为 100。`showDetails=true` 会请求较大的正文字段，因此只在需要这些字段时使用。评审记录和聚合中的 `reviews` 摘要，参见 [Agent 审批评审](../tutorials/plugin/router-replay.md)。
 
-`harness` 保留由其列出的 harness（以逗号分隔）发送的记录：`claude_code`、`codex`、`opencode`、`deepseek_harness`、`cursor`、`openclaw`，以及表示没有 harness 发送的请求（例如直接调用 API 的脚本）的 `api_client`；记录的 harness 是其 `agent.harness`，参见 [Agent 运行](../tutorials/plugin/router-replay)。列表响应携带 `harness_counts`，即其他所有过滤条件选中的记录按 harness 的计数，例如 `{"api_client": 51234, "claude_code": 1820, "codex": 977}`，因此只显示某一个 harness 记录的页面仍能显示每个 harness 发送了多少。
+`harness` 保留由其列出的 harness（以逗号分隔）发送的记录：`claude_code`、`codex`、`opencode`、`deepseek_harness`、`cursor`、`openclaw`，以及表示没有 harness 发送的请求（例如直接调用 API 的脚本）的 `api_client`；记录的 harness 是其 `agent.harness`，参见 [Agent 运行](../tutorials/plugin/router-replay.md)。列表响应携带 `harness_counts`，即其他所有过滤条件选中的记录按 harness 的计数，例如 `{"api_client": 51234, "claude_code": 1820, "codex": 977}`，因此只显示某一个 harness 记录的页面仍能显示每个 harness 发送了多少。
 
 带有 `since` 时，聚合还接受 `interval`，即至少为 `1m` 的时长（例如 `5m` 或 `1h`），它把时间窗口划分为最多 1,000 个区间。此时响应携带 `traffic`：`since`、`interval_seconds`、窗口内已完成请求的 `latency_p50_ms` 和 `latency_p95_ms`（窗口较繁忙时根据 1,024 个样本估算），以及从 `since` 到现在、从早到晚排列、包含空区间的 `buckets`。每个 bucket 带有其 `start`、`requests`、`cached` 和 `failed`（失败或中止）计数，其已完成请求的 `latency_p50_ms` 和 `latency_p95_ms`（没有已完成请求时缺失，区间较繁忙时根据 256 个样本估算），以及 `cost`，即其按币种的花费，结构与 `by_currency` 相同。不带 `interval` 时，响应不变。
 
@@ -369,7 +369,7 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 
 轨迹查询使用精确的配方名称。只有当会话的记录属于同一个配方时，才支持省略 `recipe`；有歧义的会话返回 `400`。显式的空 `recipe=` 选择较早的、没有范围的记录。响应包含每个请求的路由、耗时和生命周期，包括同一轮次索引上的多个请求。
 
-当有显式的对话身份时，记录、轨迹路由和消息会包含 `conversation_id`。消息按对话和轮次分组，因此一个会话中的不同对话可以各自从第零轮开始。Dashboard 的 **Requests** 页面会显示它们的边界和完整 ID。记录和轨迹路由还携带 Codex 请求的 `turn_id` 和 `parent_turn_id`；参见 [Agent 轮次](../tutorials/plugin/router-replay)。
+当有显式的对话身份时，记录、轨迹路由和消息会包含 `conversation_id`。消息按对话和轮次分组，因此一个会话中的不同对话可以各自从第零轮开始。Dashboard 的 **Requests** 页面会显示它们的边界和完整 ID。记录和轨迹路由还携带 Codex 请求的 `turn_id` 和 `parent_turn_id`；参见 [Agent 轮次](../tutorials/plugin/router-replay.md)。
 
 Dashboard 的 **Requests** 页面把这些路由与记录的信号、投影、候选分数和会话切换原因一起显示。在 `observe` 模式下，候选和保持的解释描述的是防护本会做的事；所选模型和路由历史仍描述实际的派发。防护的 `candidate_models` 独立于分数列出合格的模型；未记录的分数显示为 `—`，而记录的零值仍为零。缺失的身份或证据会明确显示。Replay 采集使用 `global.services.router_replay` 的默认值，并由所选决策的 `router_replay` 插件覆盖。没有选中决策的被拒绝请求，使用全局默认值，再叠加其配方自己的插件。`prompt_capture` 决定记录在路由证据之外还保留什么：默认的 `none` 不保留任何请求或响应文本；`raw` 保留采集开关允许的文本；`verified` 在配方的 PII 规则判定提示词干净时只保留提示词，在检测到个人数据或 PII 证据不可用时则不保留。`capture_personal_data` 是它已弃用的形式：`false` 加载为 `verified`，`true` 加载为 `raw`。
 
@@ -498,7 +498,7 @@ Replay 生命周期取值描述记录器观察到的情况：
 | `request_budget_exceeded` | 请求不符合任何候选的[请求预算](#request-budget-errors)。 |
 | `budget_exceeded`、`budget_unpriced` | [支出预算](../tutorials/global/api-and-observability.md#spend-budgets)在调用发出之前拒绝了它。 |
 | `request_processing_failed` | Router 在路由之后失败。它以自己的 `5xx` 作答，例如 RAG 检索失败、失败关闭的上下文压缩、无法提供的缓存回答、无法编码的快速响应或失败的上下文恢复后续调用；或者请求因内部错误而失败。在独立模式下，此类错误的记录保留网关的 `500`。在 Envoy 之后，由 ext_proc 过滤器的 `failure_mode_allow` 决定客户端收到什么，因此记录没有状态。 |
-| `upstream_invalid_response` | Router 无法读取或传递上游的回答，例如被截断的响应体，或者没有输出、而其停止原因也无法解释这一点的回答（以无话可说结束其轮次的回答是空补全；参见[空回答](../installation/protocol-compatibility#empty-answers)），于是以 `502` 代替上游的 `200` 作答，对于后端以单个响应体而不是流作答的流式客户端也是如此。在独立模式下，这包括后端在其声明的长度之前就关闭的响应体；在 Envoy 之后，Envoy 会在 Router 读取之前以自己的 `502` 回答这样的响应体，因此该记录以 `aborted` 结束。读到结尾、但无法从中重建回答的被保持流，也以这种方式结束，并保留其 `200`。 |
+| `upstream_invalid_response` | Router 无法读取或传递上游的回答，例如被截断的响应体，或者没有输出、而其停止原因也无法解释这一点的回答（以无话可说结束其轮次的回答是空补全；参见[空回答](../installation/protocol-compatibility.md#empty-answers)），于是以 `502` 代替上游的 `200` 作答，对于后端以单个响应体而不是流作答的流式客户端也是如此。在独立模式下，这包括后端在其声明的长度之前就关闭的响应体；在 Envoy 之后，Envoy 会在 Router 读取之前以自己的 `502` 回答这样的响应体，因此该记录以 `aborted` 结束。读到结尾、但无法从中重建回答的被保持流，也以这种方式结束，并保留其 `200`。 |
 | `upstream_error_response` | 上游以错误状态作答，或者其流携带了错误事件，此时保留流开始时的 `200`。在两种模式下，没有成功就结束的回退链都保留其最后一次尝试的回答。 |
 | `upstream_<failure>` | 没有后端作答：在独立模式下，是回退链尝试过其候选之后网关的 `503` 或 `504` 本地回复，例如 `upstream_connect_failure` 或 `upstream_reset`；在两种模式下，是最后一个候选（由 Router 自己调用）没有作答的回退链。在独立模式下，被超时中途打断的非流式回答以 `upstream_timeout` 和 Router 的 `504` 结束。在 Envoy 之后，没有得到回答的第一次尝试之后不会再有候选：客户端收到 Router 永远看不到的 Envoy 本地回复，记录以 `aborted` 结束，带有 `stream_ended_before_terminal_response` 且没有状态，与在回答开始之前离开的客户端相同。 |
 

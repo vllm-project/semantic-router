@@ -88,7 +88,7 @@ Do not use partitions when:
 
 - multiple members should remain independently visible to decisions
 - the group mixes unrelated concepts that should not compete with each other
-- the competing lanes are intents rather than subject areas; one [`systemone`](../signal/systemone) `choice` question chooses one of them
+- the competing lanes are intents rather than subject areas; one [`systemone`](../signal/systemone.md) `choice` question chooses one of them
 - you need a reusable named tier like `balance_reasoning`; that belongs in a mapping, not a partition
 
 Partitions ask no question of their own; they coordinate the results of their

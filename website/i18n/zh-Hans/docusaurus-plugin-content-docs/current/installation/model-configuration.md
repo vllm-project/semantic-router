@@ -35,7 +35,7 @@ translation:
 | 具有独特控制的私有或未列出模型 | 省略 `catalog`；内联定义 `reasoning`。 | 使用你定义的模型本地契约。 |
 | 自定义透传模型 | 同时省略 `catalog` 和 `reasoning`。 | Router 不会合成推理控制。 |
 
-各路径见[目录支持的模型](catalog-backed-models)、[自定义模型](custom-models)和[推理配置](model-reasoning)。[模型配置模式](model-configuration-patterns)展示受支持的组合和无效混合。
+各路径见[目录支持的模型](./catalog-backed-models.md)、[自定义模型](./custom-models.md)和[推理配置](./model-reasoning.md)。[模型配置模式](./model-configuration-patterns.md)展示受支持的组合和无效混合。
 
 ## 从一个自定义模型开始
 
@@ -83,7 +83,7 @@ Model Card 能力元数据接受 `image_input` 和 `image_generation` 等协议�
 3. 使用 **Advanced settings** 设置名称前缀、内置推理家族、路由元数据、定价和交付设置。
 4. 从 Provider 选择器使用 **Add manually**，以完全控制 `catalog`、内联推理字段、`provider_model_id`、`api_format` 和后端引用。
 
-控制面板以 YAML 形式编辑同一份配置文档。为部署使用一个编写所有者，并在 serve 之前复核导出的 YAML。参见[配置工作流](configuration-workflows)。
+控制面板以 YAML 形式编辑同一份配置文档。为部署使用一个编写所有者，并在 serve 之前复核导出的 YAML。参见[配置工作流](./configuration-workflows.md)。
 
 ## 路由能力 {#routing-capabilities}
 
@@ -100,7 +100,7 @@ providers:
       modalities: {input: [text], output: [image]}
 ```
 
-模型的 `modalities` 指明它读取和写出的媒体；没有声明的模型读写文本。决策的[输出约定](../tutorials/decision/output)会在加载配置时检查它们以及能力。
+模型的 `modalities` 指明它读取和写出的媒体；没有声明的模型读写文本。决策的[输出约定](../tutorials/decision/output.md)会在加载配置时检查它们以及能力。
 
 协议能力词汇由 `llmprotocol` 包定义，一项声明以下列状态之一进入感知能力的分发：
 
@@ -247,11 +247,11 @@ global:
 - **分词器加载之前。**模型的分词器下载期间，或无法加载时（无法访问 Hugging Face、受限仓库没有 `HF_TOKEN`、SentencePiece 分词器），由代理分词器为它计数，并使用更宽的区间。日志记为 `tokenizer_pending`、`tokenizer_download_failed` 或 `tokenizer_unavailable`，该分词器的 `llm_context_window_tokenizer_loaded` 为 `0`；分词器加载完成后为 `1`，日志记为 `tokenizer_loaded`。
 - **字节上限。**字节级分词器产生的 token 数从不超过提示的 UTF-8 字节数。字节数加上聊天模板和消息框架的预留后，放得下请求能到达的最宽窗口的请求，不会被计数。
 - **计数。**更长的请求从到达起就开始计数，与包括守卫在内的信号同时进行，两者互不等待。每个分词器计数一次，分成多段并行，这个计数也用于决策之后的检查。计数覆盖文本、工具调用与结果、工具定义和输出 schema，并为聊天模板给每条消息加几个 token。4 MB 的提示在单核上约需 50 ms。带有图片、音频、视频或文件的请求不计数。
-- **区间。**用模型自己的分词器计数时，计数不超过窗口减去 `margin` 时放得下，达到窗口加上 `margin` 时放不下。代理计数可能与模型自己的计数相差较多：`o200k_base` 对中文文本的计数比某些模型的分词器高出多达四分之一，对英文和代码则略低。因此代理计数使用 `proxy_margin`，只有达到窗口加上 30% 时才拒绝。若计数排除了请求能到达的所有模型，Router 会取消仍在运行的信号，使守卫停止读取请求，并立即以 `400` 和 `context_length_exceeded` 应答，消息给出最宽的窗口和估算的计数；见[路由错误](../api/router#routing-errors)。计数介于两者之间时，请求继续发往后端，由后端决定；后端的拒绝以 `context_length_exceeded` 到达客户端，回退只会继续到窗口更宽的候选。若配方中有决策压缩上下文，拒绝留给决策之后的检查；若有决策替换客户端的系统提示或丢弃其工具（`none` 工具策略），只有去掉它们后仍超出区间的请求才会被拒绝。
+- **区间。**用模型自己的分词器计数时，计数不超过窗口减去 `margin` 时放得下，达到窗口加上 `margin` 时放不下。代理计数可能与模型自己的计数相差较多：`o200k_base` 对中文文本的计数比某些模型的分词器高出多达四分之一，对英文和代码则略低。因此代理计数使用 `proxy_margin`，只有达到窗口加上 30% 时才拒绝。若计数排除了请求能到达的所有模型，Router 会取消仍在运行的信号，使守卫停止读取请求，并立即以 `400` 和 `context_length_exceeded` 应答，消息给出最宽的窗口和估算的计数；见[路由错误](../api/router.md#routing-errors)。计数介于两者之间时，请求继续发往后端，由后端决定；后端的拒绝以 `context_length_exceeded` 到达客户端，回退只会继续到窗口更宽的候选。若配方中有决策压缩上下文，拒绝留给决策之后的检查；若有决策替换客户端的系统提示或丢弃其工具（`none` 工具策略），只有去掉它们后仍超出区间的请求才会被拒绝。
 - **由什么决定。**每个模型的检查在每个请求中记录一次日志 `context_window_checked`，带上计数的种类（`exact` 或 `proxy`）、所用区间和结论（`fits`、`in_band` 或 `exceeds`），并计入 `llm_context_window_checks_total`；拒绝计入 `llm_context_window_refusals_total`，`llm_context_window_margin` 给出两个区间。`context_window_counted` 记录计数用时，以及请求在信号之后等待计数的时间，后者也记入 `llm_context_window_wait_seconds`：约为零。
 - **没有计数时。**带媒体的请求从不因长度被拒绝。它的 token 估算仍会让它避开窗口看起来太小的候选；当估算排除了所有候选时，最宽的候选保留。
 
-token 估算会根据后端报告的提示用量学习每个 token 的字节数比率。这个比率只用于把请求放进配方的[上下文区间](../tutorials/signal/heuristic/context)：它从不拒绝请求。
+token 估算会根据后端报告的提示用量学习每个 token 的字节数比率。这个比率只用于把请求放进配方的[上下文区间](../tutorials/signal/heuristic/context.md)：它从不拒绝请求。
 
 ### 无法访问 Hugging Face 时的分词器 {#tokenizers-without-hugging-face-access}
 

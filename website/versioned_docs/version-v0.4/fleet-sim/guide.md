@@ -15,5 +15,5 @@ Use the web documentation when checking current commands, supported workflows,
 or model boundaries. The printable guide may lag code and should not be used as
 the sole source for CLI flags or built-in constants.
 
-For a first study, read [Getting started](./getting-started), then choose a
-workflow from [Capacity planning](./use-cases).
+For a first study, read [Getting started](./getting-started.md), then choose a
+workflow from [Capacity planning](./use-cases.md).

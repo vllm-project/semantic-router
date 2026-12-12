@@ -107,7 +107,7 @@ External API 的文档带有服务返回的分数（Pinecone `score`、Weaviate 
 
 ### 记忆源 {#memory-sources}
 
-记忆源读取 `global.stores.memory` 下配置的存储：Milvus（缺省）、Valkey 或 Qdrant。存储配置见[存储和工具](../global/stores-and-tools)教程，另见 [Valkey 记忆部署指南](../../installation/valkey-memory)和 [Qdrant 部署指南](../../installation/qdrant)。
+记忆源读取 `global.stores.memory` 下配置的存储：Milvus（缺省）、Valkey 或 Qdrant。存储配置见[存储和工具](../global/stores-and-tools.md)教程，另见 [Valkey 记忆部署指南](../../installation/valkey-memory.md)和 [Qdrant 部署指南](../../installation/qdrant.md)。
 
 它的缺省 `match` 块只做召回：使用存储的 `default_retrieval_limit` 和 `default_similarity_threshold`，否则召回 5 条相似度不低于 0.7 的记忆。写出的块替换缺省值，加上 `judge` 就会让 decision model 判断哪些记忆相关。只有 `judge` 的块适合每个用户的小型记忆：judge 读取该用户最新的记忆，最多 `max_candidates` 条（缺省 64）。
 
@@ -168,7 +168,7 @@ global:
 
 ### 注入 {#injection}
 
-`injection.mode: tool_role`（缺省）在最后一条用户消息之后，为每个源添加一个工具调用及其结果：文档用 `vsr_rag_context`，记忆用 `vsr_memory_context`，按源的顺序排列。压缩把它们当作检索到的上下文，归入 `rag` 和 `memory` 目标；除非开启 `capture_tool_results`，捕获的 [router replay](./router-replay) 请求体会像其他工具结果一样省略它们。`system_prompt` 改为把它们加入系统提示词：它们成为系统消息的一部分，压缩从不缩短系统消息，捕获的请求体会保留它们。决策的 `tools` 策略为 `mode: none` 且 `strip_tool_history: true` 时，按 `system_prompt` 的方式注入，因为剥离会删除这些工具交换。
+`injection.mode: tool_role`（缺省）在最后一条用户消息之后，为每个源添加一个工具调用及其结果：文档用 `vsr_rag_context`，记忆用 `vsr_memory_context`，按源的顺序排列。压缩把它们当作检索到的上下文，归入 `rag` 和 `memory` 目标；除非开启 `capture_tool_results`，捕获的 [router replay](./router-replay.md) 请求体会像其他工具结果一样省略它们。`system_prompt` 改为把它们加入系统提示词：它们成为系统消息的一部分，压缩从不缩短系统消息，捕获的请求体会保留它们。决策的 `tools` 策略为 `mode: none` 且 `strip_tool_history: true` 时，按 `system_prompt` 的方式注入，因为剥离会删除这些工具交换。
 
 ## 管理和预览 {#management-and-preview}
 
@@ -188,7 +188,7 @@ global:
 | `compress.signals` | `llm_prompt_compression_total`（按 `recipe` 和 `outcome`），以及 `llm_routing_stage_duration_seconds` 的 `prompt_compression` 阶段 |
 | 每个阶段的判断 | `vsr_match_judge_total{feature="rag"}`、`{feature="memory"}` 或 `{feature="compress"}` |
 | 记忆检索 | `llm_memory_retrieval_total`，带 `backend` 和 `status` 标签（`hit`、`miss`、`error`） |
-| RAG 后端和记忆结果，包括请求在失败后继续的记忆失败 | 该请求的[路由回放](./router-replay)记录 |
+| RAG 后端和记忆结果，包括请求在失败后继续的记忆失败 | 该请求的[路由回放](./router-replay.md)记录 |
 
 压缩指标报告是否运行、策略、前后计数和省略内容。这些是估算，不是实测的计费 token 节省，也从不包含原始的被省略内容或恢复键。
 

@@ -89,7 +89,7 @@ providers:
           weight: 1
 ```
 
-这是 provider 片段，而不是完整的 Router 配置。将匹配的 model card 和路由添加到现有配方，或在控制面板中配置端点。`provider_model_id` 必须匹配 vLLM `/v1/models` 端点返回的模型。完整的最小文档见[配置](configuration)，后端绑定和路由策略见[模型、入口点与服务](../tutorials/global/models-entrypoints-serving)。
+这是 provider 片段，而不是完整的 Router 配置。将匹配的 model card 和路由添加到现有配方，或在控制面板中配置端点。`provider_model_id` 必须匹配 vLLM `/v1/models` 端点返回的模型。完整的最小文档见[配置](./configuration.md)，后端绑定和路由策略见[模型、入口点与服务](../tutorials/global/models-entrypoints-serving.md)。
 
 该示例在主机上发布端口 `8000` 以便直接测试。用主机网络控制限制该端口，或在生产部署中使用私有服务发现。不要将未认证的 vLLM 端点暴露给不受信任的网络。
 
@@ -168,4 +168,4 @@ vLLM 模型、KV cache 和 Router 侧模型争夺同一设备内存。将 Router
 
 ### Kubernetes 不调度 GPU
 
-`--platform nvidia` 是本地容器快捷方式。对于 Kubernetes，通过 Helm values 或 Operator 选择 CUDA 镜像，并配置 GPU 资源、NVIDIA 设备插件和节点放置。部署边界见[配置工作流](configuration-workflows#helm)。
+`--platform nvidia` 是本地容器快捷方式。对于 Kubernetes，通过 Helm values 或 Operator 选择 CUDA 镜像，并配置 GPU 资源、NVIDIA 设备插件和节点放置。部署边界见[配置工作流](./configuration-workflows.md#helm)。

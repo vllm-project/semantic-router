@@ -4,16 +4,16 @@ title: Benchmarking
 
 # Benchmarking
 
-Use [sr-bench 1.0](sr-bench) to compare a real MoM entrypoint with single models
+Use [sr-bench 1.0](./sr-bench/index.md) to compare a real MoM entrypoint with single models
 on reusable frozen tasks. The CLI and Dashboard share quality, cost, token,
 latency and wall-time evidence. Begin with a bounded development slice and use
 a disjoint holdout for acceptance.
 
 | Question | Surface |
 | --- | --- |
-| Does Balance match the best single model while reducing subject cost? | [sr-bench 1.0](sr-bench) |
-| How do I inspect routing and improve a recipe before live evaluation? | [Tune and verify a recipe](agent-evaluation-loop) |
-| How do I publish measured model evidence into routing configuration? | [Custom evaluations](custom-evaluations) |
+| Does Balance match the best single model while reducing subject cost? | [sr-bench 1.0](./sr-bench/index.md) |
+| How do I inspect routing and improve a recipe before live evaluation? | [Tune and verify a recipe](./agent-evaluation-loop.md) |
+| How do I publish measured model evidence into routing configuration? | [Custom evaluations](./custom-evaluations.md) |
 | Did a code change regress allocations or component latency? | [Component microbenchmarks](#component-microbenchmarks) |
 | Which cache store or inference binding works better here? | [Backend comparisons](#backend-comparisons) |
 
@@ -105,4 +105,4 @@ accuracy, cost, or savings number without this context is a local observation,
 not an expected property of Semantic Router.
 
 Model-selection evaluation used during training is documented separately in
-[Model Performance Evaluation](../training/model-performance-eval).
+[Model Performance Evaluation](../training/model-performance-eval.md).
