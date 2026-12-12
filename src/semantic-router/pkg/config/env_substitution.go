@@ -152,7 +152,7 @@ func EnvironmentReferenceNames(value string) []string {
 // activation must protect these references just like ${NAME} values.
 func IsSecretEnvReferenceField(field string) bool {
 	switch field {
-	case "api_key_env", "key_env", "password_env", "hmac_key_env":
+	case "api_key_env", "key_env", "password_env", "hmac_key_env", "previous_key_env":
 		return true
 	}
 	return false

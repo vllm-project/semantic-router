@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
@@ -61,10 +62,24 @@ type OpenAIModelList struct {
 // NewOpenAIModelList builds the public model catalog from the effective router
 // configuration. The source determines only its stable public behavior.
 func NewOpenAIModelList(cfg *config.RouterConfig, created int64) OpenAIModelList {
+	return buildOpenAIModelList(cfg, created, nil)
+}
+
+// NewClientOpenAIModelList lists the models the caller can use. A change in
+// admission during a reload hides the affected name until the next request.
+func NewClientOpenAIModelList(cfg *config.RouterConfig, created int64, served, active *clientauth.Policy, authorization string) OpenAIModelList {
+	return buildOpenAIModelList(cfg, created, func(id string, api config.InferenceAPI, needsPolicy bool) bool {
+		// A declared policy grants visibility once the serving snapshot has compiled it.
+		return (!needsPolicy || served != nil) && clientauth.Admit(served, active, api, id, authorization) == clientauth.Admitted
+	})
+}
+
+func buildOpenAIModelList(cfg *config.RouterConfig, created int64, visible func(string, config.InferenceAPI, bool) bool) OpenAIModelList {
 	builder := modelListBuilder{
 		created: created,
 		models:  []OpenAIModel{}, // An empty catalog is a JSON array, not null.
 		seen:    map[string]struct{}{},
+		visible: visible,
 	}
 	builder.appendEntrypointAliases(cfg)
 	builder.appendBackendModels(cfg)
@@ -79,6 +94,7 @@ type modelListBuilder struct {
 	created int64
 	models  []OpenAIModel
 	seen    map[string]struct{}
+	visible func(id string, api config.InferenceAPI, needsPolicy bool) bool
 }
 
 func (b *modelListBuilder) appendEntrypointAliases(cfg *config.RouterConfig) {
@@ -99,7 +115,9 @@ func (b *modelListBuilder) appendEntrypointAliases(cfg *config.RouterConfig) {
 			isDefault := len(defaultNames) > 0 && slices.Contains(entrypoint.ModelNames, defaultNames[0])
 			metadata.Selectable = len(metadata.Delegates) == 0 || isDefault
 		}
-		b.appendAll(entrypoint.ModelNames, routerOwner, description, metadata)
+		for _, id := range entrypoint.ModelNames {
+			b.append(id, routerOwner, description, metadata, entrypoint.ClientAuth != nil)
+		}
 	}
 }
 
@@ -120,19 +138,8 @@ func (b *modelListBuilder) appendBackendModels(cfg *config.RouterConfig) {
 	for _, name := range names {
 		if !cfg.IsSystemOneBackend(name) &&
 			(cfg.RoutesModelToBackend(name) || cfg.UsesExternalGatewayDispatch(name)) {
-			b.append(name, upstreamEndpointOwner, "", passthroughRoute())
+			b.append(name, upstreamEndpointOwner, "", passthroughRoute(), false)
 		}
-	}
-}
-
-func (b *modelListBuilder) appendAll(
-	models []string,
-	owner string,
-	description string,
-	routing RoutingMetadata,
-) {
-	for _, model := range models {
-		b.append(model, owner, description, routing)
 	}
 }
 
@@ -141,11 +148,17 @@ func (b *modelListBuilder) append(
 	owner string,
 	description string,
 	routing RoutingMetadata,
+	needsPolicy bool,
 ) {
 	if _, exists := b.seen[id]; id == "" || exists {
 		return
 	}
 	b.seen[id] = struct{}{}
+	// An entrypoint takes precedence over a backend with the same name, even
+	// when the caller cannot see the entrypoint.
+	if b.visible != nil && !b.visible(id, routing.API, needsPolicy) {
+		return
+	}
 	b.models = append(b.models, OpenAIModel{
 		ID:          id,
 		Object:      "model",

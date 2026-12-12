@@ -53,6 +53,7 @@ func AuthRoutes(svc *Service) *http.ServeMux {
 	mux.HandleFunc("/api/auth/me/", meHandler(svc))
 	mux.HandleFunc("/api/auth/invitations/", publicInvitationHandler(svc))
 	mux.HandleFunc("/api/auth/signup/", publicSignupHandler(svc))
+	mux.HandleFunc("/api/auth/oidc/", oidcHandler(svc))
 
 	return mux
 }

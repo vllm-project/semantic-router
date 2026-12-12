@@ -448,3 +448,78 @@ To see which rules matched, use the routing preview
 (`POST /api/v1/routing/preview`), or, for callers allowed debug headers, the
 `signals` member of the `x-vsr-trace` response header, which lists each
 matched rule as `systemone:<name>`.
+
+### Questions for an agent session
+
+Three fragments ask what an agent session's instruction means for the model
+that serves the session. They read the input above, `history_turns: 1` as one
+text, so the stage asks them in the instruction's one call:
+
+- [`pace.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/pace.yaml):
+  whether the instruction explicitly asks for speed or less depth (`faster`),
+  for more careful reasoning (`deeper`), or for neither (`normal`).
+- [`continuity.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/continuity.yaml):
+  whether it continues the previous instruction's task (`continues`), starts
+  a new subtask toward the same goal (`related`), goes back to a task from
+  before the previous instruction (`returns:1` to `returns:3`, by its number in
+  the session memory's list of earlier tasks), or starts an unrelated task or
+  a question on another topic (`new`).
+- [`feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml):
+  whether it says the previous answer is wrong (`negative-explicit`), shows
+  that the answer fell short without saying so (`negative-implicit`), approves
+  it (`positive`), or says nothing about it (`neutral`).
+
+Each option quotes its cues and the counter-examples it is worded against.
+"Good. Continue with the tests" continues the task and approves the answer. A
+task that mentions failures, such as "fix anything that fails", says nothing
+about the answer. A short question on another topic is a new task.
+
+When the decision model gives no answer, a decision can still read the
+conversation. The [`conversation`](heuristic/conversation#read-how-the-turn-is-going)
+facts count failing tool results and test runs, an interrupt and a repeated
+instruction. The anchored cues of
+[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml)
+read approval, a side question, a return to an earlier task, a complaint, an
+ask for another approach, and an ask for speed or for more careful reasoning,
+in English and Chinese. Its `wrong_cue` refers to
+the last answer, as in "that's wrong" or "still fails", so a task that
+mentions failures does not match it. A decision that keeps the session's model
+on a continuation can read the answer, and the cue only when there is no
+answer:
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      systemone:
+        # Shortened; the whole question is in continuity.yaml.
+        - name: continuity
+          question:
+            type: choice
+            instructions: How does the current instruction relate to the task the previous instruction asked for?
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
+          input: {history_turns: 1, render: text, max_state_bytes: 8000}
+      keywords:
+        # Shortened; the whole cue is in session-cues.yaml.
+        - name: satisfied_cue
+          operator: OR
+          method: regex
+          keywords: ['(?i)\A[\s"“*]*(?:good|great|thanks|continue|go on)\b']
+    decisions:
+      - name: keep-going
+        priority: 300
+        rules:
+          operator: OR
+          conditions:
+            - {type: systemone, name: continuity, label: continues, on_error: no_match}
+            - operator: AND
+              conditions:
+                - {type: systemone, name: continuity, label: continues, on_error: match}
+                - {type: keyword, name: satisfied_cue}
+        modelRefs:
+          - model: session-model
+```
+
+An answer decides the first condition. The second passes an unknown answer
+(`on_error: match`) and then needs the cue, so a given answer other than
+`continues` matches neither.

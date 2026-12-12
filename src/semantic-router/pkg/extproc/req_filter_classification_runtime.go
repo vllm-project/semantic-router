@@ -44,7 +44,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	facts := signalInput.requestFacts
 	var release func()
 	facts.Context, release = ctx.contextAdmission.signals(facts.Context)
-	signals, authzErr := classifier.EvaluateAllSignalsWithHeaders(classification.SignalEvaluationInput{
+	input := classification.SignalEvaluationInput{
 		ToolResultTexts:          signalInput.toolResultTexts,
 		ToolResultScanIncomplete: signalInput.toolResultScanIncomplete,
 		Text:                     signalInput.compressedText,
@@ -60,7 +60,14 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 		SkipCompressionSignals:   signalInput.skipCompressionSignals,
 		ConversationFacts:        signalInput.conversationFacts,
 		RequestFacts:             facts,
-	})
+	}
+	var signals *classification.SignalResults
+	var authzErr error
+	if signalInput.toolResultGuards != nil {
+		signals = classifier.EvaluateToolResultGuards(input, signalInput.toolResultGuards)
+	} else {
+		signals, authzErr = classifier.EvaluateAllSignalsWithHeaders(input)
+	}
 	release()
 	if admission := ctx.contextAdmission; admission != nil && admission.finished() {
 		if refusal := r.contextAdmissionRefusal(ctx); refusal != nil {
@@ -431,7 +438,11 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	eligibleForFailover := eligibleModelRefs
 	move, moving := ctx.retentionMoves[decisionName]
+	if hold := ctx.toolTurnHold; hold != nil && !moving {
+		move, moving = hold.rung, true
+	}
 	if moving {
 		if eligibleModelRefs, err = rungCandidates(move, eligibleModelRefs, decisionName); err != nil {
 			return "", entropy.ReasoningDecision{}, err
@@ -481,6 +492,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	selectedModelRef = r.moveOffFailedVendor(ctx, selectedModelRef, eligibleForFailover)
 	if selectedModelRef == nil {
 		if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 			return "", entropy.ReasoningDecision{}, selection.ErrNoEligibleCandidates

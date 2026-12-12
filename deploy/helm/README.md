@@ -144,6 +144,11 @@ Run `make help` for supported variables such as release, namespace, context,
 and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
 
+Leave `dashboard.persistence.existingClaim` unset to keep the chart-managed
+Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
+value to the PVC the same release manages. To switch to an independently
+managed PVC, migrate the Dashboard data before changing the setting.
+
 ### Upgrade a Router using an exclusive model PVC
 
 A Router mounting a `ReadWriteOncePod` model PVC uses the `Recreate` Deployment

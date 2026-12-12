@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
@@ -28,10 +28,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  GRID_PAGE_SIZE_OPTIONS,
   IconTile,
+  Pager,
   ProviderStack,
+  SortSelect,
   Sparkline,
   Tooltip,
+  usePagination,
   cn,
 } from '../ui'
 import { formatInsightsCost } from '../utils/insightsCost'
@@ -324,18 +328,36 @@ function PublicModelCardView({
 /** Above this many public models the grid gets a search field. */
 const SEARCH_THRESHOLD = 6
 
+type PublicModelSort = 'config' | 'name' | 'recipe'
+const PUBLIC_MODEL_SORTS: ReadonlyArray<{ value: PublicModelSort; label: string }> = [
+  { value: 'config', label: 'Config order' },
+  { value: 'name', label: 'Model name' },
+  { value: 'recipe', label: 'Recipe name' },
+]
+const sortCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
 export default function ConfigPageRecipesPublicModels(props: Props) {
   const { cards: allCards, isReadonly, onCreate } = props
   const [search, setSearch] = useState('')
   const traffic = usePublicModelTraffic(allCards.map((card) => card.key))
+  const [sort, setSort] = useState<PublicModelSort>('config')
   const query = search.trim().toLocaleLowerCase()
-  const cards = query
-    ? allCards.filter((card) =>
-        [card.entrypoint.recipe, ...card.entrypoint.model_names].some((value) =>
-          value.toLocaleLowerCase().includes(query),
-        ),
-      )
-    : allCards
+  const cards = useMemo(() => {
+    const matching = query
+      ? allCards.filter((card) =>
+          [card.entrypoint.recipe, ...card.entrypoint.model_names].some((value) =>
+            value.toLocaleLowerCase().includes(query),
+          ),
+        )
+      : allCards
+    if (sort === 'config') return matching
+    const key = (card: PublicModelCard) => (sort === 'recipe' ? card.entrypoint.recipe : card.key)
+    return [...matching].sort((a, b) => sortCollator.compare(key(a), key(b)))
+  }, [allCards, query, sort])
+  const paged = usePagination(cards, {
+    pageSizeOptions: GRID_PAGE_SIZE_OPTIONS,
+    resetKey: `${query}|${sort}`,
+  })
   if (allCards.length === 0) {
     return (
       <Card className="py-2">
@@ -364,10 +386,18 @@ export default function ConfigPageRecipesPublicModels(props: Props) {
           onSearchChange={setSearch}
           placeholder="Search model names or recipes…"
           actions={
-            <span className="text-xs text-muted-foreground">
-              <span className="tabular">{cards.length}</span> of{' '}
-              <span className="tabular">{allCards.length}</span> public models
-            </span>
+            <>
+              <span className="text-xs text-muted-foreground">
+                <span className="tabular">{cards.length.toLocaleString()}</span> of{' '}
+                <span className="tabular">{allCards.length.toLocaleString()}</span> public models
+              </span>
+              <SortSelect
+                value={sort}
+                onChange={setSort}
+                options={PUBLIC_MODEL_SORTS}
+                label="Sort public models"
+              />
+            </>
           }
         />
       ) : null}
@@ -377,7 +407,7 @@ export default function ConfigPageRecipesPublicModels(props: Props) {
         </p>
       ) : null}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        {cards.map((card, index) => (
+        {paged.items.map((card, index) => (
           <PublicModelCardView
             key={`${card.api}:${card.key}`}
             card={card}
@@ -394,6 +424,7 @@ export default function ConfigPageRecipesPublicModels(props: Props) {
           />
         ))}
       </div>
+      <Pager {...paged.pagerProps('public models')} />
       {traffic.phase === 'ready' ? (
         <ConfigPageRecipesTrafficChart
           traffic={allCards.flatMap((card) => {

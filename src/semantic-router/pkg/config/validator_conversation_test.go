@@ -88,6 +88,19 @@ func TestValidateConversationRuleContract_SessionPositionSources(t *testing.T) {
 	}
 }
 
+func TestValidateConversationRuleContract_TurnOutcomeSources(t *testing.T) {
+	for _, sourceType := range []string{"failed_test_result", "interrupted_turn", "repeated_instruction"} {
+		rule := ConversationRule{
+			Name:      sourceType,
+			Feature:   ConversationFeature{Type: "count", Source: ConversationSource{Type: sourceType}},
+			Predicate: &NumericPredicate{GTE: ptrFloat64(1)},
+		}
+		if err := ValidateConversationRuleContract(rule); err != nil {
+			t.Fatalf("expected %s source to pass, got: %v", sourceType, err)
+		}
+	}
+}
+
 func TestValidateConversationRuleContract_EmptyName(t *testing.T) {
 	rule := validConversationRule()
 	rule.Name = ""
@@ -121,6 +134,12 @@ func TestValidateConversationRuleContract_BadSourceType(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unsupported feature.source.type") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	// The message lists every valid source type.
+	for sourceType := range validConversationSourceTypes {
+		if !strings.Contains(err.Error(), sourceType) {
+			t.Fatalf("the error does not list %s: %v", sourceType, err)
+		}
 	}
 }
 

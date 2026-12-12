@@ -694,6 +694,10 @@ class EngineModel(ABC):
         """A family's own module (a head) on this device, laid out as the backbone is."""
         return module.to(self.device)
 
+    def stop_points(self) -> Sequence[torch.nn.Module]:
+        """The layers a forward no job still wants may stop before (the scheduler hooks them); none by default."""
+        return ()
+
     def autocast(self) -> AbstractContextManager[Any]:
         from contextlib import nullcontext
 
@@ -711,7 +715,8 @@ class Engine(ABC):
 
     ``auto_priority`` places the engine in ``--engine auto``'s order, lowest
     first, after the engine a built-in model's table prefers for the device
-    class; engines without one (the default) follow, by name. ``dtypes`` are
+    class; engines without one (the default) follow, by name. An engine with
+    ``auto`` False runs only when named. ``dtypes`` are
     the ``--dtype`` values it runs: ``auto`` alone for an engine that runs a
     model only in its published precision (a graph's own dtypes); an engine
     that honours any ``DtypePolicy`` lists the others too.
@@ -719,6 +724,7 @@ class Engine(ABC):
 
     name: ClassVar[str]
     auto_priority: ClassVar[int | None] = None
+    auto: ClassVar[bool] = True
     dtypes: ClassVar[tuple[str, ...]] = ("auto",)
 
     @classmethod

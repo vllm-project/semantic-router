@@ -297,7 +297,7 @@ the locked chart dependencies.
 | service.api.targetPort | int | `8080` | HTTP API target port |
 | service.grpc.port | int | `50051` | gRPC port number (extproc mode only) |
 | service.grpc.protocol | string | `"TCP"` | gRPC protocol |
-| service.grpc.targetPort | int | `50051` | gRPC target port |
+| service.grpc.targetPort | int | `50051` | gRPC target port. In extproc mode the chart passes it to the Router as `-port`, so the Router listens where the Services and probes send traffic. |
 | service.metrics.enabled | bool | `true` | Enable metrics service |
 | service.metrics.port | int | `9190` | Metrics port number |
 | service.metrics.protocol | string | `"TCP"` | Metrics protocol |
@@ -442,15 +442,18 @@ management configuration before Helm removes its credential.
   listener when all use TLS. The Dashboard sends Playground requests to that
   listener with its configured scheme. A listener port that the Router
   API, metrics or ext_proc port (50051) already use fails the render.
-* **`extproc`.** The Router serves Envoy's ext_proc gRPC on
+* **`extproc`.** The Router serves Envoy's ext_proc gRPC behind
   `service.grpc.port` (50051) for a gateway you run: Envoy Gateway, Envoy AI
   Gateway, Istio, KServe or llm-d. The Service and the headless Service expose
-  that port, and `config.listeners` is unused. This is what every release
+  that port, the Router listens on `service.grpc.targetPort`, and
+  `config.listeners` is unused. This is what every release
   before standalone mode deployed.
 
 The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
-the same value.
+the same value. In extproc mode the chart also passes
+`-port=<service.grpc.targetPort>`, so `args` that set a different `-port` fail
+the render: set `service.grpc.targetPort` instead.
 
 The primary Service rejects duplicate port and protocol pairs, including an
 overlap between `service.api.port` and a standalone listener or the ext_proc
@@ -541,6 +544,26 @@ config backups.
 Managed knowledge base assets need a writable, persistent directory in
 addition to the YAML document; their mutation API returns
 `KB_ASSET_STORAGE_READ_ONLY` on ConfigMap-backed deployments.
+
+### Router selector migration
+
+The Router Deployment now includes `app.kubernetes.io/component: router` in
+its selector so autoscaling uses only Router Pods. Kubernetes makes Deployment
+selectors immutable. Upgrading a release with the previous selector requires
+a one-time Deployment replacement. Plan a maintenance window and confirm that
+the release's Router Pods and ReplicaSets already carry the component label.
+Orphan the old Router Deployment and immediately upgrade the same Helm
+release. The new Deployment can adopt the matching ReplicaSets, and the
+Service, Dashboard Deployment, and PVCs retain their names.
+
+```sh
+kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
+helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
+```
+
+After the upgrade, check that the Router Deployment is available, its selector
+includes the component label, and the HPA targets that Deployment. Rolling
+back across the selector change also requires replacing the Router Deployment.
 
 ### Router data directory
 

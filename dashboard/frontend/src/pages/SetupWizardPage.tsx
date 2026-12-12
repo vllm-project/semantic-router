@@ -643,7 +643,7 @@ const SetupWizardPage: React.FC = () => {
       ? 'Activated'
       : validationState === 'valid'
         ? 'Ready to activate'
-        : 'Writes config.yaml',
+        : 'Writes runtime config',
   ]
   const modelNames =
     routingMode === 'scratch'

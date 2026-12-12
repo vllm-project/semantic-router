@@ -716,7 +716,7 @@ func TestFallbackAfterALengthRefusalGoesOnlyToWiderWindows(t *testing.T) {
 			called = append(called, model)
 			return []byte(anthropicFallbackSuccess), http.StatusOK, nil
 		}
-		resp := router.maybeExecuteFallback(nil, ctx)
+		resp := router.maybeExecuteFallback(nil, false, ctx)
 		require.NotNil(t, resp.GetImmediateResponse())
 		require.Equal(t, []string{"model-fallback-2"}, called)
 		requireOneSkippedCandidate(t, logs, "model-fallback-1")
@@ -735,7 +735,7 @@ func TestFallbackAfterALengthRefusalGoesOnlyToWiderWindows(t *testing.T) {
 			}
 			return []byte(anthropicFallbackSuccess), http.StatusOK, nil
 		}
-		resp := router.maybeExecuteFallback(nil, ctx)
+		resp := router.maybeExecuteFallback(nil, false, ctx)
 		require.NotNil(t, resp.GetImmediateResponse())
 		require.Equal(t, []string{"model-fallback-1", "model-fallback-2"}, called)
 		require.Equal(t, 65_536, ctx.fallbackMinWindow)
@@ -750,7 +750,7 @@ func TestFallbackAfterALengthRefusalGoesOnlyToWiderWindows(t *testing.T) {
 			t.Fatalf("called %s", model)
 			return nil, 0, nil
 		}
-		require.Nil(t, router.maybeExecuteFallback(nil, ctx))
+		require.Nil(t, router.maybeExecuteFallback(nil, false, ctx))
 		require.Zero(t, ctx.fallbackMinWindow)
 	})
 

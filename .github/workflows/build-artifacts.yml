@@ -39,6 +39,12 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(inputs.images) }}
+    env:
+      CAUSAL_WHEEL_PILOT: >-
+        ${{ inputs.mode == 'main' && matrix.image == 'vllm-sr-rocm' && inputs.tag == ''
+          && github.repository == 'vllm-project/semantic-router' && github.ref == 'refs/heads/main'
+          && github.workflow_ref == 'vllm-project/semantic-router/.github/workflows/main.yml@refs/heads/main'
+          && github.event_name == 'push' && github.run_attempt == 1 && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,6 +99,7 @@ jobs:
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v3
+        id: buildx
         if: steps.reuse-rocm.outputs.reused != 'true'
         with:
           driver-opts: |
@@ -101,6 +108,14 @@ jobs:
       - name: Prepare candidate directory
         if: steps.reuse-rocm.outputs.reused != 'true'
         run: mkdir -p .agent-harness/image-output
+      - name: Find a wheel from a successful Main run
+        if: env.CAUSAL_WHEEL_PILOT == '1'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .agent-harness/causal-wheel-input
+          python tools/ci/causal_wheel.py fetch .agent-harness/causal-wheel-input
       # No layer cache. In sampled Main and Nightly builds the Actions cache
       # never made a build faster, while its export took 20 to 74 minutes of
       # each ROCm build.
@@ -113,8 +128,13 @@ jobs:
           target: ${{ steps.definition.outputs.target }}
           platforms: ${{ steps.definition.outputs.platforms }}
           outputs: type=oci,dest=.agent-harness/image-output/image.tar
+          builder: ${{ steps.buildx.outputs.name }}
           tags: semantic-router-ci/${{ matrix.image }}:${{ github.sha }}
-          build-args: ${{ steps.build-args.outputs.args }}
+          build-args: |
+            ${{ steps.build-args.outputs.args }}
+            CAUSAL_WHEEL_PILOT=${{ env.CAUSAL_WHEEL_PILOT }}
+            CAUSAL_WHEEL_EXPORT_ID=${{ env.CAUSAL_WHEEL_PILOT == '1' && github.run_id || '' }}
+          build-contexts: ${{ env.CAUSAL_WHEEL_PILOT == '1' && 'causal-wheel-cache=.agent-harness/causal-wheel-input' || '' }}
           labels: ${{ steps.definition.outputs.labels }}
           provenance: false
       - name: Seal candidate identity
@@ -147,6 +167,32 @@ jobs:
           path: .agent-harness/image-output/manifest.json
           include-hidden-files: true
           if-no-files-found: error
+
+      - name: Export causal-conv1d wheel from the same builder
+        id: export-causal-wheel
+        if: env.CAUSAL_WHEEL_PILOT == '1'
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.definition.outputs.context }}
+          file: ${{ steps.definition.outputs.dockerfile }}
+          target: causal-wheel-artifact
+          platforms: ${{ steps.definition.outputs.platforms }}
+          outputs: type=local,dest=.agent-harness/causal-wheel-output
+          builder: ${{ steps.buildx.outputs.name }}
+          build-args: CAUSAL_WHEEL_EXPORT_ID=${{ github.run_id }}
+          provenance: false
+      - uses: actions/upload-artifact@v4
+        if: >-
+          steps.export-causal-wheel.outcome == 'success'
+          && hashFiles('.agent-harness/causal-wheel-output/manifest.json') != ''
+        continue-on-error: true
+        with:
+          name: ci-causal-conv1d-rocm-wheel
+          path: .agent-harness/causal-wheel-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   published:
     name: Reuse Qualified Image

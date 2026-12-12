@@ -284,6 +284,16 @@ domains:
       - python3 -m unittest discover -s src/agent-harness/codex/hooks
     verifications: [agent-plugins]
 
+  copilot-cli-plugin:
+    owner: developer-experience
+    documentation_check: true
+    paths:
+      - .github/plugin/**
+      - src/agent-harness/copilot-cli/**
+    checks:
+      - python3 -m unittest discover -s src/agent-harness/copilot-cli/hooks
+    verifications: [agent-plugins]
+
   vscode-extension:
     owner: developer-experience
     documentation_check: true
@@ -772,6 +782,7 @@ domains:
       - bench/router_flow/**
       - tools/make/tooling.mk
     checks: [make test-router-flow-bench]
+    verify: [make test-router-flow-evalscope]
     verifications: [bench-tools]
 
   agent-crew-bench:
@@ -1163,6 +1174,8 @@ profiles:
       - e2e/profiles/looper/**
       - e2e/testcases/looper_*.go
       - src/semantic-router/pkg/looper/**
+      - src/semantic-router/pkg/extproc/req_filter_looper*.go
+      - src/semantic-router/pkg/extproc/processor_res_semantic_stream.go
   routing-strategies:
     display_name: Routing Strategies
     owner: e2e
@@ -1283,6 +1296,7 @@ profiles:
       # The response-guard recipe, formerly the response-jailbreak profile.
       - e2e/testcases/response_jailbreak_window.go
       - e2e/testcases/response_jailbreak_signal.go
+      - e2e/testcases/refusal_response_guard.go
       - deploy/kubernetes/response-jailbreak/**
       - src/semantic-router/pkg/extproc/res_filter_response_guard*.go
       - src/semantic-router/pkg/classification/classifier_response_conditions.go
@@ -1348,6 +1362,7 @@ profiles:
       - src/semantic-router/pkg/extproc/router_learning_gate_constraints.go
       - src/semantic-router/pkg/extproc/router_learning_protection*.go
       - src/semantic-router/pkg/extproc/router_learning_release*.go
+      - src/semantic-router/pkg/extproc/router_learning_tool_turn*.go
       - src/semantic-router/pkg/extproc/router_learning_outcome_ingest.go
       - src/semantic-router/pkg/extproc/router_learning_helpers.go
       - src/semantic-router/pkg/extproc/session_evidence*.go

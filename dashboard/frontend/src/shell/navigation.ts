@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Split,
   UsersRound,
+  Waypoints,
 } from 'lucide-react'
 
 export interface NavItem {
@@ -178,6 +179,14 @@ export const navigation: NavGroup[] = [
         icon: ListTree,
         description: 'Every routed request with its decision, cost and trace',
         keywords: ['insights', 'replay', 'records'],
+      },
+      {
+        id: 'routing-memory',
+        label: 'Routing memory',
+        to: '/observe/routing-memory',
+        icon: Waypoints,
+        description: 'How session memory shapes each routing decision',
+        keywords: ['sessions', 'cache', 'escalation', 'feedback', 'segments'],
       },
       {
         id: 'evaluations',
