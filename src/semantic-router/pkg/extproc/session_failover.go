@@ -19,8 +19,9 @@ import (
 // keeps off the vendor for a cool-down: a later selection that lands on it
 // moves to the nearest-rung candidate elsewhere on the decision's ladder, and
 // the model an instruction was held on is not put back while it cools down.
-// A model's vendor is its primary backend, the one its circuit breaker
-// counts.
+// A model's vendor is its card's publisher, so one vendor's error leaves the
+// others behind the same gateway route alone; a model whose card names no
+// publisher counts its primary backend, the one its circuit breaker counts.
 
 // sessionFailoverTrace is what the session's failover did in one request,
 // for Replay: the vendors it started keeping off, whether it reordered the
@@ -54,6 +55,24 @@ func (request *routingMemoryRequest) failoverTrace() *sessionFailoverTrace {
 	return request.failover
 }
 
+// modelVendor is a model's vendor for the failover: its card's publisher, or,
+// when the card names none, its primary backend.
+func (r *OpenAIRouter) modelVendor(ctx *RequestContext, model string) string {
+	if publisher := r.Config.ModelPublisher(model); publisher != "" {
+		return publisher
+	}
+	return r.fallbackBackendName(ctx, model)
+}
+
+// attemptVendor is the vendor of the model a fallback attempt called, or of
+// its backend when the attempt names no model.
+func (r *OpenAIRouter) attemptVendor(ctx *RequestContext, attempt fallback.AttemptOutcome) string {
+	if attempt.Model == "" {
+		return attempt.Backend
+	}
+	return r.modelVendor(ctx, attempt.Model)
+}
+
 // sessionAvoids reports whether the request's session keeps off vendor.
 func sessionAvoids(ctx *RequestContext, vendor string, now time.Time) bool {
 	return ctx.routingMemory != nil && ctx.routingMemory.memory.Avoiding(vendor, now)
@@ -79,8 +98,8 @@ func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.Execu
 	}
 	failed := map[string]bool{}
 	for _, attempt := range record.Attempts {
-		if serverError(attempt.StatusCode) && attempt.Backend != "" {
-			failed[attempt.Backend] = true
+		if vendor := r.attemptVendor(ctx, attempt); serverError(attempt.StatusCode) && vendor != "" {
+			failed[vendor] = true
 		}
 	}
 	failedRung := 0
@@ -93,7 +112,7 @@ func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.Execu
 	now := time.Now()
 	elsewhere, distance := make([]bool, len(refs)), make([]int, len(refs))
 	for index, ref := range refs {
-		vendor := r.fallbackBackendName(ctx, candidateModelIdentity(ref))
+		vendor := r.modelVendor(ctx, candidateModelIdentity(ref))
 		elsewhere[index] = !failed[vendor] && !sessionAvoids(ctx, vendor, now)
 		distance[index] = abs(ref.Rung - failedRung)
 	}
@@ -140,13 +159,14 @@ func (r *OpenAIRouter) noteFailedVendor(ctx *RequestContext, record *fallback.Ex
 	now := time.Now()
 	noted := false
 	for _, attempt := range record.Attempts[min(request.failoverNoted, len(record.Attempts)):] {
-		if !serverError(attempt.StatusCode) || !attempt.Retryable || attempt.Backend == "" {
+		vendor := r.attemptVendor(ctx, attempt)
+		if !serverError(attempt.StatusCode) || !attempt.Retryable || vendor == "" {
 			continue
 		}
 		until := now.Add(policy.FailoverCooldown)
-		request.memory.AvoidVendor(attempt.Backend, attempt.StatusCode, now, until)
+		request.memory.AvoidVendor(vendor, attempt.StatusCode, now, until)
 		trace := request.failoverTrace()
-		trace.Avoided = append(trace.Avoided, sessionpolicy.Avoid{Vendor: attempt.Backend, Until: until.Unix(), Status: attempt.StatusCode})
+		trace.Avoided = append(trace.Avoided, sessionpolicy.Avoid{Vendor: vendor, Until: until.Unix(), Status: attempt.StatusCode})
 		noted = true
 	}
 	request.failoverNoted = len(record.Attempts)
@@ -166,14 +186,14 @@ func (r *OpenAIRouter) avoidFailedVendor(ctx *RequestContext, selected *config.M
 		return selected
 	}
 	now := time.Now()
-	vendor := r.fallbackBackendName(ctx, candidateModelIdentity(*selected))
+	vendor := r.modelVendor(ctx, candidateModelIdentity(*selected))
 	if !sessionAvoids(ctx, vendor, now) {
 		return selected
 	}
 	var moved *config.ModelRef
 	for index := range candidates {
 		candidate := &candidates[index]
-		if sessionAvoids(ctx, r.fallbackBackendName(ctx, candidateModelIdentity(*candidate)), now) {
+		if sessionAvoids(ctx, r.modelVendor(ctx, candidateModelIdentity(*candidate)), now) {
 			continue
 		}
 		if moved == nil || abs(candidate.Rung-selected.Rung) < abs(moved.Rung-selected.Rung) {
@@ -220,7 +240,7 @@ func (r *OpenAIRouter) heldModelCoolsDown(ctx *RequestContext, held string) bool
 	if _, on := r.failoverPolicy(); !on {
 		return false
 	}
-	return sessionAvoids(ctx, r.fallbackBackendName(ctx, held), time.Now())
+	return sessionAvoids(ctx, r.modelVendor(ctx, held), time.Now())
 }
 
 func abs(value int) int {
