@@ -382,6 +382,9 @@ type Request struct {
 	// PromptCacheKey is an OpenAI cache-routing hint. It never changes model
 	// output, but targets that cannot carry it must reject it, not drop it.
 	PromptCacheKey string
+	// PromptCacheRetention is an OpenAI prompt-cache retention hint, in_memory
+	// or 24h. Like PromptCacheKey it never changes model output.
+	PromptCacheRetention string
 	// ExtensionFields holds operator-whitelisted top-level request members
 	// the wire format does not declare (Policy.AllowedRequestExtensions),
 	// captured opaquely at ingress. Same-format dispatch merges them back;

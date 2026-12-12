@@ -139,6 +139,7 @@ func encodeChatBaseRequest(request llmprotocol.Request) chatRequestWire {
 		ChatTemplateKwargs: request.ChatTemplateKwargs, CacheSalt: request.CacheSalt,
 		TopK: request.Sampling.TopK, MinP: request.Sampling.MinP, LogitBias: request.Sampling.LogitBias,
 		RepetitionPenalty: request.Sampling.RepetitionPenalty, PromptCacheKey: request.PromptCacheKey,
+		PromptCacheRetention: encodePromptCacheRetention(request.PromptCacheRetention),
 	}
 	if request.TextVerbosity != "" {
 		wire.Verbosity, _ = json.Marshal(request.TextVerbosity)
