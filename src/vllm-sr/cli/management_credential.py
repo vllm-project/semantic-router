@@ -64,6 +64,17 @@ def management_credential_path(
     return directory / f"dashboard.{layout.stack_name}.json"
 
 
+def validate_operator_management_credential(value: str) -> str:
+    """Validate a non-empty operator-supplied management credential."""
+
+    if not isinstance(value, str) or not _TOKEN.fullmatch(value):
+        raise ManagementCredentialError(
+            f"{MANAGEMENT_CREDENTIAL_ENV} must be 64 lowercase hexadecimal "
+            "characters, such as the output of `openssl rand -hex 32`"
+        )
+    return value
+
+
 def stack_management_credential(
     state_root_dir: str | Path, *, stack_layout: RuntimeStackLayout | None = None
 ) -> str:
@@ -71,12 +82,7 @@ def stack_management_credential(
 
     operator_value = os.environ.get(MANAGEMENT_CREDENTIAL_ENV, "")
     if operator_value:
-        if not _TOKEN.fullmatch(operator_value):
-            raise ManagementCredentialError(
-                f"{MANAGEMENT_CREDENTIAL_ENV} must be 64 lowercase hexadecimal "
-                "characters, such as the output of `openssl rand -hex 32`"
-            )
-        return operator_value
+        return validate_operator_management_credential(operator_value)
 
     layout = stack_layout or resolve_runtime_stack()
     path = management_credential_path(state_root_dir, stack_layout=layout)

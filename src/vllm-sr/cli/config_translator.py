@@ -24,6 +24,7 @@ from cli.consts import (
     VLLM_SR_CONTAINER_IMAGE_ROCM,
 )
 from cli.recipe_package import literal_credential_paths
+from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
 from cli.runtime_env_names import runtime_env_name_is_allowed
 from cli.utils import get_logger, load_config
 
@@ -150,6 +151,21 @@ def temporary_helm_values_file(values: dict) -> Iterator[str]:
 
     with tempfile.TemporaryDirectory(prefix="vllm-sr-helm-") as dest_dir:
         yield write_helm_values_file(values, dest_dir)
+
+
+def load_chart_values(chart_dir: str | None) -> dict:
+    """Load the chart's default ``values.yaml`` when present."""
+    if not chart_dir:
+        return {}
+    values_file = os.path.join(chart_dir, "values.yaml")
+    if not os.path.isfile(values_file):
+        return {}
+    loaded = load_config(values_file)
+    if loaded is None:
+        return {}
+    if not isinstance(loaded, dict):
+        raise ValueError("Helm chart values.yaml must be a mapping")
+    return loaded
 
 
 def load_profile_values(profile: str | None, chart_dir: str) -> dict | None:
@@ -379,8 +395,10 @@ def _translate_env_vars(
     """Map non-sensitive env vars into ``env:`` and wire a secret via ``envFromSecrets:``."""
     from cli.commands.runtime_support import sensitive_env_names  # noqa: PLC0415
 
-    sensitive_names = sensitive_env_names(config_file) | _environment_reference_names(
-        values
+    sensitive_names = (
+        sensitive_env_names(config_file)
+        | _environment_reference_names(values)
+        | {MANAGEMENT_CREDENTIAL_ENV}
     )
     env_list = _validated_env_entries(values.get("env", []), "env", sensitive_names)
     extra_env = _validated_env_entries(
@@ -474,6 +492,21 @@ def _translate_observability(enable: bool, values: dict) -> None:
     deps.setdefault("jaeger", {})["enabled"] = enable
     deps.setdefault("prometheus", {})["enabled"] = enable
     deps.setdefault("grafana", {})["enabled"] = enable
+
+
+def merge_helm_values(base: dict, overrides: dict) -> dict:
+    """Coalesce Helm override values onto chart defaults without mutating inputs."""
+    merged = copy.deepcopy(base)
+    for key, value in overrides.items():
+        if value is None:
+            merged.pop(key, None)
+        elif (
+            key in merged and isinstance(merged[key], dict) and isinstance(value, dict)
+        ):
+            merged[key] = merge_helm_values(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
 
 
 def _deep_merge(base: dict, overrides: dict) -> dict:
