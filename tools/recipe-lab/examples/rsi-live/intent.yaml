@@ -5,21 +5,17 @@ kind: IntentSpec
 metadata:
   name: rsi-live
 spec:
-  # quality_then_cost | cost_saver | quality_first
   profile: quality_then_cost
   autonomy:
     mode: auto
-  # optional floor; omit to learn from current traffic
-  # constraints:
-  #   quality:
-  #     min_quality: 0.8
   runtime_bindings:
     evidence: replay_api
     router_mgmt_url: http://127.0.0.1:8080
     base_config: .vllm-sr/config.yaml
     config_path: .vllm-sr/config.yaml
-    # local d3 is auto-detected on :8765; set explicitly if needed
-    # d3_local_url: http://127.0.0.1:8765/v1/systemone
-    prune: true
+    # RSI's own LLM calls go through vllm-sr/rsi-internal; agent is on by default
     internal_llm: true
+    agent_plugins: 1
+    prune: true
     live_canary: true
+    explore_rate: 0.3

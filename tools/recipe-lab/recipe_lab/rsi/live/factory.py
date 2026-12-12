@@ -82,7 +82,7 @@ class LiveSettings:
     live_canary: bool = False  # canary tier = real scoped canary on the router, not a replay draw
     canary_min_n: int = 60
     canary_timeout_s: float = 1800.0
-    agent_plugins: int = 0  # let the router-served agent write up to N proposers (admission still applies)
+    agent_plugins: int = 1  # agent writes proposers via rsi-internal; admission still applies (0 disables)
     router_url: str = "http://127.0.0.1:8899"
     plugin_dir: str | None = None  # user-written proposer plugins, admitted automatically
     internal_llm: bool = True  # RSI's own LLM calls go through this router (alias vllm-sr/rsi-internal)
@@ -132,20 +132,6 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
             src = f.read_text(encoding="utf-8")
             if not store.is_known(f.stem, src):
                 store.save(f.stem, src, bench(src).to_dict())
-    if s.agent_plugins and orch.versions.get_active() is not None:
-        from recipe_lab.rsi.extend import PluginWriter
-        from recipe_lab.rsi.feedback import FeedbackIntake, RouterLLM
-
-        have = [n for n, _ in store.active() if n.startswith("agent_")]
-        if len(have) < s.agent_plugins:
-            intake = FeedbackIntake(s.outcomes_path) if s.outcomes_path else None
-            writer = PluginWriter(RouterLLM(s.router_url), lambda x: bench(x, True), intake=intake)
-            src, _ = writer.write(
-                "Write a proposer for an LLM router. Goal: cut cost while keeping answer quality; "
-                "the document lists decisions with modelRefs and algorithm thresholds."
-            )
-            if src:
-                store.save(f"agent_{len(have)}", src, bench(src, True).to_dict())
     active = store.active()
     for name, src in active:
         extra[name] = PluginProposer(name, src, backend, require_isolation=name.startswith("agent_"))
@@ -154,23 +140,13 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
         if n not in orch.intent.long_loop.proposers:
             orch.intent.long_loop.proposers.append(n)
 
-    def track(candidates: Any, verdicts: Any, picked: Any) -> None:
-        by: dict[str, list[Any]] = {}
-        for c in candidates:
-            by.setdefault(c.id, [])
-        for v in verdicts:
-            by.setdefault(v.candidate_id, []).append(v)
-        count: dict[str, list[int]] = {}
-        for c in candidates:
-            if c.proposer in extra and any(c.proposer == n for n, _ in active):
-                ok = by[c.id] and all(v.result.name == "PASS" for v in by[c.id])
-                row = count.setdefault(c.proposer, [0, 0])
-                row[0] += 1
-                row[1] += int(bool(ok))
-        for name, (proposed, passed) in count.items():
-            store.record(name, proposed, passed)
+    # Closed loop: RSI generative work through the router; agents fill each round.
+    if s.internal_llm or s.agent_plugins:
+        from recipe_lab.rsi.live.internal import InternalLoop
 
-    orch.round_hooks = [*getattr(orch, "round_hooks", []), track]
+        loop = InternalLoop(orch, s, store, bench=bench)
+        orch.round_hooks = [*getattr(orch, "round_hooks", []), loop]
+        orch.telemetry = {**getattr(orch, "telemetry", {}), "internal": loop}
 
 
 def _prune_proposer(backend: Any, s: LiveSettings) -> dict[str, Any]:
@@ -196,7 +172,7 @@ def _file_actuator(s: LiveSettings) -> FileActuator:
 
     render = (
         (lambda doc: render_router_config(
-            base, doc, internal_order if s.internal_llm else None))
+            base, doc, internal_order if s.internal_llm else None, explore=s.explore_rate))
         if base is not None else None
     )
     return FileActuator(s.config_path, reload_command=s.reload_command, render=render)
@@ -298,6 +274,8 @@ def build_orchestrator(
     s = settings or LiveSettings.from_intent(intent)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
+    if s.internal_llm and not s.outcomes_path:
+        s.outcomes_path = str(workdir / "outcomes.jsonl")
     intent = dataclasses.replace(
         intent,
         long_loop=dataclasses.replace(

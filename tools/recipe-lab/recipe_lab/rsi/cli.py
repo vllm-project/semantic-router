@@ -221,7 +221,9 @@ def main(argv: list[str] | None = None) -> int:
                         "router_mgmt_url": "http://127.0.0.1:8080",
                         "prune": True,
                         "internal_llm": True,
+                        "agent_plugins": 1,
                         "live_canary": True,
+                        "explore_rate": 0.3,
                     },
                 },
             }

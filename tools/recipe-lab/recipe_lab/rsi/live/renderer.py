@@ -44,13 +44,22 @@ def rank_internal(
     return list(reversed(models))
 
 
-def internal_recipe(models: list[str]) -> dict[str, Any]:
-    """The recipe RSI's own language-model calls use: strongest declared model first.
+def internal_recipe(models: list[str], *, explore: float = 0.3) -> dict[str, Any]:
+    """The recipe RSI's own language-model calls use: preference order + shadow explore.
 
-    It is a separate recipe, so the evolved document never rewrites it; the
-    router's own online learning picks among the models from the outcomes of
-    that traffic.
+    It is a separate recipe, so the evolved document never rewrites it. The first
+    modelRef is the preferred one (cold start: strongest; later: cheapest that
+    has proven itself). Shadow copies sample the remaining models so the
+    preference order keeps getting labeled evidence.
     """
+    models = list(models)
+    plugin: dict[str, Any] = {"type": "router_replay", "configuration": {"enabled": True}}
+    if len(models) > 1 and explore > 0:
+        plugin["configuration"]["shadow"] = {
+            "models": models[1:1 + 8],
+            "sample_rate": float(explore),
+            "budget": {"max_estimated_tokens": 4000},
+        }
     return {
         "name": INTERNAL_RECIPE,
         "decisions": [{
@@ -58,13 +67,13 @@ def internal_recipe(models: list[str]) -> dict[str, Any]:
             # preference order, first wins; cold start is the strongest model
             "modelRefs": [{"model": m} for m in models],
             "algorithm": {"type": "static"},
-            "plugins": [{"type": "router_replay", "configuration": {"enabled": True}}],
+            "plugins": [plugin],
         }],
     }
 
 
 def render_router_config(
-    base: dict[str, Any], document: dict[str, Any], internal_models: Any = None
+    base: dict[str, Any], document: dict[str, Any], internal_models: Any = None, *, explore: float = 0.3
 ) -> dict[str, Any]:
     cfg = copy.deepcopy(base)
     src = (document.get("recipes") or [{}])[0]
@@ -81,7 +90,7 @@ def render_router_config(
         internal_models = list(reversed(internal_models))  # given cheapest first
     if internal_models:
         cfg["recipes"] = [r for r in cfg["recipes"] if r.get("name") != INTERNAL_RECIPE] + [
-            internal_recipe(internal_models)
+            internal_recipe(internal_models, explore=explore)
         ]
         if not any(INTERNAL_ALIAS in (e.get("model_names") or []) for e in eps):
             eps.append({"model_names": [INTERNAL_ALIAS], "recipe": INTERNAL_RECIPE})
