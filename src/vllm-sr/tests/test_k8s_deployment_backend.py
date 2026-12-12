@@ -393,6 +393,91 @@ class TestK8sBackend:
             backend.status()
         assert raised.value.code == 17
 
+    def test_wait_for_rollout_ignores_outgoing_pod_readiness(self, monkeypatch):
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = "test-context"
+        backend.release_name = "sr"
+        base = ["kubectl", "--context", "test-context", "--namespace", "test-ns"]
+        discover = [
+            *base,
+            "get",
+            "deployments,statefulsets",
+            "-l",
+            "app.kubernetes.io/instance=sr",
+            "-o",
+            "name",
+        ]
+        deployments = ["deployment.apps/sr", "deployment.apps/sr-dashboard"]
+        rollout = [*base, "rollout", "status", *deployments, "--timeout=600s"]
+        calls = []
+
+        def run(command, *, check, capture_output=False):
+            assert check is False
+            calls.append(command)
+            if command == discover:
+                assert capture_output
+                return subprocess.CompletedProcess(command, 0, "\n".join(deployments))
+            # Both deployments have rolled out, but a terminating pod from
+            # the old replica set is still listed and has Ready=False.
+            return subprocess.CompletedProcess(command, 0 if command == rollout else 1)
+
+        monkeypatch.setattr(backend, "_run", run)
+        monkeypatch.setattr(backend, "_run_display", lambda _cmd: None)
+
+        backend._wait_for_pods()
+
+        assert calls == [discover, rollout]
+
+    def test_wait_for_rollout_includes_statefulsets(self, monkeypatch):
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.release_name = "sr"
+        workloads = ["deployment.apps/sr", "statefulset.apps/sr-redis"]
+        calls = []
+
+        def run(command, *, check, capture_output=False):
+            calls.append(command)
+            stdout = "\n".join(workloads) if capture_output else None
+            return subprocess.CompletedProcess(command, 0, stdout)
+
+        monkeypatch.setattr(backend, "_run", run)
+
+        backend._wait_for_pods()
+
+        assert calls[0][calls[0].index("get") + 1] == "deployments,statefulsets"
+        assert calls[1] == [
+            "kubectl",
+            "--namespace",
+            "test-ns",
+            "rollout",
+            "status",
+            *workloads,
+            "--timeout=600s",
+        ]
+
+    def test_wait_for_pods_no_workloads_fails_with_diagnostics(self, monkeypatch):
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.release_name = "sr"
+        diagnostic_calls = []
+        calls = []
+
+        def run(command, *, check, capture_output=False):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "")
+
+        monkeypatch.setattr(backend, "_run", run)
+        monkeypatch.setattr(backend, "_run_display", diagnostic_calls.append)
+
+        with pytest.raises(SystemExit) as raised:
+            backend._wait_for_pods()
+        assert raised.value.code == 1
+        assert len(calls) == 1, "must not run rollout status with no workloads"
+        assert diagnostic_calls
+
     def test_wait_for_pods_failure_raises_and_prints_diagnostics(self, monkeypatch):
         backend = K8sBackend.__new__(K8sBackend)
         backend.namespace = "test-ns"
@@ -403,8 +488,10 @@ class TestK8sBackend:
         monkeypatch.setattr(
             backend,
             "_run",
-            lambda *_args, **_kwargs: subprocess.CompletedProcess(
-                args=[], returncode=1
+            lambda *_args, **kwargs: subprocess.CompletedProcess(
+                args=[],
+                returncode=0 if kwargs.get("capture_output") else 1,
+                stdout="deployment.apps/sr",
             ),
         )
         monkeypatch.setattr(backend, "_run_display", diagnostic_calls.append)
@@ -426,7 +513,7 @@ class TestK8sBackend:
             backend,
             "_run",
             lambda *_args, **_kwargs: subprocess.CompletedProcess(
-                args=[], returncode=0
+                args=[], returncode=0, stdout="deployment.apps/sr"
             ),
         )
         monkeypatch.setattr(backend, "_run_display", diagnostic_calls.append)
