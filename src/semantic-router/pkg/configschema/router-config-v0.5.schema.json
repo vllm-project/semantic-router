@@ -1476,6 +1476,9 @@
         },
         "half_open_probes": {
           "type": "integer"
+        },
+        "min_distinct_sessions": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
