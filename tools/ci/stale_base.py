@@ -10,9 +10,9 @@ request built on current main; a manual merge does not.
 The base comes from the passing Gate itself. A newer run that is queued, failed,
 skipped, or re-run for another event says nothing about what the passing Gate
 tested. When the passing Gate or its base cannot be found, the result is
-PENDING rather than a guess. So it is when a push moves the PR's head while
-its files are listed: GitHub lists the files of the PR's current head, which
-would then be another commit than the one checked.
+PENDING rather than a guess. The PR's files are those the head commit checked
+changes since its merge base with the Gate's base, compared commit to commit,
+so a push while they are read cannot swap in another commit's files.
 
 A Go file overlaps by package (its directory); any other file overlaps by path.
 A main commit also overlaps when it changes a Router package that the PR's
@@ -28,8 +28,9 @@ When the graph is needed but cannot be loaded, or the PR head's Go files
 cannot all be read in time, an overlap found anyway is still STALE and no
 overlap is PENDING, never FRESH.
 
-When the API lists fewer files than a commit or the PR changed, the comparison
-is incomplete, so that commit counts as an overlap instead of being skipped.
+When the API lists fewer files than a main commit changed, that commit counts
+as an overlap instead of being skipped. When it may not list all the PR's
+files, an overlap among those listed is still STALE and no overlap is PENDING.
 """
 
 from __future__ import annotations
@@ -59,8 +60,10 @@ SHA = re.compile(r"[0-9a-f]{40}")
 STATUS_CONTEXT = "Stale Base"
 GH_TIMEOUT_SECONDS = 60
 STATUS_DESCRIPTION_LIMIT = 140
-# GitHub lists at most this many files for one commit or pull request.
+# GitHub lists at most this many files for one commit,
 API_FILE_CAP = 3000
+# and this many for a comparison of two, without saying how many it left out.
+COMPARE_FILE_CAP = 300
 TOO_MANY_FILES = "(more files than the API lists)"
 FRESH = "FRESH"
 STALE = "STALE"
@@ -72,14 +75,17 @@ NO_BASE = "the Gate's base is not an ancestor of the target branch"
 NO_GRAPH = "the Go package graph could not be loaded"
 NO_HEAD_READ = "a changed Router Go file could not be read at the PR head"
 NO_HEAD_TIME = "the changed Router Go files at the PR head were not all read in time"
-HEAD_MOVED = "a push moved the PR head while its files were listed"
+NO_PR_FILES = f"the API lists no more than {COMPARE_FILE_CAP} of the PR's files"
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
+# For a limit a rerun meets again. A Gate on current main has no base for main
+# to move past, so nothing needs comparing or reading.
+UPDATE_BRANCH = (
+    "Update the branch so PR Gate reruns on current main, or post Local "
+    "evidence for the PR merged onto current main."
+)
 PENDING_STEPS = {
-    HEAD_MOVED: (
-        "Run Stale Base again once a passing PR Gate exists for the new head commit."
-    ),
     NO_GRAPH: (
         "Run Stale Base again; if it stays PENDING, its run log names the error "
         "from loading the Go package graph."
@@ -88,12 +94,8 @@ PENDING_STEPS = {
         "Run Stale Base again; if it stays PENDING, its run log names the error "
         "from reading the file."
     ),
-    # A rerun meets the same limit. A Gate on current main has no base for
-    # main to move past, so nothing needs reading.
-    NO_HEAD_TIME: (
-        "Update the branch so PR Gate reruns on current main, or post Local "
-        "evidence for the PR merged onto current main."
-    ),
+    NO_HEAD_TIME: UPDATE_BRANCH,
+    NO_PR_FILES: UPDATE_BRANCH,
 }
 # A change to either file changes how every package of its module builds.
 GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
@@ -133,7 +135,7 @@ class MainCommit:
 @dataclass(frozen=True)
 class PullFiles:
     paths: list[str]  # every path the PR touches, both sides of a rename
-    truncated: bool  # the API listed fewer files than the PR changed
+    truncated: bool  # the API may have listed fewer files than the PR changed
     # changed Router Go file Go builds -> its blob sha at the PR head
     go_files: Mapping[str, str]
 
@@ -685,7 +687,9 @@ def evaluate(
     pending_reason says why no overlap cannot mean FRESH: the graph was
     needed but could not be loaded, or the PR head's imports could not all be
     read. Without an overlap that gives PENDING with the reason. Main's graph
-    alone can only miss an overlap, so one found anyway is still STALE.
+    alone can only miss an overlap, so one found anyway is still STALE. So can
+    a PR file list that may be incomplete (pr_files_truncated), whose reason
+    comes first when a main commit is compared: a rerun meets the same limit.
     """
     if not base_sha:
         return Verdict(PENDING, reason=NO_GATE)
@@ -695,7 +699,7 @@ def evaluate(
     compared = [c for c in main_commits if not _is_own_commit(c, pr_number)]
     overlaps = []
     for commit in compared:
-        if commit.truncated or pr_files_truncated:
+        if commit.truncated:
             overlaps.append(Overlap(commit.sha, commit.subject, (TOO_MANY_FILES,)))
             continue
         hit = _hits(commit.files, pr_files, pr_units, graph)
@@ -703,6 +707,8 @@ def evaluate(
             overlaps.append(Overlap(commit.sha, commit.subject, hit))
     if overlaps:
         return Verdict(STALE, tuple(overlaps), base_sha)
+    if pr_files_truncated and compared:
+        pending_reason = NO_PR_FILES
     if pending_reason:
         return Verdict(PENDING, base_sha=base_sha, reason=pending_reason)
     return Verdict(FRESH, base_sha=base_sha)
@@ -876,25 +882,21 @@ def router_go_files(listed: list[dict]) -> dict[str, str]:
     }
 
 
-def fetch_pr_files(
-    repo: str, pr_number: int, head: str, changed: int
-) -> PullFiles | None:
-    """Return the PR's files at head, whether the list is incomplete, and its
-    Go files, or None when a push moved the PR off head.
+def fetch_pr_files(repo: str, base: str, head: str) -> PullFiles:
+    """Return the files head changes since its merge base with base, whether
+    the list may be incomplete, and its Go files.
 
-    GitHub lists the files of the commit the PR points at when each page is
-    read, not of a given commit, so after a push it lists the new head's.
-    The list is kept only if the PR still points at head once the last page
-    is read. changed is the file count the pull request reported with head;
-    fewer listed files than that, or a list at the API cap, means some files
-    are missing.
+    Both ends are commits, so the list cannot change while it is read. The
+    pull request's own file list is of whatever commit the PR points at when
+    each page is read, so a push between reads, even one pushed back, can
+    put another commit's files in it. A comparison lists only its first
+    COMPARE_FILE_CAP files and no total, so a list that long may be missing
+    some.
     """
-    listed = gh_pages(f"repos/{repo}/pulls/{pr_number}/files?per_page=100")
-    if gh_json(f"repos/{repo}/pulls/{pr_number}")["head"]["sha"] != head:
-        return None
+    listed = gh_json(f"repos/{repo}/compare/{base}...{head}")["files"]
     return PullFiles(
         paths_of(listed),
-        len(listed) < changed or len(listed) >= API_FILE_CAP,
+        len(listed) >= COMPARE_FILE_CAP,
         router_go_files(listed),
     )
 
@@ -989,19 +991,17 @@ def head_imports_or_reason(
 
 
 def needs_graph(
-    pr_number: int,
-    pr_files: list[str],
-    main_commits: list[MainCommit],
-    pr_files_truncated: bool = False,
+    pr_number: int, pr_files: list[str], main_commits: list[MainCommit]
 ) -> bool:
     """Whether the Router package graph can change the verdict.
 
     Only when both the PR and a main commit that evaluate compares file by file
     change something under the Router module. Any file kind counts, since an
-    embedded file or testdata can have any extension.
+    embedded file or testdata can have any extension. A PR file list that may
+    be incomplete still counts: an overlap found through it is STALE.
     """
     prefix = f"{MODULE_PATH}/"
-    if pr_files_truncated or not any(p.startswith(prefix) for p in pr_files):
+    if not any(p.startswith(prefix) for p in pr_files):
         return False
     return any(
         not _is_own_commit(commit, pr_number)
@@ -1040,13 +1040,11 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
         listed = None
     if listed is None:
         return head, Verdict(PENDING, reason=NO_BASE)
-    pull_files = fetch_pr_files(repo, pr_number, head, pull["changed_files"])
-    if pull_files is None:
-        return head, Verdict(PENDING, reason=HEAD_MOVED)
+    pull_files = fetch_pr_files(repo, base, head)
     pr_files, pr_truncated = pull_files.paths, pull_files.truncated
     commits = [fetch_commit(repo, item) for item in listed]
     graph, pending_reason, pr_imports = None, "", None
-    if needs_graph(pr_number, pr_files, commits, pr_truncated):
+    if needs_graph(pr_number, pr_files, commits):
         started = time.monotonic()
         try:
             graph = load_router_graph()
