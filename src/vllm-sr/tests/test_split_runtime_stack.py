@@ -480,6 +480,7 @@ def test_start_vllm_sr_creates_and_connects_shared_network_without_observability
     tmp_path,
 ):
     calls = []
+    monkeypatch.setattr(core, "get_runtime_images", lambda **_: {})
 
     def record(name, ret=(0, "", "")):
         def _fn(*args, **kwargs):
