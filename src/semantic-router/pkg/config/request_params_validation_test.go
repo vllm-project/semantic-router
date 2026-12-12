@@ -91,16 +91,17 @@ func TestRequestParamsRejectsNonPositiveLimits(t *testing.T) {
 }
 
 func TestRequestParamsValidatesBlockedParams(t *testing.T) {
-	template := `routing:
-  decisions:
-    - name: bounded
-      plugins:
-        - type: request_params
-          configuration:
-            %s
+	template := `recipes:
+  - name: default
+    decisions:
+      - name: bounded
+        plugins:
+          - type: request_params
+            configuration:
+              %s
 `
 	validConfigs := []string{
-		"blocked_params: [temperature, top_p]",
+		"blocked_params: [temperature, top_p, logit_bias]",
 		"blocked_params: [verbosity, stream_options, user, truncation]",
 		"blocked_params: [previous_response_id, conversation, auto_store]",
 		"blocked_params: [reasoning.summary, reasoning.display]",
@@ -123,5 +124,20 @@ func TestRequestParamsValidatesBlockedParams(t *testing.T) {
 		if _, err := ParseRoutingYAMLBytes([]byte(fmt.Sprintf(template, field))); err == nil {
 			t.Errorf("accepted invalid blocked_params: %s", field)
 		}
+	}
+}
+
+func TestRequestParamsRefusesToBlockStream(t *testing.T) {
+	_, err := ParseRoutingYAMLBytes([]byte(`recipes:
+  - name: default
+    decisions:
+      - name: bounded
+        plugins:
+          - type: request_params
+            configuration:
+              blocked_params: [temperature, " stream "]
+`))
+	if err == nil || !strings.Contains(err.Error(), "blocked_params cannot include stream") {
+		t.Fatalf("blocked_params [stream] loaded: err=%v", err)
 	}
 }

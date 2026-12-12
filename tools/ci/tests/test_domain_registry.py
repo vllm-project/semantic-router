@@ -162,6 +162,7 @@ class DomainRegistryTests(unittest.TestCase):
             "src/semantic-router/pkg/catalog/catalog.go",
             "src/semantic-router/pkg/config/canonical.go",
             "src/semantic-router/pkg/configschema/router-config-v0.5.schema.json",
+            "src/semantic-router/pkg/routerreplay/store/store.go",
             "dashboard/frontend/src/generated/routerConfigContract.ts",
             "dashboard/frontend/scripts/generate-decision-runtime-catalog.py",
             "dashboard/frontend/src/pages/decisionRuntimeCatalog.generated.json",
@@ -210,6 +211,21 @@ class DomainRegistryTests(unittest.TestCase):
             "config/recipes/built-in/latest/mom-v1/config.yaml",
             "e2e/config/config.memory-user.yaml",
             "src/semantic-router/pkg/configschema/router-config-v0.5.schema.json",
+        ):
+            with self.subTest(path=path):
+                result = classify([path])
+                self.assertIn(
+                    "make vllm-sr-test", commands_for_domains(result.domains, "checks")
+                )
+                self.assertIn("cli-unit", result.selected_jobs)
+                self.assertNotIn("vllm-sr-cli", result.domains)
+
+    def test_dashboard_image_files_the_cli_suite_checks_select_it(self) -> None:
+        for path in (
+            "dashboard/backend/Dockerfile",
+            "dashboard/backend/entrypoint.sh",
+            "dashboard/backend/entrypoint_permissions.py",
+            "dashboard/backend/handlers/logs.go",
         ):
             with self.subTest(path=path):
                 result = classify([path])

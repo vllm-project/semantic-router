@@ -11,7 +11,13 @@ from vllm_srun.accel import npu_fla
 from vllm_srun.accel.kernels import chunk_gated_delta_rule_ref
 from vllm_srun.accel.npu import NPUAccelerator
 
-DEVICE = SimpleNamespace(label="npu:0", arch="Ascend950DT")
+
+def device(name: str) -> SimpleNamespace:
+    """The device fields the accelerator's gates read."""
+    return SimpleNamespace(label="npu:0", index=0, name=name)
+
+
+DEVICE = device("Ascend950DT_9572")
 
 
 def fake_flash_gated_delta_rule(query, key, value, g=None, beta=None, scale=None, **kw):
@@ -30,6 +36,9 @@ def fake_flash_gated_delta_rule(query, key, value, g=None, beta=None, scale=None
     if kw.get("output_final_state"):
         state = torch.zeros(batch, heads, query.shape[-1], dim, dtype=query.dtype)
     return output, state
+
+
+MEASURED_DEVICES = ("Ascend950DT_9572", "Ascend910B1", "Ascend910_9362")
 
 
 @pytest.fixture
@@ -51,11 +60,12 @@ def test_package_import_wins_over_the_examples_path(fake_wrapper, monkeypatch):
     assert npu_fla.available_wrapper() is fake_flash_gated_delta_rule
 
 
-def test_chunk_registers_approximate_where_measured(fake_wrapper, monkeypatch):
-    """On the measured SoC, opted in, the slot carries the fla-npu kernel, dormant without consent."""
+@pytest.mark.parametrize("name", MEASURED_DEVICES)
+def test_chunk_registers_approximate_where_measured(fake_wrapper, monkeypatch, name):
+    """On the measured SoCs, opted in, the slot carries the fla-npu kernel, dormant without consent."""
     monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
     accelerator = NPUAccelerator()
-    kernels = accelerator.kernels(DEVICE)
+    kernels = accelerator.kernels(device(name))
     assert kernels.preferred_source("chunk_gated_delta_rule") == "fla-npu-ascendc"
     assert kernels.available["chunk_gated_delta_rule"][0].exact is False
     # without the family's consent the slot serves the reference (dormant)
@@ -76,20 +86,29 @@ def test_chunk_stays_off_by_default(fake_wrapper, monkeypatch):
     assert kernels.preferred_source("chunk_gated_delta_rule") == "torch-reference"
 
 
-def test_chunk_selects_under_consent(fake_wrapper, monkeypatch):
+@pytest.mark.parametrize("name", MEASURED_DEVICES)
+def test_chunk_selects_under_consent(fake_wrapper, monkeypatch, name):
     """Opted in, with the family's approximate consent the slot selects the fla-npu kernel."""
     monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
     accelerator = NPUAccelerator()
-    kernels = accelerator.kernels(DEVICE)
+    kernels = accelerator.kernels(device(name))
     kernels.allow_approximate = True
     assert kernels.select("chunk_gated_delta_rule").source == "fla-npu-ascendc"
 
 
-def test_chunk_stays_reference_on_unmeasured_socs(fake_wrapper, monkeypatch):
-    """Approximate was measured on the 950DT: other SoCs never register the fla-npu kernel."""
+@pytest.mark.parametrize(
+    "name", ["Ascend910B2", "Ascend910_9999", "Ascend910", "AscendNPU"]
+)
+def test_chunk_stays_reference_on_unmeasured_socs(fake_wrapper, monkeypatch, name):
+    """Only the SoCs with a record register it: sibling and unrecorded variants never do.
+
+    ``Ascend910B2`` shares the ``Ascend910B`` family prefix with the measured
+    ``Ascend910B1``; ``Ascend910_9999`` shares the 910B3-class shape with
+    ``Ascend910_9362`` without a record.
+    """
     monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
     accelerator = NPUAccelerator()
-    kernels = accelerator.kernels(SimpleNamespace(label="npu:0", arch="Ascend910B1"))
+    kernels = accelerator.kernels(device(name))
     assert kernels.preferred_source("chunk_gated_delta_rule") == "torch-reference"
 
 
@@ -135,6 +154,19 @@ def test_wrapper_loader_with_a_missing_examples_file(tmp_path, monkeypatch):
     monkeypatch.setenv("FLA_NPU_EXAMPLES", str(tmp_path))
     monkeypatch.setattr(npu_fla, "_CACHE", {})
     assert npu_fla._load_wrapper() is None
+
+
+def test_self_test_reports_a_missing_wrapper(monkeypatch):
+    """Without a wrapper there is nothing to probe: the reason names the wrapper."""
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": None})
+    assert npu_fla.self_test(0) == "no fla-npu wrapper"
+
+
+def test_self_test_is_inert_without_a_device(fake_wrapper, monkeypatch):
+    """A host with no torch.npu has nothing to run, and the probe blocks nothing."""
+    monkeypatch.setattr(torch, "npu", SimpleNamespace(), raising=False)
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": fake_wrapper})
+    assert npu_fla.self_test(0) is None
 
 
 def test_wrapper_transposes_to_the_head_major_layout(fake_wrapper):

@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "68519cf498b94c947cf4c7cd9a2800a41276dea6"
+  source_commit: "1d0cf50836e65781e08bbb4c2c6c4d9ec5c83929"
   source_file: "docs/tutorials/learning/overview.md"
   outdated: false
 ---
@@ -54,7 +54,7 @@ translation:
 
 使用 `vllm-sr recipe builtin init` 初始化内置配方时，会开启 conversation protection，并关闭在线 adaptation；基础配置中已有的设置优先。显式的 `false`、自定义身份请求头和调优参数都会保留。这些默认值作用于整份配置，decision 级别的 `bypass` 仍然有效。
 
-客户端需要提供稳定的 session 和 conversation 标识，防护才能保持模型。缺少标识时，路由不会获得会话防护，并会记录诊断。详见[会话标识](../../api/session-identification)。
+客户端需要提供稳定的 session 标识，防护才能保持模型；在 `scope: conversation` 下，没有 conversation 标识的请求会按对话开头命名并分别保持。缺少 session 标识时，路由不会获得会话防护，并会记录诊断。详见[会话标识](../../api/session-identification)。
 
 参考配置 `config/config.yaml` 启用了两个组件。若还需要开启在线 adaptation，并在多个副本间共享防护状态，可以配置：
 
@@ -89,6 +89,8 @@ global:
 ```
 
 共享存储是可选的。请求时读取使用严格超时，并失败开放到有界本地存储。响应侧更新会把同一快照写入 Redis，以便另一副本恢复对话防护状态。
+
+共享存储还保存 Router 对交给会话客户端的回复所记住的内容：每个短工具调用 ID 背后的提供方 ID、为每段推理签名的模型、被保持轮次的故障转移，以及最近一次服务每个 `prompt_cache_key` 的模型。每个 Router 都会写入这些内容，并在本地未命中时读取其他 Router 写入的内容，因此会话的下一个请求可以到达任何副本。`address` 可以留给共享连接 [`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection)，它可以跟随 Sentinel 主节点。
 
 决策局部控制应保持稀疏。大多数决策继承全局行为：
 

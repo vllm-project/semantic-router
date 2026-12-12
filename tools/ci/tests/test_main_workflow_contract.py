@@ -14,6 +14,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
 
+from manual_ci import MERGIFY_BOT_ID  # noqa: E402
 from workflow_policy_validation import validate_main_latest  # noqa: E402
 
 UPSTREAM = "vllm-project/semantic-router"
@@ -387,19 +388,72 @@ class PullRequestGateContractTests(unittest.TestCase):
                             self.assertEqual(allowed, not cancelled)
         self.assertTrue(self.workflow["concurrency"]["cancel-in-progress"])
 
-    def test_stable_gate_rejects_unsuccessful_shared_qualification(self) -> None:
-        script = self.gate["steps"][0]["run"]
+    def test_only_trusted_queue_drafts_run_full_qualification(self) -> None:
+        self.assertEqual(
+            " ".join(self.workflow["jobs"]["ci"]["with"]["draft"].split()),
+            "${{ github.event.pull_request.draft"
+            f" && !(github.event.pull_request.user.id == {MERGIFY_BOT_ID}"
+            " && github.event.pull_request.user.login == 'mergify[bot]'"
+            " && github.event.pull_request.user.type == 'Bot'"
+            " && github.event.pull_request.head.repo.full_name == github.repository"
+            " && startsWith(github.head_ref, 'mergify/merge-queue/')) }}",
+        )
+
+    def test_stable_gate_requires_current_reconciliation(self) -> None:
+        step = self.gate["steps"][0]
         self.assertEqual(self.gate["needs"], "ci")
-        for result, expected_exit in (
-            ("success", 0),
-            ("skipped", 1),
-            ("failure", 1),
-            ("cancelled", 1),
-        ):
-            with self.subTest(result=result):
+        self.assertEqual(
+            step["env"]["DRAFT_PLAN"],
+            "${{ toJSON(fromJSON(needs.ci.outputs.plan || '{}').draft) }}",
+        )
+        self.assertEqual(
+            step["env"]["PUBLISHER_READY"], "${{ needs.ci.outputs.publisher_ready }}"
+        )
+        head, source = "a" * 40, "b" * 40
+        reconciled = f"{head}:{source}:10:2"
+        strict_cases = (
+            ("true", "false", "success", reconciled, 0),
+            ("true", "false", "success", "", 1),  # No current Gate evidence.
+            ("true", "true", "success", "", 1),  # Ordinary draft plan.
+            ("true", "false", "success", f"{head}:{source}:10:1", 1),
+            ("true", "false", "success", f"{head}:{source}:11:2", 1),
+            ("true", "false", "success", f"{source}:{source}:10:2", 1),
+            ("true", "false", "success", f"{head}:{head}:10:2", 1),
+            ("true", "false", "skipped", reconciled, 1),
+            ("true", "false", "failure", reconciled, 1),
+            ("true", "false", "cancelled", reconciled, 1),
+            ("false", "true", "success", "", 1),  # Legacy PR Gate rejects draft plans.
+            ("false", "null", "success", "", 1),
+            ("false", "false", "success", "", 0),
+        )
+        cases = [(case[0], *case) for case in strict_cases]
+        cases += [
+            ("false", "true", "false", "success", "", 0),  # Older publisher, pending.
+            ("false", "true", "true", "success", "", 0),
+            ("false", "true", "false", "failure", "", 1),
+        ]
+        for strict, publisher, draft_plan, result, revision, expected_exit in cases:
+            with self.subTest(
+                strict=strict,
+                publisher=publisher,
+                draft_plan=draft_plan,
+                result=result,
+                revision=revision,
+            ):
                 actual = subprocess.run(
-                    ["bash", "-e", "-c", script],
-                    env={**os.environ, "RESULT": result},
+                    ["bash", "-e", "-c", step["run"]],
+                    env={
+                        **os.environ,
+                        "PUBLISHER_READY": publisher,
+                        "STRICT_CI_EXECUTION": strict,
+                        "DRAFT_PLAN": draft_plan,
+                        "RESULT": result,
+                        "PR_HEAD_SHA": head,
+                        "GITHUB_SHA": source,
+                        "GITHUB_RUN_ID": "10",
+                        "GITHUB_RUN_ATTEMPT": "2",
+                        "RECONCILED_REVISION": revision,
+                    },
                     capture_output=True,
                     text=True,
                     check=False,

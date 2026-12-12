@@ -55,6 +55,8 @@ func inputModalityCount(modality string, facts InputModalityFacts) int {
 		return facts.AudioContentCount
 	case config.InputModalityVideo:
 		return facts.VideoContentCount
+	case config.InputModalityFile:
+		return facts.FileContentCount
 	default:
 		return 0
 	}

@@ -9,10 +9,11 @@ import (
 // Bounds for global.router.routing_input. Every user message of every request
 // is matched against the patterns and scanned for the markers.
 const (
-	MaxRoutingInputSkipPatterns = 32
-	MaxRoutingInputPatternBytes = 1024
-	MaxRoutingInputStripBlocks  = 32
-	MaxRoutingInputMarkerBytes  = 256
+	MaxRoutingInputSkipPatterns  = 32
+	MaxRoutingInputPatternBytes  = 1024
+	MaxRoutingInputStripBlocks   = 32
+	MaxRoutingInputMarkerBytes   = 256
+	MaxRoutingInputStripPatterns = 32
 )
 
 // RoutingInputConfig chooses the user text that routing reads. Routing signals
@@ -27,12 +28,19 @@ type RoutingInputConfig struct {
 	// matches one is never routing text and does not count as a user turn.
 	// A pattern matches anywhere in the text unless anchored with ^ and $. A
 	// message that also carries images, audio or tool results is never skipped.
+	// When no user message would be left with routing text, routing reads the
+	// last user message with text instead of refusing the request.
 	SkipUserMessagesMatching []string `yaml:"skip_user_messages_matching,omitempty" jsonschema:"maxItems=32"`
 	// StripBlocks cuts spans from the routing text, markers included. Markers
 	// are literal and case-sensitive. Blocks do not nest: a block ends at the
 	// first end marker after its start marker, and a start marker with no end
 	// marker after it is left in place.
 	StripBlocks []RoutingInputStripBlock `yaml:"strip_blocks,omitempty" jsonschema:"maxItems=32"`
+	// StripMatching lists RE2 patterns whose matches are cut from the routing
+	// text after the blocks, such as a timestamp a client puts before every
+	// user message. A pattern matches anywhere in the text unless anchored
+	// with ^ or $.
+	StripMatching []string `yaml:"strip_matching,omitempty" jsonschema:"maxItems=32"`
 }
 
 // RoutingInputStripBlock delimits the spans of one block type.
@@ -45,7 +53,7 @@ type RoutingInputStripBlock struct {
 
 // Enabled reports whether the configuration can change the routing text.
 func (c RoutingInputConfig) Enabled() bool {
-	return len(c.SkipUserMessagesMatching) > 0 || len(c.StripBlocks) > 0
+	return len(c.SkipUserMessagesMatching) > 0 || len(c.StripBlocks) > 0 || len(c.StripMatching) > 0
 }
 
 func validateRoutingInputContracts(cfg *RouterConfig) error {
@@ -57,18 +65,18 @@ func validateRoutingInputContracts(cfg *RouterConfig) error {
 	}
 	for index, pattern := range input.SkipUserMessagesMatching {
 		field := fmt.Sprintf("%s.skip_user_messages_matching[%d]", prefix, index)
-		if strings.TrimSpace(pattern) == "" {
-			return fmt.Errorf("%s: pattern must not be empty", field)
+		if err := validateRoutingInputPattern(field, pattern, "skip every user message"); err != nil {
+			return err
 		}
-		if len(pattern) > MaxRoutingInputPatternBytes {
-			return fmt.Errorf("%s: pattern must be at most %d bytes", field, MaxRoutingInputPatternBytes)
-		}
-		compiled, err := regexp.Compile(pattern)
-		if err != nil {
-			return fmt.Errorf("%s: invalid RE2 pattern: %w", field, err)
-		}
-		if compiled.MatchString("") {
-			return fmt.Errorf("%s: pattern matches empty text, so it would skip every user message", field)
+	}
+	if len(input.StripMatching) > MaxRoutingInputStripPatterns {
+		return fmt.Errorf("%s.strip_matching: at most %d patterns are allowed, got %d",
+			prefix, MaxRoutingInputStripPatterns, len(input.StripMatching))
+	}
+	for index, pattern := range input.StripMatching {
+		field := fmt.Sprintf("%s.strip_matching[%d]", prefix, index)
+		if err := validateRoutingInputPattern(field, pattern, "cut nothing yet match every user message"); err != nil {
+			return err
 		}
 	}
 	if len(input.StripBlocks) > MaxRoutingInputStripBlocks {
@@ -85,6 +93,23 @@ func validateRoutingInputContracts(cfg *RouterConfig) error {
 				return fmt.Errorf("%s: marker must be at most %d bytes", field, MaxRoutingInputMarkerBytes)
 			}
 		}
+	}
+	return nil
+}
+
+func validateRoutingInputPattern(field, pattern, emptyEffect string) error {
+	if strings.TrimSpace(pattern) == "" {
+		return fmt.Errorf("%s: pattern must not be empty", field)
+	}
+	if len(pattern) > MaxRoutingInputPatternBytes {
+		return fmt.Errorf("%s: pattern must be at most %d bytes", field, MaxRoutingInputPatternBytes)
+	}
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		return fmt.Errorf("%s: invalid RE2 pattern: %w", field, err)
+	}
+	if compiled.MatchString("") {
+		return fmt.Errorf("%s: pattern matches empty text, so it would %s", field, emptyEffect)
 	}
 	return nil
 }

@@ -1,9 +1,9 @@
 package extproc
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
@@ -78,12 +78,16 @@ func memoryDisabledReason(ctx *RequestContext) string {
 // injectContext places one source's context as the plugin's injection mode
 // says: a tool call and its result after the last user message, behind the
 // sources injected before it, or a block of the system prompt after theirs.
+// A tools policy that strips tool history would remove the tool exchange
+// before dispatch, so its context goes in the system prompt.
 func (r *OpenAIRouter) injectContext(ctx *RequestContext, plugin *config.ContextPluginConfig, sourceType, text string) error {
 	request := ctx.SemanticRequest
 	if request == nil {
 		return fmt.Errorf("neutral inference request is unavailable")
 	}
-	if plugin.InjectionMode() == config.ContextInjectionSystemPrompt {
+	policy := resolveDecisionToolsConfig(r.Config, ctx).ActivePolicy()
+	stripsToolHistory := policy.EffectiveMode() == config.ToolsPolicyModeNone && policy.StripToolHistory
+	if plugin.InjectionMode() == config.ContextInjectionSystemPrompt || stripsToolHistory {
 		injectContextIntoSystemPrompt(ctx, request, sourceType, text)
 		return nil
 	}
@@ -95,10 +99,7 @@ func (r *OpenAIRouter) injectContext(ctx *RequestContext, plugin *config.Context
 	if !ok {
 		return fmt.Errorf("no user message found")
 	}
-	callID := fmt.Sprintf("%s%d", prefix, time.Now().UnixNano())
-	if ctx.RequestID != "" {
-		callID = fmt.Sprintf("%s%s_%d", prefix, ctx.RequestID, time.Now().UnixNano())
-	}
+	callID := injectedCallID(request, prefix, text)
 	if *calls == nil {
 		*calls = make(map[string]struct{})
 	}
@@ -112,13 +113,35 @@ func (r *OpenAIRouter) injectContext(ctx *RequestContext, plugin *config.Context
 			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}},
 		}}}},
 	}
-	request.Messages = slices.Insert(request.Messages, at, exchange...)
+	llmprotocol.InsertMessages(request, at, exchange...)
 	request.Generation++
 	if sourceType == config.ContextSourceRAG {
 		ctx.HasToolsForFactCheck = true
 	}
 	logging.Debugf("Injected %s context as a tool result (%d chars)", sourceType, len(text))
 	return nil
+}
+
+// injectedCallID derives the call ID from the injected text, so a later step
+// that injects the same text repeats the prompt a provider may have cached. It
+// skips the IDs the conversation already holds.
+func injectedCallID(request *llmprotocol.Request, prefix, text string) string {
+	sum := sha256.Sum256([]byte(text))
+	base := fmt.Sprintf("%s%x", prefix, sum[:12])
+	callID := base
+	for n := 2; holdsCallID(request, callID); n++ {
+		callID = fmt.Sprintf("%s_%d", base, n)
+	}
+	return callID
+}
+
+func holdsCallID(request *llmprotocol.Request, callID string) bool {
+	return slices.ContainsFunc(request.Messages, func(message llmprotocol.Message) bool {
+		return slices.ContainsFunc(message.Content, func(content llmprotocol.Content) bool {
+			return content.ToolCall != nil && content.ToolCall.ID == callID ||
+				content.ToolResult != nil && content.ToolResult.CallID == callID
+		})
+	})
 }
 
 // contextInsertionIndex is where the next source's tool exchange goes: after

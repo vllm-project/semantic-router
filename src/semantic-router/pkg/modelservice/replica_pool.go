@@ -37,6 +37,9 @@ const (
 	replicaRejected replicaOutcome = "rejected"
 	replicaCanceled replicaOutcome = "canceled"
 	replicaTimeout  replicaOutcome = "timeout"
+	// replicaExpired is an exchange past the deployment's own timeout_ms: a
+	// timeout that also backs the replica off and probes it, as a failure does.
+	replicaExpired replicaOutcome = "expired"
 )
 
 // replicaLoad belongs to a physical worker, so overlapping generations and
@@ -63,17 +66,22 @@ type replicaLoad struct {
 type replicaWorker struct {
 	id     string
 	member member
+	// precision is set on the copy returned by classifyLocked, from the same
+	// card that made this worker eligible for dispatch.
+	precision string
 }
 type replicaPool struct {
-	manager     *Manager
-	declaration config.ModelDeployment
-	name        string
-	workers     []replicaWorker
-	client      *Client
-	served      *servedModel
-	ejection    config.ReplicaEjection
-	mu          sync.Mutex
-	baseline    *ModelCard
+	manager        *Manager
+	declaration    config.ModelDeployment
+	name           string
+	workers        []replicaWorker
+	client         *Client
+	served         *servedModel
+	ejection       config.ReplicaEjection
+	mu             sync.Mutex
+	baseline       *ModelCard
+	precision      string
+	precisionEpoch uint64
 }
 
 func newReplicaPool(manager *Manager, name string, declaration config.ModelDeployment, workers []replicaWorker) *replicaPool {
@@ -135,6 +143,10 @@ const backoffReason = "replica is in health backoff"
 func (p *replicaPool) readyWorkers() ([]replicaWorker, map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.readyWorkersLocked()
+}
+
+func (p *replicaPool) readyWorkersLocked() ([]replicaWorker, map[string]string) {
 	ready, ejected, reasons := p.classifyLocked(time.Now())
 	if len(ready) == 0 {
 		for _, w := range ejected {
@@ -143,11 +155,20 @@ func (p *replicaPool) readyWorkers() ([]replicaWorker, map[string]string) {
 		ready = ejected
 	}
 	limit := int64(0)
-	for _, w := range ready {
+	var precision string
+	for i, w := range ready {
+		if i == 0 {
+			precision = w.precision
+		} else if w.precision != precision {
+			precision = ""
+		}
 		current := w.member.group.client.bundleTasks.Load()
 		if limit == 0 || current < limit {
 			limit = current
 		}
+	}
+	if precision != p.precision {
+		p.precision, p.precisionEpoch = precision, p.precisionEpoch+1
 	}
 	if len(ready) > 0 {
 		p.client.bundleTasks.Store(limit)
@@ -159,6 +180,19 @@ func (p *replicaPool) readyWorkers() ([]replicaWorker, map[string]string) {
 	p.served.ready.Store(len(ready) > 0)
 	readyGauge.WithLabelValues(p.name).Set(boolGauge(len(ready) > 0))
 	return ready, reasons
+}
+
+func (p *replicaPool) currentCard() (ModelCard, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ready, _ := p.readyWorkersLocked()
+	if len(ready) == 0 {
+		return ModelCard{}, false
+	}
+	card := *p.baseline
+	card.ID, card.Ready, card.Status = p.name, true, "ready"
+	card.Dtype, card.PrecisionEpoch = p.precision, p.precisionEpoch
+	return card, true
 }
 
 // classifyLocked sorts the compatible ready workers into those dispatch may
@@ -180,6 +214,7 @@ func (p *replicaPool) classifyLocked(now time.Time) (ready, ejected []replicaWor
 			reasons[w.id] = "replica identity or capabilities differ from pool"
 			continue
 		}
+		w.precision = card.Dtype
 		load := &w.member.served.load
 		load.mu.Lock()
 		readmitted := load.expireLocked(now)
@@ -388,23 +423,27 @@ func (p *replicaPool) retain(cost int64) (replicaWorker, func(replicaOutcome), e
 	var once sync.Once
 	release := func(outcome replicaOutcome) {
 		once.Do(func() {
+			unwell := outcome == replicaFailed || outcome == replicaExpired
+			if outcome == replicaExpired {
+				outcome = replicaTimeout
+			}
 			load.mu.Lock()
 			load.inflight--
 			load.work -= cost
 			replicaInflightGauge.WithLabelValues(p.name, w.id).Set(float64(load.inflight))
 			replicaWorkGauge.WithLabelValues(p.name, w.id).Set(float64(load.work))
 			replicaRequestsTotal.WithLabelValues(p.name, w.id, string(outcome)).Inc()
-			switch outcome {
-			case replicaFailed:
+			switch {
+			case unwell:
 				load.failures++
 				delay := time.Duration(1<<min(load.failures-1, 5)) * 100 * time.Millisecond
 				load.backoff = time.Now().Add(delay)
-			case replicaOK:
+			case outcome == replicaOK:
 				load.failures = 0
 				load.backoff = time.Time{}
 			}
 			load.mu.Unlock()
-			if outcome == replicaFailed {
+			if unwell {
 				w.member.group.requestProbe()
 			}
 			p.recordTimeouts(w, outcome, dispatched)

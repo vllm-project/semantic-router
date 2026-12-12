@@ -38,12 +38,12 @@ curl -s localhost:8100/v1/systemone -H 'content-type: application/json' -d '{
 | `POST /v1/systemone` | 回答一个请求。某个问题无法回答时，整个请求失败 |
 | `POST /v1/systemone/batch` | 一次调用回答多个具名请求，每个请求的回答与单独发送时相同 |
 | `POST /v1/decisions` | 同一调用的原生形式，供 Router 使用：内部请求形式，失败的问题在 200 中带自己的错误 |
-| `GET /v1/models` | 列出服务器回答用的模型，每个带 `version`、`features` 和 `card` |
+| `GET /v1/models` | 列出服务器回答用的模型，每个带 `version`、`features` 和 `card`；Router 或 Engine 前端还在 `GET /v1/systemone/models` 列出其 System One 模型，并给出其所服务的每个内置决策模型的 `question_types` 和 `modalities` |
 
 运行时在 `GET /health` 中以 `api_version` 报告其契约（`5.0.0`）。
 
 :::note
-Router 拒绝任何其他契约的运行时：Router 和它的模型运行时来自同一个版本。[HTTP API 参考](../../model-runtime/reference/http-api.md#decisions)记录了运行时读取的每个字段；其 OpenAPI 契约是事实来源，[扩展参考](../reference/extension-reference.md)列出了 vllm-sr 在标准之上增加的每个字段。
+Router 拒绝任何其他契约的运行时：Router 和它的模型运行时来自同一个版本。[HTTP API 参考](../../model-runtime/reference/http-api.md#decisions)记录了运行时读取的每个字段；其 OpenAPI 契约是事实来源，[扩展参考](/docs/system-one/reference/extension-reference)列出了 vllm-sr 在标准之上增加的每个字段。
 :::
 
 ## 单个请求 {#a-single-request}
@@ -125,9 +125,9 @@ Router 拒绝任何其他契约的运行时：Router 和它的模型运行时来
 | `instructions` | 全部 | 用自然语言写的问题 |
 | `criteria` | `choice`、`noul`、`score`、`set`、`span` | `choice` 的选项（键到描述的对象）、`noul` 的 `true` 和 `false`、`score` 的等级（数组，从低到高），或 `set` 与 `span` 的标签 |
 | `preset` | 全部 | 扩展。模型训练过的问题（例如 `pii`），列在其模型卡的 `presets` 中；问题仍带有自己的 `instructions` 和 `criteria`，其他服务器按它们回答 |
-| `threshold` | `set`、`span` | 扩展。替换模型自己的判定阈值；实际使用的值在 `thresholds` 中返回 |
+| `threshold` | `set`、`span` | 扩展。替换模型自己的判定阈值；实际使用的值在 `thresholds` 中返回。在 span 问题上，高于模型自身阈值的值保留模型找到的、概率达到该值的 span，每个都完整返回；更低的值则标注概率高于它的每个词 |
 | `head` | `span` | 扩展。`router` 或 `broad`，用于有 broad span head 的模型 |
-| `over` | 全部 | 扩展。问题读取的 state 键 |
+| `over` | 全部 | 扩展。问题读取的 state 键，仅用于 Vela 模型：Vela 2.0 上任何问题都可用；Vela 3.0 上限于 `span`、预设问题和 vela3-fast 训练过的路由问题。Decision 1.0、2.0 和 3.0 以 `invalid_question` 拒绝 |
 | `overflow` | 全部 | 扩展。`window`（分窗完整读取长部分）或 `truncate`（只读前面的 token），用于有扫描预算的模型 |
 | `require_full_input` | 全部 | 扩展。除非完整读取全部输入，否则问题失败；此时答案带 `input_coverage: complete` |
 
@@ -198,6 +198,8 @@ Router 把一轮的媒体放在 state 前面：`"state": ["⟦img-1⟧", "⟦vid
 - 整体过大的请求以 413 `request_too_large` 拒绝；请求体最大 32 MiB。
 - 过载的服务器返回 529 并带 `Retry-After`；正在启动的服务器返回 503 并带 `Retry-After`。
 - 带有 schema 未定义成员的请求体以 400 `invalid_request` 拒绝，并写明其名称。
+- 不提供任何文本的 state（`""`、只有空白，或没有任何部分的对象）以 400 `invalid_request`（"the state is empty"）拒绝，除非请求带有可读取的图片、视频或 asset；既不是文本、由各部分组成的对象，也不是前置媒体加 state 的 state，同样以 400 拒绝，并写明是 state。
+- 模型无法读取的图片或视频以 400 拒绝，并带其 `reason`：不是模型可读格式的 base64 data URL 时为 `unsupported_media_type`（`image_format`、`video_format`），数据无法解码时为 `invalid_media`（`image_malformed`、`video_malformed`）；超过媒体限制（字节、像素、宽高比、时长、视频 token）时为 `invalid_request`，并带 `reason` 和 `limit`。
 - 每个问题的选项为 2 到 255 个，标签 1 到 255 个，等级 2 到 10 个；问题数量没有上限。
 
 Router 收到错误时，该调用的问题为未知：每条规则或功能的失败策略决定其含义。候选过多的 judge 永远不会使请求失败。

@@ -39,7 +39,7 @@ def clear_runtime_image_env(monkeypatch):
         ("0.4.1", "v0.4.1"),
         ("0.4.0.dev20260924000100", "latest"),
         # `main` carries the next version before its release snapshot exists.
-        ("0.5.0", "latest"),
+        ("0.6.0", "latest"),
         ("0.5.0.dev20261007063125", "latest"),
         ("unknown", "latest"),
     ],
@@ -58,7 +58,7 @@ def test_a_development_package_runs_the_images_of_its_commit():
     commit = "61c9e248d8b055bd4c07e1e80d8b36ec6048dc7c"
     assert image_tag_for_cli_build("0.5.0.dev20261014021837", commit) == commit
     assert image_tag_for_cli_build("0.5.0.dev20261014021837", "") == "latest"
-    assert image_tag_for_cli_build("0.5.0", "") == "latest"
+    assert image_tag_for_cli_build("0.6.0", "") == "latest"
     assert (
         image_tag_for_cli_build("0.5.0", commit, released={"v0.5"}.__contains__)
         == "v0.5.0"

@@ -148,6 +148,7 @@ func GenerateFromSource(repositoryRoot string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	describeRouterReplayCapture(schema)
 	setResponseGuardConditionSchema(schema, append(routerconfig.SupportedSignalTypes(), routerconfig.SignalTypeProjection))
 	addPluginPayloadConditions(schema, pluginRefs)
 	addAlgorithmExtensionBlocks(reflector, schema)
@@ -264,35 +265,19 @@ func outputKindsSchema() *jsonschema.Schema {
 	}
 }
 
-// modelBindingSchema publishes a binding's two forms: the name of the
-// deployment that answers the signal, or an object that also selects a head
-// or pins an operating point. contract, adapter, mapping_path and
-// pair_scorer are deprecated: the signal decides the contract, the provider
-// the adapter, and the rag plugin's rerank block a reranker's layer and
-// dimension.
+// modelBindingSchema publishes the two forms a binding may take: the name of
+// the deployment that answers the signal, or an object naming it. The runtime
+// accepts no other field (config.ModelBinding.UnmarshalYAML refuses one), so
+// the schema publishes none: a former head, operating_point, contract,
+// adapter, mapping_path or pair_scorer is a removed field, not a binding field.
 func modelBindingSchema() *jsonschema.Schema {
-	text := func(description string) *jsonschema.Schema {
-		return &jsonschema.Schema{Type: "string", Description: description}
-	}
-	deprecated := func(description string) *jsonschema.Schema {
-		return &jsonschema.Schema{Type: "string", Description: description, Deprecated: true}
-	}
 	properties := jsonschema.NewProperties()
-	properties.Set("deployment", text("The deployment that answers the signal: a name in global.model_catalog.deployments."))
-	properties.Set("head", text("The classify head of a multi-head model_runtime deployment."))
-	operatingPoint := jsonschema.NewProperties()
-	operatingPoint.Set("path", text("The operating point file in the deployment's package."))
-	operatingPoint.Set("sha256", text("The digest of the operating point file the runtime must serve."))
-	properties.Set("operating_point", &jsonschema.Schema{Type: "object", Properties: operatingPoint, Required: []string{"path", "sha256"}, AdditionalProperties: jsonschema.FalseSchema})
-	properties.Set("contract", deprecated("Deprecated: the signal decides the result contract."))
-	properties.Set("adapter", deprecated("Deprecated: the deployment's provider decides the adapter."))
-	properties.Set("mapping_path", deprecated("Deprecated: the module's own mapping path names the labels."))
-	pairScorer := jsonschema.NewProperties()
-	pairScorer.Set("layer", &jsonschema.Schema{Type: "integer"})
-	pairScorer.Set("dimension", &jsonschema.Schema{Type: "integer"})
-	properties.Set("pair_scorer", &jsonschema.Schema{Type: "object", Properties: pairScorer, Deprecated: true, Description: "Deprecated: write layer and dimension in the rag plugin's rerank block."})
+	properties.Set("deployment", &jsonschema.Schema{
+		Type:        "string",
+		Description: "The deployment that answers the signal: a name in global.model_catalog.deployments.",
+	})
 	return &jsonschema.Schema{
-		Description: "The deployment that answers a signal, by name, or an object that also selects a head or pins an operating point.",
+		Description: "The deployment that answers a signal, by name, or an object naming it.",
 		OneOf: []*jsonschema.Schema{
 			{Type: "string", Description: "The deployment that answers the signal."},
 			{Type: "object", Properties: properties, Required: []string{"deployment"}, AdditionalProperties: jsonschema.FalseSchema},
@@ -315,11 +300,9 @@ func setCoreEnums(root *jsonschema.Schema) {
 		string(routerconfig.ConfigSourceFile),
 		string(routerconfig.ConfigSourceKubernetes),
 	})
-	if lossy := definitionProperty(root, "CanonicalRouterGlobal", "allow_lossy_translation"); lossy != nil && lossy.Items != nil {
-		for _, field := range llmprotocol.OptInLossyFields() {
-			lossy.Items.Enum = append(lossy.Items.Enum, field)
-		}
-	}
+	setDefinitionPropertyItemsEnum(root, "CanonicalRouterGlobal", "allow_lossy_translation", llmprotocol.OptInLossyFields())
+	setDefinitionPropertyItemsEnum(root, "CanonicalEntrypoint", "allow_lossy_translation", llmprotocol.OptInLossyFields())
+	setDefinitionPropertyItemsEnum(root, "CanonicalProviderModel", "unsupported_capabilities", llmprotocol.UnsupportedCapabilityNames())
 	setDefinitionPropertyEnum(root, "RouterHeadersConfig", "debug", routerconfig.SupportedDebugHeadersModes())
 	setDefinitionPropertyEnum(root, "AlgorithmConfig", "type", routerconfig.SupportedDecisionAlgorithmTypes())
 	setDefinitionPropertyEnum(root, "CandidateRequirements", "capabilities", []string{routerconfig.CandidateCapabilitiesDeclared})
@@ -335,6 +318,9 @@ func setCoreEnums(root *jsonschema.Schema) {
 	})
 	setDefinitionPropertyEnum(root, "ProjectionScoreInput", "type", routerconfig.SupportedProjectionInputTypes())
 	setDefinitionPropertyEnum(root, "InputModalityRule", "modality", routerconfig.SupportedInputModalities())
+	setDefinitionPropertyEnum(root, "AgentRule", "role", routerconfig.SupportedAgentRoles())
+	setDefinitionPropertyEnum(root, "AgentRule", "harness", routerconfig.SupportedAgentHarnesses())
+	setDefinitionPropertyItemsEnum(root, "AgentRule", "request_classes", routerconfig.SupportedAgentRequestClasses())
 	setDefinitionPropertyEnum(root, "CanonicalRecipe", "strategy", []string{
 		string(routerconfig.RoutingStrategyPriority),
 		string(routerconfig.RoutingStrategyConfidence),
@@ -355,6 +341,7 @@ func setCoreEnums(root *jsonschema.Schema) {
 		routerconfig.RouterLearningScopeSession,
 	})
 	setDefinitionPropertyEnum(root, "RouterLearningStateStoreConfig", "backend", []string{"", "local", "redis"})
+	setDefinitionPropertyEnum(root, "RouterReplayConfig", "store_backend", append([]string{""}, routerconfig.RouterReplayStoreBackends()...))
 	for _, definition := range []string{
 		"DecisionAdaptationsConfig",
 		"DecisionLearningAdaptationConfig",
@@ -453,6 +440,29 @@ func setDefinitionPropertyEnum(root *jsonschema.Schema, definition, property str
 	field.Enum = make([]any, len(values))
 	for index, value := range values {
 		field.Enum[index] = value
+	}
+}
+
+func setDefinitionPropertyItemsEnum(root *jsonschema.Schema, definition, property string, values []string) {
+	field := definitionProperty(root, definition, property)
+	if field == nil || field.Items == nil {
+		return
+	}
+	for _, value := range values {
+		field.Items.Enum = append(field.Items.Enum, value)
+	}
+}
+
+// describeRouterReplayCapture describes router_replay's prompt_capture modes
+// and marks capture_personal_data, which loads as prompt_capture with a
+// warning, deprecated.
+func describeRouterReplayCapture(root *jsonschema.Schema) {
+	if mode := definitionProperty(root, "RouterReplayPluginConfig", "prompt_capture"); mode != nil {
+		mode.Description = "What a record keeps besides routing data: none (the default) keeps no request or response text; raw keeps the text the capture switches allow, unverified; verified keeps the prompt alone, once the pii rules read it whole and find it clean."
+	}
+	if deprecated := definitionProperty(root, "RouterReplayPluginConfig", "capture_personal_data"); deprecated != nil {
+		deprecated.Deprecated = true
+		deprecated.Description = "Deprecated: write prompt_capture. false loads as prompt_capture: verified and true as prompt_capture: raw."
 	}
 }
 

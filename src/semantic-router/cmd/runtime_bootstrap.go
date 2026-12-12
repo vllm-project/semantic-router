@@ -7,9 +7,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +42,7 @@ type runtimeOptions struct {
 	managementAuthMode     string
 	managementRemoteExpose *bool
 	metricsPort            int
+	metricsBind            string
 	enableAPI              bool
 	secure                 bool
 	downloadOnly           bool
@@ -59,6 +62,7 @@ func parseRuntimeOptions() runtimeOptions {
 		managementAuthMode     = flag.String("management-auth-mode", "", "Management API auth mode: bearer or disabled")
 		managementRemoteExpose = flag.Bool("management-remote-exposure", false, "Allow remote exposure of the management API (requires bearer auth tokens in config)")
 		metricsPort            = flag.Int("metrics-port", 9190, "Port for Prometheus metrics")
+		metricsBind            = flag.String("metrics-bind", "", "Bind address for the Prometheus metrics listener, such as 127.0.0.1 (default: every interface)")
 		enableAPI              = flag.Bool("enable-api", true, "Enable the router apiserver")
 		secure                 = flag.Bool("secure", false, "Enable secure gRPC server with TLS")
 		certPath               = flag.String("cert-path", "", "Path to TLS certificate directory (containing tls.crt and tls.key)")
@@ -84,6 +88,7 @@ func parseRuntimeOptions() runtimeOptions {
 		managementAuthMode:     *managementAuthMode,
 		managementRemoteExpose: boolFlagOverride(flag.CommandLine, "management-remote-exposure", *managementRemoteExpose),
 		metricsPort:            *metricsPort,
+		metricsBind:            strings.TrimSpace(*metricsBind),
 		enableAPI:              *enableAPI,
 		secure:                 *secure,
 		downloadOnly:           *downloadOnly,
@@ -165,22 +170,28 @@ func loadRuntimeConfigOrFatal(configPath string) *config.RouterConfig {
 	return cfg
 }
 
-func newStartupWriter(cfg *config.RouterConfig, configPath string, registry *routerruntime.Registry) startupstatus.StatusWriter {
-	writer := registry.StartupStatusWriter(buildStartupWriter(cfg, configPath))
+func newStartupWriter(cfg *config.RouterConfig, configPath string, registry *routerruntime.Registry) (startupstatus.StatusWriter, func() error) {
+	backend := buildStartupWriter(cfg, configPath, registry.InstanceID())
+	closeWriter := func() error { return nil }
+	if closer, ok := backend.(io.Closer); ok {
+		closeWriter = closer.Close
+	}
+	writer := registry.StartupStatusWriter(backend)
 	writeStartupState(writer, startupstatus.State{
 		Phase:   "starting",
 		Ready:   false,
 		Message: "Router process booting...",
 	}, "Failed to write initial startup status")
-	return writer
+	return writer, closeWriter
 }
 
-func buildStartupWriter(cfg *config.RouterConfig, configPath string) startupstatus.StatusWriter {
+func buildStartupWriter(cfg *config.RouterConfig, configPath, instanceID string) startupstatus.StatusWriter {
 	if cfg.StartupStatus.StoreBackend == "redis" && cfg.StartupStatus.Redis != nil {
 		rw, err := startupstatus.NewRedisWriter(startupstatus.RedisWriterConfig{
-			Address:  cfg.StartupStatus.Redis.Address,
-			Password: cfg.StartupStatus.Redis.Password,
-			DB:       cfg.StartupStatus.Redis.DB,
+			InstanceID: instanceID,
+			Address:    cfg.StartupStatus.Redis.Address,
+			Password:   cfg.StartupStatus.Redis.Password,
+			DB:         cfg.StartupStatus.Redis.DB,
 		})
 		if err != nil {
 			logging.ComponentWarnEvent("router", "startup_status_redis_fallback", map[string]interface{}{
@@ -292,7 +303,9 @@ func metricsServerEnabled(cfg *config.RouterConfig, metricsPort int) bool {
 	return true
 }
 
-func startMetricsServerIfEnabled(cfg *config.RouterConfig, metricsPort int) *http.Server {
+// startMetricsServerIfEnabled serves Prometheus metrics on metricsPort, on
+// every interface or only on bind when it is set.
+func startMetricsServerIfEnabled(cfg *config.RouterConfig, bind string, metricsPort int) *http.Server {
 	if !metricsServerEnabled(cfg, metricsPort) {
 		logging.ComponentEvent("router", "metrics_server_disabled", map[string]interface{}{
 			"metrics_port": metricsPort,
@@ -300,7 +313,7 @@ func startMetricsServerIfEnabled(cfg *config.RouterConfig, metricsPort int) *htt
 		return nil
 	}
 
-	metricsAddr := fmt.Sprintf(":%d", metricsPort)
+	metricsAddr := net.JoinHostPort(bind, strconv.Itoa(metricsPort))
 	listener, err := net.Listen("tcp", metricsAddr)
 	if err != nil {
 		logging.ComponentErrorEvent("router", "metrics_server_failed", map[string]interface{}{
@@ -382,35 +395,31 @@ func startProfilingServerIfEnabled(
 }
 
 func initializeRuntimeDependencies(
-	ctx context.Context,
 	cfg *config.RouterConfig,
 	writer startupstatus.StatusWriter,
 	shutdownHooks *[]func(context.Context) error,
 	runtimeRegistry *routerruntime.Registry,
-) (modelruntime.EmbeddingRuntimeState, error) {
+) error {
 	writeStartupState(writer, startupstatus.State{
 		Phase:   "initializing_models",
 		Ready:   false,
-		Message: "Initializing embedding models and router dependencies...",
+		Message: "Initializing router dependencies...",
 	}, "Failed to write initialization startup status")
-
-	embeddingState := modelruntime.EmbeddingRuntimeState{}
-
-	writeStartupState(writer, startupstatus.State{
-		Phase:             "initializing_models",
-		Ready:             false,
-		Message:           "Runtime dependencies initialized. Starting router services...",
-		EmbeddingProvider: startupEmbeddingProviderStatus(embeddingState),
-	}, "Failed to write runtime dependency startup status")
 
 	// Vector store ingestion embeds through the managed model runtime.
 	startModelRuntimeManager(cfg, shutdownHooks, runtimeRegistry)
 	// Explicit global stores serve management APIs as well as routing and
 	// keep their own scoped embedding lease across capability changes.
 	if err := initializeVectorStoreIfEnabled(cfg, shutdownHooks, runtimeRegistry); err != nil {
-		return embeddingState, err
+		return err
 	}
-	return embeddingState, nil
+
+	writeStartupState(writer, startupstatus.State{
+		Phase:   "initializing_models",
+		Ready:   false,
+		Message: "Runtime dependencies initialized. Starting router services...",
+	}, "Failed to write runtime dependency startup status")
+	return nil
 }
 
 // startModelRuntimeManager starts the model_runtime deployments the config

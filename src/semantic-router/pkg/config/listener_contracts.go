@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiregistry"
@@ -13,6 +15,11 @@ import (
 // which only the standalone gateway enforces: the Envoy listener the CLI
 // generates does not yet, so behind Envoy every model would stay reachable.
 const CapabilityListenerModels = "listener_models"
+
+// CapabilityListenerUnservedModels is the route policy of a listener's LLM
+// API for models it does not serve, which only the standalone gateway
+// applies.
+const CapabilityListenerUnservedModels = "listener_unserved_models"
 
 // DefaultSystemOneMaxDeadlineMs is the longest a listener's System One API
 // waits for a model when its apis.systemone.max_deadline_ms is omitted: 10
@@ -40,12 +47,36 @@ func init() {
 		Unserved: "is unsupported with --gateway extproc, whose Envoy listener does not enforce it; " +
 			"serve with --gateway standalone or remove it",
 	})
+	GatewayCapabilities.MustRegister(CapabilityListenerUnservedModels, GatewayCapability{
+		Modes: []GatewayMode{GatewayStandalone},
+		Uses: func(cfg *RouterConfig) []CapabilityUse {
+			var uses []CapabilityUse
+			for _, listener := range cfg.Listeners {
+				for _, name := range listener.ServedAPIs() {
+					if listener.APIs[name].UnservedModels != nil {
+						uses = append(uses, CapabilityUse{
+							Path:    listenerPath(listener, "apis."+name+".unserved_models"),
+							Subject: fmt.Sprintf("listener '%s': apis.%s.unserved_models", listener.Name, name),
+						})
+					}
+				}
+			}
+			return uses
+		},
+		Unserved: "is unsupported with --gateway extproc, whose Envoy listener does not apply it; " +
+			"serve with --gateway standalone or remove it",
+	})
 }
 
 // validateListenerContracts checks the listener settings every gateway mode
 // reads the same way.
 func validateListenerContracts(cfg *RouterConfig) error {
+	names := make(map[string]bool, len(cfg.Listeners))
 	for _, listener := range cfg.Listeners {
+		if names[listener.Name] {
+			return fmt.Errorf("listener '%s' is defined twice; give each listener its own name", listener.Name)
+		}
+		names[listener.Name] = true
 		if listener.TLS != nil &&
 			(strings.TrimSpace(listener.TLS.CertFile) == "" || strings.TrimSpace(listener.TLS.KeyFile) == "") {
 			return fmt.Errorf("listener '%s': tls needs both cert_file and key_file", listener.Name)
@@ -139,4 +170,55 @@ func (t ListenerTLS) Files(baseDir string) (certFile, keyFile string) {
 		return filepath.Join(baseDir, path)
 	}
 	return resolve(t.CertFile), resolve(t.KeyFile)
+}
+
+// ListenerRestart is a listener change a standalone Router applies only by
+// restarting: Path names the changed field, Message what changed.
+type ListenerRestart struct {
+	Path    string
+	Message string
+}
+
+// ListenerRestarts lists what changes from the bound listeners to next that a
+// standalone Router, which binds its listeners at startup, cannot apply in
+// place: a new or removed listener, or a listener's address, port, timeout
+// (also its connections' idle timeout) or TLS file paths. Keys, APIs and
+// identity reload in place.
+func ListenerRestarts(bound, next []Listener) []ListenerRestart {
+	byName := make(map[string]Listener, len(bound))
+	for _, listener := range bound {
+		byName[listener.Name] = listener
+	}
+	var restarts []ListenerRestart
+	restart := func(path, message string) {
+		restarts = append(restarts, ListenerRestart{Path: path, Message: message})
+	}
+	for _, listener := range next {
+		path := "listeners[" + listener.Name + "]"
+		previous, ok := byName[listener.Name]
+		delete(byName, listener.Name)
+		switch {
+		case !ok:
+			restart(path, "the listener is new")
+		case listener.Address != previous.Address:
+			restart(path+".address", fmt.Sprintf("the address changes from %q to %q", previous.Address, listener.Address))
+		case listener.Port != previous.Port:
+			restart(path+".port", fmt.Sprintf("the port changes from %d to %d", previous.Port, listener.Port))
+		case listener.Timeout != previous.Timeout:
+			restart(path+".timeout", fmt.Sprintf("the timeout changes from %q to %q", previous.Timeout, listener.Timeout))
+		case !sameListenerTLS(listener.TLS, previous.TLS):
+			restart(path+".tls", "the TLS file paths change")
+		}
+	}
+	for _, removed := range slices.Sorted(maps.Keys(byName)) {
+		restart("listeners["+removed+"]", "the listener is removed")
+	}
+	return restarts
+}
+
+func sameListenerTLS(a, b *ListenerTLS) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"sort"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,16 +20,13 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/extproc"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/gateway"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/startupstatus"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemone"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
-
-// nativeDrainTimeout bounds how long in-flight native requests and streams may
-// finish once shutdown starts.
-const nativeDrainTimeout = 25 * time.Second
 
 // startNativeGateway serves every configured listener through the routing core
 // in process, with no ext_proc listener, until ctx ends or a listener fails.
@@ -43,7 +40,7 @@ func startNativeGateway(ctx context.Context, server *extproc.Server, writer star
 	engineOpts.ExecutesFallback = true
 	listeners, err := listenNative(cfg, bindAddress, gateway.Options{
 		Serving:   nativeServing{pin: server.Pin, engine: engineOpts},
-		Ready:     ready.Load,
+		Ready:     func() bool { return ready.Load() && server.ServingActive() },
 		AccessLog: logAccess,
 	})
 	if err != nil {
@@ -74,11 +71,7 @@ func startNativeGateway(ctx context.Context, server *extproc.Server, writer star
 	case err = <-served:
 	}
 	ready.Store(false)
-	drainCtx, cancel := context.WithTimeout(context.Background(), nativeDrainTimeout)
-	defer cancel()
-	for _, l := range listeners {
-		err = errors.Join(err, l.server.Shutdown(drainCtx))
-	}
+	err = errors.Join(err, drainNative(server.CurrentConfig().DrainTimeout(), listeners))
 	if err != nil {
 		return recordStartupError(writer, "serve the standalone listeners", err)
 	}
@@ -88,14 +81,69 @@ func startNativeGateway(ctx context.Context, server *extproc.Server, writer star
 type nativeListener struct {
 	name     string
 	server   *http.Server
+	handler  *gateway.Handler
 	listener net.Listener
 }
+
+// drainNative stops every listener accepting and lets the requests in flight
+// on them finish, for at most timeout; those still in flight then are cut
+// when the process exits.
+func drainNative(timeout time.Duration, listeners []*nativeListener) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	started, inFlight := time.Now(), 0
+	for _, l := range listeners {
+		inFlight += l.handler.InFlight()
+	}
+	logging.ComponentEvent("gateway", "standalone_drain_started", map[string]interface{}{
+		"drain_timeout_seconds": int(timeout / time.Second), "in_flight": inFlight,
+	})
+	type drained struct {
+		left int
+		err  error
+	}
+	results := make(chan drained, len(listeners))
+	for _, l := range listeners {
+		go func(l *nativeListener) {
+			// Shutdown waits for HTTP/1.1 and TLS requests only; Drain waits
+			// for those of every protocol.
+			err := l.server.Shutdown(ctx)
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = nil
+			} else if err != nil {
+				err = fmt.Errorf("listener %s: %w", l.name, err)
+			}
+			results <- drained{left: l.handler.Drain(ctx), err: err}
+		}(l)
+	}
+	var (
+		left int
+		err  error
+	)
+	for range listeners {
+		result := <-results
+		left += result.left
+		err = errors.Join(err, result.err)
+	}
+	if left > 0 {
+		logging.ComponentWarnEvent("gateway", "standalone_drain_incomplete", map[string]interface{}{
+			"drain_timeout_seconds": int(timeout / time.Second), "in_flight": left,
+		})
+	} else {
+		logging.ComponentEvent("gateway", "standalone_drain_completed", map[string]interface{}{
+			"duration_ms": time.Since(started).Milliseconds(),
+		})
+	}
+	return err
+}
+
+var errStandaloneNeedsListener = errors.New("standalone mode needs at least one listener in the configuration")
 
 // listenNative binds every listener of cfg, on bindAddress when it is set; a
 // failure closes those bound.
 func listenNative(cfg *config.RouterConfig, bindAddress string, base gateway.Options) ([]*nativeListener, error) {
 	if len(cfg.Listeners) == 0 {
-		return nil, errors.New("standalone mode needs at least one listener in the configuration")
+		return nil, errStandaloneNeedsListener
 	}
 	var bound []*nativeListener
 	closeBound := func() {
@@ -104,17 +152,18 @@ func listenNative(cfg *config.RouterConfig, bindAddress string, base gateway.Opt
 		}
 	}
 	for _, spec := range cfg.Listeners {
-		opts := base
-		opts.Listener = spec.Name
-		handler, err := gateway.NewHandler(opts)
-		if err != nil {
-			closeBound()
-			return nil, err
-		}
 		serverOpts, err := listenerServerOptions(cfg, spec)
 		if err != nil {
 			closeBound()
 			return nil, fmt.Errorf("listener %s: %w", spec.Name, err)
+		}
+		opts := base
+		opts.Listener = spec.Name
+		opts.ReadTimeout = serverOpts.IdleTimeout
+		handler, err := gateway.NewHandler(opts)
+		if err != nil {
+			closeBound()
+			return nil, err
 		}
 		address := spec.Address
 		if bindAddress != "" {
@@ -125,9 +174,9 @@ func listenNative(cfg *config.RouterConfig, bindAddress string, base gateway.Opt
 			closeBound()
 			return nil, fmt.Errorf("listener %s: %w", spec.Name, err)
 		}
-		bound = append(bound, &nativeListener{name: spec.Name, server: gateway.NewServer(handler, serverOpts), listener: ln})
+		bound = append(bound, &nativeListener{name: spec.Name, server: gateway.NewServer(handler, serverOpts), handler: handler, listener: ln})
 		logging.ComponentEvent("router", "standalone_listener_started", map[string]interface{}{
-			"listener": spec.Name, "address": ln.Addr().String(), "api_keys": len(spec.APIKeys) > 0,
+			"listener": spec.Name, "address": ln.Addr().String(), "api_keys": len(spec.ClientKeys()) > 0,
 			"apis": spec.ServedAPIs(), "tls": serverOpts.TLS != nil,
 		})
 	}
@@ -146,7 +195,10 @@ func listenerServerOptions(cfg *config.RouterConfig, spec config.Listener) (gate
 		opts.IdleTimeout = idle
 	}
 	if spec.TLS != nil {
-		certFile, keyFile := spec.TLS.Files(cfg.ConfigBaseDir)
+		certFile, keyFile, err := listenerTLSFiles(spec.TLS, cfg.ConfigBaseDir)
+		if err != nil {
+			return opts, err
+		}
 		tlsConfig, err := gateway.LoadTLS(certFile, keyFile, certificateReloadLogger(spec.Name))
 		if err != nil {
 			return opts, fmt.Errorf("tls: %w", err)
@@ -154,6 +206,26 @@ func listenerServerOptions(cfg *config.RouterConfig, spec config.Listener) (gate
 		opts.TLS = tlsConfig
 	}
 	return opts, nil
+}
+
+// The Docker launcher maps listener paths to read-only directory mounts.
+// Leave normal path resolution in place for files without a Docker mount.
+func listenerTLSFiles(spec *config.ListenerTLS, baseDir string) (string, string, error) {
+	certFile, keyFile := spec.Files(baseDir)
+	const env = "VLLM_SR_LISTENER_TLS_PATHS"
+	if encoded := os.Getenv(env); encoded != "" {
+		var paths map[string]string
+		if err := json.Unmarshal([]byte(encoded), &paths); err != nil {
+			return "", "", fmt.Errorf("invalid %s: %w", env, err)
+		}
+		if mounted := paths[strings.TrimSpace(spec.CertFile)]; mounted != "" {
+			certFile = mounted
+		}
+		if mounted := paths[strings.TrimSpace(spec.KeyFile)]; mounted != "" {
+			keyFile = mounted
+		}
+	}
+	return certFile, keyFile, nil
 }
 
 func certificateReloadLogger(listener string) func(error) {
@@ -209,15 +281,15 @@ func (s nativeServing) Pin(_ context.Context, listener string) (gateway.Serving,
 	models, _ := lease.Snapshot.Part(configsnapshot.ComponentModelService).(*extproc.FrontendModels)
 	remote, _ := lease.Snapshot.Part(configsnapshot.ComponentUpstream).(*upstream.Set)
 	local := func(ctx context.Context, deployment string, body json.RawMessage) (int, []byte, error) {
-		result, err := models.SystemOne(ctx, deployment, body)
-		return result.Status, result.Body, err
+		return modelservice.SystemOneAnswer(models.SystemOne(ctx, deployment, body))
 	}
 	var nativeRouter systemone.Router
+	var rules systemone.ListenerRules
 	if lease.Router != nil {
-		nativeRouter = lease.Router
+		nativeRouter, rules = lease.Router, lease.Router
 	}
 	serving := gateway.Serving{
-		SystemOne:       systemone.ForClients(cfg, systemone.Handler(cfg, nativeListener, systemone.ServingInvoker(cfg, listener, nativeRouter, local, remote, models))),
+		SystemOne:       systemone.ForClients(cfg, systemone.HandlerWithRules(cfg, nativeListener, systemone.ServingInvoker(cfg, listener, nativeRouter, local, remote, models), rules, systemone.ClientAuth{Served: lease.Snapshot.ClientAuth(), Active: lease.ActiveClientAuth})),
 		RoutingDisabled: !cfg.RoutingEnabled(),
 		APIKeys:         listenerAPIKeys(cfg, listener),
 		IdentityHeaders: []string{
@@ -240,10 +312,8 @@ func (s nativeServing) Pin(_ context.Context, listener string) (gateway.Serving,
 }
 
 func listenerAPIKeys(cfg *config.RouterConfig, name string) []string {
-	for _, listener := range cfg.Listeners {
-		if listener.Name == name {
-			return listener.APIKeys
-		}
+	if listener, ok := cfg.ListenerByName(name); ok {
+		return listener.ClientKeys()
 	}
 	return nil
 }
@@ -253,16 +323,16 @@ func listenerAPIKeys(cfg *config.RouterConfig, name string) []string {
 // that names no apis serves the default APIs on every path, as before apis.
 func applyListenerAPIs(serving *gateway.Serving, cfg *config.RouterConfig, name string) {
 	serving.ListsLLM = true
-	for _, listener := range cfg.Listeners {
-		if listener.Name != name {
-			continue
-		}
-		serving.Models, _ = listener.LLMModels()
-		serving.ListsLLM = servesAnyLLM(listener)
-		serving.ListsSystemOne = listener.Serves(apiregistry.SystemOne)
-		serving.Gate = listenerGate(listener)
+	listener, ok := cfg.ListenerByName(name)
+	if !ok {
 		return
 	}
+	serving.Models, _ = listener.LLMModels()
+	serving.ListsLLM = servesAnyLLM(listener)
+	serving.ListsSystemOne = listener.Serves(apiregistry.SystemOne)
+	serving.APIPath = listener.APIPath
+	serving.Gate = listener.PathGrant
+	serving.UnservedRoute = listenerUnservedRoute(listener)
 }
 
 func servesAnyLLM(listener config.Listener) bool {
@@ -274,48 +344,35 @@ func servesAnyLLM(listener config.Listener) bool {
 	return false
 }
 
-// listenerGate answers which models a listener accepts on a request path.
-// With apis, a path of an API it does not serve, or of no API, answers 404
-// with a detail naming the listener and the APIs it serves.
-func listenerGate(listener config.Listener) func(string) ([]string, string, bool) {
-	refuse := func(path string) ([]string, string, bool) {
-		return nil, fmt.Sprintf("listener %q does not serve %s; it serves %s", listener.Name, path,
-			strings.Join(listener.ServedAPIs(), ", ")), false
-	}
-	return func(path string) ([]string, string, bool) {
+// listenerUnservedRoute is the model a request on a path is routed as when
+// it names a model the path's API does not serve, from the API's
+// unserved_models; empty for a path whose API refuses such requests.
+func listenerUnservedRoute(listener config.Listener) func(string) string {
+	return func(path string) string {
 		api, isAPI := apiregistry.ForPath(path)
 		if !isAPI {
-			if listener.APIs == nil {
-				return nil, "", true
-			}
-			return refuse(path)
+			return ""
 		}
 		entry, served := listener.API(api.Name)
 		if !served {
-			if listener.APIs == nil && api.Name == apiregistry.SystemOne {
-				// The System One API answers its own 404 there, as before.
-				return nil, "", true
-			}
-			return refuse(path)
+			return ""
 		}
-		return entry.Models, "", true
+		return entry.UnservedRoute()
 	}
 }
 
 // listenerIdentityTrust is the identity trust of the named listener in cfg,
 // which config validation has already checked.
 func listenerIdentityTrust(cfg *config.RouterConfig, name string) gateway.IdentityTrust {
-	for _, listener := range cfg.Listeners {
-		if listener.Name != name || listener.Identity == nil {
-			continue
-		}
-		peers, err := listener.Identity.PeerPrefixes()
-		if err != nil {
-			return gateway.IdentityTrust{}
-		}
-		return gateway.IdentityTrust{Headers: listener.Identity.TrustHeaders, Peers: peers}
+	listener, ok := cfg.ListenerByName(name)
+	if !ok || listener.Identity == nil {
+		return gateway.IdentityTrust{}
 	}
-	return gateway.IdentityTrust{}
+	peers, err := listener.Identity.PeerPrefixes()
+	if err != nil {
+		return gateway.IdentityTrust{}
+	}
+	return gateway.IdentityTrust{Headers: listener.Identity.TrustHeaders, Peers: peers}
 }
 
 // upstreamPart makes the upstream layer part of every configuration snapshot,
@@ -376,60 +433,20 @@ func buildUpstream(mode config.GatewayMode, cfg *config.RouterConfig, previous *
 
 // validateNativeListeners refuses a reload that changes what the native
 // gateway bound at startup: the set of listeners, or a listener's address,
-// port, timeout (also its connections' idle timeout) or TLS certificate.
+// port, timeout (also its connections' idle timeout) or TLS file paths.
 func validateNativeListeners(candidate, active *configsnapshot.Snapshot) error {
 	if active == nil {
 		return nil
 	}
-	bound := make(map[string]config.Listener, len(active.Config().Listeners))
-	for _, listener := range active.Config().Listeners {
-		bound[listener.Name] = listener
-	}
 	var reasons []configsnapshot.Reason
-	restart := func(path, message string) {
+	for _, restart := range config.ListenerRestarts(active.Config().Listeners, candidate.Config().Listeners) {
 		reasons = append(reasons, configsnapshot.Reason{
-			Stage: configsnapshot.StageValidate, Code: configsnapshot.CodeRestartRequired, Path: path,
-			Message: message + "; standalone mode binds listeners at startup, so restart the Router to apply it",
+			Stage: configsnapshot.StageValidate, Code: configsnapshot.CodeRestartRequired, Path: restart.Path,
+			Message: restart.Message + "; standalone mode binds listeners at startup, so restart the Router to apply it",
 		})
-	}
-	for _, next := range candidate.Config().Listeners {
-		path := "listeners[" + next.Name + "]"
-		previous, ok := bound[next.Name]
-		delete(bound, next.Name)
-		switch {
-		case !ok:
-			restart(path, "the listener is new")
-		case next.Address != previous.Address:
-			restart(path+".address", fmt.Sprintf("the address changes from %q to %q", previous.Address, next.Address))
-		case next.Port != previous.Port:
-			restart(path+".port", fmt.Sprintf("the port changes from %d to %d", previous.Port, next.Port))
-		case next.Timeout != previous.Timeout:
-			restart(path+".timeout", fmt.Sprintf("the timeout changes from %q to %q", previous.Timeout, next.Timeout))
-		case !sameListenerTLS(next.TLS, previous.TLS):
-			restart(path+".tls", "the TLS certificate changes")
-		}
-	}
-	for _, removed := range sortedListenerNames(bound) {
-		restart("listeners["+removed+"]", "the listener is removed")
 	}
 	if len(reasons) == 0 {
 		return nil
 	}
 	return configsnapshot.RejectReasons(configsnapshot.StageValidate, reasons)
-}
-
-func sameListenerTLS(a, b *config.ListenerTLS) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func sortedListenerNames(listeners map[string]config.Listener) []string {
-	names := make([]string, 0, len(listeners))
-	for name := range listeners {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }

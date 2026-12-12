@@ -22,6 +22,7 @@ start those inference backends.
 | [Multi-Objective](multi-objective/README.md) | Five request-facing balance, speed, cost, accuracy, and privacy profiles over one shared pool. |
 | [Vela AMD](vela-amd/README.md) | Explicit AMD execution of the Vela decision model and Vela 1.0 Embedding, with semantic routing and document retrieval. |
 | [Privacy-First](privacy/README.md) | Local containment for sensitive and suspicious requests. |
+| [Standalone Greeting](standalone-greetings/README.md) | Opt-in deterministic routing of initial greeting-only requests to a lightweight model. |
 
 The [built-in virtual model catalog](built-in/README.md) is a separate
 distribution surface. Its [MoM V1 Model
@@ -47,9 +48,9 @@ Multi-profile recipes expose named virtual model IDs through top-level
 
 ## Use a built-in Recipe
 
-Start `vllm-sr serve`, connect your Models, then open **Build →
-Mixture-of-Models → Recipes** in Dashboard. Under **Built-in recipes**, choose
-**Create model** on a Recipe, enter its public model name and optional aliases,
+Start `vllm-sr serve`, connect your Models, then open **Routing → Recipes** in
+Dashboard. On the **Recipes** tab, choose **Create model** on a built-in Recipe,
+enter its public model name and optional aliases,
 and assign connected Models to each decision that calls one. Creating the model
 adds the Recipe and its entrypoint to the active configuration. The Recipe
 contains routing policy; it does not start physical model engines or embed

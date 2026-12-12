@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -125,8 +124,16 @@ func (c *RouterConfig) GetModelForDecisionIndex(index int) string {
 // endpoint groups) resolves to the same owner on every load instead of
 // following Go's randomized map iteration order.
 func (c *RouterConfig) resolveModelConfig(modelName string) (ModelParams, bool) {
+	_, params, ok := c.resolveModelConfigEntry(modelName)
+	return params, ok
+}
+
+// resolveModelConfigEntry is resolveModelConfig with the configured name the
+// model resolved to; an external model ID shared by several models resolves
+// to the first by name.
+func (c *RouterConfig) resolveModelConfigEntry(modelName string) (string, ModelParams, bool) {
 	if params, ok := c.ModelConfig[modelName]; ok {
-		return params, true
+		return modelName, params, true
 	}
 	owners := make([]string, 0, len(c.ModelConfig))
 	for name := range c.ModelConfig {
@@ -137,11 +144,11 @@ func (c *RouterConfig) resolveModelConfig(modelName string) (ModelParams, bool) 
 		params := c.ModelConfig[name]
 		for _, extID := range params.ExternalModelIDs {
 			if extID == modelName {
-				return params, true
+				return name, params, true
 			}
 		}
 	}
-	return ModelParams{}, false
+	return "", ModelParams{}, false
 }
 
 // GetModelPricing returns pricing per 1M tokens and its currency for the given model.
@@ -181,6 +188,22 @@ func (c *RouterConfig) GetModelAPIFormat(modelName string) string {
 	return APIFormatChatCompletions
 }
 
+// ModelPublisher is the publisher of the model's card, by its canonical name
+// or an adapter's, such as Anthropic or OpenAI; empty when the card names
+// none.
+func (c *RouterConfig) ModelPublisher(modelName string) string {
+	if c == nil || c.ModelConfig == nil {
+		return ""
+	}
+	if modelConfig, ok := c.ModelConfig[modelName]; ok {
+		return modelConfig.Publisher
+	}
+	if _, baseConfig, ok := c.resolveLoRABaseModel(modelName); ok {
+		return baseConfig.Publisher
+	}
+	return ""
+}
+
 // GetModelAccessKey returns the access key for the given model.
 func (c *RouterConfig) GetModelAccessKey(modelName string) string {
 	return c.GetModelAccessKeyForProvider(modelName, "")
@@ -193,21 +216,21 @@ func (c *RouterConfig) GetModelAccessKeyForProvider(modelName, provider string) 
 	if c == nil || c.ModelConfig == nil {
 		return ""
 	}
+	// The loader already expanded each key once; it is used as it stands.
 	if modelConfig, ok := c.ModelConfig[modelName]; ok {
-		if rawKey := modelConfig.AccessKeys[provider]; rawKey != "" {
-			return os.ExpandEnv(rawKey)
+		if key := modelConfig.AccessKeys[provider]; key != "" {
+			return key
 		}
-		if rawKey := modelConfig.AccessKey; provider == "" && rawKey != "" {
-			expandedKey := os.ExpandEnv(rawKey)
-			return expandedKey
+		if provider == "" && modelConfig.AccessKey != "" {
+			return modelConfig.AccessKey
 		}
 	}
 	if _, baseConfig, ok := c.resolveLoRABaseModel(modelName); ok {
-		if rawKey := baseConfig.AccessKeys[provider]; rawKey != "" {
-			return os.ExpandEnv(rawKey)
+		if key := baseConfig.AccessKeys[provider]; key != "" {
+			return key
 		}
-		if provider == "" && baseConfig.AccessKey != "" {
-			return os.ExpandEnv(baseConfig.AccessKey)
+		if provider == "" {
+			return baseConfig.AccessKey
 		}
 	}
 	return ""

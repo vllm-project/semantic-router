@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,11 @@ func (publishingWarmed) Discard() {}
 
 func newSnapshotAPIServer(t *testing.T, reject error) (*ClassificationAPIServer, *configsnapshot.Manager, string) {
 	t.Helper()
-	path := writeDeployTestBaseConfig(t)
+	return newSnapshotAPIServerAt(t, writeDeployTestBaseConfig(t), reject)
+}
+
+func newSnapshotAPIServerAt(t *testing.T, path string, reject error) (*ClassificationAPIServer, *configsnapshot.Manager, string) {
+	t.Helper()
 	startup, err := config.Parse(path)
 	if err != nil {
 		t.Fatal(err)
@@ -201,5 +206,124 @@ func TestConfigMutationNACKCarriesRedactedReasons(t *testing.T) {
 	hash := readConfigHash(t, server)
 	if hash.ActiveVersion != 1 || hash.LastRejection == nil || hash.LastRejection.Reasons[0].Message != reason.Message {
 		t.Fatalf("config hash after NACK = %+v", hash)
+	}
+}
+
+// An operator-chosen tag names the serving document on the hash read and
+// on config reads, so a config can be quoted by name instead of by hash.
+func TestConfigReadNamesTheServingTag(t *testing.T) {
+	path := writeDeployTestBaseConfig(t)
+	document, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document = append(document, []byte("tag: cfg-7\n")...)
+	if err := os.WriteFile(path, document, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server, _, _ := newSnapshotAPIServerAt(t, path, nil)
+	recorder := httptest.NewRecorder()
+	server.setupRoutes().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, apiConfigPath, nil))
+	if got := recorder.Header().Get(headers.VSRConfigTag); got != "cfg-7" {
+		t.Fatalf("%s = %q, want cfg-7", headers.VSRConfigTag, got)
+	}
+	hash := readConfigHash(t, server)
+	if hash.ActiveTag != "cfg-7" {
+		t.Fatalf("active tag = %q", hash.ActiveTag)
+	}
+}
+
+func TestConfigReadOmitsAnUnsetTag(t *testing.T) {
+	server, _, _ := newSnapshotAPIServer(t, nil)
+	recorder := httptest.NewRecorder()
+	server.setupRoutes().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, apiConfigPath, nil))
+	if got, ok := recorder.Header()[http.CanonicalHeaderKey(headers.VSRConfigTag)]; ok {
+		t.Fatalf("%s = %q without a tag", headers.VSRConfigTag, got)
+	}
+	if hash := readConfigHash(t, server); hash.ActiveTag != "" {
+		t.Fatalf("active tag = %q without one", hash.ActiveTag)
+	}
+}
+
+// A tag-only reload publishes a new generation whose document differs only in
+// its tag. A hash read while generations swap must come back with its own
+// version and tag, never with another generation's (or with none). Both
+// generations come from one Manager, so their versions differ too.
+func TestConfigHashKeepsHashVersionAndTagTogetherAcrossReloads(t *testing.T) {
+	type generation struct {
+		cfg      *config.RouterConfig
+		snapshot *configsnapshot.Snapshot
+		tag      string
+	}
+	base := writeDeployTestBaseConfig(t)
+	baseDocument, err := os.ReadFile(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := configsnapshot.NewManager(configsnapshot.Options{})
+	install := func(tag string) generation {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		document := append(append([]byte(nil), baseDocument...), []byte("tag: "+tag+"\n")...)
+		if err := os.WriteFile(path, document, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Parse(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := manager.Install(context.Background(), configsnapshot.Update{
+			Origin: configsnapshot.Origin{Source: configsnapshot.SourceStartup}, Config: cfg, Document: document,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.DocumentHash == "" || snapshot.Hash() != cfg.DocumentHash {
+			t.Fatalf("config hash %q, snapshot hash %q", cfg.DocumentHash, snapshot.Hash())
+		}
+		return generation{cfg: cfg, snapshot: snapshot, tag: tag}
+	}
+	generations := []generation{install("cfg-1"), install("cfg-2")}
+	if generations[0].cfg.DocumentHash == generations[1].cfg.DocumentHash {
+		t.Fatal("a tag-only change must change the document hash")
+	}
+	if generations[0].snapshot.Version() == generations[1].snapshot.Version() {
+		t.Fatalf("both generations have version %d; they must differ to check active_version", generations[0].snapshot.Version())
+	}
+
+	registry := routerruntime.NewRegistry(generations[0].cfg)
+	publish := func(g generation) {
+		registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{Config: g.cfg, ConfigSnapshot: g.snapshot})
+	}
+	publish(generations[0])
+	server := &ClassificationAPIServer{configPath: base, runtimeRegistry: registry}
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				publish(generations[i%2])
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+
+	byHash := map[string]generation{}
+	for _, g := range generations {
+		byHash[g.cfg.DocumentHash] = g
+	}
+	for i := 0; i < 2000; i++ {
+		got := readConfigHash(t, server)
+		want, ok := byHash[got.ActiveRuntimeHash]
+		if !ok {
+			t.Fatalf("read %d: active hash %q is neither generation", i, got.ActiveRuntimeHash)
+		}
+		if got.ActiveTag != want.tag || got.ActiveVersion != want.snapshot.Version() {
+			t.Fatalf("read %d: hash %s came back with tag %q version %d, want tag %q version %d",
+				i, got.ActiveRuntimeHash[:12], got.ActiveTag, got.ActiveVersion, want.tag, want.snapshot.Version())
+		}
 	}
 }

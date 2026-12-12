@@ -34,6 +34,11 @@ func CapOutputTokens(request *Request, limit *int) bool {
 		return false
 	}
 	request.Sampling.MaxOutputTokens = Int64(int64(*limit))
+	// Thinking counts toward the output bound, so a budget the cap no longer
+	// leaves room for drops to the largest one below it.
+	if request.ReasoningBudgetTokens != nil && *request.ReasoningBudgetTokens >= int64(*limit) {
+		request.ReasoningBudgetTokens = Int64(int64(*limit) - 1)
+	}
 	return true
 }
 
@@ -57,6 +62,8 @@ func ValidateBlockableRequestField(field string) error {
 		return fmt.Errorf("empty parameter name cannot be blocked")
 	case "model", "messages":
 		return fmt.Errorf("required semantic field %q cannot be blocked", field)
+	case "stream":
+		return fmt.Errorf("blocked_params cannot include stream: the Router streams the answer when the client asks for a stream")
 	case "frequency_penalty",
 		"presence_penalty",
 		"max_tokens", "max_completion_tokens", "max_output_tokens",
@@ -67,6 +74,7 @@ func ValidateBlockableRequestField(field string) error {
 		"temperature",
 		"top_p",
 		"min_p",
+		"logit_bias",
 		"repetition_penalty",
 		"cache_salt",
 		"prompt_cache_key",
@@ -81,7 +89,6 @@ func ValidateBlockableRequestField(field string) error {
 		"metadata",
 		"store",
 		"auto_store",
-		"stream",
 		"stream_options",
 		"verbosity", "text.verbosity",
 		"user",
@@ -147,6 +154,10 @@ func BlockRequestField(request *Request, field string) (bool, error) {
 		changed := request.Sampling.MinP != nil
 		request.Sampling.MinP = nil
 		return changed, nil
+	case "logit_bias":
+		changed := len(request.Sampling.LogitBias) > 0
+		request.Sampling.LogitBias = nil
+		return changed, nil
 	case "repetition_penalty":
 		changed := request.Sampling.RepetitionPenalty != nil
 		request.Sampling.RepetitionPenalty = nil
@@ -204,9 +215,9 @@ func BlockRequestField(request *Request, field string) (bool, error) {
 		request.AutoStore = nil
 		return changed, nil
 	case "stream":
-		changed := request.Stream
-		request.Stream = false
-		return changed, nil
+		// The Router sends the backend the transport the client asked for and
+		// answers in it, so removing stream would hand a stream reader JSON.
+		return false, fmt.Errorf("transport field %q cannot be blocked", field)
 	case "stream_options":
 		changed := request.StreamOptions.IncludeUsage != nil || request.StreamOptions.IncludeObfuscation != nil
 		request.StreamOptions = StreamOptions{}

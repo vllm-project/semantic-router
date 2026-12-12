@@ -1,7 +1,7 @@
 ---
 title: "vela3-fast"
 sidebar_label: "vela3-fast"
-sidebar_position: 2
+sidebar_position: 3
 description: "The default decision model."
 custom_edit_url: null
 ---
@@ -61,11 +61,12 @@ answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
 - x86-64 CPU with AVX2 (BF16 emulated) (`cpu:x86_64:avx2:bf16_emulated`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 
 Where a hardware reference and its device class's are both recorded, the
 hardware one is checked.
 
-On an AMD GPU or an NVIDIA GPU no reference is recorded, so the model serves
+On an AMD GPU no reference is recorded, so the model serves
 there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
@@ -135,5 +136,6 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/vela3-fast) on Hugging Face
 - [vela3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3-parity.md) record
+- [cuda-vela3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-parity.md) record
 - [vela3-router-signals](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3-router-signals.md) record
 - [Vela 3.0](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ

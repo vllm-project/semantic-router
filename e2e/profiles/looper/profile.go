@@ -15,7 +15,7 @@ const (
 )
 
 var gatewayResources = []string{
-	"deploy/kubernetes/routing-strategies/aigw-resources/base-model.yaml",
+	"e2e/profiles/looper/manifests/backend.yaml",
 	"deploy/kubernetes/routing-strategies/aigw-resources/gwapi-resources.yaml",
 }
 
@@ -33,7 +33,6 @@ func NewProfile() *Profile {
 		ResourceManifests:        gatewayResources,
 		WaitDeployments: []helpers.DeploymentRef{
 			{Namespace: "default", Name: "looper-provider-mocker"},
-			{Namespace: "default", Name: "vllm-llama3-8b-instruct"},
 		},
 	})}
 }
@@ -60,6 +59,7 @@ func (p *Profile) Teardown(ctx context.Context, opts *framework.TeardownOptions)
 func (p *Profile) GetTestCases() []string {
 	return []string{
 		"looper-ratings-happy-path",
+		"looper-ratings-stream-multiple-choices",
 		"looper-fusion-analysis-modes",
 		"looper-fusion-synthesis-trace",
 		"looper-fusion-usable-quorum",
@@ -72,6 +72,11 @@ func (p *Profile) GetTestCases() []string {
 		"looper-fusion-quorum-fallback-anthropic",
 		"looper-fusion-quorum-fallback-responses",
 		"looper-fusion-quorum-caller-cancellation",
+		"looper-fusion-streaming-paced-ttft",
+		"looper-fusion-streaming-public-contract",
+		"looper-fusion-streaming-replay-accounting",
+		"looper-streaming-buffered-fallbacks",
+		"looper-fusion-streaming-cancellation",
 	}
 }
 

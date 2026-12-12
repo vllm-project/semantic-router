@@ -1,5 +1,7 @@
 package config
 
+import "strings"
+
 // Projections contains derived routing constructs that coordinate or synthesize
 // routing outputs from base signals without redefining the detector surface.
 type Projections struct {
@@ -31,8 +33,10 @@ type ProjectionScoreInput struct {
 	Name        string  `yaml:"name,omitempty"`
 	Weight      float64 `yaml:"weight"`
 	ValueSource string  `yaml:"value_source,omitempty"`
-	Match       float64 `yaml:"match,omitempty"`
-	Miss        float64 `yaml:"miss,omitempty"`
+	// Match is the binary value of a matched signal; omitted means 1, so an
+	// explicit 0 stays 0.
+	Match *float64 `yaml:"match,omitempty"`
+	Miss  float64  `yaml:"miss,omitempty"`
 }
 
 // ProjectionCatalogEntry is the canonical public identity for one projection
@@ -53,7 +57,15 @@ func ProjectionCatalog() []ProjectionCatalogEntry {
 	return append([]ProjectionCatalogEntry(nil), projectionCatalog...)
 }
 
+// ProjectionInputImageFeatures reads built-in current-turn image evidence.
+const ProjectionInputImageFeatures = "image_features"
+
+func IsImageFeatureProjectionInput(name, source string) bool {
+	return (name == "blur" || name == "edge_density") && strings.EqualFold(strings.TrimSpace(source), ProjectionValueSourceRaw)
+}
+
 var supportedProjectionInputTypes = []string{
+	ProjectionInputImageFeatures,
 	SignalTypeKeyword,
 	SignalTypeDomain,
 	SignalTypeFactCheck,

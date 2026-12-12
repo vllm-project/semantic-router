@@ -36,7 +36,11 @@ document. Do not maintain a second, hand-converted configuration.
 
 ```yaml
 configOverride:
-  version: v0.3
+  version: v0.5
+  listeners:
+    - name: http-8899
+      address: 0.0.0.0
+      port: 8899
   providers:
     defaults:
       model: my-model
@@ -46,10 +50,8 @@ configOverride:
           - name: primary
             endpoint: my-vllm.default.svc.cluster.local:8000
             provider: vllm
-  routing:
-    modelCards:
-      - name: my-model
-    decisions: []
+  recipes:
+    - name: default
 ```
 
 Replace the model and endpoint and add the signals, decisions, algorithms, and
@@ -141,6 +143,28 @@ make helm-uninstall
 Run `make help` for supported variables such as release, namespace, context,
 and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
+
+Leave `dashboard.persistence.existingClaim` unset to keep the chart-managed
+Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
+value to the PVC the same release manages. To switch to an independently
+managed PVC, migrate the Dashboard data before changing the setting.
+
+### Upgrade a Router using an exclusive model PVC
+
+A Router mounting a `ReadWriteOncePod` model PVC uses the `Recreate` Deployment
+strategy. Keep the Router at one replica and cap any autoscaler at one. The Router
+is unavailable from the time the old Pod exits until the replacement is ready.
+Other model PVC access modes use Kubernetes' default rolling update.
+
+For an existing `ReadWriteOncePod` claim, set `persistence.accessMode` to
+`ReadWriteOncePod` to select `Recreate` without reading the PVC. An upgrade
+that only sets `persistence.existingClaim` keeps the default rolling update
+and works with a Helm identity that cannot read the claim.
+
+Set `persistence.accessMode: auto` to opt in to detection. Cluster-backed
+renders then read the PVC in the Router's namespace and require permission to
+get it. For offline rendering, set the actual access mode. A chart-created model
+PVC defaults to `ReadWriteOnce`, including when the mode is set to `auto`.
 
 ## Validate chart changes
 

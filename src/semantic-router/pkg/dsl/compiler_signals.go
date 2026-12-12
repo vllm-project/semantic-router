@@ -58,6 +58,17 @@ func (c *Compiler) compileKeywordSignal(s *SignalDecl) {
 	if v, ok := getBoolField(s.Fields, "include_history"); ok {
 		rule.IncludeHistory = v
 	}
+	if input, ok := s.Fields["input"].(ObjectValue); ok {
+		if v, ok := getBoolField(input.Fields, "tool_results"); ok {
+			rule.Input.ToolResults = v
+		}
+		if v, ok := getBoolField(input.Fields, "request"); ok {
+			rule.Input.Request = &v
+		}
+	}
+	if v, ok := getStringField(s.Fields, "on_unscanned"); ok {
+		rule.OnUnscanned = v
+	}
 	var err error
 	if rule.Count, err = numericPredicateField(s.Fields, "count"); err != nil {
 		c.addError(s.Pos, "keyword signal %q: %v", s.Name, err)
@@ -150,6 +161,26 @@ func (c *Compiler) compileInputModalitySignal(s *SignalDecl) {
 		return
 	}
 	c.config.InputModalityRules = append(c.config.InputModalityRules, rule)
+}
+
+func (c *Compiler) compileAgentSignal(s *SignalDecl) {
+	payload := fieldsToMap(s.Fields)
+	payload["name"] = s.Name
+	raw, err := yaml.Marshal(payload)
+	if err != nil {
+		c.addError(s.Pos, "failed to encode agent signal %q: %v", s.Name, err)
+		return
+	}
+	var rule config.AgentRule
+	if err := yaml.UnmarshalStrict(raw, &rule); err != nil {
+		c.addError(s.Pos, "failed to decode agent signal %q: %v", s.Name, err)
+		return
+	}
+	if err := config.ValidateAgentRuleContract(rule); err != nil {
+		c.addError(s.Pos, "agent signal %q: %v", s.Name, err)
+		return
+	}
+	c.config.AgentRules = append(c.config.AgentRules, rule)
 }
 
 func (c *Compiler) compileSystemOneSignal(s *SignalDecl) {

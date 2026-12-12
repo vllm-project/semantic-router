@@ -87,7 +87,10 @@ paths:
         videos, then one other item) are read in front of that item, as `images` and `videos` are; errors are the
         standard `detail` (a list on a 422) with the flat `code`, `question`, `state`, `reason` and `limit`; and an
         overloaded process answers 529 with Retry-After. Under `vllm-sr/4.0` the requests of /v1/decisions below
-        are read as they are, and an error adds `detail` and the flat fields beside `error`.
+        are read as they are, and an error adds `detail` and the flat fields beside `error`. A state that gives no
+        text (`""`, only white space, or an object without a part) is refused with 400 `invalid_request` unless the
+        request has an image, a video or an asset; a state of another JSON type is refused the same way, naming the
+        state.
 
         In the internal form: the requests of /v1/decisions: a standard request (`state` and `questions`) or a batch of named
         standard requests (`states`), whose answers come back under the same names. A request any of whose
@@ -136,7 +139,9 @@ paths:
         repeat the batch's `model`), answered under the same names in `responses`, each as it would be alone
         on /v1/systemone. A failed question answers the batch as /v1/systemone answers a batch, with its
         request's name as the error's `state`. An object state without `roles` gives no part a role under
-        `vllm-sr/5.0` and keeps 4.0's implicit roles under `vllm-sr/4.0`.
+        `vllm-sr/5.0` and keeps 4.0's implicit roles under `vllm-sr/4.0`. A state that gives no text (`""`, only
+        white space, or an object without a part) is refused with 400 `invalid_request` unless the request has an
+        image, a video or an asset; a state of another JSON type is refused the same way, naming the state.
       requestBody:
         required: true
         content:
@@ -415,7 +420,7 @@ components:
       # A client that leaves roles unset must omit the member: null means no roles.
       x-omitempty: true
       description: |
-        What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3): the `user`'s
+        What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3, vela3_pico): the `user`'s
         content, `context`, or the `answer` under check; a key without one is context. Omitted, the keys name
         their parts as `state` says (vllm-sr/4.0's implicit roles). Null gives no part a role: the whole state is
         the user's content, as a vllm-sr/5.0 request without roles has it. Other families read the state as they
@@ -509,14 +514,16 @@ components:
         JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
         `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
         pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-        invalid_request, as it does a malformed image.
+        invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+        `image_format`), as an animated asset is. A model with `limits.max_images` reads at most that many,
+        the state's assets included; more fail the request with invalid_request, reason `image_count`.
       items:
         type: string
     DecisionVideos:
       type: array
       description: |
         Videos every question of the state sees, after its images, for models whose card lists the `video`
-        modality: base64 MP4, WebM, QuickTime or Matroska data URLs (`data:video/mp4;base64,...`), each at most
+        modality: base64 MP4, WebM, QuickTime, Matroska or MPEG-TS data URLs (`data:video/mp4;base64,...`), each at most
         `limits.video_max_bytes` bytes, `limits.video_max_seconds` seconds and `limits.video_source_max_pixels`
         pixels per frame. The model reads `limits.video_fps` frames per second, at least 4 and at most
         `limits.video_max_frames` spread over the whole video, each at up to `limits.video_max_pixels` pixels;
@@ -1051,11 +1058,16 @@ components:
         tokens:
           type: integer
           minimum: 2
-          description: Window size including special tokens.
+          description: >-
+            Window size including special tokens. A size that leaves no room
+            for content after the head's special tokens fails the request.
         overlap:
           type: integer
           minimum: 0
-          description: Content tokens shared by neighbouring windows.
+          description: >-
+            Content tokens shared by neighbouring windows. An overlap that is
+            not smaller than the content width (tokens minus special tokens)
+            fails the request.
     ClassifyResponse:
       type: object
       required: [model, head, kind, labels, results, usage]
@@ -1490,7 +1502,7 @@ components:
             Why an image, video, asset or body was rejected, or the failed question's reason (QuestionReason).
             These fixed words never carry request data, so a gateway may show them where it must not show
             `message`.
-          enum: [image_format, image_too_large, image_pixels, image_aspect_ratio, image_malformed, image_unsupported, video_format, video_too_large, video_too_long, video_pixels, video_aspect_ratio, video_malformed, video_tokens, video_unsupported, encoding_unsupported, encoding_malformed, multipart_malformed, asset_malformed, asset_unreferenced, asset_reference, asset_uses, request_tokens, question_malformed, type_unsupported, box_unsupported, track_unsupported, question_images_unsupported, box_needs_image, box_target_ambiguous, video_needed, video_target_ambiguous, box_video_too_long, at_out_of_range, preset_unknown, input_malformed, question_tokens, require_full_input, scan_budget, model_output, deadline, model_unavailable]
+          enum: [image_format, image_too_large, image_pixels, image_aspect_ratio, image_malformed, image_unsupported, image_count, video_format, video_too_large, video_too_long, video_pixels, video_aspect_ratio, video_malformed, video_tokens, video_unsupported, encoding_unsupported, encoding_malformed, multipart_malformed, asset_malformed, asset_unreferenced, asset_reference, asset_uses, request_tokens, question_malformed, type_unsupported, box_unsupported, track_unsupported, question_images_unsupported, box_needs_image, box_target_ambiguous, video_needed, video_target_ambiguous, box_video_too_long, at_out_of_range, preset_unknown, input_malformed, question_tokens, require_full_input, scan_budget, model_output, deadline, model_unavailable]
         question:
           type: string
           description: |
@@ -1506,8 +1518,8 @@ components:
           type: integer
           description: |
             The limit `reason` names when one was broken: bytes for `*_too_large`, pixels for `*_pixels`, seconds
-            for `video_too_long`, input tokens for `video_tokens` and the longer side over the shorter for
-            `*_aspect_ratio`.
+            for `video_too_long`, input tokens for `video_tokens`, the longer side over the shorter for
+            `*_aspect_ratio` and images for `image_count`.
     ModelList:
       type: object
       required: [object, data, api_version, limits, models]
@@ -1801,6 +1813,11 @@ components:
         image_max_bytes:
           type: integer
           description: Models that read images; the most bytes one supplied image may have (16 MiB for Decision 3.0).
+        max_images:
+          type: integer
+          description: |
+            Models that read images; the most images one decisions request may carry, the state's assets included.
+            More fail the request with `image_count`. Absent when only the token limits bound the count.
         video_fps:
           type: number
           description: Models that read videos; the frames per second the model samples.
@@ -1862,6 +1879,12 @@ components:
           description: |
             The most input tokens one question of a Decision model may have, as configured; null keeps the
             package's limit. The limit the model applies is the card's `limits.max_input_tokens`.
+        layer_yield_tokens:
+          type: integer
+          minimum: 0
+          description: |
+            A batch of more tokens than this pauses between its backbone layers, so waiting batches within it whose
+            requests are expected to finish first run before it continues; 0 never pauses.
     GoldenStatus:
       type: object
       required: [status]

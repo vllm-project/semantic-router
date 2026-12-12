@@ -1,0 +1,87 @@
+recipes:
+  - name: default
+    signals:
+      keywords:
+        # Cues for how an agent session's instruction relates to the last
+        # answer, in English and Chinese: the deterministic reading a
+        # session's rules fall back on when the decision model's continuity,
+        # feedback and pace answers are missing. Each is anchored. The
+        # satisfied, side and back cues open the instruction, and the wrong cue
+        # refers to the last answer, so a task that mentions failures, such as
+        # "fix anything that fails", is not a complaint. The faster and deeper
+        # cues ask the assistant itself for speed or care, so a task such as
+        # "make the build faster" is neither, and a limit on the answer's
+        # length or format, such as "one sentence", is no ask for speed.
+        - name: satisfied_cue
+          description: The instruction opens by approving the last answer or by asking to go on.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\A[\s"“*]*(?:looks good|looks great|lgtm|good|great|nice|perfect|excellent|awesome|thanks|thank you|ok|okay|cool|that works|it works|continue|keep going|go on|go ahead|carry on|next)\b'
+            - '\A[\s"“*]*(?:好的|很好|不错|没错|可以了|谢谢|继续|接着|好[，,。.!！ ])'
+          case_sensitive: false
+        - name: side_cue
+          description: The instruction says it asks about another topic.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\b(?:unrelated|different topic|separate question|side question|off[- ]topic|by the way|btw)\b'
+            - '(?i)\A[\s"“*]*(?:quick question|random question)\b'
+            - '(?:顺便问|另外问|题外话|无关的问题|插一句)'
+          case_sensitive: false
+        - name: back_cue
+          description: The instruction opens by going back to an earlier task.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\A[\s"“*]*(?:back to|returning to|going back to|now back to|ok,? back to)\b'
+            - '\A[\s"“*]*(?:回到|再回到|回头看)'
+          case_sensitive: false
+        - name: wrong_cue
+          description: The instruction says the last answer is wrong or still fails.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\b(?:that|this|it|your (?:answer|fix|change|code|patch))(?:''s| is| was)? (?:wrong|incorrect|not right|broken)\b'
+            - '(?i)\b(?:that|this|it)(?: still)? (?:doesn.?t|does not|didn.?t|did not) work\b'
+            - '(?i)\bstill (?:fails|failing|broken|crashes|crashing|wrong|doesn.?t work|does not work|the same error)\b'
+            - '(?i)\b(?:you broke|not what i asked|try again|redo it)\b'
+            - '(?:不对(?:[^称]|$)|(?:^|[^没])错了|还是不行|还是报错|还是失败|不是我要的|重新来)'
+          case_sensitive: false
+        - name: approach_cue
+          description: The instruction asks for another approach.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\b(?:another|a different|other) (?:approach|way|method|solution)\b'
+            - '(?:换个思路|换个方法|换一种方法|换种方式)'
+          case_sensitive: false
+        - name: faster_cue
+          description: The instruction asks the assistant for speed or less depth.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\A[\s"“*]*(?:quick(?:ly)?|faster|quicker|hurry(?: up)?|asap)\s*[,:;!]'
+            - '(?i)\b(?:answer|respond|reply) (?:faster|quicker|quickly)\b'
+            - '(?i)\b(?:faster|quicker),? please\b'
+            - '(?i)\b(?:hurry up|please hurry|in a hurry)\b'
+            - '(?i)\b(?:just|only) (?:give me )?the (?:answer|result|code|command|number|name)\b'
+            - '(?i)\b(?:skip|without|spare me) the (?:explanation|explaining|reasoning|details)\b'
+            - '(?i)\bno (?:explanation|explaining) (?:needed|necessary|please)\b'
+            - '(?i)\bdon.?t (?:explain|elaborate|overthink)\b'
+            - '(?:\A|[，,。.!！；;]\s*)(?:快点|快一点|赶紧|赶快|尽快)(?:[，,。.!！：:；; ]|回答|说|给)'
+            - '(?:直接给(?:我)?(?:答案|结果|代码|命令)|只要(?:答案|结果)(?:[，,。.!！]|\z|就行|即可)|别解释|不用解释|不要解释|不用想太多)'
+          case_sensitive: false
+        - name: deeper_cue
+          description: The instruction asks the assistant for more careful or thorough reasoning.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\bthink (?:harder|more carefully|carefully|it through|this through|step by step|deeply|again)\b'
+            - '(?i)\btake your time\b'
+            - '(?i)\bbe (?:more )?(?:careful|thorough|rigorous)\b'
+            - '(?i)\bdouble[- ]check (?:your|the) (?:reasoning|work|answer|logic|math)\b'
+            - '(?i)\breason (?:carefully|step by step|it through)\b'
+            - '(?i)\b(?:slow down|don.?t rush)\b'
+            - '(?:仔细想|好好想|认真想|认真思考|想清楚|慢慢想|慢慢来|别着急|不要着急|多想想|深入思考|一步一步地?(?:想|推理|思考)|再(?:仔细)?检查一下(?:你的)?(?:推理|答案|思路))'
+          case_sensitive: false

@@ -5,12 +5,12 @@ Science Questions - multiple choice science questions requiring
 scientific reasoning and knowledge application.
 """
 
+from __future__ import annotations
+
 import os
 import random
 import sys
-from typing import List, Optional, Tuple
 
-import numpy as np
 import pandas as pd
 from datasets import load_dataset
 
@@ -45,7 +45,7 @@ class SciQDataset(DatasetInterface):
         self._dataset_cache = pd.DataFrame(dataset)
         return self._dataset_cache
 
-    def _get_categories(self) -> List[str]:
+    def _get_categories(self) -> list[str]:
         """Get available categories in SciQ dataset."""
         if self._categories_cache is not None:
             return self._categories_cache
@@ -54,16 +54,16 @@ class SciQDataset(DatasetInterface):
         self._categories_cache = ["default"]
         return self._categories_cache
 
-    def get_available_categories(self) -> List[str]:
+    def get_available_categories(self) -> list[str]:
         """Get list of all available categories in the dataset."""
         return self._get_categories()
 
     def load_dataset(
         self,
-        categories: Optional[List[str]] = None,
-        samples_per_category: Optional[int] = None,
+        categories: list[str] | None = None,
+        samples_per_category: int | None = None,
         seed: int = 42,
-    ) -> Tuple[List[Question], DatasetInfo]:
+    ) -> tuple[list[Question], DatasetInfo]:
         """Load SciQ dataset with optional filtering and sampling."""
         df = self._load_raw_dataset()
         available_categories = self._get_categories()
@@ -82,13 +82,11 @@ class SciQDataset(DatasetInterface):
 
         # Sample questions if specified
         if samples_per_category:
-            np.random.seed(seed)
-            random.seed(seed)
-
             sample_size = min(samples_per_category, len(df))
             df = df.sample(n=sample_size, random_state=seed)
 
         # Convert to Question objects
+        options_rng = random.Random(seed)
         questions = []
         for _, row in df.iterrows():
             question_text = row["question"]
@@ -96,22 +94,20 @@ class SciQDataset(DatasetInterface):
 
             # Build options list
             options = [
-                row["correct_answer"],
+                correct_answer,
                 row["distractor1"],
                 row["distractor2"],
                 row["distractor3"],
             ]
             # Shuffle options and find correct index
-            random.seed(42)  # Fixed seed for reproducible option order
-            shuffled_options = options.copy()
-            random.shuffle(shuffled_options)
-            correct_idx = shuffled_options.index(correct_answer)
+            options_rng.shuffle(options)
+            correct_idx = options.index(correct_answer)
             correct_letter = chr(65 + correct_idx)  # A, B, C, D
 
             question = Question(
                 question_id=f"sciq_{len(questions)}",
                 question=question_text,
-                options=shuffled_options,
+                options=options,
                 correct_answer=correct_letter,
                 category="default",
                 cot_content=None,

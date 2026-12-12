@@ -209,10 +209,13 @@ func apiInventoryRoutes() []apiRoute {
 func apiOpenAIDataRoutes() []apiRoute {
 	return []apiRoute{
 		managedRoute(
-			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "OpenAI-compatible public model and Entrypoint listing"},
+			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "List OpenAI-compatible models visible to the caller"},
 			routePolicy{Permission: PermConfigRead, Sensitivity: SensitivityConfig},
 			(*ClassificationAPIServer).handleOpenAIModels,
-			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Successful response"),
+			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Model listing, with an empty data array if no model is visible"),
+			responseHeaders(http.StatusOK, map[string]OpenAPIHeader{
+				"Cache-Control": {Description: "The listing is specific to the caller.", Schema: OpenAPISchema{Type: "string", Enum: []string{"no-store"}}},
+			}),
 		),
 	}
 }
@@ -239,6 +242,19 @@ func apiObservabilityRoutes() []apiRoute {
 			jsonResponse[RouterOutcomeResponse](http.StatusOK, "Successful response"),
 			errorResponses(400, 404, 409, 429, 503),
 			jsonBodyFor[RouterOutcomeRequest](),
+		),
+		managedRoute(
+			EndpointMetadata{
+				Path:        apiObservabilityToolEventsPath,
+				Method:      "POST",
+				Description: "Report a harness session's tool calls for Router Replay's run view: each call's tool name, call id, start and end, outcome, and when it was put to approval, never its input or output. Router Replay joins them to the run's tool calls by session and call id.",
+			},
+			routePolicy{Permission: PermLearningIngest, Sensitivity: SensitivityMutation, AuditAction: AuditActionToolEventIngest},
+			(*ClassificationAPIServer).handleRouterToolEvents,
+			pluginOperationFor(config.DecisionPluginRouterReplay, "mutation"),
+			jsonResponse[ToolEventsResponse](http.StatusOK, "Successful response"),
+			errorResponses(400, 404, 413, 429, 503),
+			strictJSONBodyWithLimitFor[ToolEventsRequest](toolEventsRequestLimit),
 		),
 	}
 }
@@ -429,7 +445,7 @@ func apiNonRecipeConfigRoutes() []apiRoute {
 			routePolicy{Permission: PermConfigRead, Sensitivity: SensitivityConfig},
 			(*ClassificationAPIServer).handleConfigValidate,
 			jsonResponse[RouterConfigValidateResponse](http.StatusOK, "Successful response"),
-			errorResponses(400, 500),
+			errorResponses(400, 422, 500),
 			strictJSONBodyFor[RouterConfigUpdateRequest](),
 		),
 		managedRoute(
@@ -610,7 +626,7 @@ func apiVectorStoreRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleUpdateVectorStore,
 			pluginOperationFor(config.DecisionPluginContext, "mutation"),
 			jsonResponse[vectorstore.VectorStore](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 503),
+			errorResponses(400, 404, 500, 503),
 			jsonBodyWithLimitFor[vectorstore.UpdateStoreRequest](maxVectorStoreJSONBodySize),
 		),
 		managedRoute(
@@ -619,7 +635,7 @@ func apiVectorStoreRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleDeleteVectorStore,
 			pluginOperationFor(config.DecisionPluginContext, "mutation"),
 			jsonResponse[objectDeletedResponse](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 503),
+			errorResponses(400, 404, 500, 503),
 		),
 		managedRoute(
 			EndpointMetadata{Path: apiStorageVectorStoresPath + "/{id}/search", Method: "POST", Description: "Search a vector store"},
@@ -627,7 +643,7 @@ func apiVectorStoreRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleSearchVectorStore,
 			pluginOperationFor(config.DecisionPluginContext, "probe"),
 			jsonResponse[objectListResponse[vectorstore.SearchResult]](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 500, 503),
+			errorResponses(400, 404, 409, 500, 503),
 			jsonBodyWithLimitFor[SearchRequest](maxVectorStoreJSONBodySize),
 		),
 		managedRoute(
@@ -635,7 +651,7 @@ func apiVectorStoreRoutes() []apiRoute {
 			routePolicy{Permission: PermDataWrite, Sensitivity: SensitivityMutation, AuditAction: AuditActionDataWrite},
 			(*ClassificationAPIServer).handleAttachFile,
 			jsonResponse[vectorstore.VectorStoreFile](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 503),
+			errorResponses(400, 404, 409, 503),
 			jsonBodyWithLimitFor[AttachFileRequest](maxVectorStoreJSONBodySize),
 		),
 		managedRoute(
@@ -692,7 +708,7 @@ func apiFileRoutes() []apiRoute {
 			routePolicy{Permission: PermDataWrite, Sensitivity: SensitivityMutation, AuditAction: AuditActionDataWrite},
 			(*ClassificationAPIServer).handleDeleteFile,
 			jsonResponse[objectDeletedResponse](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 503),
+			errorResponses(400, 404, 500, 503),
 		),
 		managedRoute(
 			EndpointMetadata{Path: apiStorageFilesPath + "/{id}/content", Method: "GET", Description: "Download uploaded-file content"},

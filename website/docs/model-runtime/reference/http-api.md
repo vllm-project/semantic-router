@@ -140,15 +140,19 @@ in windows. An input over its scan budget fails instead of being read:
 
 The only byte limit is `--max-request-bytes`, on a request as a whole.
 
-The router reads a long request through Vela 2.0 in two ways. A routing
+The router reads a long request in two ways before the model does (see
+[Long inputs](../../system-one/deploy/performance.md#long-inputs)). A routing
 question (domain, fact check, feedback, modality, `systemone` questions
-without `coverage: full`, and the `systemone` selector) truncates. A safety question (jailbreak, safety,
-PII and hallucination) reads it whole, up to the model's scan budget or the
-deployment's `input.max_tokens` with `overflow: window`. Content past it was
-not read: a jailbreak or PII rule matches it as `unscanned`. A safety scan
-that misses the signals' deadline (`global.model_catalog.signal_timeout_ms`)
-gives no answer: a jailbreak or PII rule then does not match unless it sets
-`on_unknown: match`.
+without `coverage: full`, and the `systemone` selector) reads a bounded view,
+the head and the tail within the deployment's `routing_view`. A guard question
+(jailbreak, safety and PII) reads it whole, in windows within the deployment's
+`scan_window`, each of which the model reads whole, up to its scan budget or
+the deployment's `input.max_tokens` with `overflow: window`. When the signals'
+deadline (`global.model_catalog.signal_timeout_ms`) ends a scan early, a
+jailbreak or PII rule decides on the windows read
+(`on_unscanned: best_effort`); when no window answers, it matches unless it
+sets `on_unknown: no_match`. A hallucination question reads its input whole,
+up to the model's scan budget; content past it was not read.
 
 Token budgets describe input coverage, not response time. Complete long-input
 embeddings and scans can exceed the signal deadline on a CPU with few cores.
@@ -383,13 +387,18 @@ The response is `{"model", "states": {"doc_1": {"model", "answers", "usage",
 them, and a `usage` that counts every entry. It has no `answers` of its own;
 with `return_meta`, its `meta` is the one every entry carries.
 
-A model whose card lists the `image` modality (Decision 3.0) also reads
-`images`: base64 PNG, JPEG or WebP data URLs, each of at most
-`limits.image_max_bytes` bytes and `limits.image_source_max_pixels` pixels.
+A model whose card lists the `image` modality (Decision 3.0 and
+vela3-fast-vision) also reads `images`: base64 PNG, JPEG or WebP data URLs,
+each of at most `limits.image_max_bytes` bytes and
+`limits.image_source_max_pixels` pixels. An animated PNG or WebP is refused
+with reason `image_format`, as an animated asset is.
 Every question of the state sees them, in front of its text and in this order;
-the model resizes each to at most `limits.image_max_pixels` pixels. A model
+a Decision 3.0 model resizes each to at most `limits.image_max_pixels` pixels. A
+model whose card has `limits.max_images` reads at most that many images a
+request, the state's assets included; more fail the request with 400
+`invalid_request`, reason `image_count` and the count as `limit`. A model
 whose card lists the `video` modality also reads `videos`: base64 MP4, WebM,
-QuickTime or Matroska data URLs, each of at most `limits.video_max_bytes`
+QuickTime, Matroska or MPEG-TS data URLs, each of at most `limits.video_max_bytes`
 bytes, `limits.video_max_seconds` seconds and `limits.video_source_max_pixels`
 pixels per frame, after the images. The model reads `limits.video_fps` frames
 per second, at least 4 and at most `limits.video_max_frames` spread over the
@@ -544,6 +553,12 @@ receives has its question's type: `{"error": {"code": "question_failed", "questi
 The first failed question decides, and the message lists them all.
 `/v1/decisions` answers each failed question in place.
 
+- On `/v1/systemone` and `/v1/systemone/batch`, a state that gives no text
+  (`""`, only white space, or an object without a part) is refused with 400
+  `invalid_request` ("the state is empty") unless the request has an image,
+  a video or an asset; a state of another JSON type is refused the same way,
+  naming the state.
+
 **Long context.** A model whose card has `limits.validated_input_tokens` caps
 each question (the state and that question) at that length, the one it was
 validated at. A request with `"options": {"long_context": true}` may have up
@@ -561,8 +576,9 @@ In summary:
 
 | Area | vLLM Semantic Router |
 | --- | --- |
-| Image formats | PNG, JPEG, WebP |
-| Image size | up to 16,000,000 pixels and an aspect ratio of 200, read at the model's `image_max_pixels` (resized) |
+| Image formats | PNG, JPEG, WebP; an animated image is refused |
+| Image size | up to 16,000,000 pixels; on Decision 3.0 an aspect ratio of up to 200, read at the model's `image_max_pixels` (resized) |
+| Images per request | at most the card's `limits.max_images` where it has one, the state's assets included; more fail with 400 `image_count` |
 | Images in questions and options | models whose `image_placements` list them; otherwise 422 `question_images_unsupported` |
 | Box and track | models whose `question_types` list them; otherwise 422 `box_unsupported` or `track_unsupported` |
 | A malformed question | 422 for the request on `/v1/systemone`; on `/v1/decisions` that question fails alone |

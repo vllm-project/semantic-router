@@ -30,6 +30,15 @@ const groqChatResponseFixture = `{
   "service_tier":"on_demand","usage_breakdown":null
 }`
 
+// Reply shape returned by MiniMax's OpenAI-compatible Chat endpoint, which
+// reports its own "standard" service tier (issue #8631).
+const miniMaxChatResponseFixture = `{
+  "id":"minimax-1","object":"chat.completion","created":7,"model":"MiniMax-M3",
+  "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],
+  "usage":{"prompt_tokens":9,"completion_tokens":1,"total_tokens":10},
+  "service_tier":"standard","base_resp":{"status_code":0,"status_msg":""}
+}`
+
 func TestOpenAIChatResponseAcceptsXAIUsageExtensions(t *testing.T) {
 	response, _, diagnostics, err := NewBuiltinEngine().DecodeResponse(llmprotocol.OpenAIChatV1, []byte(xAIChatResponseFixture))
 	if err != nil {
@@ -67,8 +76,30 @@ func TestOpenAIChatResponseReportsGroqUsageBreakdown(t *testing.T) {
 	)
 }
 
+func TestOpenAIChatResponseAcceptsMiniMaxStandardServiceTier(t *testing.T) {
+	response, _, _, err := NewBuiltinEngine().DecodeResponse(llmprotocol.OpenAIChatV1, []byte(miniMaxChatResponseFixture))
+	if err != nil {
+		t.Fatalf("DecodeResponse() error = %v", err)
+	}
+	if response.Usage.Total.Value == nil || *response.Usage.Total.Value != 10 {
+		t.Fatalf("usage = %+v", response.Usage)
+	}
+}
+
+func TestOpenAIChatStreamAcceptsMiniMaxStandardServiceTier(t *testing.T) {
+	decoder := OpenAIChatCodec{}.NewDecoder(llmprotocol.StreamContext{Context: context.Background()}, llmprotocol.DefaultPolicy())
+	chunk := []byte(`data: {"id":"minimax-1","object":"chat.completion.chunk","created":7,"model":"MiniMax-M3",` +
+		`"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],` +
+		`"service_tier":"standard"}` + "\n\n")
+	if _, _, err := decoder.Push(chunk); err != nil {
+		t.Fatalf("Push() error = %v", err)
+	}
+}
+
 func TestOpenAIChatResponseTranslatesProviderExtensionReplies(t *testing.T) {
-	for name, fixture := range map[string]string{"xai": xAIChatResponseFixture, "groq": groqChatResponseFixture} {
+	for name, fixture := range map[string]string{
+		"xai": xAIChatResponseFixture, "groq": groqChatResponseFixture, "minimax": miniMaxChatResponseFixture,
+	} {
 		t.Run(name, func(t *testing.T) {
 			translated, err := NewBuiltinEngine().TranslateResponse(
 				llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, []byte(fixture), nil,
@@ -139,10 +170,19 @@ func TestOpenAIChatResponseTranslatesLiteLLMReply(t *testing.T) {
 	}
 }
 
-func TestOpenAIChatRequestRejectsLiteLLMProviderSpecificFields(t *testing.T) {
+func TestOpenAIChatRequestDropsLiteLLMProviderSpecificFields(t *testing.T) {
 	raw := []byte(`{"model":"client-model","messages":[{"role":"user","content":"ok","provider_specific_fields":{"reasoning":"x"}}]}`)
-	_, _, _, err := NewBuiltinEngine().DecodeRequestForMutation(llmprotocol.OpenAIChatV1, raw)
-	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_messages_provider_specific_fields")
+	request, envelope, diagnostics, err := NewBuiltinEngine().DecodeRequestForMutation(llmprotocol.OpenAIChatV1, raw)
+	if err != nil {
+		t.Fatalf("DecodeRequestForMutation() error = %v", err)
+	}
+	if len(request.Messages) != 1 || request.Messages[0].Content[0].Text != "ok" {
+		t.Fatalf("messages = %+v", request.Messages)
+	}
+	assertDiagnosticFields(t, diagnostics, "messages[].provider_specific_fields")
+	if envelope.Request != nil {
+		t.Fatal("the source bytes still carry provider_specific_fields and must not be replayed")
+	}
 }
 
 func TestOpenAIChatResponseStillRejectsUnknownProviderFields(t *testing.T) {
@@ -439,18 +479,21 @@ func TestChatStreamCerebrasTimeInfoStaysStrict(t *testing.T) {
 	})
 }
 
-// A same-format Chat response replays the original bytes, so the omission the
-// diagnostic reports describes the neutral representation only: the client
-// still receives time_info verbatim. Both facts are pinned here so neither
-// side can drift silently.
+// A same-format Chat response replays the original members, so the omission
+// the diagnostic reports describes the neutral representation only: the
+// client still receives time_info unchanged, though not the server's
+// system_fingerprint. Both facts are pinned here so neither side can drift
+// silently.
 func TestOpenAIChatResponseSameFormatReplayForwardsTimeInfo(t *testing.T) {
 	engine := NewBuiltinEngine()
 	translated, err := engine.TranslateResponse(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, []byte(cerebrasChatResponseFixture), nil)
 	if err != nil {
 		t.Fatalf("TranslateResponse() error = %v", err)
 	}
-	if string(translated.Body) != cerebrasChatResponseFixture {
-		t.Fatal("same-format response was not replayed byte-for-byte; time_info must reach the client unchanged")
+	want := strings.Replace(cerebrasChatResponseFixture, `,
+  "system_fingerprint":"fp_1"`, "", 1)
+	if !jsonEquivalent([]byte(want), translated.Body) {
+		t.Fatalf("same-format response = %s; time_info must reach the client unchanged", translated.Body)
 	}
 	assertDiagnosticFields(t, translated.Diagnostics, "time_info")
 }

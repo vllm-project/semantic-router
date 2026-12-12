@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/admission"
@@ -175,7 +176,7 @@ func (s *ClassificationAPIServer) handleBatchClassification(w http.ResponseWrite
 	}
 	if err != nil {
 		metrics.RecordBatchClassificationError("unified", "classification_failed")
-		s.writeErrorResponse(w, http.StatusInternalServerError, "UNIFIED_CLASSIFICATION_ERROR", err.Error())
+		s.writeClassificationError(w, err)
 		return
 	}
 
@@ -222,6 +223,15 @@ func (s *ClassificationAPIServer) parseBatchClassificationRequest(
 		metrics.RecordBatchClassificationError("unified", "empty_texts")
 		s.writeErrorResponse(w, http.StatusBadRequest, "INVALID_INPUT", "texts array cannot be empty")
 		return BatchClassificationRequest{}, false
+	}
+
+	for i, text := range req.Texts {
+		if strings.TrimSpace(text) == "" {
+			metrics.RecordBatchClassificationError("unified", "blank_text_element")
+			s.writeErrorResponse(w, http.StatusBadRequest, "INVALID_INPUT",
+				fmt.Sprintf("texts[%d] cannot be empty", i))
+			return BatchClassificationRequest{}, false
+		}
 	}
 
 	if maxBatchSize > 0 && len(req.Texts) > maxBatchSize {

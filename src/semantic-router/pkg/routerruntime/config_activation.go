@@ -3,6 +3,7 @@ package routerruntime
 import (
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 )
 
@@ -170,6 +171,19 @@ func (r *Registry) ConfigSnapshot() *configsnapshot.Snapshot {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.configSnapshot
+}
+
+// ActiveConfig returns the published config and the configuration snapshot it
+// was compiled into, read under one lock: PublishRouterRuntimeSnapshot sets
+// both together, so a caller never pairs one generation's config with
+// another's snapshot.
+func (r *Registry) ActiveConfig() (*config.RouterConfig, *configsnapshot.Snapshot) {
+	if r == nil {
+		return nil, nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.config, r.configSnapshot
 }
 
 // AcquireConfigSnapshot retains the published frontend generation, including

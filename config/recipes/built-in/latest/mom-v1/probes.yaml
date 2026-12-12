@@ -33,7 +33,7 @@ router_eval_endpoint: /api/v1/routing/preview
 evaluation:
   request_timeout_seconds: 300
   concurrency: 1
-  shards: 16
+  shards: 8
 acceptance:
   min_probe_pass_rate: 100.0
   min_decision_pass_rate: 100.0
@@ -909,6 +909,7 @@ decisions:
       - has_tools
       systemone:
       - task:agentic
+      - tool_use
   - id: balance_agentic__lookup_status_zh
     query: 请使用状态查询函数返回所选服务的状态。
     tools:
@@ -6261,6 +6262,11 @@ decisions:
   - request_params
   - router_replay
   plugin_match: exact
+  forbidden_signals:
+    conversation:
+    - tool_disabled
+    - tool_loop
+    - tool_required
   variants:
   - id: cost_v2_quoted_tool_instruction
     tags:
@@ -6289,6 +6295,9 @@ decisions:
   - request_params
   - router_replay
   plugin_match: exact
+  forbidden_signals:
+    conversation:
+    - tool_required
   variants:
   - id: accuracy_v2_independent_visual_review
     tags:
