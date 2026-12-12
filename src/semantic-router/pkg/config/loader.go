@@ -315,6 +315,7 @@ func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 		checkRawClientAuth,
 		checkRawGuardVerdictEnvNames,
 		checkRawSharedRedisEnvNames,
+		checkRawResponseAPIEncryptionEnvNames,
 		rejectRemovedTaxonomyLegacyFields,
 		rejectRemovedDecisionToolFields,
 		rejectRemovedRouterLearningFields,
@@ -602,7 +603,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 	}
 	if identity, ok := raw["identity"]; ok {
 		identityMap := nestedStringMap(identity)
-		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers", "body"}); err != nil {
+		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers", "body", "synthesize"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(
@@ -615,7 +616,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 	}
 	if session, ok := raw["session_policy"]; ok {
 		sessionMap := nestedStringMap(session)
-		if err := rejectUnknownMapFields(prefix+".session_policy", sessionMap, []string{"enabled", "mode", "memory", "questions"}); err != nil {
+		if err := rejectUnknownMapFields(prefix+".session_policy", sessionMap, []string{"enabled", "mode", "memory", "questions", "cues", "calibration_id", "priors_file", "priors", "value_usd", "margin_usd", "failover"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(prefix+".session_policy.memory", nestedStringMap(sessionMap["memory"]),
@@ -623,8 +624,25 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 			return err
 		}
 		if err := rejectUnknownMapFields(prefix+".session_policy.questions", nestedStringMap(sessionMap["questions"]),
-			[]string{"continuity", "feedback", "role", "pace"}); err != nil {
+			[]string{"continuity", "feedback", "role", "pace", "complexity", "task_type"}); err != nil {
 			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.cues", nestedStringMap(sessionMap["cues"]),
+			[]string{"another_approach", "satisfied", "side", "back", "wrong", "faster", "deeper"}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.failover", nestedStringMap(sessionMap["failover"]),
+			[]string{"enabled", "cooldown_seconds"}); err != nil {
+			return err
+		}
+		priors := nestedStringMap(sessionMap["priors"])
+		if err := rejectUnknownMapFields(prefix+".session_policy.priors", priors, []string{"bottom", "middle", "top"}); err != nil {
+			return err
+		}
+		for place, rates := range priors {
+			if err := rejectUnknownMapFields(prefix+".session_policy.priors."+place, nestedStringMap(rates), []string{"easy", "medium", "hard"}); err != nil {
+				return err
+			}
 		}
 	}
 	if release, ok := raw["release"]; ok {

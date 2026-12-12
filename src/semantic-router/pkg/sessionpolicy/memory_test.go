@@ -30,6 +30,7 @@ func (s *session) instruct(text, continuity, feedback string) {
 		Hash: s.hasher.Hash(text), Decision: "code", Role: "work",
 		Continuity: Answer{Label: continuity, Probability: 0.9},
 		Feedback:   Answer{Label: feedback, Probability: 0.8},
+		Fallback:   continuity == "" || feedback == "",
 	})
 }
 
@@ -224,7 +225,7 @@ func TestTheSummaryQuotesOnlyWhatTheRequestHolds(t *testing.T) {
 	earlier := []string{"(summary of the earlier conversation)", "Plan a TTL cache module. Keep it small.", "Add tests for the sliding expiry."}
 	summary := s.memory.Summary(s.memory.Resolve(earlier, s.hasher), 0)
 	want := strings.Join([]string{
-		"Active task (task 2, 2 instructions): decision=code role=work model=planner",
+		"Active task (2 instructions): decision=code role=work model=planner",
 		`  opened with: "Plan a TTL cache module."`,
 		"  last outcome: 2 of 5 tool results failed; tests fail",
 		"Earlier tasks:",
@@ -254,5 +255,55 @@ func TestFirstSentenceCutsOnARuneBoundary(t *testing.T) {
 		if got := firstSentence(tc.text, 40); got != tc.want {
 			t.Errorf("firstSentence(%q) = %q, want %q", tc.text, got, tc.want)
 		}
+	}
+}
+
+// A return names its task by its number in the summary's list of earlier
+// tasks, most recent first. A bare return, or a number the list does not
+// have, goes back to the most recent.
+func TestAReturnGoesToTheTaskItNames(t *testing.T) {
+	s := newSession()
+	s.instruct("Plan a TTL cache module.", ContinuityNew, "neutral")
+	s.serve("planner", 4000, 0)
+	s.instruct("Unrelated: what does HTTP 429 mean?", ContinuityNew, "neutral")
+	s.serve("fast", 500, 0)
+	s.instruct("Now write a CSV parser.", ContinuityNew, "neutral")
+	if step, ok := s.memory.ReturnStep(2); !ok || step.Model != "planner" {
+		t.Fatalf("returns:2 goes back to the planner's task, got %+v", step)
+	}
+	if step, ok := s.memory.ReturnStep(0); !ok || step.Model != "fast" {
+		t.Fatalf("a bare return goes back to the most recent task, got %+v", step)
+	}
+	if summary := s.memory.Summary(nil, 0); !strings.Contains(summary, "Earlier tasks:\n  [1] decision=code role=work") ||
+		!strings.Contains(summary, "\n  [2] decision=code role=work") || strings.Contains(summary, "[3]") {
+		t.Fatalf("summary numbers the two earlier tasks:\n%s", summary)
+	}
+	s.instruct("Back to the cache module: add eviction.", "returns:2", "neutral")
+	s.instruct("Back to the parser.", ContinuityReturns, "neutral")
+	s.instruct("And the 429 question again.", "returns:3", "neutral")
+	var segments []string
+	for _, record := range s.memory.Records {
+		segments = append(segments, fmt.Sprint(record.Segment))
+	}
+	if got := strings.Join(segments, " "); got != "1 2 3 1 3 1" {
+		t.Fatalf("records on tasks %s, want 1 2 3 1 3 1", got)
+	}
+}
+
+func TestReturnAnswersNameTheirTask(t *testing.T) {
+	for label, want := range map[string][2]int{
+		"returns": {0, 1}, "returns:1": {1, 1}, "returns:3": {3, 1}, "returns:9": {0, 1}, "new": {0, 0}, "continues": {0, 0},
+	} {
+		index, ok := ReturnIndex(label)
+		if index != want[0] || ok != (want[1] == 1) {
+			t.Fatalf("ReturnIndex(%q) = %d, %v", label, index, ok)
+		}
+	}
+	mass, index := ReturnAnswer(map[string]float64{"returns:1": 0.2, "returns:2": 0.5, "continues": 0.3})
+	if mass < 0.69 || mass > 0.71 || index != 2 {
+		t.Fatalf("ReturnAnswer = %v, %d; want 0.7, 2", mass, index)
+	}
+	if mass, _ := ReturnAnswer(map[string]float64{"new": 1}); mass != 0 {
+		t.Fatalf("a new task is no return: %v", mass)
 	}
 }

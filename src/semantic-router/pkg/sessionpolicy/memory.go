@@ -48,14 +48,19 @@ type Memory struct {
 	Segments []Segment `json:"seg,omitempty"`
 	Records  []Record  `json:"ring,omitempty"` // oldest first
 	Warm     []Warm    `json:"warm,omitempty"`
+	// Avoids are the vendors the session keeps off after a server error,
+	// each until its cool-down ends.
+	Avoids []Avoid `json:"avoid,omitempty"`
 }
 
 // Current is the model and effort that served the session's last answer, and
-// the instruction it started serving.
+// the instruction it started serving. How is HowFailover when a fallback after
+// a vendor's server error served that answer.
 type Current struct {
 	Model  string `json:"m,omitempty"`
 	Effort string `json:"e,omitempty"`
 	Since  int    `json:"since,omitempty"`
+	How    string `json:"how,omitempty"`
 }
 
 // Segment is one task of the session: the instructions from the one that
@@ -104,9 +109,12 @@ type Record struct {
 	FeedbackP   float64 `json:"fb_p,omitempty"`
 	// Source is where the continuity and feedback labels came from:
 	// system_one, or fallback when the decision model gave no answer.
-	Source       string  `json:"src,omitempty"`
-	Model        string  `json:"m,omitempty"`
-	Effort       string  `json:"e,omitempty"`
+	Source string `json:"src,omitempty"`
+	Model  string `json:"m,omitempty"`
+	Effort string `json:"e,omitempty"`
+	// Chosen is the action the session policy chose for the instruction,
+	// which observe mode records and does not take.
+	Chosen       string  `json:"chosen,omitempty"`
 	Requests     int     `json:"req,omitempty"`
 	PromptTokens int     `json:"prompt,omitempty"`
 	CachedTokens int     `json:"cached,omitempty"`

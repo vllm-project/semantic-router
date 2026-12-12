@@ -74,7 +74,7 @@ a frontend attaches to, or for direct runtime development:
 | `--host` | `127.0.0.1` | Address to listen on. |
 | `--port` | `8100` | Port to listen on. |
 | `--uds PATH` | | Listen on a Unix socket instead of TCP. |
-| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch) or `onnxruntime` (the `onnx` extra). |
+| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch), `onnxruntime` (the `onnx` extra) or `vllm` (the `vllm` extra, CUDA). |
 | `--family` | detected | Force a model family plugin. |
 | `--served-model-name` | the model name | The model ID the API reports, for one `MODEL`. |
 | `--threads` | all cores | CPU threads for the process. Each graph of an ONNX Runtime model runs its own pool of up to this many threads, so set it on a large host. |
@@ -87,6 +87,7 @@ a frontend attaches to, or for direct runtime development:
 | `--dtype` | `auto` | `auto` (the precision the model was published in), `float32`, `bfloat16` or `float16` (GPUs only). |
 | `--enable-shared-context`, `--no-enable-shared-context` | the family's | Compute the shared state of a multi-question decision request once. On by default for Decision 2.0 only. |
 | `--max-model-len` | the package's limit | Most input tokens one question of a Decision model may have, at most the package's limit; a longer question fails with `max_length_exceeded`. Decision models only. See [Engine arguments](../deploy/engine-args.md#input-limit). |
+| `--layer-yield-tokens` | `0` (off) | A batch of more tokens than this pauses between its layers, so waiting requests expected to finish first run before it continues. See [Engine arguments](../deploy/engine-args.md#layer-yields). |
 | `--max-request-bytes` | `33554432` | Largest request body. |
 | `--systemone-schema` | `vllm-sr/5.0` | The System One schema `/v1/systemone` and `/v1/systemone/batch` speak; `vllm-sr/4.0` also accepts the earlier contract's request forms. |
 | `--max-bundle-tasks` | `64` | Most tasks in one `/v1/bundle` request. |
@@ -139,5 +140,5 @@ Each entry takes `model` (required), `revision`, `name`, `device`, `engine`,
 takes `max_scan_tokens`, its [scan budget](./http-api.md#long-inputs)) and the
 [engine arguments](../deploy/engine-args.md) `max_num_seqs`,
 `max_num_batched_tokens`, `batch_window_ms`, `dtype`,
-`enable_shared_context` and `max_model_len`; an entry that leaves one out takes the process's
+`enable_shared_context`, `max_model_len` and `layer_yield_tokens`; an entry that leaves one out takes the process's
 command-line value. The Router writes this file for the processes it manages.

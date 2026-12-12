@@ -5,6 +5,7 @@ import json
 import math
 import re
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from vllm_srun.families.image_decode import MAX_IMAGE_BYTES
 from vllm_srun.plugins.base import PackageRef
 from vllm_srun.registry.tables.common import REGISTRY_DIR
 from vllm_srun.registry.tables.decision3 import DECISION3_MODELS
+from vllm_srun.scheduler import yielding
 from vllm_srun.testing.decision3 import write_fixture
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -895,6 +897,39 @@ def test_coalesced_batches_mix_requests_and_read_their_images_in_one_call(
         exact[6:],
     ]
     assert sorted(calls) == [(3, False), (6, False)]
+
+
+def test_a_coalesced_pass_that_paused_samples_its_own_time(d3_runtime, monkeypatch):
+    from vllm_srun.families.decision3 import family
+
+    model = d3_runtime.lookup(None).model
+    items = list(model.plan("Merge two sorted lists.", QUESTIONS).items)
+    now = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: now[0])
+    text_pass = model._text_pass
+
+    def pausing(rows):
+        now[0] += 2.0  # its own layers before the pause
+        yielding.between_layers(lambda: now.__setitem__(0, now[0] + 1.0))
+        return text_pass(rows)
+
+    def other_work(settle):
+        settle()  # the launched layer: still the pass's own time
+        now[0] += 100.0
+        return True
+
+    monkeypatch.setattr(model, "_text_pass", pausing)
+    tokens = sum(len(item.ids) for item in items)
+    saved = dict(model._token_seconds)
+    try:
+        before = model._token_seconds["text"]
+        with yielding.yielding(other_work):
+            model.run_approximate(items)
+        assert model._token_seconds["text"] == pytest.approx(
+            before + family.COST_SMOOTHING * (3.0 / tokens - before)
+        )
+    finally:
+        model._token_seconds = saved
 
 
 def test_coalesced_forwards_follow_the_measured_cost_per_token_of_their_lane(

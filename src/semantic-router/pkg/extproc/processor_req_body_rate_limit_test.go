@@ -101,6 +101,28 @@ func TestRateLimitResponseRoundsRetryAfterUp(t *testing.T) {
 	}
 }
 
+func TestRateLimitResetRoundsUpToWindowEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  time.Time
+		want string
+	}{
+		{"no reset", time.Time{}, ""},
+		{"exact second", time.Unix(100, 0), "100"},
+		{"one nanosecond later", time.Unix(100, 1), "101"},
+		{"half second later", time.Unix(100, 500_000_000), "101"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := (&OpenAIRouter{}).createRateLimitResponse(
+				&ratelimit.Decision{Limit: 1, ResetAt: tc.end},
+			)
+			if got := immediateHeaderValue(response, "x-ratelimit-reset"); got != tc.want {
+				t.Errorf("x-ratelimit-reset = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // The router receives identities after gateway authentication. The gateway's
 // separate spoofing test owns stripping untrusted client identity headers.
 func TestApplyRateLimitIsolatesPostAuthUsersAndTiers(t *testing.T) {

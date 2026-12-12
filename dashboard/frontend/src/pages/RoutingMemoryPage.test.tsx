@@ -5,8 +5,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../ui'
 import RoutingMemoryPage from './RoutingMemoryPage'
 import { RoutingMemoryError } from './routingMemoryApi'
+import { sampleFleet, sampleSessions } from './routingMemorySample'
 
-const state = vi.hoisted(() => ({ calls: [] as (string | null)[], error: null as Error | null }))
+const state = vi.hoisted(() => ({
+  calls: [] as (string | null)[],
+  error: null as Error | null,
+  answers: {} as Record<string, unknown>,
+}))
 
 vi.mock('./routingMemoryApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./routingMemoryApi')>()
@@ -21,6 +26,8 @@ vi.mock('./routingMemoryApi', async (importOriginal) => {
       if (sample) return { data: sample(), error: null, loading: false, refresh: () => undefined }
       if (url && state.error)
         return { data: null, error: state.error, loading: false, refresh: () => undefined }
+      const answer = url ? Object.entries(state.answers).find(([path]) => url.includes(path)) : null
+      if (answer) return { data: answer[1], error: null, loading: false, refresh: () => undefined }
       return { data: null, error: null, loading: url !== null, refresh: () => undefined, label }
     },
   }
@@ -71,5 +78,56 @@ describe('RoutingMemoryPage', () => {
     const html = render('/observe/routing-memory?view=fleet&sample=1')
     expect(html).toContain('Answer calibration')
     expect(html).toContain('Stickiness savings by session length')
+  })
+
+  it('keeps the filters when they match nothing, so they can be cleared', () => {
+    state.answers = { '/sessions?': { sessions: [], next_cursor: null } }
+    const html = render('/observe/routing-memory?min_turns=20')
+    state.answers = {}
+    expect(html).toContain('No session matches these filters.')
+    expect(html).toContain('Any length')
+    expect(html).toContain('All harnesses')
+  })
+
+  it('names a missing harness, leaves the sign off an unchanged cost and pages on', () => {
+    const [first] = sampleSessions()
+    state.answers = {
+      '/sessions?': {
+        sessions: [
+          {
+            ...first,
+            harness: '',
+            cost_usd: { ...first.cost_usd, always_best: first.cost_usd.actual },
+          },
+        ],
+        next_cursor: '50',
+      },
+      '/fleet?': {
+        ...sampleFleet(),
+        switching: [
+          { group: '', switch_rate_per_turn: 0, flap_rate_per_turn: 0, escalations_per_turn: 0 },
+          {
+            group: 'opencode',
+            switch_rate_per_turn: 0,
+            flap_rate_per_turn: 0,
+            escalations_per_turn: 0,
+          },
+        ],
+      },
+    }
+    const html = render('/observe/routing-memory')
+    state.answers = {}
+    expect(html).toContain('no harness')
+    expect(html).toContain('>0%<')
+    expect(html).toContain('Load more')
+  })
+
+  it('waits for the list and the session before reading the fleet for harnesses', () => {
+    const [first] = sampleSessions()
+    state.answers = { '/sessions?': { sessions: [first], next_cursor: null } }
+    render('/observe/routing-memory')
+    state.answers = {}
+    expect(state.calls.some((url) => url?.includes('/sessions?'))).toBe(true)
+    expect(state.calls.some((url) => url?.includes('/fleet?'))).toBe(false)
   })
 })

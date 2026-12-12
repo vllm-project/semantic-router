@@ -59,7 +59,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
 	}
-	defer func() { recordRoutingMemoryInstruction(ctx, decisionName, signals, signalInput.conversationFacts) }()
+	defer func() {
+		r.recordRoutingMemoryInstruction(ctx, decisionName, selectedModel, signals, signalInput.conversationFacts)
+	}()
 
 	result, defaultModel, err := r.runDecisionEngine(originalModel, ctx, signals, candidates)
 	if err != nil {

@@ -124,6 +124,9 @@ type StoreConfig struct {
 	// address fields, such as one of global.stores.redis, which may follow a
 	// Sentinel primary. The store owns and closes it.
 	Client redis.UniversalClient `yaml:"-" json:"-"`
+
+	// Sealer, when set, seals the Redis store's records (response_api.encryption).
+	Sealer *RecordSealer `yaml:"-" json:"-"`
 }
 
 // StoreBackendType defines available store backends.

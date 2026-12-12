@@ -11,11 +11,15 @@ import { exportFileName } from './routingMemoryExport'
 import {
   MODEL_PALETTE,
   PALETTE,
+  deltaLabel,
   dominantStep,
   formatDuration,
   formatTokens,
   formatUsd,
   gapUnits,
+  groupLabel,
+  harnessLabel,
+  harnessOptions,
   initialTurn,
   interpolateCurve,
   modelColorsOf,
@@ -196,6 +200,33 @@ describe('routing-memory layout', () => {
     expect(formatDuration(7200)).toBe('2.0 h')
     expect(niceTicks(0, 1, 4)).toEqual([0, 0.25, 0.5, 0.75, 1])
     expect(niceTicks(1, 1)).toEqual([1])
+  })
+
+  it('names a missing harness or group, and leaves the sign off an unchanged cost', () => {
+    expect(harnessLabel('')).toBe('no harness')
+    expect(harnessLabel('codex')).toBe('codex')
+    expect(groupLabel('')).toBe('none')
+    expect(deltaLabel(0.098, 0.098)).toEqual({ text: '0%', tone: 'same' })
+    expect(deltaLabel(1, 0)).toEqual({ text: '0%', tone: 'same' })
+    expect(deltaLabel(0.8, 1)).toEqual({ text: '−20%', tone: 'better' })
+    expect(deltaLabel(1.25, 1)).toEqual({ text: '+25%', tone: 'worse' })
+  })
+
+  it('offers the chosen harness, the fleet groups and the loaded ones, never an empty one', () => {
+    const fleet = {
+      switching: ['', 'opencode', 'codex'].map((group) => ({
+        group,
+        switch_rate_per_turn: 0,
+        flap_rate_per_turn: 0,
+        escalations_per_turn: 0,
+      })),
+    }
+    expect(harnessOptions('', fleet, [{ harness: '' }, { harness: 'claude_code' }])).toEqual([
+      'opencode',
+      'codex',
+      'claude_code',
+    ])
+    expect(harnessOptions('openclaw', null, [])).toEqual(['openclaw'])
   })
 })
 

@@ -1,6 +1,9 @@
 package sessionpolicy
 
 import (
+	"maps"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -47,6 +50,9 @@ type Instruction struct {
 	// Repeated whether this instruction repeats the previous one.
 	Interrupted bool
 	Repeated    bool
+	// Fallback is whether the decision model left out a continuity or
+	// feedback answer it was asked for, which cues may then stand in for.
+	Fallback bool
 }
 
 // Begin records a new instruction. It closes the previous record with what
@@ -67,7 +73,7 @@ func (m *Memory) Begin(in Instruction) {
 			switch {
 			case negativeFeedback(in.Feedback.Label) || in.Interrupted || in.Repeated:
 				segment.Negatives++
-			case in.Feedback.Label == "positive":
+			case in.Feedback.Label == FeedbackPositive:
 				segment.Positives++
 			}
 		}
@@ -77,7 +83,7 @@ func (m *Memory) Begin(in Instruction) {
 		m.Segments[index].Opener.FromEnd++
 	}
 	source := SourceSystemOne
-	if in.Continuity.Label == "" || in.Feedback.Label == "" {
+	if in.Fallback {
 		source = SourceFallback
 		m.Fallbacks++
 	}
@@ -98,14 +104,15 @@ func (m *Memory) Begin(in Instruction) {
 // assign returns the segment the instruction works on.
 func (m *Memory) assign(in Instruction) *Segment {
 	open := m.openSegment()
-	switch in.Continuity.Label {
+	switch label := in.Continuity.Label; label {
 	case ContinuityContinues, ContinuityRelated, "":
 		if open != nil {
 			open.Last = m.Instructions
 			return open
 		}
-	case ContinuityReturns:
-		if earlier := m.mostRecentClosed(); earlier != nil {
+	default:
+		index, returning := ReturnIndex(label)
+		if earlier := m.earlierTask(index); returning && earlier != nil {
 			if open != nil {
 				open.Open = false
 			}
@@ -127,15 +134,89 @@ func (m *Memory) assign(in Instruction) *Segment {
 	return &m.Segments[len(m.Segments)-1]
 }
 
-func (m *Memory) mostRecentClosed() *Segment {
-	var found *Segment
-	for index := range m.Segments {
-		segment := &m.Segments[index]
-		if !segment.Open && (found == nil || segment.Last > found.Last) {
-			found = segment
+// ReturnIndex reads a continuity answer that returns to an earlier task: the
+// task's position in the summary's list of earlier tasks, 1 to 3, or 0 for a
+// return that names none, which goes back to the most recent. ok is false for
+// an answer that is no return.
+func ReturnIndex(label string) (index int, ok bool) {
+	if label == ContinuityReturns {
+		return 0, true
+	}
+	position, found := strings.CutPrefix(label, ContinuityReturns+":")
+	if !found {
+		return 0, false
+	}
+	if index, err := strconv.Atoi(position); err == nil && index >= 1 && index <= summaryEarlierTasks {
+		return index, true
+	}
+	return 0, true
+}
+
+// ReturnAnswer is how likely a continuity answer is a return, and the
+// earlier task its most likely return names, 0 for the most recent.
+func ReturnAnswer(continuity map[string]float64) (float64, int) {
+	mass, best, index := 0.0, 0.0, 0
+	for _, label := range slices.Sorted(maps.Keys(continuity)) {
+		position, returning := ReturnIndex(label)
+		if !returning {
+			continue
+		}
+		mass += continuity[label]
+		if continuity[label] > best {
+			best, index = continuity[label], position
 		}
 	}
-	return found
+	return mass, index
+}
+
+// earlierTasks are the tasks the summary lists as earlier ones, most recent
+// first.
+func (m *Memory) earlierTasks() []*Segment {
+	earlier := m.closedByRecency()
+	if len(earlier) > summaryEarlierTasks {
+		earlier = earlier[:summaryEarlierTasks]
+	}
+	return earlier
+}
+
+// earlierTask is the index-th task of the summary's list of earlier tasks:
+// the most recent for 0, or for a position the list does not have.
+func (m *Memory) earlierTask(index int) *Segment {
+	earlier := m.earlierTasks()
+	if len(earlier) == 0 {
+		return nil
+	}
+	if index >= 1 && index <= len(earlier) {
+		return earlier[index-1]
+	}
+	return earlier[0]
+}
+
+// ReturnStep is the step that last served the earlier task a return names,
+// by its position in the summary's list, 0 for the most recent: where an
+// instruction that returns to it would go back to.
+func (m *Memory) ReturnStep(index int) (Step, bool) {
+	earlier := m.earlierTask(index)
+	if earlier == nil {
+		return Step{}, false
+	}
+	for index := len(m.Records) - 1; index >= 0; index-- {
+		if record := m.Records[index]; record.Segment == earlier.ID && record.Model != "" {
+			return Step{Model: record.Model, Effort: record.Effort}, true
+		}
+	}
+	if earlier.LastModel != "" {
+		return Step{Model: earlier.LastModel}, true
+	}
+	return Step{}, false
+}
+
+// Chose records the action the session policy chose for the instruction
+// just recorded.
+func (m *Memory) Chose(action string) {
+	if record := m.last(); record != nil {
+		record.Chosen = action
+	}
 }
 
 func negativeFeedback(label string) bool {
@@ -175,6 +256,8 @@ type Usage struct {
 	CachedTokens int
 	OutputTokens int
 	CostMicroUSD int64
+	// FailedOver is whether a fallback after a server error served it.
+	FailedOver bool
 }
 
 // Served records a response of the current instruction: its tokens and cost,
@@ -196,6 +279,10 @@ func (m *Memory) Served(usage Usage) {
 			m.Switches++
 		}
 		m.Current = Current{Model: usage.Model, Effort: usage.Effort, Since: m.Instructions}
+	}
+	m.Current.How = ""
+	if usage.FailedOver {
+		m.Current.How = HowFailover
 	}
 	if segment := m.segment(record.Segment); segment != nil {
 		if segment.FirstModel == "" {
