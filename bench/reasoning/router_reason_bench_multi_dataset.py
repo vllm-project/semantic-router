@@ -262,12 +262,14 @@ def get_dataset_optimal_tokens(dataset_info, model_name=None):
         "commonsenseqa": 2500,  # Common sense reasoning
     }
 
-    # Find matching dataset and apply model multiplier
-    base_tokens = None
-    for dataset_key, tokens in base_dataset_tokens.items():
-        if dataset_key in dataset_name:
-            base_tokens = tokens
-            break
+    # Prefer exact matches before substring matching to avoid
+    # shorter dataset names shadowing more specific names.
+    base_tokens = base_dataset_tokens.get(dataset_name)
+    if base_tokens is None:
+        for dataset_key, tokens in base_dataset_tokens.items():
+            if dataset_key in dataset_name:
+                base_tokens = tokens
+                break
 
     # Fallback to difficulty-based tokens if dataset not found
     if base_tokens is None:
@@ -876,12 +878,12 @@ def evaluate_model_vllm_multimode(
     temperature: float,
     exec_modes: list[str],
 ) -> pd.DataFrame:
-    """Run vLLM with 2-3 realistic reasoning scenarios.
+    """Run requested vLLM reasoning modes.
 
-    The scenarios represent real-world router decision patterns:
-    1. NR - Plain prompt, no reasoning toggle (fast baseline) - ALWAYS included
-    2. XC - CoT prompt, no reasoning toggle (prompt-based reasoning) - ONLY if dataset has CoT
-    3. NR_REASONING - Plain prompt, reasoning toggle ON (model-based reasoning) - ALWAYS included
+    Supported modes:
+    1. NR - Plain prompt, reasoning OFF.
+    2. XC - CoT prompt, reasoning OFF; only if dataset has CoT.
+    3. NR_REASONING - Plain prompt, reasoning ON.
     """
     client = OpenAI(base_url=endpoint, api_key=api_key or "dummy-key", timeout=300.0)
     print(f"Using vLLM model: {model}, endpoint: {endpoint}")
@@ -933,6 +935,13 @@ def evaluate_model_vllm_multimode(
             1, ("VLLM_XC", "XC", False)
         )  # Insert between NR and NR_REASONING
 
+    # Run only the execution modes explicitly requested by the caller.
+    mode_variants = [
+        variant
+        for variant in mode_variants
+        if variant[0].removeprefix("VLLM_") in exec_modes
+    ]
+
     def run_variants(q: Question) -> list[dict[str, Any]]:
         local_records: list[dict[str, Any]] = []
         for label, prompt_mode, reasoning_flag in mode_variants:
@@ -978,12 +987,37 @@ def evaluate_model_vllm_multimode(
                 raise
             print(f"✅ Saved {len(results)} partial results.")
 
-    return pd.DataFrame(results)
+    result_columns = [
+        "mode",
+        "mode_label",
+        "question_id",
+        "category",
+        "question",
+        "options",
+        "correct_answer",
+        "model_response",
+        "predicted_answer",
+        "is_correct",
+        "response_time",
+        "success",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "selected_model",
+        "finish_reason",
+        "reasoning_tokens",
+        "cached_tokens",
+        "routing_latency_ms",
+        "cost",
+        "cost_currency",
+        "cache_hit",
+    ]
+    return pd.DataFrame(results, columns=result_columns)
 
 
 def analyze_results(results_df: pd.DataFrame) -> dict[str, Any]:
     """Analyze results and compute metrics."""
-    valid = results_df[results_df["success"]]
+    valid = results_df.loc[results_df["success"].fillna(False).astype(bool)]
     overall_acc = valid["is_correct"].mean() if not valid.empty else 0.0
 
     category_metrics: dict[str, dict[str, Any]] = {}
