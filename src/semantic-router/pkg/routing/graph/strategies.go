@@ -39,27 +39,31 @@ type Vote struct{}
 
 // Aggregate counts the votes.
 func (Vote) Aggregate(_ context.Context, _ *Exec, st *State) error {
-	counts := map[string]int{}
-	firsts := map[string]*Result{}
-	var winner *Result
-	best := 0
-	for _, result := range st.Results {
+	type tally struct {
+		count int
+		first int // Index of the first successful result for this answer.
+	}
+	votes := map[string]tally{}
+	var winner tally
+	for i, result := range st.Results {
 		if !result.OK() {
 			continue
 		}
 		answer := strings.TrimSpace(result.Content())
-		if firsts[answer] == nil {
-			firsts[answer] = result
+		vote := votes[answer]
+		if vote.count == 0 {
+			vote.first = i
 		}
-		counts[answer]++
-		if counts[answer] > best {
-			best, winner = counts[answer], firsts[answer]
+		vote.count++
+		votes[answer] = vote
+		if vote.count > winner.count || (vote.count == winner.count && vote.first < winner.first) {
+			winner = vote
 		}
 	}
-	if winner == nil {
+	if winner.count == 0 {
 		return ErrNoSuccess
 	}
-	st.Results = []*Result{winner}
+	st.Results = []*Result{st.Results[winner.first]}
 	return nil
 }
 
