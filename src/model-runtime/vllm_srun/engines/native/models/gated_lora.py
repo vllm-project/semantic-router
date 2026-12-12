@@ -1,14 +1,16 @@
-"""Gated LoRA: several adapters on one backbone's Linears, at most one on per forward, on some rows only.
+"""Gated LoRA: several adapters on one backbone's Linears, at most one on per row.
 
-A family switches an adapter on for some rows of a batch
+A family switches adapters on for some rows of a batch
 (``ForwardBatch.adapter``) and leaves the base computation untouched
 everywhere else. ``GatedLinear`` computes, in eval mode:
 
     y = base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(y.dtype)
 
-on the gated rows, and ``torch.where`` keeps ``base(x)`` bit for bit on the
-others; with no adapter on (or one this layer does not hold) it returns
-``base(x)`` itself. Factors stay FP32 whatever the backbone holds, and are
+on each adapter's rows, and ``torch.where`` keeps ``base(x)`` bit for bit on
+the others; with no adapter on (or none this layer holds) it returns
+``base(x)`` itself. Each product runs over the whole batch, as a forward with
+that adapter alone runs it, so a row's values do not depend on the adapters of
+the other rows. Factors stay FP32 whatever the backbone holds, and are
 plain tensors, not parameters: the backbone's parameter count, dtype casts
 and checkpoint layout are the base's.
 """
@@ -26,34 +28,45 @@ from torch import nn
 from ....plugins.base import AdapterGate, GatedAdapterSpec
 
 
-class Gate(threading.local):
-    """The adapter the current thread's forward runs, and the rows it covers.
+def spread(
+    adapter: AdapterGate | tuple[str | None, ...] | None,
+) -> tuple[tuple[str, ...], tuple[tuple[bool, ...], ...] | None]:
+    """The adapters ``adapter`` switches on, by name, and each one's rows (None: one adapter on every row)."""
+    if adapter is None:
+        return (), None
+    if isinstance(adapter, AdapterGate):
+        if adapter.rows is None or all(adapter.rows):
+            return (adapter.name,), None
+        return (adapter.name,), (adapter.rows,)
+    names = tuple(sorted({name for name in adapter if name is not None}))
+    if not names or (len(names) == 1 and None not in adapter):
+        return names, None
+    return names, tuple(tuple(row == name for row in adapter) for name in names)
 
-    A graph cannot build the row mask, so a graphed forward reads it from a
+
+class Gate(threading.local):
+    """The adapters the current thread's forward runs, and the rows each covers.
+
+    A graph cannot build the row masks, so a graphed forward reads them from a
     device buffer instead (``holding``), which each replay rewrites.
     """
 
-    name: str | None = None
-    rows: tuple[bool, ...] | None = None
+    names: tuple[str, ...] = ()
+    rows: tuple[tuple[bool, ...], ...] | None = None
     _mask: torch.Tensor | None = None
     _held: torch.Tensor | None = None
 
     @contextlib.contextmanager
-    def on(self, adapter: AdapterGate | None) -> Iterator[None]:
-        saved = (self.name, self.rows, self._mask)
-        self.name = adapter.name if adapter is not None else None
-        self.rows = (
-            adapter.rows
-            if adapter is not None
-            and adapter.rows is not None
-            and not all(adapter.rows)
-            else None
-        )
+    def on(
+        self, adapter: AdapterGate | tuple[str | None, ...] | None
+    ) -> Iterator[None]:
+        saved = (self.names, self.rows, self._mask)
+        self.names, self.rows = spread(adapter)
         self._mask = None
         try:
             yield
         finally:
-            self.name, self.rows, self._mask = saved
+            self.names, self.rows, self._mask = saved
 
     @contextlib.contextmanager
     def holding(self, rows: torch.Tensor) -> Iterator[None]:
@@ -66,21 +79,21 @@ class Gate(threading.local):
             self._held = saved
 
     def buffer(self, batch: int, device: torch.device) -> torch.Tensor:
-        """The gated rows as a device tensor, every row True when the gate covers them all."""
+        """The gated rows as a device tensor ``[adapters, batch]``, every row True when one adapter covers them all."""
         mask = self.mask(batch, device)
         if mask is None:
-            return torch.ones(batch, dtype=torch.bool, device=device)
+            return torch.ones(len(self.names), batch, dtype=torch.bool, device=device)
         return mask
 
     def mask(self, batch: int, device: torch.device) -> torch.Tensor | None:
-        """The row mask as a device tensor (built once per forward), or None for every row."""
+        """Each adapter's row mask ``[adapters, batch]`` (built once per forward), or None for one adapter on every row."""
         if self._held is not None:
             return self._held
         if self.rows is None:
             return None
-        if len(self.rows) != batch:
+        if len(self.rows[0]) != batch:
             raise ValueError(
-                f"the adapter gate covers {len(self.rows)} rows; the batch has {batch}"
+                f"the adapter gate covers {len(self.rows[0])} rows; the batch has {batch}"
             )
         if self._mask is None or self._mask.device != device:
             self._mask = torch.tensor(self.rows, dtype=torch.bool, device=device)
@@ -104,16 +117,20 @@ class GatedLinear(nn.Module):
         return self.add_delta(x, self.base(x))
 
     def add_delta(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """``y``, the base output for ``x``, plus the gated adapter's update on its rows."""
-        name = self.gate.name
-        if name is None or name not in self.factors:
+        """``y``, the base output for ``x``, plus each gated adapter's update on its own rows."""
+        present = [(i, n) for i, n in enumerate(self.gate.names) if n in self.factors]
+        if not present:
             return y
-        a, b, scaling = self.factors[name]
-        delta = ((x.float() @ a.T) @ b.T * scaling).to(y.dtype)
-        rows = self.gate.mask(y.shape[0], y.device)
-        if rows is None:
-            return y + delta
-        return torch.where(rows.view(-1, *([1] * (y.dim() - 1))), y + delta, y)
+        masks = self.gate.mask(y.shape[0], y.device)
+        out = y
+        for index, name in present:
+            a, b, scaling = self.factors[name]
+            delta = ((x.float() @ a.T) @ b.T * scaling).to(y.dtype)
+            if masks is None:
+                return y + delta
+            rows = masks[index].view(-1, *([1] * (y.dim() - 1)))
+            out = torch.where(rows, y + delta, out)
+        return out
 
 
 def attach_gated(

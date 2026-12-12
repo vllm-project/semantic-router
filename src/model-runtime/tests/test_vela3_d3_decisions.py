@@ -213,9 +213,9 @@ def test_router_rows_take_their_adapter_and_other_rows_the_base(runtimes) -> Non
         assert probabilities[row] == model._probabilities(items, output.query)[row]
 
 
-def test_a_pass_without_router_rows_is_one_plain_forward(runtimes, monkeypatch) -> None:
+def test_a_batch_is_one_forward_whatever_its_adapters(runtimes, monkeypatch) -> None:
     model = runtimes[0].lookup(None).model
-    seen: list[AdapterGate | None] = []
+    seen: list[AdapterGate | tuple[str | None, ...] | None] = []
     forward = model.engine_model.forward
 
     def spy(batch):
@@ -231,8 +231,7 @@ def test_a_pass_without_router_rows_is_one_plain_forward(runtimes, monkeypatch) 
         model.plan("state", {"a": NOUL, "attack": NOUL, "domain": CHOICE}).items
     )
     model.run(mixed)
-    assert [gate.name for gate in seen] == ["decision", "decision_df"]
-    assert seen[0].rows == (False, True, False)
+    assert seen == [(None, "decision", "decision_df")]
 
 
 def test_rows_with_an_adapter_never_pack(runtimes, monkeypatch) -> None:
