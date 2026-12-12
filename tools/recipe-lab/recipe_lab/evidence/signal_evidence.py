@@ -104,10 +104,34 @@ def _exclusion(record):
     return None
 
 
+def _provider_bound_demand(diagnostics):
+    """Keep one unambiguous router estimate for the dispatched request."""
+    snapshots = diagnostics.get("request_demand_snapshots")
+    if not isinstance(snapshots, list):
+        return {}
+    bound = [
+        row
+        for row in snapshots
+        if isinstance(row, dict) and row.get("stage") == "provider_bound"
+    ]
+    if len(bound) != 1 or bound[0].get("total_demand_known") is not True:
+        return {}
+    total = bound[0].get("total_demand_tokens")
+    reserve = bound[0].get("reserved_output_tokens")
+    if type(total) is not int or total < 0:
+        return {}
+    fields = {"provider_bound_demand_tokens": total}
+    if reserve is not None:
+        if type(reserve) is not int or not 0 <= reserve <= total:
+            return {}
+        fields["provider_bound_reserved_output_tokens"] = reserve
+    return fields
+
+
 def _diagnostic_fields(record):
     """Keep trace references and observed input stage without copying prompt text."""
     diagnostics = record.get("route_diagnostics") or {}
-    extra = {}
+    extra = _provider_bound_demand(diagnostics)
     errors = diagnostics.get("signal_errors") or {}
     if errors:
         extra["signal_errors"] = {

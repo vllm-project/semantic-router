@@ -87,6 +87,51 @@ def test_records_without_routing_facts_are_reported_not_dropped():
     }
 
 
+def test_demand_comes_from_the_provider_bound_stage():
+    snapshots = [
+        {"stage": stage, "total_demand_known": True, "total_demand_tokens": tokens}
+        for stage, tokens in [("original", 100), ("provider_bound", 54)]
+    ]
+    snapshots[1]["reserved_output_tokens"] = 24
+    (row,) = signal_evidence.normalize(
+        [record(route_diagnostics={"request_demand_snapshots": snapshots})]
+    )["requests"]
+    assert row["provider_bound_demand_tokens"] == 54
+    assert row["provider_bound_reserved_output_tokens"] == 24
+
+
+@pytest.mark.parametrize(
+    "snapshots",
+    [
+        [],
+        [{"stage": "original"}],
+        [{"total_demand_known": False}],
+        [{"total_demand_known": 1}],
+        [{"total_demand_tokens": -1}],
+        [{"total_demand_tokens": True}],
+        [{"reserved_output_tokens": 51}],
+        [{}, {}],
+    ],
+)
+def test_missing_or_ambiguous_demand_stays_unknown(snapshots):
+    base = {
+        "stage": "provider_bound",
+        "total_demand_known": True,
+        "total_demand_tokens": 50,
+    }
+    (row,) = signal_evidence.normalize(
+        [
+            record(
+                route_diagnostics={
+                    "request_demand_snapshots": [base | s for s in snapshots]
+                }
+            )
+        ]
+    )["requests"]
+    assert "provider_bound_demand_tokens" not in row
+    assert "provider_bound_reserved_output_tokens" not in row
+
+
 def test_duplicate_or_missing_request_id_is_rejected():
     with pytest.raises(ValueError, match="duplicate request_id"):
         signal_evidence.normalize([record(), record()])
