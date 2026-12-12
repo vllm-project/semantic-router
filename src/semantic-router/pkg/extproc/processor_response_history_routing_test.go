@@ -69,8 +69,16 @@ func TestRetainedResponseHistoryPrecedesSignalsAndToolsPolicy(t *testing.T) {
 				if strip {
 					wantTools = 0
 				}
-				if facts.AssistantToolCallCount != wantTools || facts.ToolResultCount != wantTools || len(decoded.Tools) != 0 {
-					t.Fatalf("tool policy did not survive final encoding: %+v", facts)
+				// Messages and Responses keep a called tool's definition, uncallable.
+				wantDefinitions := 0
+				if !strip && format != llmprotocol.OpenAIChatV1 {
+					wantDefinitions = 1
+					if decoded.ToolChoice.Mode != llmprotocol.ToolChoiceNone {
+						t.Fatalf("a kept definition must not be callable: %+v", decoded.ToolChoice)
+					}
+				}
+				if facts.AssistantToolCallCount != wantTools || facts.ToolResultCount != wantTools || len(decoded.Tools) != wantDefinitions {
+					t.Fatalf("tool policy did not survive final encoding: tools=%d %+v", len(decoded.Tools), facts)
 				}
 				if facts.UserMessageCount != 2 || !facts.HasAssistantReply {
 					t.Fatal("tool policy discarded ordinary conversation text")

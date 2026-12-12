@@ -71,8 +71,10 @@ plugins:
 - `none` removes every tool, a Responses hosted tool such as
   `image_generation` included, and the request's `tool_choice`. With
   `strip_tool_history: true` it also removes prior assistant tool calls and
-  tool results from the provider-bound request. The policy runs after signal
-  and decision evaluation, so it never changes which route matched.
+  tool results from the provider-bound request. Without it, a tool the history
+  called keeps its definition under `tool_choice: none` on Messages and
+  Responses backends. The policy runs after signal and decision evaluation, so
+  it never changes which route matched.
 - `trusted_facts` gates tool use on operator policy, gateway attestation and
   fresh runtime availability (the decision's catalog, when its selection adds
   from one). It is off unless enabled.
@@ -107,6 +109,9 @@ The candidates and the result depend on the mode:
 - When P(`tool_need`) is below `need_threshold`, the judge's tools are neither
   kept nor added. Filter mode then keeps only the first `preserve_count`
   tools; a request left without tools also loses its `tool_choice`.
+- A conversation that already holds calls to a removed tool keeps that tool's
+  definition with `tool_choice: none`, because Anthropic Messages refuses tool
+  calls without a tools list. Chat backends still get no tools.
 - `on_error` is what a failed or late call does: filter mode keeps the
   request's tools (`keep`), removes them (`strip`) or refuses the request
   (`fail`); add mode adds none (`skip`) or refuses the request (`fail`). A
