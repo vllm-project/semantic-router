@@ -17,7 +17,9 @@ would then be another commit than the one checked.
 A Go file overlaps by package (its directory); any other file overlaps by path.
 A main commit also overlaps when it changes a Router package that the PR's
 packages import, read from go list on the trusted main checkout, or the go.mod
-or go.sum of a module the PR's Go files belong to. The imports of each Router
+or go.sum of a module the PR's Go files belong to. A file a package embeds
+through go:embed changes that package, even one main deleted while the
+pattern that embedded it still matches other files. The imports of each Router
 Go file the PR changes are read from its copy at the PR head, through the API,
 and join that graph; files Go ignores add none. An import of a Router package
 main no longer has, as when main deleted or moved it after the Gate's base,
@@ -312,6 +314,90 @@ def _frozen(edges: Mapping[str, Iterable[str]]) -> dict[str, frozenset[str]]:
     return {package: frozenset(others) for package, others in edges.items()}
 
 
+def _glob_regex(glob: str) -> str:
+    """Translate a path.Match pattern, as go:embed reads it, to a regex.
+
+    * and ? match within one path element, [ ] is a character class of
+    characters and lo-hi ranges (negated by a leading ^), and a backslash
+    escapes the next character. Raises ValueError where path.Match reports
+    ErrBadPattern.
+    """
+
+    bad = ValueError(f"bad go:embed pattern {glob!r}")
+
+    def class_char(at: int) -> tuple[str, int]:
+        """Read one character of a class at glob[at], as path.Match does."""
+        if at >= len(glob) or glob[at] in "-]":
+            raise bad
+        at += glob[at] == "\\"
+        if at + 1 >= len(glob):  # nothing left to close the class
+            raise bad
+        return glob[at], at + 1
+
+    out, at = [], 0
+    while at < len(glob):
+        c, at = glob[at], at + 1
+        if c == "*":
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        elif c == "\\":
+            if at >= len(glob):
+                raise bad
+            out.append(re.escape(glob[at]))
+            at += 1
+        elif c != "[":
+            out.append(re.escape(c))
+        else:
+            negated = glob.startswith("^", at)
+            at += negated
+            ranges, count = [], 0
+            while count == 0 or not glob.startswith("]", at):
+                lo, at = class_char(at)
+                hi = lo
+                if glob.startswith("-", at):
+                    hi, at = class_char(at + 1)
+                if lo <= hi:  # path.Match lets lo > hi match nothing
+                    ranges.append(f"{re.escape(lo)}-{re.escape(hi)}")
+                count += 1
+            at += 1
+            body = "".join(ranges)
+            out.append(f"[^/{body}]" if negated else f"[{body}]" if body else "(?!)")
+    return "".join(out)
+
+
+@dataclass(frozen=True)
+class EmbedPattern:
+    """One go:embed pattern of a package, as go list names it in EmbedPatterns.
+
+    It names files and directories relative to the package directory. A
+    directory brings every file below it, except those under a name starting
+    with "." or "_", which only the all: prefix keeps. A name the pattern
+    matches itself is kept either way. Nested modules and the names Go
+    rejects (.git and the like) are not excluded, which can only add a match.
+    """
+
+    glob: re.Pattern[str]
+    keeps_hidden: bool  # the all: prefix
+
+    @classmethod
+    def parse(cls, pattern: str) -> EmbedPattern:
+        """Raises ValueError for a pattern path.Match rejects."""
+        glob = pattern.removeprefix("all:")
+        return cls(re.compile(_glob_regex(glob)), glob != pattern)
+
+    def matches(self, relative: str) -> bool:
+        """Whether this pattern embeds the file at this path below the package."""
+        parts = relative.split("/")
+        for depth in range(1, len(parts) + 1):
+            if self.glob.fullmatch("/".join(parts[:depth])):
+                below = parts[depth:]
+                return self.keeps_hidden or not any(
+                    name.startswith((".", "_")) for name in below
+                )
+        return False
+
+
 @dataclass(frozen=True)
 class GoGraph:
     """Router packages and the packages that import them, from go list on main.
@@ -327,8 +413,10 @@ class GoGraph:
     importers: Mapping[str, frozenset[str]]
     # package -> packages whose tests (internal or external) import it
     test_importers: Mapping[str, frozenset[str]]
-    # repo-relative files compiled into a non-test package through go:embed
-    embedded: frozenset[str]
+    # repo-relative file on main -> the packages whose non-test code embeds it
+    embedded: Mapping[str, frozenset[str]]
+    # package -> the go:embed patterns of its non-test code
+    embed_patterns: Mapping[str, tuple[EmbedPattern, ...]]
     # import path -> package, for every package in the module
     import_units: Mapping[str, str]
     # the module's import path, and the unit of its root directory
@@ -340,8 +428,8 @@ class GoGraph:
         """Build the graph from go list -json records.
 
         Raises KeyError for a record without ImportPath, Dir or Module, and
-        ValueError for a directory outside root or records that do not all
-        name the same module.
+        ValueError for a directory outside root, records that do not all
+        name the same module, or a go:embed pattern path.Match rejects.
         """
         records = list(records)
         units = {
@@ -360,7 +448,8 @@ class GoGraph:
         ((module_path, module_unit),) = modules
         importers: dict[str, set[str]] = {}
         test_importers: dict[str, set[str]] = {}
-        embedded: set[str] = set()
+        embedded: dict[str, set[str]] = {}
+        embed_patterns: dict[str, tuple[EmbedPattern, ...]] = {}
         for record in records:
             unit = units[record["ImportPath"]]
             for field, edges in (
@@ -373,12 +462,18 @@ class GoGraph:
                     # An external test package imports its own package.
                     if target is not None and target != unit:
                         edges.setdefault(target, set()).add(unit)
-            embedded.update(f"{unit}{name}" for name in record.get("EmbedFiles") or ())
+            for name in record.get("EmbedFiles") or ():
+                embedded.setdefault(f"{unit}{name}", set()).add(unit)
+            if record.get("EmbedPatterns"):
+                embed_patterns[unit] = tuple(
+                    EmbedPattern.parse(pattern) for pattern in record["EmbedPatterns"]
+                )
         return cls(
             packages=frozenset(units.values()),
             importers=_frozen(importers),
             test_importers=_frozen(test_importers),
-            embedded=frozenset(embedded),
+            embedded=_frozen(embedded),
+            embed_patterns=embed_patterns,
             import_units=units,
             module_path=module_path,
             module_unit=module_unit,
@@ -452,24 +547,47 @@ class GoGraph:
             directory = directory.parent
         return None
 
-    def spreads(self, path: str) -> bool:
-        """Whether a change to this file reaches the packages that import its own.
+    def embedders(self, path: str) -> frozenset[str]:
+        """Return the packages whose non-test code embeds this file.
 
-        True for a file built into a non-test package: an embedded file, or a
-        non-test Go, assembly, C or syso file directly in a package directory.
-        Matching by suffix rather than go list's per-platform file lists keeps
-        a file built only for another platform, such as *_arm64.s, in scope.
-        A *_test.go file, a test-only embed and a file Go ignores never reach
-        importers. Embedded files are checked first: go:embed can name a file
-        Go otherwise ignores, such as _defaults.json or testdata/x.txt.
+        go list names only files that exist on main. When main deletes or
+        renames away one of several files a pattern matches, the pattern
+        still builds and no Go file changes, so the file is also matched
+        against the patterns of every package above it. A package can embed
+        files under a subdirectory that is another package.
         """
-        if path in self.embedded:
-            return True
-        if path.endswith("_test.go") or _go_ignores(path):
-            return False
-        return (
-            path.endswith(COMPILED_SUFFIXES) and _directory_unit(path) in self.packages
-        )
+        found = set(self.embedded.get(path, ()))
+        directory = PurePosixPath(path).parent
+        while directory.as_posix() != ".":
+            unit = f"{directory.as_posix()}/"
+            relative = path.removeprefix(unit)
+            if any(p.matches(relative) for p in self.embed_patterns.get(unit, ())):
+                found.add(unit)
+            directory = directory.parent
+        return frozenset(found)
+
+    def builds_into(self, path: str) -> frozenset[str]:
+        """Return the non-test packages built from this file, whose importers
+        a change to it reaches.
+
+        Those are the packages that embed it (see embedders), and for a
+        non-test Go, assembly, C or syso file directly in a package
+        directory, that package. Matching by suffix rather than go list's
+        per-platform file lists keeps a file built only for another platform,
+        such as *_arm64.s, in scope. A *_test.go file, a test-only embed and
+        a file Go ignores reach no importers, unless a package embeds it:
+        go:embed can name such a file, as _defaults.json or testdata/x.txt.
+        """
+        packages = self.embedders(path)
+        unit = _directory_unit(path)
+        if (
+            path.endswith(COMPILED_SUFFIXES)
+            and not path.endswith("_test.go")
+            and not _go_ignores(path)
+            and unit in self.packages
+        ):
+            packages |= {unit}
+        return packages
 
     def dependents(self, seeds: Iterable[str]) -> dict[str, str]:
         """Map every package a change to seeds can affect to the seed reaching it.
@@ -528,12 +646,9 @@ def _hits(
     for unit in shared:
         hits[unit] = unit
     if graph:
-        seeds = {
-            package
-            for path in files
-            if graph.spreads(path) and (package := graph.package_of(path))
-        }
-        reached = graph.dependents(seeds)
+        reached = graph.dependents(
+            set().union(*(graph.builds_into(path) for path in files))
+        )
         for unit in pr_units & reached.keys():
             hits.setdefault(unit, f"{unit} (depends on {reached[unit]})")
     for module_file in sorted(

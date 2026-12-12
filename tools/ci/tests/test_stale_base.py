@@ -121,17 +121,26 @@ class GoGraphRecordTests(unittest.TestCase):
         built = graph(
             record(
                 "pkg/config",
+                EmbedPatterns=["catalog.json", "schemas"],
                 EmbedFiles=["catalog.json", "schemas/a.json"],
+                TestEmbedPatterns=["testdata"],
                 TestEmbedFiles=["testdata/golden.json"],
             )
         )
         self.assertEqual(
             built.embedded,
             {
-                "src/semantic-router/pkg/config/catalog.json",
-                "src/semantic-router/pkg/config/schemas/a.json",
+                "src/semantic-router/pkg/config/catalog.json": {unit("pkg/config")},
+                "src/semantic-router/pkg/config/schemas/a.json": {unit("pkg/config")},
             },
         )
+        self.assertEqual(list(built.embed_patterns), [unit("pkg/config")])
+        self.assertEqual(len(built.embed_patterns[unit("pkg/config")]), 2)
+
+    def test_a_pattern_go_would_reject_raises(self) -> None:
+        # A graph error, so the result is never FRESH for want of a match.
+        with self.assertRaises(ValueError):
+            graph(record("pkg/config", EmbedPatterns=["data/[a-"]))
 
     def test_a_malformed_record_raises(self) -> None:
         with self.assertRaises(KeyError):
@@ -202,7 +211,7 @@ class GoGraphOwnershipTests(unittest.TestCase):
             "src/semantic-router/pkg/embedding/vecmath/vecmath_arm64.s",
             "src/semantic-router/pkg/embedding/vecmath/helper.c",
         ):
-            self.assertTrue(self.built.spreads(path), path)
+            self.assertTrue(self.built.builds_into(path), path)
 
     def test_files_only_tests_or_nothing_build_do_not_spread(self) -> None:
         for path in (
@@ -213,7 +222,7 @@ class GoGraphOwnershipTests(unittest.TestCase):
             "src/semantic-router/pkg/config/gone/a.go",
             "website/docs/a.go",
         ):
-            self.assertFalse(self.built.spreads(path), path)
+            self.assertFalse(self.built.builds_into(path), path)
 
 
 class GoGraphDependentsTests(unittest.TestCase):
@@ -340,7 +349,7 @@ class GoIgnoresTests(unittest.TestCase):
             router("pkg/config/_examples/x.go"),
         ):
             with self.subTest(path=path):
-                self.assertFalse(ROUTER.spreads(path))
+                self.assertFalse(ROUTER.builds_into(path))
                 self.assertEqual(ROUTER.package_of(path), unit("pkg/config"))
 
     def test_an_embedded_file_spreads_even_when_go_would_ignore_it(self) -> None:
@@ -352,8 +361,8 @@ class GoIgnoresTests(unittest.TestCase):
         )
         for name in names:
             with self.subTest(name=name):
-                self.assertTrue(built.spreads(router(f"pkg/config/{name}")))
-                self.assertFalse(ROUTER.spreads(router(f"pkg/config/{name}")))
+                self.assertTrue(built.builds_into(router(f"pkg/config/{name}")))
+                self.assertFalse(ROUTER.builds_into(router(f"pkg/config/{name}")))
         verdict = stale_base.evaluate(
             PR,
             [router("pkg/extproc/a.go")],
@@ -375,7 +384,98 @@ class GoIgnoresTests(unittest.TestCase):
             "e2e/pkg/x.go",
             router("go.mod"),
         ):
-            self.assertFalse(ROUTER.spreads(path), path)
+            self.assertFalse(ROUTER.builds_into(path), path)
+
+
+class EmbedPatternTests(unittest.TestCase):
+    """go:embed patterns match as go list matches them, by path.Match."""
+
+    def matches(self, pattern: str, *paths: str) -> set[str]:
+        parsed = stale_base.EmbedPattern.parse(pattern)
+        return {path for path in paths if parsed.matches(path)}
+
+    def test_a_glob_matches_within_one_path_element(self) -> None:
+        self.assertEqual(
+            self.matches(
+                "data/*.json",
+                "data/a.json",
+                "data/.a.json",  # named by the glob itself, so kept
+                "data/sub/a.json",
+                "data/a.txt",
+                "a.json",
+            ),
+            {"data/a.json", "data/.a.json"},
+        )
+
+    def test_a_directory_keeps_hidden_files_below_it_only_with_all(self) -> None:
+        paths = (
+            "static/a.css",
+            "static/deep/b.css",
+            "static/_c.css",
+            "static/_dir/d.css",
+            "static/deep/.e.css",
+        )
+        self.assertEqual(
+            self.matches("static", *paths), {"static/a.css", "static/deep/b.css"}
+        )
+        self.assertEqual(self.matches("all:static", *paths), set(paths))
+        # static/* names _c.css and _dir itself, but not deep/.e.css.
+        self.assertEqual(set(paths) - self.matches("static/*", *paths), {paths[-1]})
+
+    def test_classes_ranges_and_escapes(self) -> None:
+        names = ("v1.json", "vx.json", "v!.json", "v^.json", "v].json", "v*.json")
+        for pattern, matched in (
+            ("v[0-9].json", {"v1.json"}),
+            ("v[^0-9].json", set(names) - {"v1.json"}),
+            ("v[!x].json", {"v!.json", "vx.json"}),  # only ^ negates
+            ("v[\\]^].json", {"v].json", "v^.json"}),
+            ("v\\*.json", {"v*.json"}),
+            ("v[9-0].json", set()),  # an empty range matches nothing
+            ("v?.json", set(names)),
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.matches(pattern, *names), matched)
+
+    def test_a_pattern_path_match_rejects_raises(self) -> None:
+        for pattern in ("[", "x[", "[]", "[a", "[a-]", "[-a]", "[^]", "x\\"):
+            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                stale_base.EmbedPattern.parse(pattern)
+
+
+class EmbeddersTests(unittest.TestCase):
+    """A file builds into the packages that embed it, even once main drops it."""
+
+    built = graph(
+        record(
+            "pkg/config",
+            EmbedPatterns=["data/*.json", "static"],
+            EmbedFiles=["data/a.json", "static/inner/t.txt"],
+        ),
+        record("pkg/config/static/inner"),
+    )
+
+    def test_a_file_go_list_no_longer_names_still_matches_its_pattern(self) -> None:
+        deleted = router("pkg/config/data/b.json")
+        self.assertNotIn(deleted, self.built.embedded)
+        self.assertEqual(self.built.builds_into(deleted), {unit("pkg/config")})
+        for path in (
+            router("pkg/config/data/b.txt"),
+            router("pkg/config/data/sub/b.json"),
+            router("pkg/config/b.json"),
+        ):
+            self.assertEqual(self.built.builds_into(path), set(), path)
+
+    def test_a_file_under_another_package_builds_into_the_one_embedding_it(
+        self,
+    ) -> None:
+        # The nearest package is static/inner, which does not embed it.
+        for name in ("t.txt", "deleted.txt"):
+            path = router(f"pkg/config/static/inner/{name}")
+            self.assertEqual(self.built.builds_into(path), {unit("pkg/config")})
+        self.assertEqual(
+            self.built.builds_into(router("pkg/config/static/inner/q.go")),
+            {unit("pkg/config"), unit("pkg/config/static/inner")},
+        )
 
 
 def diff(*lines: str) -> str:
@@ -643,8 +743,8 @@ class WithImportsTests(unittest.TestCase):
         self.assertIn(unit("pkg/old"), added.packages)
         self.assertEqual(added.importers[unit("pkg/old")], {unit("pkg/api")})
         # Deleting the package's files changes what pkg/api builds against.
-        self.assertTrue(added.spreads(router("pkg/old/a.go")))
-        self.assertFalse(added.spreads(router("pkg/old/a_test.go")))
+        self.assertTrue(added.builds_into(router("pkg/old/a.go")))
+        self.assertFalse(added.builds_into(router("pkg/old/a_test.go")))
         self.assertEqual(added.package_of(router("pkg/old/a.go")), unit("pkg/old"))
         self.assertIn(unit("pkg/api"), added.dependents([unit("pkg/old")]))
         self.assertNotIn(unit("pkg/old"), ROUTER.packages)
@@ -1347,6 +1447,33 @@ class CollectTests(unittest.TestCase):
         # Control: the same deletion is FRESH for a PR that does not import it.
         verdict = self.collect_head(go_file('import "fmt"'), commit_files=deleted)
         self.assertEqual(verdict.state, FRESH)
+
+    def test_a_file_main_deletes_from_an_embed_glob_is_stale(self) -> None:
+        # Review on #8422: main deleted one of the files a go:embed glob in
+        # pkg/config matches. Others still match, so go list succeeded and
+        # left the deleted file out of EmbedFiles. Nothing tied it to
+        # pkg/config, and a PR in pkg/extproc, which imports it, was FRESH.
+        main = graph(
+            record(
+                "pkg/config", EmbedPatterns=["data/*.json"], EmbedFiles=["data/a.json"]
+            ),
+            record("pkg/extproc", Imports=imports("pkg/config")),
+        )
+
+        def collect(deleted):
+            with contextlib.redirect_stderr(io.StringIO()):
+                return self.collect_router(
+                    mock.Mock(return_value=main), [router(f"pkg/config/{deleted}")]
+                )
+
+        verdict = collect("data/b.json")
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",),
+        )
+        # Control: deleting a file the glob does not match is FRESH.
+        self.assertEqual(collect("data/notes.txt").state, FRESH)
 
     def test_head_files_are_read_only_once_the_graph_loads(self) -> None:
         # No blobs are given, so any read fails the test.
