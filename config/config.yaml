@@ -2658,15 +2658,17 @@ global:
             complexity: ""
             task_type: ""
           # The keyword rules the policy reads: another_approach asks for
-          # another approach; satisfied, side, back and wrong stand in for a
-          # continuity or feedback answer the decision model left out, and
-          # faster and deeper for a pace answer.
+          # another approach; satisfied, side, back, wrong and reask stand in
+          # for a continuity or feedback answer the decision model left out,
+          # and faster and deeper for a pace answer. reask also counts as a
+          # repeated instruction.
           cues:
             another_approach: ""
             satisfied: ""
             side: ""
             back: ""
             wrong: ""
+            reask: ""
             faster: ""
             deeper: ""
           # In observe mode the policy scores each instruction's actions from the

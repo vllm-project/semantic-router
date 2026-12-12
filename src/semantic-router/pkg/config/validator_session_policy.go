@@ -131,6 +131,7 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"side", session.Cues.Side},
 			{"back", session.Cues.Back},
 			{"wrong", session.Cues.Wrong},
+			{"reask", session.Cues.Reask},
 			{"faster", session.Cues.Faster},
 			{"deeper", session.Cues.Deeper},
 		} {

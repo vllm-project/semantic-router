@@ -78,7 +78,7 @@ global:
 | `questions.complexity` | 无 | 策略用来打分的 `easy`、`medium` 或 `hard` 选择题；没有它时每条指令都按 `medium` 处理。 |
 | `questions.task_type` | 同名规则 | `code`、`knowledge`、`writing` 或 `other` 的选择题，即指令要求的工作类型；策略的记录以 `task_type` 记下它的各项概率。 |
 | `cues.another_approach` | `approach_cue` | 其匹配表示明确要求换一种方法的关键词规则。 |
-| `cues.satisfied`、`side`、`back`、`wrong`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
+| `cues.satisfied`、`side`、`back`、`wrong`、`reask`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`reask_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
 | `calibration_id`、`priors_file` | 占位比率 | 策略为每个步骤打分所用的基础成功率，以及文件必须声明的校准。 |
 | `priors` | 无 | 不用文件、直接写在配置里的同一组比率，由 `calibration_id` 命名。 |
 | `value_usd` | `1` | 一条指令一次解决的价值，用来权衡质量与花费。 |
@@ -185,10 +185,11 @@ Back to the cache module: add eviction.
 | `side` | `related` | | |
 | `satisfied` | `continues` | `positive` | |
 | `wrong` | | `negative-explicit` | |
+| `reask` | | `negative-implicit` | |
 | `faster` | | | `faster` |
 | `deeper` | | | `deeper` |
 
-back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。节奏提示语就是用户的明确要求，所以选择只限于满足它的动作；同时匹配 faster 和 deeper 提示语的指令两者都不算。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
+back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。re-ask 提示语，即以再要一次上一个回答开头的指令（如 "Can you go through that once more, carefully?"），无论决策模型怎么回答都算作重复，所以被读作 neutral 的再问一遍仍算作对持有步骤不利的证据。节奏提示语就是用户的明确要求，所以选择只限于满足它的动作；同时匹配 faster 和 deeper 提示语的指令两者都不算。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
 
 当每次决策调用都失败或超时时也是如此；在一个不提出策略任何问题的 recipe 上（例如决策模型宕机时网关转发到的 recipe）同样如此：recipe 声明的提示语仍会代替答案，代替了答案的提示语算作回退，工具循环的结果和测试运行仍会结束每条指令并算作证据。
 

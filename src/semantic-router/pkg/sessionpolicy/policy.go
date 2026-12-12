@@ -101,7 +101,8 @@ type Situation struct {
 	TaskType map[string]float64
 	// AnotherApproach is an explicit ask for another approach; Interrupted
 	// and Repeated say the user stopped the last answer or sent its
-	// instruction again, which count as a negative answer.
+	// instruction again, verbatim or as a bare re-ask, which count as a
+	// negative answer.
 	AnotherApproach bool
 	Interrupted     bool
 	Repeated        bool
@@ -292,7 +293,7 @@ func gapPrior(rung, top int) float64 {
 // negative outcomes in the open task, this instruction's negative answer,
 // and the last instruction's tool and test results, interrupt and repeat.
 func (m *Memory) evidence(s Situation, p Params) Evidence {
-	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback["negative-implicit"]}
+	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback[FeedbackNegativeImplicit]}
 	e.Continuing = s.Continuity[ContinuityContinues] + s.Continuity[ContinuityRelated]
 	if len(s.Continuity) == 0 {
 		e.Continuing = 1

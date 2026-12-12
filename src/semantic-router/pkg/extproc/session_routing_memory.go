@@ -116,7 +116,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
 			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
-			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction, FallbackCause: answers.fallbackCause,
+			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, FallbackCause: answers.fallbackCause,
 		})
 		request.trace = &trace
 	}
@@ -127,7 +127,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,
 		Role: answer(request.policy.Role).Label, Pace: answers.pace,
 		Continuity: sessionpolicy.Best(answers.continuity), Feedback: sessionpolicy.Best(answers.feedback),
-		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction, Fallback: answers.fallback,
+		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, Fallback: answers.fallback,
 	})
 	if request.trace.Chosen != "" {
 		request.memory.Chose(request.trace.Chosen)

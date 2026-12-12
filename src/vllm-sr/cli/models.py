@@ -1795,6 +1795,7 @@ class RouterLearningSessionPolicyCues(BaseModel):
     side: Optional[StrictStr] = None
     back: Optional[StrictStr] = None
     wrong: Optional[StrictStr] = None
+    reask: Optional[StrictStr] = None
     faster: Optional[StrictStr] = None
     deeper: Optional[StrictStr] = None
 
