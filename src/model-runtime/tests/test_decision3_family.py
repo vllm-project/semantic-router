@@ -710,7 +710,15 @@ FLA_KERNELS = {
 def test_every_model_records_goldens_and_kernel_choices(model):
     expected = {*CPU_REFERENCES, "rocm"}
     devices = {"rocm:gfx942"}
-    if model.repo_id == "vllm-sr/d3-edge":
+    bf16 = {
+        "cpu:x86_64:avx512:bf16_native:amd",
+        "cpu:x86_64:avx512:bf16_native:amd:zentorch",
+        "cpu:x86_64:avx2:bf16_emulated",
+    }
+    if model.repo_id == "vllm-sr/d3.1-nano":
+        # Only its generic FP32 CPU and its H200 references are recorded so far.
+        expected, devices, bf16 = {"cpu", "cuda:sm_90"}, {"cuda:sm_90"}, set()
+    elif model.repo_id == "vllm-sr/d3-edge":
         expected.add("cuda:sm_89")
         devices.add("cuda:sm_89")
     elif model.repo_id == "vllm-sr/d3-ultra":
@@ -732,18 +740,14 @@ def test_every_model_records_goldens_and_kernel_choices(model):
     from vllm_srun.supervision.readiness import recorded_at
 
     goldens = builtin.golden(model.model_sha256, "decisions", {})
-    assert recorded_at(goldens, "bfloat16") == {
-        "cpu:x86_64:avx512:bf16_native:amd",
-        "cpu:x86_64:avx512:bf16_native:amd:zentorch",
-        "cpu:x86_64:avx2:bf16_emulated",
-    }
+    assert recorded_at(goldens, "bfloat16") == bf16
     assert set(model.kernel_choices) == devices
     for device in devices:
         choices = model.kernel_choices[device]
         assert choices["fla"] == "0.5.2"
         assert set(choices["kernels"]) == FLA_KERNELS
-    if "cuda:sm_89" in devices:
-        assert model.kernel_choices["cuda:sm_89"]["triton"] == "3.6.0"
+    for device in devices & {"cuda:sm_89", "cuda:sm_90"}:
+        assert model.kernel_choices[device]["triton"] == "3.6.0"
 
 
 def test_cpu_references_are_recorded_with_the_pinned_pytorch():
@@ -773,7 +777,8 @@ def test_cpu_references_are_recorded_with_the_pinned_pytorch():
                 stale.append(f"{model.repo_id} {key}: {version}")
         # A key naming a kernel library also records the library's version.
         kernels = recorded[model.repo_id].get("kernels", {})
-        assert kernels.get(ZENTORCH_BF16, {}).get("zentorch"), model.repo_id
+        if ZENTORCH_BF16 in model.golden_answers:
+            assert kernels.get(ZENTORCH_BF16, {}).get("zentorch"), model.repo_id
     assert not stale, f"CPU references not recorded with PyTorch {pinned}: {stale}"
 
 

@@ -44,6 +44,7 @@ rest. A model without spans can still be the decision model: bind `pii` and
 | [d3-edge](./decision-3/d3-edge) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-lite](./decision-3/d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-nano](./decision-3/d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3.1-nano](./decision-3/d3-1-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3-mini](./decision-3/d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
 | [d3-flash](./decision-3/d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
 | [d3](./decision-3/d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |

@@ -2526,5 +2526,106 @@
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
    "cpu@bfloat16": "2.14.1+cpu"
   }
+ },
+ "vllm-sr/d3.1-nano": {
+  "answers": {
+   "cpu": {
+    "difficulty": {
+     "confidence": 0.48450743318860845,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6660617764180519,
+      "1": 0.32421473595630185,
+      "2": 0.009723487625646256
+     },
+     "score": 0.34366171120759437,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9819313097092466,
+     "probabilities": {
+      "code": 0.987954206472831,
+      "math": 0.0067424039502469585,
+      "other": 0.005303389576921979
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6191109816233317,
+     "probabilities": {
+      "blue": 0.019801238551735878,
+      "green": 0.23607991635799408,
+      "other": 0.7143332362174988,
+      "red": 0.029785608872771263
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.008124055809985344,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14316395351779324,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.48106702940263346,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6639228098360396,
+      "1": 0.32619906659634323,
+      "2": 0.009878123567617228
+     },
+     "score": 0.3459553137315777,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9817810690460349,
+     "probabilities": {
+      "code": 0.98785404603069,
+      "math": 0.006682526667632156,
+      "other": 0.005463427301677764
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6441041664932078,
+     "probabilities": {
+      "blue": 0.020483035670530184,
+      "green": 0.21063368100909025,
+      "other": 0.7330781248699059,
+      "red": 0.03580515845047369
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.006747923178061661,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14567420725490715,
+     "type": "noul"
+    }
+   }
+  },
+  "revision": "2235850e24a41221d669e87578e87f845dd3388b",
+  "torch": {
+   "cpu": "2.14.1+cpu",
+   "cuda:sm_90": "2.10.0+cu128"
+  }
  }
 }
