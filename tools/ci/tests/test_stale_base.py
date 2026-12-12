@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import contextlib
+import io
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -54,6 +58,1026 @@ class UnitOfTests(unittest.TestCase):
 
     def test_go_file_at_the_root_keeps_its_path(self) -> None:
         self.assertEqual(stale_base.unit_of("main.go"), "main.go")
+
+
+REPO = Path("/repo")
+MODULE = "example/router"
+
+
+def record(name: str, **fields) -> dict:
+    """A go list -json record for the Router package at src/semantic-router/<name>."""
+    return {
+        "ImportPath": f"{MODULE}/{name}",
+        "Dir": str(REPO / "src/semantic-router" / name),
+        "Module": {"Path": MODULE, "Dir": str(REPO / "src/semantic-router")},
+        **fields,
+    }
+
+
+def imports(*names: str) -> list[str]:
+    return [f"{MODULE}/{name}" for name in names]
+
+
+def unit(name: str) -> str:
+    return f"src/semantic-router/{name}/"
+
+
+def graph(*records: dict) -> stale_base.GoGraph:
+    return stale_base.GoGraph.from_records(REPO, records)
+
+
+class GoGraphRecordTests(unittest.TestCase):
+    def test_packages_are_named_by_their_unit(self) -> None:
+        built = graph(record("pkg/config"), record("cmd"))
+        self.assertEqual(built.packages, {unit("pkg/config"), unit("cmd")})
+        self.assertEqual(
+            stale_base.unit_of("src/semantic-router/pkg/config/a.go"),
+            unit("pkg/config"),
+        )
+
+    def test_imports_and_test_imports_are_kept_apart(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/a", Imports=imports("pkg/d")),
+            record("pkg/t", TestImports=imports("pkg/d")),
+            record("pkg/x", XTestImports=imports("pkg/d")),
+        )
+        self.assertEqual(built.importers, {unit("pkg/d"): {unit("pkg/a")}})
+        self.assertEqual(
+            built.test_importers, {unit("pkg/d"): {unit("pkg/t"), unit("pkg/x")}}
+        )
+
+    def test_imports_from_outside_the_module_are_dropped(self) -> None:
+        built = graph(record("pkg/a", Imports=["fmt", "github.com/other/lib"]))
+        self.assertEqual(built.importers, {})
+
+    def test_an_external_test_importing_its_own_package_is_not_an_edge(self) -> None:
+        built = graph(record("pkg/a", XTestImports=imports("pkg/a")))
+        self.assertEqual(built.test_importers, {})
+
+    def test_embedded_files_are_repo_relative_and_test_embeds_are_left_out(
+        self,
+    ) -> None:
+        built = graph(
+            record(
+                "pkg/config",
+                EmbedPatterns=["catalog.json", "schemas"],
+                EmbedFiles=["catalog.json", "schemas/a.json"],
+                TestEmbedPatterns=["testdata"],
+                TestEmbedFiles=["testdata/golden.json"],
+            )
+        )
+        self.assertEqual(
+            built.embedded,
+            {
+                "src/semantic-router/pkg/config/catalog.json": {unit("pkg/config")},
+                "src/semantic-router/pkg/config/schemas/a.json": {unit("pkg/config")},
+            },
+        )
+        self.assertEqual(list(built.embed_patterns), [unit("pkg/config")])
+        self.assertEqual(len(built.embed_patterns[unit("pkg/config")]), 2)
+
+    def test_a_pattern_go_would_reject_raises(self) -> None:
+        # A graph error, so the result is never FRESH for want of a match.
+        with self.assertRaises(ValueError):
+            graph(record("pkg/config", EmbedPatterns=["data/[a-"]))
+
+    def test_a_malformed_record_raises(self) -> None:
+        with self.assertRaises(KeyError):
+            graph({"Dir": str(REPO / "src/semantic-router/pkg/a")})
+        with self.assertRaises(ValueError):
+            stale_base.GoGraph.from_records(
+                REPO, [{"ImportPath": "x", "Dir": str(Path("/elsewhere/pkg"))}]
+            )
+
+    def test_the_module_comes_from_the_records(self) -> None:
+        built = graph(record("pkg/a"), record("cmd"))
+        self.assertEqual(
+            (built.module_path, built.module_unit), (MODULE, "src/semantic-router/")
+        )
+
+    def test_records_that_do_not_name_one_module_raise(self) -> None:
+        bare = {k: v for k, v in record("pkg/a").items() if k != "Module"}
+        with self.assertRaises(KeyError):
+            graph(bare)
+        other = record("pkg/b", Module={"Path": "other/mod", "Dir": str(REPO)})
+        with self.assertRaises(ValueError):
+            graph(record("pkg/a"), other)
+
+
+class GoGraphOwnershipTests(unittest.TestCase):
+    built = graph(
+        record("pkg/config", EmbedFiles=["catalog.json"]),
+        record("pkg/embedding/vecmath"),
+    )
+
+    def test_a_go_file_belongs_to_its_own_package(self) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/a.go",
+            "src/semantic-router/pkg/config/a_test.go",
+        ):
+            self.assertEqual(self.built.package_of(path), unit("pkg/config"), path)
+
+    def test_a_go_file_outside_any_package_belongs_to_none(self) -> None:
+        # A deleted package's file is not pinned on the package above it.
+        self.assertIsNone(
+            self.built.package_of("src/semantic-router/pkg/config/gone/a.go")
+        )
+
+    def test_other_files_and_testdata_belong_to_the_package_above_them(
+        self,
+    ) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/catalog.json",
+            "src/semantic-router/pkg/config/testdata/x.yaml",
+            "src/semantic-router/pkg/config/testdata/deep/fixture.go",
+            "src/semantic-router/pkg/embedding/vecmath/vecmath_arm64.s",
+        ):
+            self.assertIsNotNone(self.built.package_of(path), path)
+        self.assertEqual(
+            self.built.package_of("src/semantic-router/pkg/config/testdata/x.yaml"),
+            unit("pkg/config"),
+        )
+
+    def test_a_file_outside_every_package_belongs_to_none(self) -> None:
+        for path in ("website/docs/a.md", "src/semantic-router/go.mod", "README.md"):
+            self.assertIsNone(self.built.package_of(path), path)
+
+    def test_files_built_into_the_package_spread(self) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/a.go",
+            "src/semantic-router/pkg/config/catalog.json",
+            # Built only on arm64; go list on amd64 does not list it.
+            "src/semantic-router/pkg/embedding/vecmath/vecmath_arm64.s",
+            "src/semantic-router/pkg/embedding/vecmath/helper.c",
+        ):
+            self.assertTrue(self.built.builds_into(path), path)
+
+    def test_files_only_tests_or_nothing_build_do_not_spread(self) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/a_test.go",
+            "src/semantic-router/pkg/config/testdata/x.yaml",
+            "src/semantic-router/pkg/config/testdata/stub.s",
+            "src/semantic-router/pkg/config/README.md",
+            "src/semantic-router/pkg/config/gone/a.go",
+            "website/docs/a.go",
+        ):
+            self.assertFalse(self.built.builds_into(path), path)
+
+
+class GoGraphDependentsTests(unittest.TestCase):
+    def test_the_import_closure_is_transitive_and_names_the_seed(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/c", Imports=imports("pkg/d")),
+            record("pkg/b", Imports=imports("pkg/c")),
+            record("pkg/unrelated"),
+        )
+        self.assertEqual(
+            built.dependents([unit("pkg/d")]),
+            {
+                unit("pkg/d"): unit("pkg/d"),
+                unit("pkg/c"): unit("pkg/d"),
+                unit("pkg/b"): unit("pkg/d"),
+            },
+        )
+
+    def test_a_test_edge_is_followed_one_step_only(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/a", TestImports=imports("pkg/d")),
+            record("pkg/b", Imports=imports("pkg/a")),
+        )
+        reached = built.dependents([unit("pkg/d")])
+        self.assertIn(unit("pkg/a"), reached)
+        self.assertNotIn(unit("pkg/b"), reached)
+
+    def test_a_package_reached_by_a_test_edge_still_spreads_through_its_imports(
+        self,
+    ) -> None:
+        # pkg/a reaches pkg/d through its tests and through pkg/c. Visiting the
+        # test edge first must not stop pkg/a's importers being walked.
+        built = graph(
+            record("pkg/d"),
+            record("pkg/a", TestImports=imports("pkg/d"), Imports=imports("pkg/c")),
+            record("pkg/c", Imports=imports("pkg/d")),
+            record("pkg/b", Imports=imports("pkg/a")),
+        )
+        reached = built.dependents([unit("pkg/d")])
+        self.assertEqual(reached[unit("pkg/b")], unit("pkg/d"))
+
+    def test_test_importers_of_every_package_in_the_closure_are_added(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/c", Imports=imports("pkg/d")),
+            record("pkg/t", XTestImports=imports("pkg/c")),
+        )
+        self.assertEqual(
+            built.dependents([unit("pkg/d")])[unit("pkg/t")], unit("pkg/d")
+        )
+
+    def test_an_import_cycle_terminates(self) -> None:
+        built = graph(
+            record("pkg/a", Imports=imports("pkg/b")),
+            record("pkg/b", Imports=imports("pkg/a")),
+        )
+        self.assertEqual(
+            set(built.dependents([unit("pkg/a")])), {unit("pkg/a"), unit("pkg/b")}
+        )
+
+    def test_the_result_does_not_depend_on_seed_or_record_order(self) -> None:
+        records = [
+            record("pkg/x"),
+            record("pkg/y"),
+            record("pkg/top", Imports=imports("pkg/x", "pkg/y")),
+        ]
+        forward = graph(*records).dependents([unit("pkg/x"), unit("pkg/y")])
+        backward = graph(*reversed(records)).dependents([unit("pkg/y"), unit("pkg/x")])
+        self.assertEqual(forward, backward)
+        self.assertEqual(forward[unit("pkg/top")], unit("pkg/x"))
+
+    def test_no_seed_reaches_nothing(self) -> None:
+        self.assertEqual(graph(record("pkg/a")).dependents([]), {})
+
+
+def router(path: str) -> str:
+    return f"src/semantic-router/{path}"
+
+
+# A small Router: extproc imports config, cmd imports extproc, pkg/router's
+# tests import a shared helper, and pkg/api imports pkg/router.
+ROUTER = graph(
+    record("pkg/config", EmbedFiles=["decision_catalog.generated.json"]),
+    record("pkg/extproc", Imports=imports("pkg/config")),
+    record("cmd", Imports=imports("pkg/extproc")),
+    record("pkg/embedding/vecmath"),
+    record("internal/testutil"),
+    record("pkg/router", TestImports=imports("internal/testutil")),
+    record("pkg/api", Imports=imports("pkg/router")),
+    record("pkg/unrelated"),
+)
+
+
+class GoIgnoresTests(unittest.TestCase):
+    """The go tool skips testdata and names starting with "_" or "."."""
+
+    def test_ignored_paths(self) -> None:
+        for path in (
+            router("pkg/config/testdata/x.go"),
+            router("pkg/config/_examples/x.go"),
+            router("pkg/config/.cache/x.go"),
+            router("pkg/config/_x.go"),
+            router("pkg/config/.x.go"),
+        ):
+            self.assertTrue(stale_base._go_ignores(path), path)
+
+    def test_built_paths(self) -> None:
+        for path in (
+            router("pkg/config/a.go"),
+            router("pkg/config/a_test.go"),
+            router("pkg/config/x_testdata.go"),
+            router("pkg/testdatax/a.go"),
+        ):
+            self.assertFalse(stale_base._go_ignores(path), path)
+
+    def test_an_ignored_go_file_does_not_spread_but_belongs_to_its_package(
+        self,
+    ) -> None:
+        for path in (
+            router("pkg/config/_x.go"),
+            router("pkg/config/.x.go"),
+            router("pkg/config/_examples/x.go"),
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(ROUTER.builds_into(path))
+                self.assertEqual(ROUTER.package_of(path), unit("pkg/config"))
+
+    def test_an_embedded_file_spreads_even_when_go_would_ignore_it(self) -> None:
+        # go:embed can name such files outright, or match them with all:.
+        names = ["_defaults.json", "testdata/x.txt", ".hidden.json"]
+        built = graph(
+            record("pkg/config", EmbedFiles=names),
+            record("pkg/extproc", Imports=imports("pkg/config")),
+        )
+        for name in names:
+            with self.subTest(name=name):
+                self.assertTrue(built.builds_into(router(f"pkg/config/{name}")))
+                self.assertFalse(ROUTER.builds_into(router(f"pkg/config/{name}")))
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go")],
+            BASE,
+            [commit("1", "defaults", router("pkg/config/_defaults.json"))],
+            graph=built,
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_nothing_outside_the_router_module_spreads(self) -> None:
+        for path in (
+            "dashboard/backend/handlers/a.go",
+            "deploy/operator/api/v1/types.go",
+            "perf/cmd/main.go",
+            "e2e/pkg/x.go",
+            router("go.mod"),
+        ):
+            self.assertFalse(ROUTER.builds_into(path), path)
+
+
+class EmbedPatternTests(unittest.TestCase):
+    """go:embed patterns match as go list matches them, by path.Match."""
+
+    def matches(self, pattern: str, *paths: str) -> set[str]:
+        parsed = stale_base.EmbedPattern.parse(pattern)
+        return {path for path in paths if parsed.matches(path)}
+
+    def test_a_glob_matches_within_one_path_element(self) -> None:
+        self.assertEqual(
+            self.matches(
+                "data/*.json",
+                "data/a.json",
+                "data/.a.json",  # named by the glob itself, so kept
+                "data/sub/a.json",
+                "data/a.txt",
+                "a.json",
+            ),
+            {"data/a.json", "data/.a.json"},
+        )
+
+    def test_a_directory_keeps_hidden_files_below_it_only_with_all(self) -> None:
+        paths = (
+            "static/a.css",
+            "static/deep/b.css",
+            "static/_c.css",
+            "static/_dir/d.css",
+            "static/deep/.e.css",
+        )
+        self.assertEqual(
+            self.matches("static", *paths), {"static/a.css", "static/deep/b.css"}
+        )
+        self.assertEqual(self.matches("all:static", *paths), set(paths))
+        # static/* names _c.css and _dir itself, but not deep/.e.css.
+        self.assertEqual(set(paths) - self.matches("static/*", *paths), {paths[-1]})
+
+    def test_classes_ranges_and_escapes(self) -> None:
+        names = ("v1.json", "vx.json", "v!.json", "v^.json", "v].json", "v*.json")
+        for pattern, matched in (
+            ("v[0-9].json", {"v1.json"}),
+            ("v[^0-9].json", set(names) - {"v1.json"}),
+            ("v[!x].json", {"v!.json", "vx.json"}),  # only ^ negates
+            ("v[\\]^].json", {"v].json", "v^.json"}),
+            ("v\\*.json", {"v*.json"}),
+            ("v[9-0].json", set()),  # an empty range matches nothing
+            ("v?.json", set(names)),
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.matches(pattern, *names), matched)
+
+    def test_a_pattern_path_match_rejects_raises(self) -> None:
+        for pattern in ("[", "x[", "[]", "[a", "[a-]", "[-a]", "[^]", "x\\"):
+            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                stale_base.EmbedPattern.parse(pattern)
+
+
+class EmbeddersTests(unittest.TestCase):
+    """A file builds into the packages that embed it, even once main drops it."""
+
+    built = graph(
+        record(
+            "pkg/config",
+            EmbedPatterns=["data/*.json", "static"],
+            EmbedFiles=["data/a.json", "static/inner/t.txt"],
+        ),
+        record("pkg/config/static/inner"),
+    )
+
+    def test_a_file_go_list_no_longer_names_still_matches_its_pattern(self) -> None:
+        deleted = router("pkg/config/data/b.json")
+        self.assertNotIn(deleted, self.built.embedded)
+        self.assertEqual(self.built.builds_into(deleted), {unit("pkg/config")})
+        for path in (
+            router("pkg/config/data/b.txt"),
+            router("pkg/config/data/sub/b.json"),
+            router("pkg/config/b.json"),
+        ):
+            self.assertEqual(self.built.builds_into(path), set(), path)
+
+    def test_a_file_under_another_package_builds_into_the_one_embedding_it(
+        self,
+    ) -> None:
+        # The nearest package is static/inner, which does not embed it.
+        for name in ("t.txt", "deleted.txt"):
+            path = router(f"pkg/config/static/inner/{name}")
+            self.assertEqual(self.built.builds_into(path), {unit("pkg/config")})
+        self.assertEqual(
+            self.built.builds_into(router("pkg/config/static/inner/q.go")),
+            {unit("pkg/config"), unit("pkg/config/static/inner")},
+        )
+
+
+def diff(*lines: str) -> str:
+    """A unified diff hunk, as GitHub returns it in a pull request's file list."""
+    return "\n".join(["@@ -1,4 +1,9 @@ package x", *lines])
+
+
+def go_file(*header: str) -> str:
+    """Go source for package api whose header, after the package clause, is
+    these lines, followed by a body."""
+    return "\n".join(["package api", "", *header, "", "func f() {}", ""])
+
+
+BLOB = "b" * 40
+
+
+def listed_file(path: str, patch: str | None = None, **fields) -> dict:
+    """One entry of GitHub's file list for a pull request: a modified file
+    whose blob at the head is BLOB, without a patch unless one is given."""
+    item = {"filename": path, "status": "modified", "sha": BLOB, **fields}
+    if patch is not None:
+        item["patch"] = patch
+    return item
+
+
+def pr_files_at_head(listed: list, changed: int = 1):
+    """fetch_pr_files for HEAD over this file list, with the PR still at HEAD
+    when it is read again."""
+    with (
+        mock.patch.object(stale_base, "gh_pages", return_value=listed),
+        mock.patch.object(stale_base, "gh_json", return_value=PULL_REQUEST),
+    ):
+        return stale_base.fetch_pr_files("o/r", PR, HEAD, changed)
+
+
+def blob(source: str) -> dict:
+    """A blob as the API returns it, base64 split over lines."""
+    return {
+        "content": base64.encodebytes(source.encode()).decode(),
+        "encoding": "base64",
+    }
+
+
+class GoImportsTests(unittest.TestCase):
+    """Imports are read from a whole Go file, as the compiler reads them."""
+
+    CONFIG = "example/router/pkg/config"
+
+    def imports(self, *header: str) -> frozenset[str]:
+        return stale_base.go_imports(go_file(*header))
+
+    def test_every_import_spec_form_is_read(self) -> None:
+        found = self.imports(
+            'import "example/router/pkg/single"',
+            'import x "example/router/pkg/single_alias";',
+            "import (",
+            '\t"example/router/pkg/block"',
+            '\tcfg "example/router/pkg/alias"',
+            '\t_ "example/router/pkg/blank"',
+            '\t. "example/router/pkg/dot"',
+            "\t`example/router/pkg/raw`",
+            '\t"example/router/pkg/commented" // why',
+            '\tΔ "example/router/pkg/unicode"',
+            ")",
+        )
+        self.assertEqual(
+            found,
+            {
+                f"example/router/pkg/{name}"
+                for name in (
+                    "single",
+                    "single_alias",
+                    "block",
+                    "alias",
+                    "blank",
+                    "dot",
+                    "raw",
+                    "commented",
+                    "unicode",
+                )
+            },
+        )
+
+    def test_only_the_declarations_after_the_package_clause_count(self) -> None:
+        source = "\n".join(
+            [
+                "package api",
+                'import "fmt"',
+                "var names = []string{",
+                '\t"example/router/pkg/element",',
+                "}",
+                "func f() {",
+                '\tname := "example/router/pkg/assigned"',
+                '\tfmt.Println("example/router/pkg/argument", name)',
+                "}",
+            ]
+        )
+        self.assertEqual(stale_base.go_imports(source), {"fmt"})
+
+    def test_crlf_a_byte_order_mark_and_a_build_constraint(self) -> None:
+        source = (
+            "\ufeff//go:build ignore\r\n\r\npackage api\r\n\r\n"
+            'import (\r\n\t"fmt"\r\n\t"example/router/pkg/config"\r\n)\r\n'
+        )
+        # A constraint excludes the file on some platforms, not on all.
+        self.assertEqual(stale_base.go_imports(source), {"fmt", self.CONFIG})
+
+    def test_comments_anywhere_whitespace_may_appear(self) -> None:
+        # Go treats a comment as whitespace, and gofmt keeps these as written.
+        for header in (
+            ['import /* comment */ _ "example/router/pkg/config"'],
+            ['/* lead */ import "example/router/pkg/config"'],
+            ['import /* a */ cfg /* b */ "example/router/pkg/config" /* c */'],
+            ["import (", '\t_ /* why */ "example/router/pkg/config"', ")"],
+            ["import (", '\t/* x */ "example/router/pkg/config"', ")"],
+            [
+                "import (",
+                '\tcfg /* a */ /* b */ "example/router/pkg/config" /* c */ // d',
+                ")",
+            ],
+            [
+                "import (",
+                '\t"example/router/pkg/config" /* opens a longer comment',
+                "\t*/",
+                ")",
+            ],
+            ['import"example/router/pkg/config"'],  # tokens may touch
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {self.CONFIG})
+
+    def test_a_quote_in_a_comment_over_several_lines(self) -> None:
+        # A quote or backtick in a comment's text starts no string.
+        for header in (
+            [
+                "import (",
+                '\t/* the old path was "example/router/pkg/',
+                '\t   settings" */ "example/router/pkg/config"',
+                ")",
+            ],
+            [
+                "import (",
+                "\t/* see `go doc",
+                '\t   */ _ "example/router/pkg/config"',
+                ")",
+            ],
+            ['/* "a" and', '   "b */ import "example/router/pkg/config"'],
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {self.CONFIG})
+
+    def test_a_group_paren_on_a_spec_line(self) -> None:
+        # gofmt and gofumpt keep a group's ( or ) on a spec's line.
+        for header in (
+            ["import (", '\t_ "example/router/pkg/config" /* why */)'],
+            ["import (", '\t"example/router/pkg/config")'],
+            ['import ("example/router/pkg/config")'],
+            ['import ( cfg "example/router/pkg/config"', ")"],
+            ['import (\t"example/router/pkg/config" ) ;'],
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {self.CONFIG})
+
+    def test_specs_a_semicolon_separates(self) -> None:
+        for header in (
+            ['import ("fmt"; "example/router/pkg/config")'],
+            ['import "fmt"; import "example/router/pkg/config"'],
+            ["import (", '\t"fmt"; _ "example/router/pkg/config" /* ; */;', ")"],
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {"fmt", self.CONFIG})
+
+    def test_comments_neither_create_nor_hide_an_import(self) -> None:
+        for header, expected in (
+            (['// import "example/router/pkg/config"'], set()),
+            (['/* import "example/router/pkg/config" */'], set()),
+            (
+                [
+                    "import (",
+                    '\t"fmt"',
+                    "\t/*",
+                    '\t"example/router/pkg/config"',
+                    "\t*/",
+                    ")",
+                ],
+                {"fmt"},
+            ),
+            # Comment markers inside a string are part of the string.
+            (['import "example/router/pkg/a/*b*/c"'], {"example/router/pkg/a/*b*/c"}),
+            (["import `example/router/pkg//raw`"], {"example/router/pkg//raw"}),
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), expected)
+
+    def test_escapes_are_read_as_go_reads_them(self) -> None:
+        for literal in (
+            r'"example/router/pkg/con\x66ig"',
+            r'"example/router/pkg/con\146ig"',
+            r'"example/router/pkg/\u0063onfig"',
+            r'"example/router/pkg/\U00000063onfig"',
+            "`example/router/pkg/config\r`",  # a raw string drops \r
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(self.imports(f"import {literal}"), {self.CONFIG})
+        # \x escapes are bytes, read together as UTF-8.
+        self.assertEqual(
+            self.imports(r'import "example/router/pkg/\xe4\xb8\xad"'),
+            {"example/router/pkg/中"},
+        )
+
+    def test_source_without_a_package_clause_declares_nothing(self) -> None:
+        for source in (
+            'import "fmt"\n',
+            "",
+            "package\n",
+            '/* never closed\npackage api\nimport "fmt"\n',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(stale_base.go_imports(source), frozenset())
+
+
+class WithImportsTests(unittest.TestCase):
+    """Edges of a PR's files at its head join main's graph without changing it."""
+
+    CONFIG = f"{MODULE}/pkg/config"
+
+    def test_a_non_test_file_adds_an_edge_that_spreads(self) -> None:
+        # pkg/router imports nothing on main; the PR makes it import config,
+        # and pkg/api imports pkg/router on main.
+        added = ROUTER.with_imports({router("pkg/router/r.go"): [self.CONFIG]})
+        reached = added.dependents([unit("pkg/config")])
+        self.assertEqual(reached[unit("pkg/router")], unit("pkg/config"))
+        self.assertEqual(reached[unit("pkg/api")], unit("pkg/config"))
+
+    def test_a_test_file_adds_a_one_step_test_edge(self) -> None:
+        added = ROUTER.with_imports({router("pkg/router/r_test.go"): [self.CONFIG]})
+        reached = added.dependents([unit("pkg/config")])
+        self.assertIn(unit("pkg/router"), reached)
+        self.assertNotIn(unit("pkg/api"), reached)
+
+    def test_a_package_the_pr_creates_becomes_an_importer(self) -> None:
+        added = ROUTER.with_imports({router("pkg/brandnew/a.go"): [self.CONFIG]})
+        self.assertIn(unit("pkg/brandnew"), added.dependents([unit("pkg/config")]))
+
+    def test_paths_outside_the_module_are_dropped(self) -> None:
+        added = ROUTER.with_imports(
+            {
+                router("pkg/api/a.go"): [
+                    "fmt",
+                    "github.com/other/lib",
+                    "example/routerx/pkg/a",  # shares the module path's prefix
+                ]
+            }
+        )
+        self.assertEqual(added.packages, ROUTER.packages)
+        self.assertEqual(added.importers, ROUTER.importers)
+        self.assertEqual(added.test_importers, ROUTER.test_importers)
+
+    def test_a_module_path_main_has_no_package_for_joins_at_its_directory(
+        self,
+    ) -> None:
+        # main deleted or moved pkg/old after the Gate's base, or the PR
+        # creates it: either way go list on main has no package there.
+        added = ROUTER.with_imports({router("pkg/api/a.go"): [f"{MODULE}/pkg/old"]})
+        self.assertIn(unit("pkg/old"), added.packages)
+        self.assertEqual(added.importers[unit("pkg/old")], {unit("pkg/api")})
+        # Deleting the package's files changes what pkg/api builds against.
+        self.assertTrue(added.builds_into(router("pkg/old/a.go")))
+        self.assertFalse(added.builds_into(router("pkg/old/a_test.go")))
+        self.assertEqual(added.package_of(router("pkg/old/a.go")), unit("pkg/old"))
+        self.assertIn(unit("pkg/api"), added.dependents([unit("pkg/old")]))
+        self.assertNotIn(unit("pkg/old"), ROUTER.packages)
+
+    def test_self_imports_and_files_go_ignores_add_nothing(self) -> None:
+        added = ROUTER.with_imports(
+            {
+                router("pkg/config/a.go"): [self.CONFIG],
+                router("pkg/api/testdata/a.go"): [self.CONFIG],
+                router("pkg/api/_tools/a.go"): [self.CONFIG],
+                router("pkg/api/.gen/a.go"): [self.CONFIG],
+                router("pkg/api/_x.go"): [self.CONFIG],
+                router("pkg/api/README.md"): [self.CONFIG],
+            }
+        )
+        self.assertEqual(added.importers, ROUTER.importers)
+        self.assertEqual(added.test_importers, ROUTER.test_importers)
+
+    def test_the_original_graph_is_unchanged(self) -> None:
+        before = (dict(ROUTER.importers), dict(ROUTER.test_importers))
+        ROUTER.with_imports(
+            {
+                router("pkg/api/a.go"): [self.CONFIG],
+                router("pkg/api/a_test.go"): [self.CONFIG],
+            }
+        )
+        self.assertEqual((dict(ROUTER.importers), dict(ROUTER.test_importers)), before)
+        self.assertNotIn(unit("pkg/api"), ROUTER.dependents([unit("pkg/config")]))
+
+    def test_import_paths_map_to_packages(self) -> None:
+        self.assertEqual(ROUTER.import_units[self.CONFIG], unit("pkg/config"))
+        self.assertEqual(len(ROUTER.import_units), len(ROUTER.packages))
+
+    def test_import_paths_map_to_units(self) -> None:
+        self.assertEqual(ROUTER.unit_of_import(self.CONFIG), unit("pkg/config"))
+        self.assertEqual(ROUTER.unit_of_import(f"{MODULE}/pkg/old"), unit("pkg/old"))
+        self.assertEqual(ROUTER.unit_of_import(MODULE), "src/semantic-router/")
+        for external in ("fmt", "example/routerx/pkg/a"):
+            self.assertIsNone(ROUTER.unit_of_import(external), external)
+
+
+def added(path: str, package: str) -> dict[str, frozenset[str]]:
+    """Imports for one Router file whose copy at the PR head imports package."""
+    return {router(path): frozenset({f"{MODULE}/{package}"})}
+
+
+class PrAddedImportTests(unittest.TestCase):
+    """Review on #8422: an import the PR adds is not in main's graph."""
+
+    def verdict(self, pr_files, *main_files, pr_imports=None):
+        return stale_base.evaluate(
+            PR,
+            list(pr_files),
+            BASE,
+            [commit("1", "main", *main_files)],
+            graph=ROUTER,
+            pr_imports=pr_imports,
+        )
+
+    def test_main_changing_a_package_the_pr_starts_importing_is_stale(self) -> None:
+        # pkg/api does not import pkg/config on main; the PR's diff adds it.
+        pr = [router("pkg/api/a.go")]
+        main = router("pkg/config/a.go")
+        self.assertEqual(self.verdict(pr, main).state, FRESH)  # main's graph alone
+        verdict = self.verdict(pr, main, pr_imports=added("pkg/api/a.go", "pkg/config"))
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_a_package_the_pr_creates_is_covered(self) -> None:
+        verdict = self.verdict(
+            [router("pkg/brandnew/a.go")],
+            router("pkg/config/a.go"),
+            pr_imports=added("pkg/brandnew/a.go", "pkg/config"),
+        )
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/brandnew')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_a_new_import_reaches_through_mains_own_edges(self) -> None:
+        # The PR makes pkg/api import pkg/extproc, which imports pkg/config.
+        verdict = self.verdict(
+            [router("pkg/api/a.go")],
+            router("pkg/config/a.go"),
+            pr_imports=added("pkg/api/a.go", "pkg/extproc"),
+        )
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_an_import_a_test_file_adds_counts_for_its_package(self) -> None:
+        verdict = self.verdict(
+            [router("pkg/api/a_test.go")],
+            router("pkg/config/a.go"),
+            pr_imports=added("pkg/api/a_test.go", "pkg/config"),
+        )
+        self.assertEqual(verdict.state, STALE)
+
+    def test_an_external_import_changes_nothing(self) -> None:
+        imports = {router("pkg/api/a.go"): frozenset({"fmt"})}
+        verdict = self.verdict(
+            [router("pkg/api/a.go")], router("pkg/config/a.go"), pr_imports=imports
+        )
+        self.assertEqual(verdict.state, FRESH)
+
+    def test_main_deleting_a_package_the_pr_imports_is_stale(self) -> None:
+        # Review on #8422: main deleted pkg/old after the Gate's base, so go
+        # list on main has no package there and the import was dropped.
+        verdict = self.verdict(
+            [router("pkg/api/a.go")],
+            router("pkg/old/a.go"),
+            router("pkg/old/a_test.go"),
+            pr_imports=added("pkg/api/a.go", "pkg/old"),
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/old')})",),
+        )
+
+    def test_main_deleting_a_package_the_pr_does_not_import_is_fresh(self) -> None:
+        verdict = self.verdict(
+            [router("pkg/api/a.go")],
+            router("pkg/old/a.go"),
+            pr_imports=added("pkg/api/a.go", "pkg/unrelated"),
+        )
+        self.assertEqual(verdict.state, FRESH)
+
+    def test_a_package_the_pr_creates_and_imports_is_fresh_while_main_leaves_it(
+        self,
+    ) -> None:
+        verdict = self.verdict(
+            [router("pkg/api/a.go"), router("pkg/brandnew/b.go")],
+            router("pkg/config/a.go"),
+            pr_imports=added("pkg/api/a.go", "pkg/brandnew"),
+        )
+        self.assertEqual(verdict.state, FRESH)
+
+
+class EvaluateWithGraphTests(unittest.TestCase):
+    """A main change reaches the PR through the packages the PR imports."""
+
+    def verdict(self, pr_files, *main_files, graph=ROUTER):
+        return stale_base.evaluate(
+            PR, list(pr_files), BASE, [commit("1", "main", *main_files)], graph=graph
+        )
+
+    def assert_hit(self, verdict, *units) -> None:
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.overlaps[0].units, units)
+
+    def test_a_change_to_an_imported_package_is_stale(self) -> None:
+        # The issue's first repro, FRESH before the graph was consulted.
+        pr = [router("pkg/extproc/req_filter_x.go")]
+        main = router("pkg/config/canonical_config.go")
+        self.assert_hit(
+            self.verdict(pr, main),
+            f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",
+        )
+        self.assertEqual(self.verdict(pr, main, graph=None).state, FRESH)
+
+    def test_a_transitive_import_is_stale(self) -> None:
+        self.assert_hit(
+            self.verdict([router("cmd/main.go")], router("pkg/config/a.go")),
+            f"{unit('cmd')} (depends on {unit('pkg/config')})",
+        )
+
+    def test_a_shared_test_helper_reaches_the_tests_that_import_it(self) -> None:
+        helper = router("internal/testutil/fake.go")
+        self.assert_hit(
+            self.verdict([router("pkg/router/r.go")], helper),
+            f"{unit('pkg/router')} (depends on {unit('internal/testutil')})",
+        )
+        # pkg/router's tests import the helper; pkg/router's importers do not.
+        self.assertEqual(self.verdict([router("pkg/api/a.go")], helper).state, FRESH)
+
+    def test_a_test_only_change_does_not_reach_importers(self) -> None:
+        main = router("pkg/config/loader_test.go")
+        self.assertEqual(self.verdict([router("pkg/extproc/a.go")], main).state, FRESH)
+        self.assert_hit(
+            self.verdict([router("pkg/config/a.go")], main), unit("pkg/config")
+        )
+
+    def test_an_embedded_file_reaches_importers(self) -> None:
+        main = router("pkg/config/decision_catalog.generated.json")
+        self.assert_hit(
+            self.verdict([router("pkg/extproc/a.go")], main),
+            f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",
+        )
+        self.assert_hit(
+            self.verdict([router("pkg/config/a.go")], main), unit("pkg/config")
+        )
+
+    def test_an_assembly_file_overlaps_its_own_package(self) -> None:
+        pr = [router("pkg/embedding/vecmath/vecmath.go")]
+        main = router("pkg/embedding/vecmath/vecmath_arm64.s")
+        self.assert_hit(self.verdict(pr, main), unit("pkg/embedding/vecmath"))
+        # By path alone, a .s file never matched the package's directory.
+        self.assertEqual(self.verdict(pr, main, graph=None).state, FRESH)
+
+    def test_testdata_overlaps_its_own_package_but_not_importers(self) -> None:
+        fixture = router("pkg/config/testdata/x.yaml")
+        self.assert_hit(
+            self.verdict([fixture], router("pkg/config/a.go")), unit("pkg/config")
+        )
+        self.assertEqual(
+            self.verdict([router("pkg/extproc/a.go")], fixture).state, FRESH
+        )
+
+    def test_unrelated_packages_and_the_reverse_direction_are_fresh(self) -> None:
+        self.assertEqual(
+            self.verdict(
+                [router("pkg/unrelated/a.go")], router("pkg/config/a.go")
+            ).state,
+            FRESH,
+        )
+        # Only a main change reaching the PR counts, not the PR reaching main.
+        self.assertEqual(
+            self.verdict([router("pkg/config/a.go")], router("pkg/extproc/a.go")).state,
+            FRESH,
+        )
+
+    def test_each_pr_unit_is_named_once_by_its_closest_link(self) -> None:
+        verdict = self.verdict(
+            [router("pkg/config/a.go"), router("pkg/extproc/b.go")],
+            router("pkg/config/c.go"),
+            router("go.mod"),
+        )
+        self.assert_hit(
+            verdict,
+            unit("pkg/config"),
+            f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",
+        )
+
+    def test_the_prs_own_squash_commit_is_still_ignored(self) -> None:
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go")],
+            BASE,
+            [commit("1", f"this PR (#{PR})", router("pkg/config/a.go"))],
+            graph=ROUTER,
+        )
+        self.assertEqual(verdict.state, FRESH)
+
+
+class ModuleFileTests(unittest.TestCase):
+    """A go.mod or go.sum change counts against every Go file of its module."""
+
+    def states(self, pr_file: str, module_file: str) -> set[str]:
+        """The verdict with and without a graph; the rule needs no graph."""
+        return {
+            stale_base.evaluate(
+                PR, [pr_file], BASE, [commit("1", "bump", module_file)], graph=g
+            ).state
+            for g in (ROUTER, None)
+        }
+
+    def test_go_mod_or_go_sum_alone_is_stale_for_the_modules_go_files(self) -> None:
+        # The issue's second repro.
+        for module_file in (router("go.mod"), router("go.sum")):
+            for pr_file in (
+                router("pkg/extproc/a.go"),
+                router("pkg/extproc/a_test.go"),
+                router("pkg/brandnew/a.go"),  # a package main's graph lacks
+            ):
+                with self.subTest(module_file=module_file, pr_file=pr_file):
+                    self.assertEqual(self.states(pr_file, module_file), {STALE})
+
+    def test_the_hit_names_the_module_file(self) -> None:
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go")],
+            BASE,
+            [commit("1", "bump", router("go.mod"), router("go.sum"))],
+        )
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} ({router('go.mod')} changed)",),
+        )
+
+    def test_another_modules_files_and_non_go_files_are_not_affected(self) -> None:
+        for pr_file in ("dashboard/backend/handlers/a.go", router("README.md")):
+            with self.subTest(pr_file=pr_file):
+                self.assertEqual(self.states(pr_file, router("go.mod")), {FRESH})
+
+    def test_every_module_follows_the_rule(self) -> None:
+        self.assertEqual(
+            self.states("dashboard/backend/handlers/a.go", "dashboard/backend/go.sum"),
+            {STALE},
+        )
+        self.assertEqual(
+            self.states(router("pkg/extproc/a.go"), "dashboard/backend/go.mod"),
+            {FRESH},
+        )
+
+
+class PendingReasonTests(unittest.TestCase):
+    """What could not be loaded or read never lets the result read FRESH."""
+
+    REASONS = (stale_base.NO_GRAPH, stale_base.NO_HEAD_READ, stale_base.NO_HEAD_TIME)
+
+    def verdict(self, pr_files, *commits, reason):
+        return stale_base.evaluate(
+            PR, pr_files, BASE, list(commits), pending_reason=reason
+        )
+
+    def test_no_overlap_found_is_pending_with_the_reason(self) -> None:
+        for reason in self.REASONS:
+            with self.subTest(reason=reason):
+                verdict = self.verdict(
+                    [router("pkg/extproc/a.go")],
+                    commit("1", "c", router("pkg/config/a.go")),
+                    reason=reason,
+                )
+                self.assertEqual(
+                    (verdict.state, verdict.reason, verdict.base_sha),
+                    (PENDING, reason, BASE),
+                )
+
+    def test_an_overlap_found_anyway_is_still_stale(self) -> None:
+        pr = [router("pkg/extproc/a.go")]
+        for main in (
+            commit("1", "same package", router("pkg/extproc/b.go")),
+            commit("2", "bump", router("go.sum")),
+            MainCommit("3", "sweep", ("x.md",), truncated=True),
+        ):
+            for reason in self.REASONS:
+                with self.subTest(main=main.subject, reason=reason):
+                    self.assertEqual(self.verdict(pr, main, reason=reason).state, STALE)
 
 
 class EvaluateTests(unittest.TestCase):
@@ -222,9 +1246,46 @@ class CollectTests(unittest.TestCase):
         commit_files=(),
         pr_files=(["a/b.go"], False),
         compare_error=False,
+        load_graph=None,
+        pr_listing=None,
+        blobs=None,
+        pushed=None,
     ):
-        def gh_json(endpoint, *args):
-            return PULL_REQUEST if "/pulls/" in endpoint else {"check_runs": checks}
+        """Run collect against mocked GitHub reads.
+
+        pr_files is (paths, truncated) for a PR with no Router Go file to read.
+        pr_listing, when given, is GitHub's raw file list for the PR instead,
+        read by the real fetch_pr_files, and blobs maps a blob sha to the
+        source of that file at the PR head, or to the error reading it
+        raises. pushed, when given, is a head commit a push moves the PR to
+        after its first read. load_graph replaces load_router_graph. By
+        default both a graph load and any blob read fail the test, so every
+        case that passes neither also proves nothing was loaded or read.
+        """
+        if pr_listing is None:
+            pull_files = stale_base.PullFiles(list(pr_files[0]), pr_files[1], {})
+            pr_read = mock.patch.object(
+                stale_base, "fetch_pr_files", return_value=pull_files
+            )
+        else:
+            pr_read = mock.patch.object(stale_base, "gh_pages", return_value=pr_listing)
+        sources = blobs or {}
+        pull_reads = []
+
+        def gh_json(endpoint, *args, timeout=stale_base.GH_TIMEOUT_SECONDS):
+            if "/git/blobs/" in endpoint:
+                sha = endpoint.rsplit("/", 1)[1]
+                if sha not in sources:
+                    raise AssertionError(f"blob {sha} read")
+                if isinstance(sources[sha], BaseException):
+                    raise sources[sha]
+                return blob(sources[sha])
+            if "/pulls/" not in endpoint:
+                return {"check_runs": checks}
+            pull_reads.append(endpoint)
+            if pushed and len(pull_reads) > 1:
+                return {**PULL_REQUEST, "head": {"sha": pushed}}
+            return PULL_REQUEST
 
         read_plan = mock.Mock(return_value=plan)
         compare = mock.Mock(
@@ -237,7 +1298,7 @@ class CollectTests(unittest.TestCase):
             mock.patch.object(stale_base, "gh_json", side_effect=gh_json),
             mock.patch.object(stale_base, "read_plan", read_plan),
             mock.patch.object(stale_base, "commits_after", compare),
-            mock.patch.object(stale_base, "fetch_pr_files", return_value=pr_files),
+            pr_read,
             mock.patch.object(
                 stale_base,
                 "fetch_commit",
@@ -245,9 +1306,327 @@ class CollectTests(unittest.TestCase):
                     item["sha"], "subject", tuple(commit_files)
                 ),
             ),
+            mock.patch.object(
+                stale_base,
+                "load_router_graph",
+                load_graph or mock.Mock(side_effect=AssertionError("graph loaded")),
+            ),
         ):
             head, verdict = stale_base.collect("o/r", PR)
         return head, verdict, read_plan, compare
+
+    def collect_router(self, load_graph, commit_files, pr_file=None):
+        """collect for a one-file Router PR (pkg/extproc by default) with one
+        main commit after it."""
+        return self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=commit_files,
+            pr_files=([pr_file or router("pkg/extproc/a.go")], False),
+            load_graph=load_graph,
+        )[1]
+
+    DEPENDS_ON_CONFIG = (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",)
+    CONFIG_CHANGE = (router("pkg/config/a.go"),)
+
+    def collect_head(
+        self, head_source, patch=None, commit_files=CONFIG_CHANGE, sha=BLOB
+    ):
+        """collect for a PR whose only file is pkg/api/a.go, read from GitHub's
+        raw file list with this patch (none by default) and blob sha, and
+        this copy at the PR head, or the error reading it raises. pkg/api
+        does not import pkg/config on main, and main changes pkg/config after
+        the Gate's base unless commit_files says otherwise."""
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            verdict = self.collect(
+                [check()],
+                plan={"base_sha": BASE},
+                listed=[{"sha": "1" * 40}],
+                commit_files=commit_files,
+                load_graph=mock.Mock(return_value=ROUTER),
+                pr_listing=[listed_file(router("pkg/api/a.go"), patch, sha=sha)],
+                blobs={BLOB: head_source},
+            )[1]
+        self.log = stderr.getvalue()
+        return verdict
+
+    def test_an_import_whose_comment_markers_the_pr_removes_is_stale(self) -> None:
+        # Review on #8422: removing only the /* and */ around an import left
+        # its line unchanged in the diff, so a parser of the lines the diff
+        # adds missed it, and the result was FRESH. Removing a build
+        # constraint that kept the file out of main's graph did the same.
+        config = f"{MODULE}/pkg/config"
+        uncommented = (
+            diff(" import (", ' \t"fmt"', "-\t/*", f' \t"{config}"', "-\t*/", " )"),
+            go_file("import (", '\t"fmt"', f'\t"{config}"', ")"),
+        )
+        unconstrained = (
+            "\n".join(
+                [
+                    "@@ -1,5 +1,3 @@",
+                    "-//go:build ignore",
+                    "-",
+                    " package api",
+                    " ",
+                    f' import "{config}"',
+                ]
+            ),
+            go_file(f'import "{config}"'),
+        )
+        for patch, head_source in (uncommented, unconstrained):
+            with self.subTest(patch=patch):
+                verdict = self.collect_head(head_source, patch)
+                self.assertEqual(verdict.state, STALE)
+                self.assertEqual(verdict.overlaps[0].units, self.DEPENDS_ON_CONFIG)
+
+    def test_an_import_still_commented_at_the_head_is_fresh(self) -> None:
+        # Control: the STALE above comes from the head's copy, not the setup.
+        head_source = go_file(
+            "import (", '\t"fmt"', "\t/*", f'\t"{MODULE}/pkg/config"', "\t*/", ")"
+        )
+        self.assertEqual(self.collect_head(head_source).state, FRESH)
+
+    def test_imports_in_forms_a_line_parser_missed_are_stale(self) -> None:
+        # Review on #8422, earlier rounds: a comment between `import` and the
+        # name, a quote in a block comment closing on the import's line, and a
+        # ) closing the group after the spec each hid the import, and the
+        # result was FRESH.
+        config = f"{MODULE}/pkg/config"
+        for header in (
+            [f'import /* comment */ _ "{config}"'],
+            [
+                "import (",
+                f'\t/* the old path was "{MODULE}/pkg/',
+                f'\t   settings" */ "{config}"',
+                ")",
+            ],
+            ["import (", f'\t_ "{config}" /* why */)'],
+        ):
+            with self.subTest(header=header):
+                verdict = self.collect_head(go_file(*header))
+                self.assertEqual(verdict.state, STALE)
+                self.assertEqual(verdict.overlaps[0].units, self.DEPENDS_ON_CONFIG)
+
+    def test_without_that_import_the_same_pr_is_fresh(self) -> None:
+        verdict = self.collect_head(go_file(f'// import _ "{MODULE}/pkg/config"'))
+        self.assertEqual(verdict.state, FRESH)
+
+    def test_a_file_github_sent_without_a_diff_is_still_read(self) -> None:
+        # GitHub omits the patch of a large diff; the blob at the head has it all.
+        verdict = self.collect_head(go_file(f'import "{MODULE}/pkg/config"'))
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.overlaps[0].units, self.DEPENDS_ON_CONFIG)
+        # The read time is logged against the limit, as the graph's load time is.
+        self.assertRegex(
+            self.log,
+            r"Read 1 changed Router Go file\(s\) at the PR head in \d+\.\ds "
+            rf"of {stale_base.HEAD_READ_SECONDS}s",
+        )
+
+    def test_an_import_of_a_package_main_deleted_after_the_base_is_stale(
+        self,
+    ) -> None:
+        # Review on #8422: main deleted pkg/old after the Gate's base. go list
+        # on main has no package there, so the import was dropped, the deleted
+        # files reached no importer, and the result was FRESH.
+        deleted = (
+            router("pkg/old/a.go"),
+            router("pkg/old/doc.go"),
+            router("pkg/old/a_test.go"),
+        )
+        verdict = self.collect_head(
+            go_file(f'import "{MODULE}/pkg/old"'), commit_files=deleted
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/old')})",),
+        )
+        # Control: the same deletion is FRESH for a PR that does not import it.
+        verdict = self.collect_head(go_file('import "fmt"'), commit_files=deleted)
+        self.assertEqual(verdict.state, FRESH)
+
+    def test_a_file_main_deletes_from_an_embed_glob_is_stale(self) -> None:
+        # Review on #8422: main deleted one of the files a go:embed glob in
+        # pkg/config matches. Others still match, so go list succeeded and
+        # left the deleted file out of EmbedFiles. Nothing tied it to
+        # pkg/config, and a PR in pkg/extproc, which imports it, was FRESH.
+        main = graph(
+            record(
+                "pkg/config", EmbedPatterns=["data/*.json"], EmbedFiles=["data/a.json"]
+            ),
+            record("pkg/extproc", Imports=imports("pkg/config")),
+        )
+
+        def collect(deleted):
+            with contextlib.redirect_stderr(io.StringIO()):
+                return self.collect_router(
+                    mock.Mock(return_value=main), [router(f"pkg/config/{deleted}")]
+                )
+
+        verdict = collect("data/b.json")
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",),
+        )
+        # Control: deleting a file the glob does not match is FRESH.
+        self.assertEqual(collect("data/notes.txt").state, FRESH)
+
+    def test_head_files_are_read_only_once_the_graph_loads(self) -> None:
+        # No blobs are given, so any read fails the test.
+        listing = [listed_file(router("pkg/api/a.go"))]
+        for main_file, loader, state in (
+            # The graph is not needed, and the default loader fails if called.
+            ("website/docs/a.md", None, FRESH),
+            (
+                router("pkg/config/a.go"),
+                mock.Mock(side_effect=ValueError("x")),
+                PENDING,
+            ),
+        ):
+            with self.subTest(main_file=main_file):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    verdict = self.collect(
+                        [check()],
+                        plan={"base_sha": BASE},
+                        listed=[{"sha": "1" * 40}],
+                        commit_files=[main_file],
+                        load_graph=loader,
+                        pr_listing=listing,
+                    )[1]
+                self.assertEqual(verdict.state, state)
+
+    def test_a_file_that_cannot_be_read_at_the_head_is_pending(self) -> None:
+        # A failed read used to end the run with no status posted.
+        head_source = go_file(f'import "{MODULE}/pkg/config"')
+        for name, error, sha in (
+            (
+                "API error",
+                subprocess.CalledProcessError(1, "gh", stderr="gh: HTTP 502"),
+                BLOB,
+            ),
+            ("gh missing", FileNotFoundError("gh"), BLOB),
+            ("no sha listed", head_source, ""),
+        ):
+            with self.subTest(name):
+                verdict = self.collect_head(error, sha=sha)
+                self.assertEqual(
+                    (verdict.state, verdict.reason, verdict.base_sha),
+                    (PENDING, stale_base.NO_HEAD_READ, BASE),
+                )
+                self.assertIn("could not be read after", self.log)
+
+    def test_the_read_error_is_logged(self) -> None:
+        error = subprocess.CalledProcessError(1, "gh", stderr="gh: HTTP 502")
+        self.collect_head(error)
+        self.assertIn("CalledProcessError", self.log)
+        self.assertIn("gh: HTTP 502", self.log)
+
+    def test_reads_past_the_time_limit_are_pending(self) -> None:
+        # A large PR or a slow API used to run on toward the job's limit.
+        head_source = go_file(f'import "{MODULE}/pkg/config"')
+        for name, limit, source in (
+            ("no time left to start", 0, head_source),
+            ("a read cut off", 5, subprocess.TimeoutExpired("gh", 5)),
+        ):
+            with (
+                self.subTest(name),
+                mock.patch.object(stale_base, "HEAD_READ_SECONDS", limit),
+            ):
+                verdict = self.collect_head(source)
+                self.assertEqual(
+                    (verdict.state, verdict.reason), (PENDING, stale_base.NO_HEAD_TIME)
+                )
+                self.assertIn(f"were read within {limit}s", self.log)
+
+    def test_an_overlap_found_without_the_head_imports_is_still_stale(self) -> None:
+        # pkg/api imports pkg/router on main, so main's graph alone finds it.
+        error = subprocess.CalledProcessError(1, "gh")
+        for commit_files in ((router("pkg/api/b.go"),), (router("pkg/router/r.go"),)):
+            with self.subTest(commit_files=commit_files):
+                verdict = self.collect_head(error, commit_files=commit_files)
+                self.assertEqual(verdict.state, STALE)
+
+    def test_the_graph_finds_a_change_to_an_imported_package(self) -> None:
+        loader = mock.Mock(return_value=ROUTER)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            verdict = self.collect_router(loader, [router("pkg/config/a.go")])
+        loader.assert_called_once_with()
+        # The load time is logged against the limit, to tune it from real runs.
+        self.assertRegex(
+            stderr.getvalue(),
+            rf"Go package graph loaded in \d+\.\ds of "
+            rf"{stale_base.GRAPH_TIMEOUT_SECONDS}s",
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_a_graph_that_cannot_be_loaded_is_pending_never_fresh(self) -> None:
+        for error in (
+            FileNotFoundError("go"),
+            subprocess.CalledProcessError(1, "go", stderr="go: missing module"),
+            subprocess.TimeoutExpired("go", stale_base.GRAPH_TIMEOUT_SECONDS),
+            ValueError("empty or incomplete go list graph"),
+            KeyError("Dir"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    verdict = self.collect_router(
+                        mock.Mock(side_effect=error), [router("pkg/config/a.go")]
+                    )
+                self.assertEqual(
+                    (verdict.state, verdict.reason), (PENDING, stale_base.NO_GRAPH)
+                )
+                self.assertIn(type(error).__name__, stderr.getvalue())
+
+    def test_the_go_list_error_is_logged(self) -> None:
+        stderr = io.StringIO()
+        error = subprocess.CalledProcessError(1, "go", stderr="go: missing module")
+        with contextlib.redirect_stderr(stderr):
+            self.collect_router(
+                mock.Mock(side_effect=error), [router("pkg/config/a.go")]
+            )
+        self.assertIn("go: missing module", stderr.getvalue())
+        self.assertRegex(
+            stderr.getvalue(),
+            rf"unavailable after \d+\.\ds of {stale_base.GRAPH_TIMEOUT_SECONDS}s",
+        )
+
+    def test_the_timeouts_fit_inside_the_workflow_limit(self) -> None:
+        # Both workflows stop after 10 minutes. The graph load and the PR head
+        # reads after it leave the rest for the job's setup, the other API
+        # reads and the status, so a slow run still posts a result.
+        bounded = stale_base.GRAPH_TIMEOUT_SECONDS + stale_base.HEAD_READ_SECONDS
+        for name in ("stale-base.yml", "dequeue-report.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            limit = int(re.search(r"timeout-minutes: (\d+)", text).group(1)) * 60
+            with self.subTest(workflow=name):
+                self.assertLessEqual(bounded, limit - 90)
+
+    def test_an_overlap_found_without_the_graph_survives_a_load_failure(
+        self,
+    ) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            verdict = self.collect_router(
+                mock.Mock(side_effect=ValueError("broken")),
+                [router("pkg/extproc/b.go")],
+            )
+        self.assertEqual(verdict.state, STALE)
+
+    def test_the_graph_is_not_loaded_when_main_changes_nothing_in_the_router(
+        self,
+    ) -> None:
+        # The default loader fails the test if called.
+        verdict = self.collect_router(None, ["website/docs/a.md"])
+        self.assertEqual(verdict.state, FRESH)
 
     def test_no_passing_gate_is_pending_without_reading_a_plan(self) -> None:
         _, verdict, read_plan, _ = self.collect([check("failure")])
@@ -270,6 +1649,29 @@ class CollectTests(unittest.TestCase):
             self.assertEqual(
                 (verdict.state, verdict.reason), (PENDING, stale_base.NO_BASE), kwargs
             )
+
+    def test_a_push_after_the_head_was_read_is_pending(self) -> None:
+        # Review on #8422: H1's head and Gate result were read, then a push
+        # moved the PR to H2 before its files were listed. GitHub listed H2's
+        # files, which main did not touch, so H1 was reported FRESH although
+        # main changed a file H1 changes.
+        def collect(pushed):
+            return self.collect(
+                [check()],
+                plan={"base_sha": BASE},
+                listed=[{"sha": "1" * 40}],
+                commit_files=["docs/h1.md"],
+                pr_listing=[listed_file("docs/h2.md")],
+                pushed=pushed,
+            )
+
+        head, verdict, _, _ = collect(pushed="e" * 40)
+        self.assertEqual(head, HEAD)  # the status still goes to H1
+        self.assertEqual(
+            (verdict.state, verdict.reason), (PENDING, stale_base.HEAD_MOVED)
+        )
+        # Without the push the same list is H1's, and nothing overlaps.
+        self.assertEqual(collect(pushed=None)[1].state, FRESH)
 
     def test_a_newer_failed_run_does_not_change_the_base(self) -> None:
         checks = [
@@ -302,6 +1704,70 @@ class CollectTests(unittest.TestCase):
             pr_files=(["a/b.go"], True),
         )
         self.assertEqual(verdict.state, STALE)
+
+
+class NeedsGraphTests(unittest.TestCase):
+    """The graph is read only when it can change the verdict."""
+
+    ROUTER_FILE = router("pkg/extproc/a.go")
+
+    def test_both_sides_changing_the_router_need_it(self) -> None:
+        for main_file in (router("pkg/config/a.go"), router("pkg/config/x.json")):
+            self.assertTrue(
+                stale_base.needs_graph(
+                    PR, [self.ROUTER_FILE], [commit("1", "c", main_file)]
+                ),
+                main_file,
+            )
+
+    def test_one_side_outside_the_router_does_not(self) -> None:
+        cases = (
+            (["dashboard/backend/a.go"], [commit("1", "c", router("pkg/a/a.go"))]),
+            ([self.ROUTER_FILE], [commit("1", "c", "website/docs/a.md")]),
+            ([self.ROUTER_FILE], []),
+        )
+        for pr_files, commits in cases:
+            with self.subTest(pr_files=pr_files, commits=commits):
+                self.assertFalse(stale_base.needs_graph(PR, pr_files, commits))
+
+    def test_commits_compared_without_files_do_not(self) -> None:
+        main = router("pkg/config/a.go")
+        own = commit("1", f"this PR (#{PR})", main)
+        big = MainCommit("2", "sweep", (main,), truncated=True)
+        self.assertFalse(stale_base.needs_graph(PR, [self.ROUTER_FILE], [own, big]))
+        # An incomplete PR file list already overlaps every commit.
+        self.assertFalse(
+            stale_base.needs_graph(
+                PR, [self.ROUTER_FILE], [commit("3", "c", main)], True
+            )
+        )
+
+
+class LoadRouterGraphTests(unittest.TestCase):
+    def test_go_list_reads_the_checkout_with_the_longer_timeout(self) -> None:
+        module = stale_base.REPO_ROOT / "src/semantic-router"
+        records = [
+            {
+                "ImportPath": "example/router/pkg/a",
+                "Dir": str(module / "pkg/a"),
+                "Module": {"Path": "example/router", "Dir": str(module)},
+            }
+        ]
+        with mock.patch.object(stale_base, "load_graph", return_value=records) as load:
+            built = stale_base.load_router_graph()
+        self.assertEqual(load.call_args.args[0], stale_base.REPO_ROOT)
+        self.assertEqual(
+            load.call_args.kwargs["timeout"], stale_base.GRAPH_TIMEOUT_SECONDS
+        )
+        self.assertEqual(built.packages, {unit("pkg/a")})
+
+    def test_a_package_outside_the_checkout_raises_a_graph_error(self) -> None:
+        records = [{"ImportPath": "x", "Dir": str(Path("/elsewhere/pkg"))}]
+        with (
+            mock.patch.object(stale_base, "load_graph", return_value=records),
+            self.assertRaises(stale_base.GRAPH_ERRORS),
+        ):
+            stale_base.load_router_graph()
 
 
 class TruncationTests(unittest.TestCase):
@@ -366,26 +1832,209 @@ class FetchTests(unittest.TestCase):
             self.assertTrue(stale_base.fetch_commit("o/r", item).truncated)
 
     def fetch_pr(self, listed: list, changed: int):
-        with mock.patch.object(stale_base, "gh_pages", return_value=listed):
-            return stale_base.fetch_pr_files("o/r", PR, changed)
+        return pr_files_at_head(listed, changed)
+
+    def test_a_push_while_the_files_are_listed_drops_the_list(self) -> None:
+        pull = dict(PULL_REQUEST)
+
+        def list_files(endpoint):
+            pull["head"] = {"sha": "e" * 40}  # a push lands while pages are read
+            return [{"filename": "a.md"}]
+
+        with (
+            mock.patch.object(stale_base, "gh_pages", side_effect=list_files),
+            mock.patch.object(stale_base, "gh_json", side_effect=lambda _: pull),
+        ):
+            self.assertIsNone(stale_base.fetch_pr_files("o/r", PR, HEAD, 1))
+
+    def test_the_head_is_read_again_after_the_last_page(self) -> None:
+        # Read before the list, the head would not show a push during it.
+        reads = mock.Mock()
+        reads.gh_pages.return_value = [{"filename": "a.md"}]
+        reads.gh_json.return_value = PULL_REQUEST
+        with (
+            mock.patch.object(stale_base, "gh_pages", reads.gh_pages),
+            mock.patch.object(stale_base, "gh_json", reads.gh_json),
+        ):
+            stale_base.fetch_pr_files("o/r", PR, HEAD, 1)
+        self.assertEqual(
+            reads.mock_calls,
+            [
+                mock.call.gh_pages(f"repos/o/r/pulls/{PR}/files?per_page=100"),
+                mock.call.gh_json(f"repos/o/r/pulls/{PR}"),
+            ],
+        )
 
     def test_a_rename_counts_the_path_it_left(self) -> None:
         listed = [
             {"filename": "new/a.md", "previous_filename": "old/a.md"},
             {"filename": "b.md"},
         ]
-        names, truncated = self.fetch_pr(listed, 2)
-        self.assertEqual(names, ["new/a.md", "old/a.md", "b.md"])
-        self.assertFalse(truncated)
+        pull_files = self.fetch_pr(listed, 2)
+        self.assertEqual(pull_files.paths, ["new/a.md", "old/a.md", "b.md"])
+        self.assertFalse(pull_files.truncated)
 
     def test_fewer_listed_files_than_the_pr_changed_is_incomplete(self) -> None:
         listed = [{"filename": "a.md"}, {"filename": "b.md"}]
-        self.assertTrue(self.fetch_pr(listed, 3)[1])
-        self.assertFalse(self.fetch_pr(listed, 2)[1])
+        self.assertTrue(self.fetch_pr(listed, 3).truncated)
+        self.assertFalse(self.fetch_pr(listed, 2).truncated)
 
     def test_a_pr_at_the_api_cap_is_marked_truncated(self) -> None:
         listed = [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]
-        self.assertTrue(self.fetch_pr(listed, stale_base.API_FILE_CAP)[1])
+        self.assertTrue(self.fetch_pr(listed, stale_base.API_FILE_CAP).truncated)
+
+
+class HeadFileTests(unittest.TestCase):
+    """Which changed files are read at the PR head, and how."""
+
+    SHA_A, SHA_C = "a" * 40, "c" * 40
+
+    def test_changed_router_go_files_map_to_their_blob_at_the_head(self) -> None:
+        listed = [
+            listed_file(router("pkg/api/a.go"), diff('+\t"fmt"'), sha=self.SHA_A),
+            # GitHub omits the patch of a large diff; the blob is read anyway.
+            listed_file(router("pkg/b/b.go"), status="added", sha=self.SHA_C),
+            # another module, a non-Go file, a removed file, files Go ignores
+            listed_file("dashboard/backend/a.go"),
+            listed_file(router("pkg/api/README.md")),
+            listed_file(router("pkg/api/old.go"), status="removed"),
+            listed_file(router("pkg/api/testdata/x.go")),
+            listed_file(router("pkg/api/_x.go")),
+        ]
+        self.assertEqual(
+            stale_base.router_go_files(listed),
+            {router("pkg/api/a.go"): self.SHA_A, router("pkg/b/b.go"): self.SHA_C},
+        )
+
+    def test_a_blob_is_read_by_its_sha(self) -> None:
+        source = go_file('import Δ "example/router/pkg/config"')
+        with mock.patch.object(
+            stale_base, "gh_json", return_value=blob(source)
+        ) as read:
+            self.assertEqual(stale_base.read_blob("o/r", self.SHA_A, 7), source)
+        read.assert_called_once_with(f"repos/o/r/git/blobs/{self.SHA_A}", timeout=7)
+
+    def test_a_reply_without_content_is_a_failed_read(self) -> None:
+        for reply in (None, [], {}, {"content": None}):
+            with (
+                self.subTest(reply=reply),
+                mock.patch.object(stale_base, "gh_json", return_value=reply),
+                self.assertRaises(ValueError),
+            ):
+                stale_base.read_blob("o/r", self.SHA_A)
+
+    def test_a_missing_or_malformed_sha_fails_only_when_read(self) -> None:
+        listed = [{"filename": router("pkg/a/a.go"), "status": "modified"}]
+        self.assertEqual(stale_base.router_go_files(listed), {router("pkg/a/a.go"): ""})
+        for sha in ("", "abc", "A" * 40, f"{self.SHA_A}/../x"):
+            with (
+                self.subTest(sha=sha),
+                mock.patch.object(stale_base, "gh_json") as read,
+            ):
+                with self.assertRaises(ValueError):
+                    stale_base.read_blob("o/r", sha)
+                read.assert_not_called()
+
+    def read_head(self, reply, seconds=stale_base.HEAD_READ_SECONDS):
+        """read_head_imports of two files, blobs SHA_A and SHA_C, with this
+        time limit. reply is what gh_json returns or raises for a blob, given
+        its sha and timeout."""
+        go_files = {
+            router("pkg/api/a.go"): self.SHA_A,
+            router("pkg/b/b.go"): self.SHA_C,
+        }
+        with (
+            mock.patch.object(stale_base, "HEAD_READ_SECONDS", seconds),
+            mock.patch.object(
+                stale_base,
+                "gh_json",
+                side_effect=lambda endpoint, timeout: reply(
+                    endpoint.rsplit("/", 1)[1], timeout
+                ),
+            ) as read,
+        ):
+            return stale_base.read_head_imports("o/r", go_files), read
+
+    def test_each_file_is_read_once_and_its_imports_parsed(self) -> None:
+        sources = {
+            self.SHA_A: go_file(f'import "{MODULE}/pkg/config"'),
+            self.SHA_C: go_file('import "fmt"'),
+        }
+        imports, read = self.read_head(lambda sha, timeout: blob(sources[sha]))
+        self.assertEqual(
+            imports,
+            {
+                router("pkg/api/a.go"): {f"{MODULE}/pkg/config"},
+                router("pkg/b/b.go"): {"fmt"},
+            },
+        )
+        self.assertEqual(read.call_count, 2)
+
+    def test_each_read_gets_no_more_than_the_time_left(self) -> None:
+        source = blob(go_file('import "fmt"'))
+        for seconds, longest in (
+            (5, 5),  # the limit is shorter than one call's own timeout
+            (600, stale_base.GH_TIMEOUT_SECONDS),
+        ):
+            with self.subTest(seconds=seconds):
+                timeouts: list[float] = []
+                self.read_head(
+                    lambda sha, timeout, seen=timeouts: seen.append(timeout) or source,
+                    seconds,
+                )
+                self.assertEqual(len(timeouts), 2)
+                for timeout in timeouts:
+                    self.assertTrue(0 < timeout <= longest, timeout)
+
+    def test_the_time_limit_ends_the_reads(self) -> None:
+        def cut_off(sha, timeout):
+            raise subprocess.TimeoutExpired("gh", timeout)
+
+        # No time left to start one, or a read the limit cuts off.
+        for seconds, reply in ((0, lambda sha, timeout: {}), (5, cut_off)):
+            with (
+                self.subTest(seconds=seconds),
+                self.assertRaises(stale_base.HeadReadTimeoutError),
+            ):
+                self.read_head(reply, seconds)
+
+    def test_a_read_that_hits_its_own_timeout_is_a_failed_read(self) -> None:
+        # With more time left than one call may take, the call's own limit
+        # cut it off: that is a failed read, not the time limit.
+        def slow(sha, timeout):
+            raise subprocess.TimeoutExpired("gh", timeout)
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.read_head(slow, seconds=600)
+
+    def test_a_pure_rename_is_read_and_overlaps_through_the_package_it_left(
+        self,
+    ) -> None:
+        listed = [
+            listed_file(
+                router("pkg/api/moved.go"),
+                previous_filename=router("pkg/extproc/moved.go"),
+                status="renamed",
+                additions=0,
+                deletions=0,
+            ),
+        ]
+        pull_files = pr_files_at_head(listed)
+        self.assertEqual(pull_files.go_files, {router("pkg/api/moved.go"): BLOB})
+        # pkg/extproc imports pkg/config on main, and the file came from there.
+        verdict = stale_base.evaluate(
+            PR,
+            pull_files.paths,
+            BASE,
+            [commit("1", "config", router("pkg/config/a.go"))],
+            graph=ROUTER,
+            pr_imports={router("pkg/api/moved.go"): frozenset({"fmt"})},
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertIn(
+            f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",
+            verdict.overlaps[0].units,
+        )
 
 
 class ReportTests(unittest.TestCase):
@@ -436,6 +2085,68 @@ class ReportTests(unittest.TestCase):
         text = stale_base.summary_markdown(PR, "f" * 40, verdict)
         self.assertIn("PENDING", text)
         self.assertIn(stale_base.NO_PLAN, text)
+        self.assertIn(stale_base.RETRY_AFTER_GATE, text)
+
+    def test_a_graph_failure_points_to_the_log_not_to_a_new_gate(self) -> None:
+        verdict = stale_base.Verdict(PENDING, reason=stale_base.NO_GRAPH)
+        text = stale_base.summary_markdown(PR, "f" * 40, verdict)
+        self.assertIn(stale_base.NO_GRAPH, text)
+        self.assertIn(stale_base.pending_step(stale_base.NO_GRAPH), text)
+        self.assertNotIn("passing PR Gate", text)
+
+    def test_each_pending_reason_has_a_next_step(self) -> None:
+        for reason in (stale_base.NO_GATE, stale_base.NO_PLAN, stale_base.NO_BASE):
+            self.assertEqual(
+                stale_base.pending_step(reason), stale_base.RETRY_AFTER_GATE
+            )
+        self.assertIn("Go package graph", stale_base.pending_step(stale_base.NO_GRAPH))
+        # A failed read may pass on a rerun; the time limit is met again, and
+        # a Gate on current main leaves nothing to read.
+        self.assertIn(
+            "Run Stale Base again", stale_base.pending_step(stale_base.NO_HEAD_READ)
+        )
+        self.assertIn(
+            "Update the branch", stale_base.pending_step(stale_base.NO_HEAD_TIME)
+        )
+        # The new head needs its own passing Gate before a rerun can pass.
+        self.assertIn("new head", stale_base.pending_step(stale_base.HEAD_MOVED))
+
+    def test_a_pending_head_reason_is_named_within_the_limit(self) -> None:
+        for reason in (
+            stale_base.NO_HEAD_READ,
+            stale_base.NO_HEAD_TIME,
+            stale_base.HEAD_MOVED,
+        ):
+            with self.subTest(reason=reason):
+                verdict = stale_base.Verdict(PENDING, base_sha=BASE, reason=reason)
+                text = stale_base.summary_markdown(PR, "f" * 40, verdict)
+                self.assertIn(reason, text)
+                self.assertIn(stale_base.pending_step(reason), text)
+                self.assertIn(reason, verdict.description())
+                self.assertLessEqual(
+                    len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
+                )
+
+    def test_descriptions_name_the_go_dependencies(self) -> None:
+        self.assertIn("Go packages", stale_base.Verdict(FRESH).description())
+
+    def test_a_unit_reached_twice_is_counted_once(self) -> None:
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go"), "docs/x.md"],
+            BASE,
+            [
+                commit("1", "config", router("pkg/config/a.go")),
+                commit("2", "bump", router("go.sum")),
+                commit("3", "docs", "docs/x.md"),
+            ],
+            graph=ROUTER,
+        )
+        self.assertEqual(len(verdict.overlaps), 3)
+        self.assertIn("main changed 2 of this PR's", verdict.description())
+        self.assertLessEqual(
+            len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
+        )
 
 
 if __name__ == "__main__":
