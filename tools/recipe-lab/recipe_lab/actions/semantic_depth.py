@@ -1,12 +1,13 @@
 """Propose one observable SystemOne cutoff change on a bound priority recipe.
 
-The supported edit (sub-issue 7, Speed depth): one private binary signal
-with an ordered static fallback, so moving its observed cutoff changes which
-of the two bound backends serves the requests in between. The standalone
-cutoff analysis (`threshold_sites`, `propose_threshold`) backs the
-`suggest-depth` CLI; the planner-side enrollment (`add_candidate`, the
-per-prefix observations and the paired public-gateway probes) feeds the
-development planner.
+The ordered edit (sub-issue 7, Speed depth): one private binary signal with an
+ordered static fallback, so moving its observed cutoff changes which of the two
+bound backends serves the requests in between. A direct predicate consumed by
+exactly one static decision is reported as well; `semantic_space` materializes
+it from observed score boundaries. The standalone cutoff analysis
+(`threshold_sites`, `propose_threshold`) backs the `suggest-depth` CLI; the
+planner-side enrollment (`add_candidate`, the per-prefix observations and the
+paired public-gateway probes) feeds the development planner.
 """
 
 import copy
@@ -185,8 +186,11 @@ def _direct_sites(recipe, strong, fast):
                 "priority": lane["priority"],
                 "models": [r["model"] for r in refs],
                 "editable": False,
-                "reason": "a direct predicate has no editor; a semantic space is deferred to PR12",
-                "requires": "move one declared confidence predicate; declarations shared by several decisions or consumed through a projection are excluded",
+                "reason": (
+                    "a direct predicate needs at least two observed confidence "
+                    "scores before a cutoff class can be declared"
+                ),
+                "requires": "record signal-evidence scores for this signal; declarations shared by several decisions or consumed through a projection are excluded",
             }
         )
     return result

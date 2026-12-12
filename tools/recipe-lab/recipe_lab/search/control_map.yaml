@@ -1,0 +1,37 @@
+schema: recipe-lab-control-map-v1
+# Each row states how a family behaves, so the derived tree does not guess:
+# - ordered: classes can be ranked along one magnitude, which is what EXPLOIT needs
+# - direction: how each class reads its own direction, never one value for the
+#   whole ordered family (widening and narrowing point opposite ways):
+#   window compares the edited bound with the parent bound; fixed:* is carried
+#   by every class; target_lane / target_model read the lane or model the class
+#   binds
+# - check: how the row is verified against one signal-evidence packet
+#   signature_nesting: class signatures are nested along the representative order
+#   target_binding: the observed route direction agrees with the class direction
+#   none: this family has no signature check yet
+families:
+  - name: trigger
+    ordered: true
+    direction: window
+    check: signature_nesting
+  - name: binding
+    ordered: false
+    direction: target_model
+    check: target_binding
+  - name: priority
+    ordered: true
+    direction: target_lane
+    check: signature_nesting
+  - name: semantic
+    ordered: true
+    direction: semantic
+    check: signature_nesting
+  - name: choice
+    ordered: false
+    direction: target_lane
+    check: target_binding
+  - name: projection
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none

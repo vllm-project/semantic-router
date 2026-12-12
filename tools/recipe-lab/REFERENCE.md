@@ -218,34 +218,38 @@ SystemOne signal that exactly one static decision consumes directly is
 reported as a depth target; signals shared by several decisions or consumed
 through a projection are excluded because moving their predicate would not be
 the cutoff. An ordered-fallback site is editable through
-`plan-dev --depth-evidence`; a direct predicate is reported with
-`editable: false` because no editor materializes it yet. A first-tool target
+`plan-dev --depth-evidence`; a direct predicate becomes editable through
+`recipe-lab-semantic-space-v1` once `plan-space --signal-evidence` observes at
+least two distinct scores for that signal. A first-tool target
 needs one decision conjunction that requires an offered tool and an enabled
 tool choice (an absent assistant-message guard is allowed), and the tool-result
 handoff is appended above the unique catch-all decision. The top level reports
 `supported` and `unsupported_reasons`, listing each edit target that has no
 editable path and why.
 
-Three structural editors extend the same declared-space contract. A
+Four structural editors extend the same declared-space contract. A
 `recipe-lab-priority-space-v1` edit moves one rule-bearing decision to a free
 integer rank that crosses a neighbour; a `recipe-lab-choice-space-v1` edit
 swaps the one declared choice label a static decision reads; a
 `recipe-lab-projection-space-v1` edit moves a boundary shared by two adjacent
-threshold bands and updates both `lt` and `gte`. Each space pins the parent
-hash and lists the allowed classes, which `plan-space` reports as
-`decision_priorities`, `choice_labels` and `projection_boundaries`. Supply one
-to `propose --space` with the matching `--decision-priority`, `--choice-label`
-or `--projection-band` value.
+threshold bands and updates both `lt` and `gte`; a
+`recipe-lab-semantic-space-v1` edit moves one direct SystemOne `gte` cutoff,
+with classes at the midpoints between adjacent observed scores. Each space pins
+the parent hash and lists the allowed classes, which `plan-space` reports as
+`decision_priorities`, `choice_labels`, `projection_boundaries` and the
+`semantic_thresholds` classes. Supply one to `propose --space` with the
+matching `--decision-priority`, `--choice-label`, `--projection-band` or
+`--semantic-cutoff` value.
 
 Add `--signal-evidence PACKET` to `plan-space` to count how many recorded
 requests each edit class would re-route. The packet is the deterministic output
-of `signal-evidence`. Decision rank, choice label and first-tool classes are
-replayed against the observed decision and signal values; a row whose parent
-replay disagrees with its recorded decision is reported under
-`parent_mismatches` and excluded from `changed_requests`. Projection boundaries
-are listed without a count because the packet records projection names, not
-the scores a moved boundary needs. Without the flag the inventory is
-unchanged.
+of `signal-evidence`. Decision rank, choice label, first-tool, projection and
+direct-semantic classes are replayed against the observed decision and signal
+values; a row whose parent replay disagrees with its recorded decision is
+reported under `parent_mismatches` and excluded from `changed_requests`.
+Projection classes are counted when the packet records the mapping source
+score; unscored rows are reported as `partial` instead of being read as
+unchanged. Without the flag the inventory is unchanged.
 
 ```bash
 python recipe_lab/loop.py --workspace "$WORK" plan-space \
@@ -377,6 +381,71 @@ a report. Keep development and retired studies in separate manifests. Use
 `--scope retired-holdout` only after formal retirement of that evaluation set.
 The manifest and every row must agree with the selected scope. The command
 writes exclusively to stdout and its output never enters the proposal ledger.
+
+### Derive a read-only search tree and posture
+
+`tree` and `state` project the same evidence bundle into a search tree and the
+F1–F7 posture features. They never dispatch a study or write to the ledger.
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" tree \
+  --parent "$PARENT" --fast "$FAST" --schedule-card card.json \
+  --signal-evidence packet.json --headroom dev/headroom.json > tree.json
+python recipe_lab/loop.py --workspace "$WORK" state \
+  --parent "$PARENT" --fast "$FAST" --schedule-card card.json \
+  --signal-evidence packet.json --headroom dev/headroom.json > state.json
+```
+
+Only explicitly supplied, `decision-summary`-complete cards are read. A study
+whose action has no predicate (priority, choice, projection and first-tool
+edits) is attached through the card's pinned edit space plus its candidate ID,
+so those families accumulate `n` and reward instead of falling into
+`unmatched_studies`.
+
+With `--signal-evidence`, each class carries `signature` (the sorted request
+IDs the edit re-routes), `exposure_seconds`/`magnitude` (their recorded
+duration) and `directions`. A class that re-routes nothing on this packet and
+has never been studied is moved to `excluded_classes` with `pruned: true`; an
+already studied class stays and is marked `zero_behavior_on_current_packet`.
+Pruning requires at least one request replayed against the parent and no
+parent-routing mismatch, and skips partial projection evidence, because an
+unreplayed or unscored row is unknown rather than unchanged. Pruning is a
+property of the packet, not of the configuration, so derive again after new
+traffic arrives.
+
+`recipe_lab/control_map.yaml` declares every family's `ordered` flag, how each
+class reads its own `direction` (`window`, `fixed:*`, `target_lane`,
+`target_model`) and how the row is verified. Window direction is per class:
+a wider bound points `toward_fast`, a narrower one `toward_strong`. `tree`
+reports the verification under `control_map`; a row whose signatures are not
+nested within one direction, or whose observed route direction disagrees, is
+listed in `disabled` and remains visible, not silently trusted.
+
+`root.ancestry` follows the development record's `based_on` chain. Studies
+whose card belongs to an older root are listed under that ancestor instead of
+the current root, and `state`/`next --memory selective` include them in the
+recent window and ancestor path.
+
+F1 is accepted only from an activity-start headroom matrix whose
+`mde.independent_tasks` is at least 8; otherwise it stays `null` with the
+reason. The state command itself does not re-measure the matrix. F2 counts
+classes with non-zero exposure, and F3 only counts studies that actually have a
+reward, so a pruned or unscored class cannot distort either feature.
+
+`next --memory selective` adds `memory` to the normal export: the ancestor path
+(including older roots), the global Pareto front over same-family signature
+Jaccard similarity and reward, and the recent reflections. Each study
+reflection carries `predicted_change`, `observed_change`, `outcome`,
+`explanation_class`, optional `rules_out` and `reopen_if`. Studies with an
+`explanation_class` are also exported as `memory.casebook` cards whose tags
+include that class, so `search_cases` can retrieve them. The export carries the
+`source_handling` untrusted-material notice. To keep a reflection permanently,
+copy its case card into a curated casebook entry; the command never rewrites
+the repository's static `cases.json` automatically.
+
+`plan-dev`'s `next` now reports `mode` (`STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT`)
+from the same action-to-mode table used by `state`; the chosen action is
+unchanged.
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development

@@ -104,21 +104,27 @@ def test_exposure_counts_only_replayable_classes(tmp_path):
         for item in by_family(result, "choice_label")
     }
     assert choice[("agentic", "other")]["changed_requests"] == 1
+    assert choice[("agentic", "other")]["signature"] == ["r2"]
+    assert choice[("agentic", "other")]["exposure_seconds"] == 0.02
     priority = {
         (item["decision"], item["class"]): item
         for item in by_family(result, "decision_priority")
     }
     assert priority[("agentic", 801)]["changed_requests"] == 1
+    assert priority[("agentic", 801)]["signature"] == ["r1"]
     assert priority[("agentic", 599)]["changed_requests"] == 0
+    assert priority[("agentic", 599)]["signature"] == []
+    assert priority[("agentic", 599)]["exposure_seconds"] == 0.0
     assert priority[("recovery", 699)]["changed_requests"] == 1
     binding = {
         (item["decision"], item["class"]): item
         for item in by_family(result, "first_tool_model")
     }
     assert binding[("agentic", "b")]["changed_requests"] == 1
+    assert len(binding[("agentic", "b")]["signature"]) == 1
     projection = by_family(result, "projection_boundary")
     assert projection and all(item["changed_requests"] is None for item in projection)
-    assert "rescorable" in projection[0]["reason"]
+    assert "score" in projection[0]["reason"]
 
 
 def test_missing_higher_priority_score_is_unknown_not_changed(tmp_path):
@@ -132,7 +138,6 @@ def test_missing_higher_priority_score_is_unknown_not_changed(tmp_path):
             "modelRefs": [{"model": "a"}],
             "rules": {
                 "operator": "AND",
-                "on_unknown": "no_match",
                 "conditions": [
                     {"type": "systemone", "name": "task", "label": "agentic"}
                 ],
@@ -196,6 +201,94 @@ def test_exposure_is_deterministic(tmp_path):
         base_sha=SHA,
     )
     assert first == second
+
+
+def projection_fixture():
+    """A recipe whose high-effort lane reads one projection band."""
+    doc = balance_like()
+    recipe = doc["recipes"][0]
+    recipe["decisions"] = [
+        {
+            "name": "effort_high_lane",
+            "priority": 900,
+            "algorithm": {"type": "static", "minimum_candidates": 1},
+            "modelRefs": [{"model": "a"}],
+            "rules": {
+                "operator": "AND",
+                "conditions": [{"type": "projection", "name": "effort_high"}],
+            },
+        },
+        {
+            "name": "fast",
+            "priority": 100,
+            "algorithm": {"type": "static", "minimum_candidates": 1},
+            "modelRefs": [{"model": "b"}],
+        },
+    ]
+    return doc
+
+
+def projection_packet(tmp_path):
+    path = tmp_path / "projection-packet.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "recipe-lab-signal-evidence-v1",
+                "requests": [
+                    {
+                        "request_id": "p1",
+                        "decision": "fast",
+                        "duration_ms": 500,
+                        "signals": {},
+                        "signal_values": {},
+                        "projections": ["effort_medium"],
+                        "projection_scores": {"effort_score": 0.6},
+                    },
+                    {
+                        "request_id": "p2",
+                        "decision": "fast",
+                        "duration_ms": 700,
+                        "signals": {},
+                        "signal_values": {},
+                        "projections": ["effort_medium"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_projection_boundary_replays_recorded_scores(tmp_path):
+    doc = projection_fixture()
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        projection_packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+    )
+    projection = {
+        item["class"]: item for item in by_family(result, "projection_boundary")
+    }
+    changed = projection[0.5375]
+    assert changed["changed_requests"] == 1
+    assert changed["signature"] == ["p1"]
+    assert changed["exposure_seconds"] == 0.5
+    assert changed["rows_with_score"] == 1
+    assert changed["unscored_requests"] == 1
+    assert changed["partial"] is True
+    assert changed["directions"] == {
+        "toward_fast": 0,
+        "toward_strong": 1,
+        "other": 0,
+    }
+    assert projection[0.9125]["changed_requests"] is None
+    assert projection[0.9125]["signature"] is None
+    assert "missing on some requests" in projection[0.9125]["reason"]
 
 
 def test_plan_space_attaches_exposure_only_with_the_flag(tmp_path):

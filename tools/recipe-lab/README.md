@@ -238,6 +238,10 @@ recipe-lab loop --workspace "$WORK" record --run "$RUN" --arm speed \
   --config "$CONFIG" --public-model "$PUBLIC" --strong "$STRONG" \
   --hypothesis "Measure tool-result traffic on the strong model"
 recipe-lab loop --workspace "$WORK" next > "$WORK/next.json"
+recipe-lab loop --workspace "$WORK" tree --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/tree.json"
+recipe-lab loop --workspace "$WORK" state --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/state.json"
 recipe-lab loop --workspace "$WORK" plan-space --config "$CONFIG" \
   --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" --anchor "$HAND_TUNED"
 recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" \
@@ -249,7 +253,17 @@ recipe-lab loop --workspace "$WORK" decision-summary --card card.json
 ```
 
 `record` imports one independently graded arm behind its fingerprint; `next`
-exports development attribution with related casebook references;
+exports development attribution with related casebook references and, with
+`--memory selective`, the three-part agent context (ancestor path, Pareto
+front and recent reflections); `tree`
+derives the read-only search tree (root, edit family, equivalence class,
+completed study, cross-root ancestry) from the same ledger and cards;
+`--signal-evidence` adds each class's changed-request signature and exposure
+seconds, prunes zero-behavior classes, and lets `recipe_lab/control_map.yaml`
+declare and verify every family's ordered flag and direction; `state` turns
+that tree into the F1–F7 posture features and a rule-based
+`STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT` diagnosis (missing evidence stays `null`;
+F1 needs a headroom matrix with `mde.independent_tasks >= 8`);
 `plan-space` inventories the deployed recipe and its supported edits;
 `plan-dev` ranks candidate probes on verified request prefixes; `propose`
 materializes a bounded edit (typed `--space` values or a recipe replacement);
