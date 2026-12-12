@@ -9,7 +9,13 @@ import { fetchDashboardJson } from './dashboardPageRequests'
  * Router comes up later, or not at all when serve has exited. The wizard
  * claims the router is live only once the status reports routing access.
  */
-export type SetupRouterReadinessState = 'checking' | 'starting' | 'syncing' | 'ready' | 'stopped'
+export type SetupRouterReadinessState =
+  | 'checking'
+  | 'starting'
+  | 'syncing'
+  | 'ready'
+  | 'stopped'
+  | 'superseded'
 
 export interface SetupRouterReadiness {
   state: SetupRouterReadinessState
@@ -31,6 +37,9 @@ export interface SetupConfigActivation {
 export const SETUP_CONFIG_SYNC_DETAIL =
   'Saved to the ConfigMap. The Router keeps serving the previous configuration until the kubelet sync lands; this page updates on its own.'
 
+export const SETUP_CONFIG_SUPERSEDED_DETAIL =
+  'A later save replaced this setup before the Router activated it. This page no longer tracks that saved configuration.'
+
 export const SETUP_READINESS_POLL_MS = 2_000
 
 const STOPPED_SERVICES = new Set(['Router', 'Envoy'])
@@ -43,6 +52,17 @@ export function describeSetupRouterReadiness(
   if (expectedHash) {
     // A Router that already answered /api/status is not proof that it serves
     // the document this activation saved. Wait for the exact saved hash.
+    // The activation status and its error describe whatever document the
+    // ConfigMap holds now, so a different generated hash means a later save
+    // replaced this one and this page must stop waiting: it would otherwise
+    // stay in sync forever when that save activates, or show that save's
+    // rejection as if this setup had failed.
+    if (
+      activation?.generated_runtime_hash &&
+      activation.generated_runtime_hash !== expectedHash
+    ) {
+      return { state: 'superseded', detail: SETUP_CONFIG_SUPERSEDED_DETAIL }
+    }
     const active =
       activation?.activation_status === 'active' &&
       activation.generated_runtime_hash === expectedHash &&
@@ -85,7 +105,8 @@ export function describeSetupRouterReadiness(
  * stopped Router keeps being polled, so a fixed `vllm-sr serve` still turns
  * the page live. When an activation saved a live-reload document, its exact
  * hash must also become active: an already-healthy Router is still serving
- * the previous config until the kubelet sync lands.
+ * the previous config until the kubelet sync lands. A later save that
+ * replaces the document ends the wait as superseded, a terminal state.
  */
 export function useSetupRouterReadiness(
   enabled: boolean,
@@ -120,7 +141,7 @@ export function useSetupRouterReadiness(
       if (cancelled) return
       const next = describeSetupRouterReadiness(status, activation, expectedHash)
       setReadiness(next)
-      if (next.state !== 'ready')
+      if (next.state !== 'ready' && next.state !== 'superseded')
         timer = window.setTimeout(() => void poll(), SETUP_READINESS_POLL_MS)
     }
     void poll()

@@ -641,6 +641,7 @@ const SetupWizardPage: React.FC = () => {
   const live = finished && routerReadiness.state === 'ready'
   const routerStopped = finished && routerReadiness.state === 'stopped'
   const routerSyncing = finished && routerReadiness.state === 'syncing'
+  const routerSuperseded = finished && routerReadiness.state === 'superseded'
   const activating = activationState === 'activating'
   const percent = finished ? 100 : activating ? 90 : (currentStep / SETUP_STEP_LABELS.length) * 100
   const summaries = [
@@ -650,9 +651,11 @@ const SetupWizardPage: React.FC = () => {
     currentRouteLabel,
     decisionModelLabel,
     finished
-      ? routerSyncing
-        ? 'Waiting for ConfigMap sync'
-        : 'Activated'
+      ? routerSuperseded
+        ? 'Superseded'
+        : routerSyncing
+          ? 'Waiting for ConfigMap sync'
+          : 'Activated'
       : validationState === 'valid'
         ? 'Ready to activate'
         : 'Writes runtime config',
@@ -696,13 +699,15 @@ const SetupWizardPage: React.FC = () => {
           <div className="mt-5 px-1">
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <span className="text-muted-foreground">
-                {finished && !routerSyncing
+                {finished && !routerSyncing && !routerSuperseded
                   ? 'Complete'
-                  : routerSyncing
-                    ? 'Syncing'
-                    : activating
-                      ? 'Activating'
-                      : `Step ${currentStep + 1} of ${SETUP_STEP_LABELS.length}`}
+                  : routerSuperseded
+                    ? 'Superseded'
+                    : routerSyncing
+                      ? 'Syncing'
+                      : activating
+                        ? 'Activating'
+                        : `Step ${currentStep + 1} of ${SETUP_STEP_LABELS.length}`}
               </span>
               <span className="font-medium tabular text-foreground/80">{Math.round(percent)}%</span>
             </div>
@@ -730,20 +735,24 @@ const SetupWizardPage: React.FC = () => {
                 ? 'Routing live traffic'
                 : routerStopped
                   ? 'Router not running'
-                  : routerSyncing
-                    ? 'Waiting for ConfigMap sync'
-                    : finished
-                      ? 'Router starting'
-                      : 'Setup mode'}
+                  : routerSuperseded
+                    ? 'Setup superseded'
+                    : routerSyncing
+                      ? 'Waiting for ConfigMap sync'
+                      : finished
+                        ? 'Router starting'
+                        : 'Setup mode'}
             </span>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               {live
                 ? 'Change anything later in Settings.'
-                : routerSyncing
-                  ? 'Saved. The Router serves the new config once the kubelet sync lands.'
-                  : finished
-                    ? 'Setup is saved. The router serves traffic once it is ready.'
-                    : 'The router serves no traffic until you activate a configuration.'}
+                : routerSuperseded
+                  ? 'A later save replaced this setup; review the current configuration.'
+                  : routerSyncing
+                    ? 'Saved. The Router serves the new config once the kubelet sync lands.'
+                    : finished
+                      ? 'Setup is saved. The router serves traffic once it is ready.'
+                      : 'The router serves no traffic until you activate a configuration.'}
             </p>
           </div>
         </aside>

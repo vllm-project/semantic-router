@@ -7,6 +7,7 @@ import type { ServiceStatus, SystemStatus } from '../utils/routerRuntime'
 import { SetupSuccessView } from './SetupWizardReviewPanel'
 import {
   describeSetupRouterReadiness,
+  SETUP_CONFIG_SUPERSEDED_DETAIL,
   SETUP_CONFIG_SYNC_DETAIL,
   type SetupRouterReadiness,
 } from './setupRouterReadiness'
@@ -163,10 +164,46 @@ describe('describeSetupRouterReadiness', () => {
     expect(
       describeSetupRouterReadiness(
         null,
-        { activation_status: 'failed', activation: { status: 'rejected', error: 'bad decision' } },
+        {
+          activation_status: 'failed',
+          generated_runtime_hash: saved,
+          activation: { status: 'rejected', error: 'bad decision' },
+        },
         saved,
       ),
     ).toEqual({ state: 'stopped', detail: 'bad decision' })
+  })
+
+  it('reports this setup as superseded when a later save activates instead', () => {
+    const status = systemStatus([
+      service('Routing access', 'running', true, 'Ready', 'gateway'),
+      service('Router', 'running', true, 'Running'),
+    ])
+    expect(
+      describeSetupRouterReadiness(
+        status,
+        {
+          activation_status: 'active',
+          generated_runtime_hash: 'later-save',
+          active_runtime_hash: 'later-save',
+        },
+        'this-setup',
+      ),
+    ).toEqual({ state: 'superseded', detail: SETUP_CONFIG_SUPERSEDED_DETAIL })
+  })
+
+  it("does not show a later save's rejection as this setup's failure", () => {
+    const result = describeSetupRouterReadiness(
+      null,
+      {
+        activation_status: 'failed',
+        generated_runtime_hash: 'later-save',
+        activation: { status: 'rejected', error: 'the later save was rejected' },
+      },
+      'this-setup',
+    )
+    expect(result).toEqual({ state: 'superseded', detail: SETUP_CONFIG_SUPERSEDED_DETAIL })
+    expect(result.detail).not.toContain('the later save was rejected')
   })
 })
 
@@ -241,5 +278,17 @@ describe('SetupSuccessView', () => {
     ])
     expect(markup).toContain('Saved. The Router reports a warning')
     expect(markup).toContain('the key moved to a new environment entry')
+  })
+
+  it('shows a superseded setup instead of waiting for its sync forever', () => {
+    const markup = renderSuccess({
+      state: 'superseded',
+      detail: SETUP_CONFIG_SUPERSEDED_DETAIL,
+    })
+    expect(markup).toContain('Setup was replaced')
+    expect(markup).toContain('Setup superseded')
+    expect(markup).toContain(SETUP_CONFIG_SUPERSEDED_DETAIL)
+    expect(markup).not.toContain('Your router is live')
+    expect(markup).not.toContain('Waiting for the ConfigMap sync')
   })
 })
