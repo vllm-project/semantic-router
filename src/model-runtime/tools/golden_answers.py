@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -138,7 +139,7 @@ def answers(
         if key is not None:
             key = dtypes.with_kernels(key, served.golden_kernels)
             goldens[qualified(key, dtype)] = values
-        return {
+        result = {
             "model": info.id,
             "repo": info.repo,
             "revision": info.revision,
@@ -152,6 +153,12 @@ def answers(
             "previous": previous,
             "golden_answers": goldens,
         }
+        if (
+            served.placement.device.accelerator == "mps"
+            and getattr(args, "tolerance", None) is not None
+        ):
+            result["tolerances"] = {"mps": args.tolerance}
+        return result
     finally:
         runtime.stop()
 
@@ -220,6 +227,8 @@ def record(
             current["kernels"] = kernels_with
         else:
             current.pop("kernels", None)
+        if entry.get("tolerances"):
+            current.setdefault("tolerances", {}).update(entry["tolerances"])
         table[entry["repo"]] = current
     path.write_text(
         json.dumps(table, indent=1, sort_keys=True) + "\n", encoding="utf-8"
@@ -245,6 +254,11 @@ def main() -> None:
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--autotune-cache")
     parser.add_argument(
+        "--tolerance",
+        type=float,
+        help="measured absolute error bound for this model's MPS answers; required with --device mps --record",
+    )
+    parser.add_argument(
         "--record", type=Path, help="merge into this golden answers file"
     )
     parser.add_argument(
@@ -253,6 +267,12 @@ def main() -> None:
         help="on a GPU, also record the device-class reference",
     )
     args = parser.parse_args()
+    if args.tolerance is not None and (
+        not math.isfinite(args.tolerance) or args.tolerance < 0
+    ):
+        parser.error("--tolerance must be a finite non-negative number")
+    if args.record and args.device == "mps" and args.tolerance is None:
+        parser.error("MPS recording needs an explicitly measured --tolerance")
     if bool(args.model) == bool(args.family):
         parser.error("give a model or --family")
     targets = (

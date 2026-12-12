@@ -23,6 +23,10 @@ Docker 是从 Semantic Router 配置到运行中服务的最短路径。它适�
 Router 服务健康，并不代表它的 provider 端点已安装、正在运行或能够生成。请直接测试这些端点。
 :::
 
+在 Apple silicon Mac 上，实验性的 [Apple GPU 宿主机桥接](apple-mps) 使用
+`--platform apple` 通过原生 MPS 运行支持的内部模型。Router 服务栈保留在
+Docker 中，仍需遵守模型验证和内存限制。
+
 ## 启动服务 {#start-the-stack}
 
 完成[快速开始](installation.md)以安装 CLI 并创建配置，或从现有的 canonical YAML 文件开始：

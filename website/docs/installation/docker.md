@@ -21,6 +21,10 @@ A healthy Router stack doesn't mean its provider endpoints are installed,
 running, or able to generate. Test them directly.
 :::
 
+On Apple silicon Macs, the experimental [Apple GPU host bridge](apple-mps)
+uses `--platform apple` to run supported internal models natively with MPS.
+The Router stack stays in Docker; model qualification and memory limits still apply.
+
 ## Start the stack
 
 Complete the [Quickstart](installation.md) to install the CLI and create a
