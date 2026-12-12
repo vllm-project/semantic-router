@@ -1,0 +1,12 @@
+data: {"id":"chatcmpl-2b7d4e90a1c34f5a9d6e8b0c2f4a6d18","object":"chat.completion.chunk","created":1797120001,"model":"deepseek-ai/DeepSeek-V4-Pro-0813","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-2b7d4e90a1c34f5a9d6e8b0c2f4a6d18","object":"chat.completion.chunk","created":1797120001,"model":"deepseek-ai/DeepSeek-V4-Pro-0813","choices":[{"index":0,"delta":{"reasoning_content":"Two plus two is four."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-2b7d4e90a1c34f5a9d6e8b0c2f4a6d18","object":"chat.completion.chunk","created":1797120001,"model":"deepseek-ai/DeepSeek-V4-Pro-0813","choices":[{"index":0,"delta":{"content":"4"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-2b7d4e90a1c34f5a9d6e8b0c2f4a6d18","object":"chat.completion.chunk","created":1797120001,"model":"deepseek-ai/DeepSeek-V4-Pro-0813","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-2b7d4e90a1c34f5a9d6e8b0c2f4a6d18","object":"chat.completion.chunk","created":1797120001,"model":"deepseek-ai/DeepSeek-V4-Pro-0813","choices":[],"usage":{"prompt_tokens":31,"completion_tokens":42,"total_tokens":73,"completion_tokens_details":{"reasoning_tokens":18}}}
+
+data: [DONE]
+
