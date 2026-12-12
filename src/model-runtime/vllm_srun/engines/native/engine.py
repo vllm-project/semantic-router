@@ -316,11 +316,6 @@ class NativeEngineModel(EngineModel):
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
                 self.fast["fused_skipped"] = reason
-        if self.gated:
-            # Graphs replay with every adapter off.
-            if options.graphs:
-                self.fast["graphs_skipped"] = "gated adapters run eager"
-            return
         if getattr(backbone, "state_once", False) and options.graphs:
             # Branched forwards replay per bucket (``models/branch.py`` ``static_layout``). A bucket
             # of at most BRANCH_GRAPH_TOKENS rows is captured the first time it runs: its capture
@@ -353,7 +348,9 @@ class NativeEngineModel(EngineModel):
             )
         elif options.graphs:
             assert self.masks is not None
-            self.graphs = fast.Graphs(backbone, self.masks)
+            self.graphs = fast.Graphs(
+                backbone, self.masks, gate=self.gate if self.gated else None
+            )
 
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
