@@ -99,6 +99,7 @@ the locked chart dependencies.
 | configOverride | object | `null` | Complete canonical Router config supplied by deployment tooling. Unlike `config`, this map atomically replaces chart defaults before Kubernetes integration rewrites. |
 | decisionModel | object | `{}` | Optional exact default judgment deployment reference, e.g. `{deployment: primary}`. Declare artifact, device and revision under `config.global.model_catalog.deployments`. A changed reference is applied to the live config on upgrade; empty preserves its choice. |
 | configMap.applyValuesRevision | string | `""` | Chart values seed the ConfigMap at install. Change this revision on an upgrade to explicitly replace the live config with `config` or `configOverride`; repeating the same revision preserves later API edits. |
+| configMap.liveReload | bool | `false` | Mount the config ConfigMap as a directory at /app/config-live instead of relying on the subPath mounts for config.yaml. The kubelet refreshes a directory mount in place, so a config saved from the Dashboard or the Router API activates without a rollout, after the cluster's kubelet sync (about a minute with the defaults). While the sync is pending, saves report pending and the next save waits for the mounted file to catch up. The subPath mounts and the checksum rollout for Helm upgrades stay; keys a save moves into the key Secret still need a rollout to reach the pods' environment. Off by default. |
 | dashboard.allowOpenBootstrap | bool | `false` | Allow first-admin creation via the public, unauthenticated web-form bootstrap endpoint. Off by default: a fresh, internet-reachable deployment should not be claimable by the first stranger who finds it. Production provisions the admin via the DASHBOARD_ADMIN_* env vars (which create it at startup and close the bootstrap path automatically). Set this to true only for demos where signing up the first admin through the UI is acceptable. |
 | dashboard.enabled | bool | `false` | Enable the vLLM-SR dashboard |
 | dashboard.envFrom | list | `[]` | Extra envFrom sources for the dashboard container (configMapRef / secretRef). Standard core/v1 EnvFromSource list. |
@@ -525,6 +526,22 @@ so its configuration pages, model health and topology follow a saved document
 within a few seconds, without a Dashboard restart. A second mutation on a
 stale Pod returns HTTP 409 `CONFIG_ROLLOUT_REQUIRED`, preventing it from
 overwriting the saved change.
+
+With `configMap.liveReload=true`, the chart also mounts the ConfigMap as a
+directory at `/app/config-live` in the Router and the Dashboard, points both at
+`/app/config-live/config.yaml`, and sets `VLLM_SR_K8S_CONFIG_LIVE_RELOAD=true`.
+The kubelet refreshes a directory mount in place, so the Router loads the saved
+document without a rollout after its sync (about a minute with the default
+kubelet settings). A save then returns HTTP 202 with `activation_status:
+pending`, and `PUT /api/v1/config`, rollback and `/api/v1/config/hash` report
+`active`, `failed` or `pending` instead of `persisted`. Poll
+`/api/v1/config/hash` until it is `active`; a save made before the previous
+change reaches the mount still returns HTTP 409, and passes once the synced
+file catches up. The existing subPath mounts stay, so relative assets keep
+resolving under `/app/config`. A save that moves a new inline key into the
+chart's key Secret returns a warning: pods load that Secret only when they
+start, so that key still needs a rollout. The checksum rollout for Helm
+upgrades is unchanged.
 Kubernetes CR-managed configuration remains read-only through this API. Helm
 upgrades preserve the live `config.yaml` by default, including Dashboard and
 Router API edits. Chart values seed the first install. To intentionally replace
