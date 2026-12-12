@@ -119,21 +119,31 @@ type Terms struct {
 // Trace is the policy's decision for one instruction, labels and numbers
 // only.
 type Trace struct {
-	Version       int                `json:"version"`
-	Mode          string             `json:"mode"`
-	CalibrationID string             `json:"calibration_id"`
-	Instruction   int                `json:"instr"`
-	Held          Step               `json:"held"`
-	Evidence      Evidence           `json:"evidence"`
-	Actions       map[string]Terms   `json:"actions"`
-	Steps         map[string]Step    `json:"steps"`
-	Chosen        string             `json:"chosen"`
-	RunnerUp      string             `json:"runner_up,omitempty"`
-	Margin        float64            `json:"margin"`
-	Rule          string             `json:"rule,omitempty"`
-	Continuity    map[string]float64 `json:"continuity,omitempty"`
-	Feedback      map[string]float64 `json:"feedback,omitempty"`
-	Fallback      bool               `json:"fallback,omitempty"`
+	Version       int    `json:"version"`
+	Mode          string `json:"mode"`
+	CalibrationID string `json:"calibration_id"`
+	// ValueUSD is what solving the instruction first time is worth, the
+	// value the actions' quality terms are scored with.
+	ValueUSD    float64 `json:"value_usd,omitempty"`
+	Instruction int     `json:"instr"`
+	// Segment is the task the memory put the instruction on, and
+	// OpenerResolved whether the summary the questions read quoted that
+	// task's opening instruction.
+	Segment        int                `json:"segment,omitempty"`
+	OpenerResolved bool               `json:"opener_resolved,omitempty"`
+	Complexity     string             `json:"complexity,omitempty"`
+	Pace           string             `json:"pace,omitempty"`
+	Held           Step               `json:"held"`
+	Evidence       Evidence           `json:"evidence"`
+	Actions        map[string]Terms   `json:"actions"`
+	Steps          map[string]Step    `json:"steps"`
+	Chosen         string             `json:"chosen"`
+	RunnerUp       string             `json:"runner_up,omitempty"`
+	Margin         float64            `json:"margin"`
+	Rule           string             `json:"rule,omitempty"`
+	Continuity     map[string]float64 `json:"continuity,omitempty"`
+	Feedback       map[string]float64 `json:"feedback,omitempty"`
+	Fallback       bool               `json:"fallback,omitempty"`
 }
 
 // Evidence is what counted for and against the held step.
@@ -159,9 +169,9 @@ type Evidence struct {
 // memory as it stands before the instruction is recorded.
 func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 	trace := Trace{
-		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, Instruction: m.Instructions + 1,
+		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
 		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
-		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback,
+		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
 	}
 	evidence := m.evidence(s, p)
 	trace.Evidence = evidence
@@ -201,7 +211,7 @@ func (m *Memory) Unscored(s Situation) Trace {
 	return Trace{
 		Version: 1, Mode: "observe", Instruction: m.Instructions + 1,
 		Evidence: m.evidence(s, DefaultParams()), Actions: map[string]Terms{}, Steps: map[string]Step{},
-		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback,
+		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
 	}
 }
 
@@ -327,10 +337,10 @@ func (m *Memory) choose(trace Trace, s Situation, p Params, e Evidence) (string,
 	// that satisfy it, and keep only when none does.
 	explicit := ""
 	switch {
-	case s.Pace == "faster":
+	case s.Pace == PaceFaster:
 		explicit = "explicit_faster"
 		only(explicit, ActionDown, ActionFresh)
-	case s.Pace == "deeper":
+	case s.Pace == PaceDeeper:
 		explicit = "explicit_deeper"
 		only(explicit, ActionEffortUp, ActionModelUp)
 	case s.AnotherApproach:
@@ -338,7 +348,7 @@ func (m *Memory) choose(trace Trace, s Situation, p Params, e Evidence) (string,
 		only(explicit, ActionNextModel)
 	}
 	newTask := s.Continuity[ContinuityNew] > e.Continuing
-	if !newTask && s.Pace != "faster" {
+	if !newTask && s.Pace != PaceFaster {
 		allowed[ActionDown] = firstRule(allowed[ActionDown], "down_needs_a_reason")
 	}
 	newNegative := e.Negative >= p.MinConfidence || e.ToolFailures > 0 || e.Test == TestFail

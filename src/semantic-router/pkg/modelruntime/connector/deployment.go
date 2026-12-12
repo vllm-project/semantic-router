@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
@@ -25,6 +26,11 @@ func ForDeployment(deployment config.ModelDeployment, defaults Options) (*Client
 	options.MaxRequestBytes = deployment.RequestLimitOr(defaults.MaxRequestBytes)
 	options.MaxResponseBytes = deployment.ResponseLimitOr(defaults.MaxResponseBytes)
 	options.Query = query
+	options.HedgeAfter = time.Duration(deployment.HedgeAfterMs) * time.Millisecond
+	options.MaxInFlight = deployment.MaxInFlight
+	if deployment.Breaker != nil {
+		options.Breaker = BreakerOptions{Failures: deployment.Breaker.Failures, Open: time.Duration(deployment.Breaker.OpenMs) * time.Millisecond}
+	}
 	if deployment.TLS != nil {
 		if options.TLSConfig, err = deployment.TLS.ClientConfig(); err != nil {
 			return nil, err

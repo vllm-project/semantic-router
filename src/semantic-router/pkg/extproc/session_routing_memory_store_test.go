@@ -54,7 +54,7 @@ func checkASharedRoutingMemory(t *testing.T, address, prefix string, ttl func(ke
 	messages = append(messages, agentAssistantText("Here is the plan."), agentUserText("Good. Continue with the tests."))
 	answered(t, router, session, messages, 6000, 4000)
 	require.Len(t, decider.states, 2)
-	require.Contains(t, decider.states[1], "Session tasks:\nActive task (task 1, 1 instruction): decision=work model=fast\n"+
+	require.Contains(t, decider.states[1], "Session tasks:\nActive task (1 instruction): decision=work model=fast\n"+
 		`  opened with: "Plan a TTL cache module."`)
 
 	var memos []string

@@ -69,7 +69,7 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		At: time.Now(), Held: r.policyStep(held), TopRung: topRung(refs),
 		Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
 		Complexity:      systemOneChoice(ctx, signals, request.policy.Complexity).Label,
-		Pace:            systemOneChoice(ctx, signals, request.policy.Pace).Label,
+		Pace:            answers.pace,
 		AnotherApproach: matchedKeywordRule(signals, request.policy.AnotherApproach),
 		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
 		StaticPrefix: staticPrefixTokens[request.harness],
@@ -115,8 +115,8 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	if fresh.Model != "" && (fresh.Model != held.Model || fresh.ReasoningEffort != held.ReasoningEffort) {
 		add(sessionpolicy.ActionFresh, fresh)
 	}
-	if situation.Continuity[sessionpolicy.ContinuityReturns] > 0.5 {
-		if step, ok := request.memory.ReturnStep(); ok {
+	if returning, index := sessionpolicy.ReturnAnswer(situation.Continuity); returning > 0.5 {
+		if step, ok := request.memory.ReturnStep(index); ok {
 			ref := config.ModelRef{Model: step.Model}
 			ref.ReasoningEffort = step.Effort
 			if place, ok := r.placeOnLadder(refs, ref); ok && place.listed != nil {
@@ -127,6 +127,9 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	}
 	params := sessionpolicy.DefaultParams()
 	params.ValueUSD, params.MarginUSD = request.policy.ValueUSD, request.policy.MarginUSD
+	if override := decision.SessionPolicy; override != nil && override.ValueUSD != nil {
+		params.ValueUSD = *override.ValueUSD
+	}
 	trace := request.memory.Decide(situation, params, loadSessionPriors(request.policy))
 	return &trace
 }
@@ -157,10 +160,11 @@ func topRung(refs []config.ModelRef) int {
 }
 
 // sessionAnswers are an instruction's continuity and feedback answers over
-// their options: the decision model's, or the session cues' that stand in for
-// one it left out.
+// their options, and its pace: the decision model's, or the session cues'
+// that stand in for one it left out.
 type sessionAnswers struct {
 	continuity, feedback map[string]float64
+	pace                 string
 	fallback             bool
 }
 
@@ -168,14 +172,24 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	var answers sessionAnswers
 	continuity := systemOneDistribution(ctx, signals, policy.Continuity)
 	feedback := systemOneDistribution(ctx, signals, policy.Feedback)
+	pace := systemOneChoice(ctx, signals, policy.Pace).Label
 	// A question the recipe does not ask has no answer to leave out.
 	asked := func(rule string) bool { return rule != "" && len(systemOneChoiceKeys(ctx, rule)) > 0 }
-	answers.fallback = (asked(policy.Continuity) && len(continuity) == 0) || (asked(policy.Feedback) && len(feedback) == 0)
-	answers.continuity, answers.feedback = sessionpolicy.WithCues(continuity, feedback,
-		sessionpolicy.Cues{
-			Satisfied: matchedKeywordRule(signals, policy.SatisfiedCue), Side: matchedKeywordRule(signals, policy.SideCue),
-			Back: matchedKeywordRule(signals, policy.BackCue), Wrong: matchedKeywordRule(signals, policy.WrongCue),
-		})
+	answers.fallback = (asked(policy.Continuity) && len(continuity) == 0) || (asked(policy.Feedback) && len(feedback) == 0) ||
+		(asked(policy.Pace) && pace == "")
+	cues := sessionpolicy.Cues{
+		Satisfied: matchedKeywordRule(signals, policy.SatisfiedCue), Side: matchedKeywordRule(signals, policy.SideCue),
+		Back: matchedKeywordRule(signals, policy.BackCue), Wrong: matchedKeywordRule(signals, policy.WrongCue),
+		Faster: matchedKeywordRule(signals, policy.FasterCue), Deeper: matchedKeywordRule(signals, policy.DeeperCue),
+	}
+	answers.continuity, answers.feedback = sessionpolicy.WithCues(continuity, feedback, cues)
+	answers.pace = sessionpolicy.PaceWithCues(pace, cues)
+	// A cue that stands in for an answer is a fallback even where the recipe
+	// asks no question, as on a recipe a gateway routes to while the decision
+	// model is down.
+	stoodIn := (len(continuity) == 0 && len(answers.continuity) > 0) || (len(feedback) == 0 && len(answers.feedback) > 0) ||
+		(pace == "" && answers.pace != "")
+	answers.fallback = answers.fallback || stoodIn
 	return answers
 }
 

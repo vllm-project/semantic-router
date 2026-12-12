@@ -94,6 +94,11 @@ func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classificatio
 	if !ok || noted.User != extractUserID(ctx) || noted.DecisionTurn == facts.TurnIndex+1 {
 		return
 	}
+	// While the held model's vendor cools down after its server error, the
+	// session stays with the model that answered in its place.
+	if r.heldModelCoolsDown(ctx, noted.Held.Model) {
+		return
+	}
 	routerHeldFailovers.drop(key)
 	sessiontelemetry.RecordSessionServedModelForDecision(owner, noted.DecisionTurn, noted.Served, noted.Held.Model, &noted.Held)
 }

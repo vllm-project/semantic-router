@@ -35,3 +35,13 @@ func TestBestIsTheMostLikelyOption(t *testing.T) {
 	require.Equal(t, Answer{Label: "returns", Probability: 0.6}, Best(map[string]float64{"new": 0.4, "returns": 0.6}))
 	require.Equal(t, Answer{Label: "continues", Probability: 0.5}, Best(map[string]float64{"related": 0.5, "continues": 0.5}))
 }
+
+// The faster and deeper cues stand in only for a missing pace answer, and an
+// instruction that matches both asks for neither.
+func TestPaceCuesStandInOnlyForAMissingAnswer(t *testing.T) {
+	require.Equal(t, PaceFaster, PaceWithCues("", Cues{Faster: true}))
+	require.Equal(t, PaceDeeper, PaceWithCues("", Cues{Deeper: true}))
+	require.Empty(t, PaceWithCues("", Cues{Faster: true, Deeper: true}))
+	require.Empty(t, PaceWithCues("", Cues{Wrong: true}))
+	require.Equal(t, "normal", PaceWithCues("normal", Cues{Faster: true}), "the decision model's answer wins")
+}

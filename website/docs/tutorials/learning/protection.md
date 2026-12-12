@@ -455,6 +455,30 @@ Without an authenticator in front of the Router, a gateway that serves
 several callers has to scope each header above per caller, and set
 `identity.body: ignore`.
 
+### Keep a sessionless conversation
+
+A client that sends no session header keeps no protection key: its tool loop
+is decided again on every turn, and there is no session state to route from.
+`identity.synthesize: conversation_start` keys such a request on its
+conversation instead: a Responses chain's root, else the fingerprint of how it
+starts, keyed with `USER_SCOPE_NAMESPACE_SECRET` inside the authenticated
+user's namespace. Holds, releases, retention moves and the session routing
+memory then work for it, and Replay marks the key
+`identity_source: synthesized`.
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          synthesize: conversation_start   # none, the default, keeps no key
+```
+
+Two conversations that start alike, with the same instructions and first user
+message, under one user and tenant share the key. A session header, a
+`x-conversation-id` or a harness's session always takes precedence.
+
 ## Guards
 
 Protection has two guard points:

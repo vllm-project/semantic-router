@@ -357,11 +357,15 @@ global:
   environments that share one Redis keep their keys apart.
 - **A store's own address wins.** A store that names an address, a cluster or
   a config file keeps using it, so existing configs don't change.
-- **Failover.** During a failover a store's commands fail until the clients
-  reach the new primary, typically a few seconds after the Sentinels' down
-  timeout. The learning state store fails open to the Router's own memory:
-  give it a `timeout_ms` of a few hundred milliseconds so its retries ride
-  over the switch.
+- **Failover.** During a failover no node takes writes until the Sentinels
+  promote a replica, typically a second after their down timeout. The
+  learning state store fails open to the Router's own memory: give it a
+  `timeout_ms` of a few hundred milliseconds so its retries ride over the
+  switch. The Response API store waits up to 10 s for the primary, or less if
+  the request has an earlier deadline. Time spent in a Redis command counts
+  toward that limit. The store retries a response create if Sentinel could not
+  locate the primary. If the primary may have applied the create but its reply
+  was lost, the store returns an error instead of sending the create again.
 - **Each store keeps its timeouts.** The learning state store's `timeout_ms`
   and the Response API's `redis.dial_timeout`, `read_timeout` and
   `write_timeout` (seconds), with its `pool_size` and `max_retries`, apply to
