@@ -161,7 +161,8 @@ func (tier *chatServiceTierWire) UnmarshalJSON(raw []byte) error {
 	}
 	switch value {
 	// on_demand and performance are Groq's tiers on its OpenAI-compatible API.
-	case "auto", "default", "flex", "priority", "scale", "on_demand", "performance":
+	// standard is MiniMax's default tier on its OpenAI-compatible API.
+	case "auto", "default", "flex", "priority", "scale", "on_demand", "performance", "standard":
 		*tier = chatServiceTierWire(value)
 		return nil
 	default:
