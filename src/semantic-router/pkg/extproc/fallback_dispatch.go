@@ -162,6 +162,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	primaryOutcome := fallback.AttemptOutcome{
 		Model:        primaryModel,
 		Backend:      backendName,
+		Publisher:    r.primaryPublisher(ctx, primaryModel),
 		StatusCode:   ctx.UpstreamStatusCode,
 		Error:        primaryError,
 		ErrorMessage: primaryErrorMsg,
@@ -360,6 +361,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	attemptOutcome := fallback.AttemptOutcome{
 		Model:            candidateModel,
 		Backend:          dispatch.backendName,
+		Publisher:        r.dispatchPublisher(dispatch),
 		StatusCode:       statusCode,
 		Error:            callErr,
 		Duration:         attemptDuration,

@@ -259,6 +259,7 @@ func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.Attemp
 	attempt := fallback.AttemptOutcome{
 		Model:      f.model(),
 		Backend:    f.backend(),
+		Publisher:  f.publisher(),
 		StatusCode: outcome.Status,
 		LocalReply: outcome.Local,
 		Duration:   outcome.Duration,
@@ -331,7 +332,7 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 	record := ctx.FallbackRecord
 	candidate := pending.candidate
 	attempt := fallback.AttemptOutcome{
-		Model: candidate.model, Backend: candidate.dispatch.backendName,
+		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
 		StatusCode: pending.status, Duration: pending.duration,
 	}
 	if failure != "" {
@@ -364,6 +365,13 @@ func (f *sessionFallback) backend() string {
 		return f.current.dispatch.backendName
 	}
 	return f.session.router.primaryBackendForAccounting(f.session.ctx, f.model())
+}
+
+func (f *sessionFallback) publisher() string {
+	if f.current != nil {
+		return f.session.router.dispatchPublisher(f.current.dispatch)
+	}
+	return f.session.router.primaryPublisher(f.session.ctx, f.model())
 }
 
 // fallbackBackendName resolves a candidate's backend for the circuit breaker,
