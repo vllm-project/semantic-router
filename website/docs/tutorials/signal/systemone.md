@@ -451,7 +451,7 @@ matched rule as `systemone:<name>`.
 
 ### Questions for an agent session
 
-Three fragments ask what an agent session's instruction means for the model
+Four fragments ask what an agent session's instruction means for the model
 that serves the session. They read the input above, `history_turns: 1` as one
 text, so the stage asks them in the instruction's one call:
 
@@ -468,6 +468,12 @@ text, so the stage asks them in the instruction's one call:
   whether it says the previous answer is wrong (`negative-explicit`), shows
   that the answer fell short without saying so (`negative-implicit`), approves
   it (`positive`), or says nothing about it (`neutral`).
+- [`task-type.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/task-type.yaml):
+  the kind of work it asks for. `code` means writing, changing, fixing,
+  reviewing, testing, running or explaining code. `knowledge` is a question
+  answered from facts or reasoning, even about programming, when it needs no
+  code. `writing` is composing or editing prose, and `other` is anything else.
+  A continuation has the type of the work it continues.
 
 Each option quotes its cues and the counter-examples it is worded against.
 "Good. Continue with the tests" continues the task and approves the answer. A

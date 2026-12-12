@@ -1780,6 +1780,7 @@ class RouterLearningSessionPolicyQuestions(BaseModel):
     role: Optional[StrictStr] = None
     pace: Optional[StrictStr] = None
     complexity: Optional[StrictStr] = None
+    task_type: Optional[StrictStr] = None
 
 
 class RouterLearningSessionPolicyCues(BaseModel):

@@ -104,7 +104,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 	if request.trace == nil {
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
-			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace,
+			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
 			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
 		})
 		request.trace = &trace

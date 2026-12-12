@@ -7105,6 +7105,9 @@
         },
         "complexity": {
           "type": "string"
+        },
+        "task_type": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

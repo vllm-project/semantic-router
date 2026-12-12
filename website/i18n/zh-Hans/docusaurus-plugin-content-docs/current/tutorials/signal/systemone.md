@@ -342,11 +342,12 @@ recipes:
 
 ### 智能体会话的问题 {#questions-for-an-agent-session}
 
-三个片段询问智能体会话的一条指令对服务该会话的模型意味着什么。它们读取上面的输入，即以一段文本读取 `history_turns: 1`，所以该阶段在这条指令的那一次调用中提出它们：
+四个片段询问智能体会话的一条指令对服务该会话的模型意味着什么。它们读取上面的输入，即以一段文本读取 `history_turns: 1`，所以该阶段在这条指令的那一次调用中提出它们：
 
 - [`pace.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/pace.yaml)：指令是否明确要求更快或更少深度（`faster`），要求更仔细的推理（`deeper`），或两者都不要求（`normal`）。
 - [`continuity.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/continuity.yaml)：它是延续前一条指令的任务（`continues`），开始同一目标下的新子任务（`related`），回到前一条指令之前的任务（`returns:1` 到 `returns:3`，按该任务在会话记忆的更早任务列表中的编号），还是开始一个无关的任务或另一个话题的问题（`new`）。
 - [`feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml)：它是说前一个回答是错的（`negative-explicit`），没明说但表明回答没有达到要求（`negative-implicit`），认可它（`positive`），还是没有评价它（`neutral`）。
+- [`task-type.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/task-type.yaml)：它要求的工作类型。`code` 指编写、修改、修复、审查、测试、运行或解释代码；`knowledge` 是凭事实或推理回答的问题，即使与编程有关，只要不需要代码；`writing` 是撰写或编辑文字；`other` 是其余一切。延续性的指令沿用它所延续的工作的类型。
 
 每个选项都引用了它的提示语，以及措辞所针对的反例。"Good. Continue with the tests" 既延续任务，也认可回答。提到失败的任务（例如 "fix anything that fails"）并没有评价回答。另一个话题的简短问题是新任务。
 

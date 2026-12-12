@@ -86,8 +86,9 @@ type SessionMemoryConfig struct {
 }
 
 // SessionPolicyQuestions names the systemone rules the memory reads, by name.
-// Unset, continuity, feedback and pace read the rules of those names, the
-// questions config/fragments/signal/systemone declares, and role reads none.
+// Unset, continuity, feedback, pace and task_type read the rules of those
+// names, the questions config/fragments/signal/systemone declares, and role
+// reads none.
 type SessionPolicyQuestions struct {
 	Continuity *string `yaml:"continuity,omitempty"`
 	Feedback   *string `yaml:"feedback,omitempty"`
@@ -96,6 +97,9 @@ type SessionPolicyQuestions struct {
 	// Complexity names a systemone rule whose choice is easy, medium or
 	// hard; unset, the policy scores every instruction as medium.
 	Complexity *string `yaml:"complexity,omitempty"`
+	// TaskType names a systemone rule whose choice is code, knowledge,
+	// writing or other: the kind of work the instruction asks for.
+	TaskType *string `yaml:"task_type,omitempty"`
 }
 
 // SessionPolicyCues names the keyword rules the session policy reads. Unset,
@@ -136,6 +140,7 @@ type SessionPolicy struct {
 	Role            string
 	Pace            string
 	Complexity      string
+	TaskType        string
 	AnotherApproach string
 	SatisfiedCue    string
 	SideCue         string
@@ -160,7 +165,7 @@ type SessionPolicy struct {
 func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	policy := SessionPolicy{
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
-		Continuity: "continuity", Feedback: "feedback", Pace: "pace",
+		Continuity: "continuity", Feedback: "feedback", Pace: "pace", TaskType: "task_type",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
 		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
 		ValueUSD: 1, MarginUSD: 0.02,
@@ -206,6 +211,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		{cfg.Questions.Role, &policy.Role},
 		{cfg.Questions.Pace, &policy.Pace},
 		{cfg.Questions.Complexity, &policy.Complexity},
+		{cfg.Questions.TaskType, &policy.TaskType},
 		{cfg.Cues.AnotherApproach, &policy.AnotherApproach},
 		{cfg.Cues.Satisfied, &policy.SatisfiedCue},
 		{cfg.Cues.Side, &policy.SideCue},
