@@ -558,7 +558,7 @@ file to `record --config` and `plan-space --config`.
   covers at least 80% of both the parent and the combined scope, the recorded
   routing agrees with the parent and at least 20 requests survive. When every
   parent case passes and no counted study regresses a guard, strong-lane edits
-  remain eligible with a reduced exposure prior. They can shorten a tool loop.
+  remain eligible with a reduced exploration prior. They can shorten a tool loop.
 
 ### PR14: multi-family search protocol (v2), card v3 and the casebook
 

@@ -1084,10 +1084,13 @@ Registered schedules report paired feedback against the current parent and
 gaps to the frozen baselines. In newly enrolled v3 staged searches, the
 aggregate `baseline_acceptance` also governs positive search reward and eligibility
 for best policy. A locally advancing challenger may supply the next stage's
-parent even while it misses a fixed objective. If no advancing challenger
-meets every fixed objective, the stage and freeze receipts identify the initial
-policy with `selection_status: initial_parent_fallback`. A qualifying trial
-is marked `baseline_qualified`.
+parent even while it misses a fixed objective. New enrollments evaluate the
+measured starting policy against the same objectives. Stage and freeze receipts
+report `selection_status: baseline_qualified` for a qualifying starting policy
+or trial. `best.origin` records which supplied it. Trials must improve on a
+qualified incumbent over comparable development cells to replace it. When
+neither the starting policy nor a trial qualifies, the starting policy is
+retained with `selection_status: initial_parent_fallback`.
 A fixed development measurement covers its own
 tasks and one repeat; uncovered cells produce `insufficient_evidence`. For a
 ledger comparison supply `loop compare --search-study STUDY` to bind this

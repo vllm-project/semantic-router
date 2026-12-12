@@ -31,6 +31,12 @@ history. Review the exported file list before freezing it. A manifest verifies
 every listed file on reuse. To include a new declaration, regenerate the list.
 Separate directories and in-memory inputs cannot produce one sibling manifest.
 
+For a single-parameter study, put the allowed values of that one parameter in
+one native edit declaration and pass its **manifest** as the only
+`--edit-space` input. Passing the declaration or its directory directly still
+allows automatic candidates. Before spending a trial, inspect the staged
+candidate list and verify that every edit changes only the intended parameter.
+
 Read `receipt.search_scope.status` when `selected` is null. An unconfirmed
 space needs a manifest, missing replay evidence needs additional observations,
 and allocation restrictions or a mode gate can prevent selection.
@@ -43,9 +49,29 @@ The tree retains both trials when two priority edits induce the same complete
 decision ordering, even with partial replay. Inspect `equivalent_classes` for
 aliases. Replay-based equivalence requires complete matching destinations.
 Each observed class reports `delivery.model_changes`, `same_model_policy_changes`
-and `decision_only`. The allocator weights the historical duration of requests
-in the first two groups. This estimates affected traffic. Measure actual savings
-in paired runs.
+and `decision_only`. `delivery.exposure_seconds` is the historical duration of
+the changed deliveries. A long request can take just as long on its new route.
+The allocator uses the fraction of changed deliveries whose recorded demand
+exceeds the destination's declared context or output limit. The router's
+provider-bound token estimate and the model card must describe the deployment
+being studied. Missing limits or demand leave the corresponding check unknown.
+
+To include measured single-call timings, pass `--paired-timings FILE` to
+`signal-evidence`. A `recipe-lab-paired-prefix-timings-v1` file declares
+`split: dev`, the `parent_config_sha256`, and a list of `pairs`. Each pair
+identifies the recorded parent request by `parent_request_key`, pins
+`candidate_config_sha256` and supplies the raw `candidate_replay` for that
+same input. Include `parent_call` and `candidate_call` from the client's
+config-bound call details. If the generated runtime hash differs from the
+source policy hash, include the corresponding `parent_snapshot` or
+`candidate_snapshot`. See the executable example in
+[test_prefix_prior.py](tests/test_prefix_prior.py). The normalized packet
+omits request bodies.
+`delivery.prefix_prior` reports budget counts and the number of paired
+deliveries. A timing prior requires measurements for every changed delivery
+and complete replay coverage. With equal scores, the allocator prefers a
+smaller observed change. Unmeasured candidates remain eligible. Extra tool
+rounds, task outcomes and end-to-end savings require whole-task measurements.
 
 During automatic joint discovery the tree can remove or change a masking rule
 and resample a projection boundary on the newly exposed development traffic.
@@ -77,6 +103,12 @@ Declare the fixed acceptance baselines before enrollment. Each development
 trial compares the challenger to the current parent. An advancing trial can
 supply a new parent for the next edit. New enrollments also check every fixed
 objective before crediting that advance or recording a new best policy.
+When a staged study starts from a measured seed, new enrollments also score
+that seed against the declared baselines. A qualifying seed can go directly
+to holdout even if the search spends its last trial on a worse candidate.
+Read `best.config_sha256` and `selection_status` from the stage status when
+freezing. `best.origin` identifies the initial policy or a measured trial.
+The allocator's latest `selected` identifies a proposal for a trial.
 The final holdout evaluates the frozen
 best policy against every declared baseline. A rerun of identical policy
 bytes reports its measured differences and `same_policy`. See the
