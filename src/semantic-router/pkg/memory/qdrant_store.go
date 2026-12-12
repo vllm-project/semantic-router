@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,20 +22,11 @@ type QdrantStore struct {
 	qdrantConfig    *config.MemoryQdrantConfig
 	enabled         bool
 	embeddingConfig EmbeddingConfig
+	life            storeLifecycle
 
 	// retrievalUpdateMu serializes background reinforcement read-modify-writes so
 	// concurrent retrievals of the same memory cannot move access_count backwards.
 	retrievalUpdateMu sync.Mutex
-
-	// closeMu guards the closing transition so reinforcement registration
-	// (reinforcementWG.Add) can never race Close's drain (reinforcementWG.Wait).
-	closeMu sync.Mutex
-	// closed reports the store has begun closing: new reinforcement batches are
-	// rejected and queued batches exit without touching the client.
-	closed atomic.Bool
-	// reinforcementWG tracks in-flight reinforcement batches; Close drains it
-	// before releasing the client so no batch resumes against a closed pool.
-	reinforcementWG sync.WaitGroup
 }
 
 type QdrantStoreOptions struct {
@@ -267,10 +257,12 @@ func (s *QdrantStore) Store(ctx context.Context, mem *Memory) error {
 		status = "error"
 		return err
 	}
-	if !s.enabled {
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
 		status = "error"
-		return fmt.Errorf("qdrant store is not enabled")
+		return fmt.Errorf("qdrant: %w", gateErr)
 	}
+	defer release()
 	if mem.ID == "" {
 		status = "error"
 		return fmt.Errorf("memory ID is required")
@@ -321,9 +313,11 @@ func (s *QdrantStore) Store(ctx context.Context, mem *Memory) error {
 }
 
 func (s *QdrantStore) Retrieve(ctx context.Context, opts RetrieveOptions) ([]*RetrieveResult, error) {
-	if !s.enabled {
-		return nil, nil
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
+		return nil, fmt.Errorf("qdrant: %w", gateErr)
 	}
+	defer release()
 	start := time.Now()
 	status := "error"
 	resultCount := -1
@@ -383,54 +377,28 @@ func (s *QdrantStore) Retrieve(ctx context.Context, opts RetrieveOptions) ([]*Re
 		status = "miss"
 	} else {
 		status = "hit"
-		//nolint:gosec // G118: reinforcement outlives the request by design; the
-		// batch derives its own bounded background context and registers with
-		// the store lifecycle, so Close drains it before releasing the client.
-		if s.beginReinforcement() {
-			go func() {
-				defer s.finishReinforcement()
-				s.recordRetrievalBatch(retrieveResultIDs(results))
-			}()
-		}
+		ids := retrieveResultIDs(results)
+		s.life.goBackground(func(ctx context.Context) { s.recordRetrievalBatch(ctx, ids) })
 	}
 	return results, nil
 }
-
-// beginReinforcement registers a background reinforcement batch with the store
-// lifecycle and reports whether the batch may start. Once closing has begun it
-// reports false, so no batch can start work against a client that is about to
-// be released. The registration happens under closeMu, which also guards the
-// closing transition, so an Add can never race the drain's Wait.
-func (s *QdrantStore) beginReinforcement() bool {
-	s.closeMu.Lock()
-	defer s.closeMu.Unlock()
-	if s.closed.Load() {
-		return false
-	}
-	s.reinforcementWG.Add(1)
-	return true
-}
-
-func (s *QdrantStore) finishReinforcement() { s.reinforcementWG.Done() }
 
 // recordRetrievalBatch updates LastAccessed and AccessCount for each retrieved
 // memory in the background. The mutex only serializes this store's own
 // reinforcements; the per-memory compare-and-set in recordRetrieval keeps the
 // increment safe against other Router processes sharing the collection.
-func (s *QdrantStore) recordRetrievalBatch(ids []string) {
+func (s *QdrantStore) recordRetrievalBatch(parent context.Context, ids []string) {
 	s.retrievalUpdateMu.Lock()
 	defer s.retrievalUpdateMu.Unlock()
 
-	// A batch queued behind this mutex can resume after Close began draining.
-	// The drain still waits for this batch (it is registered), but the client
-	// must not see any new work once closing has started.
-	if s.closed.Load() {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	for _, id := range ids {
+		// Close cancels the batch, including one queued behind the mutex;
+		// stop before sending new work to the closing client.
+		if ctx.Err() != nil {
+			return
+		}
 		if err := s.recordRetrieval(ctx, id); err != nil {
 			logging.Warnf("QdrantStore.recordRetrievalBatch: id=%s: %v", id, err)
 		}
@@ -558,9 +526,11 @@ func (s *QdrantStore) dropClaimField(ctx context.Context, pointID *qdrant.PointI
 }
 
 func (s *QdrantStore) Get(ctx context.Context, id string) (*Memory, error) {
-	if !s.enabled {
-		return nil, fmt.Errorf("qdrant store is not enabled")
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
+		return nil, fmt.Errorf("qdrant: %w", gateErr)
 	}
+	defer release()
 
 	pts, err := s.client.Get(ctx, &qdrant.GetPoints{
 		CollectionName: s.collectionName,
@@ -585,10 +555,12 @@ func (s *QdrantStore) Update(ctx context.Context, id string, mem *Memory) error 
 		RecordMemoryStoreOperation("qdrant", operation, status, time.Since(startTime).Seconds())
 	}()
 
-	if !s.enabled {
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
 		status = "error"
-		return fmt.Errorf("qdrant store is not enabled")
+		return fmt.Errorf("qdrant: %w", gateErr)
 	}
+	defer release()
 
 	existing, err := s.Get(ctx, id)
 	if err != nil {
@@ -629,9 +601,11 @@ func (s *QdrantStore) Update(ctx context.Context, id string, mem *Memory) error 
 }
 
 func (s *QdrantStore) List(ctx context.Context, opts ListOptions) (*ListResult, error) {
-	if !s.enabled {
-		return nil, fmt.Errorf("qdrant store is not enabled")
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
+		return nil, fmt.Errorf("qdrant: %w", gateErr)
 	}
+	defer release()
 	if opts.UserID == "" {
 		return nil, fmt.Errorf("user ID is required for listing memories")
 	}
@@ -742,10 +716,12 @@ func (s *QdrantStore) Forget(ctx context.Context, id string) error {
 		RecordMemoryStoreOperation("qdrant", operation, status, time.Since(startTime).Seconds())
 	}()
 
-	if !s.enabled {
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
 		status = "error"
-		return fmt.Errorf("qdrant store is not enabled")
+		return fmt.Errorf("qdrant: %w", gateErr)
 	}
+	defer release()
 
 	if _, err := s.Get(ctx, id); err != nil {
 		status = "error"
@@ -773,10 +749,12 @@ func (s *QdrantStore) ForgetByScope(ctx context.Context, scope MemoryScope) erro
 		RecordMemoryStoreOperation("qdrant", operation, status, time.Since(startTime).Seconds())
 	}()
 
-	if !s.enabled {
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
 		status = "error"
-		return fmt.Errorf("qdrant store is not enabled")
+		return fmt.Errorf("qdrant: %w", gateErr)
 	}
+	defer release()
 	if scope.UserID == "" {
 		status = "error"
 		return fmt.Errorf("user_id is required for ForgetByScope")
@@ -811,9 +789,14 @@ func (s *QdrantStore) ForgetByScope(ctx context.Context, scope MemoryScope) erro
 	return nil
 }
 
-func (s *QdrantStore) IsEnabled() bool { return s.enabled }
+func (s *QdrantStore) IsEnabled() bool { return s.enabled && !s.life.isClosed() }
 
 func (s *QdrantStore) CheckConnection(ctx context.Context) error {
+	ctx, release, gateErr := s.life.begin(ctx, s.enabled)
+	if gateErr != nil {
+		return fmt.Errorf("qdrant: %w", gateErr)
+	}
+	defer release()
 	_, err := s.client.ListCollections(ctx)
 	if err != nil {
 		return fmt.Errorf("qdrant connection check failed: %w", err)
@@ -821,16 +804,13 @@ func (s *QdrantStore) CheckConnection(ctx context.Context) error {
 	return nil
 }
 
+// Close releases the client once. The Qdrant client panics if used after its
+// own Close, so every method checks the lifecycle gate before touching it.
 func (s *QdrantStore) Close() error {
-	// Reject new reinforcement batches, then drain the in-flight and mutex-
-	// queued ones before releasing the client: a queued batch that resumed
-	// against a released pool would panic inside the client.
-	s.closeMu.Lock()
-	s.closed.Store(true)
-	s.closeMu.Unlock()
-	s.reinforcementWG.Wait()
-	if s.client != nil {
+	return s.life.close("qdrant", func() error {
+		if s.client == nil {
+			return nil
+		}
 		return s.client.Close()
-	}
-	return nil
+	})
 }
