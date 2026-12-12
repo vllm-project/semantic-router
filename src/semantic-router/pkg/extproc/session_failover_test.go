@@ -142,3 +142,69 @@ func TestTheFailoverConfigIsChecked(t *testing.T) {
 		}
 	}
 }
+
+// withPublishers names each model's publisher, and adds GPT mini on the
+// gateway backend with GPT and Gemini.
+func withPublishers(router *OpenAIRouter) {
+	router.Config.ModelConfig["gpt-mini"] = router.Config.ModelConfig["gpt"]
+	for model, publisher := range map[string]string{
+		"haiku": "Anthropic", "sonnet": "Anthropic", "opus": "Anthropic", "gemini": "Google", "gpt": "OpenAI", "gpt-mini": "OpenAI",
+	} {
+		params := router.Config.ModelConfig[model]
+		params.Publisher = publisher
+		router.Config.ModelConfig[model] = params
+	}
+}
+
+// A model's vendor is its card's publisher: one GPT 500 keeps the session
+// off OpenAI only, though Gemini shares GPT's gateway backend, and the
+// request's fallback tries Gemini and the Claude models before GPT mini.
+func TestAServerErrorKeepsTheSessionOffItsPublisherOnly(t *testing.T) {
+	router := failoverRouter(t, true)
+	withPublishers(router)
+	ctx := failoverContext(router, t.Name())
+	ctx.VSREligibleModelRefs = []config.ModelRef{
+		{Model: "gpt", Rung: 2},
+		{Model: "gpt-mini", Rung: 1},
+		{Model: "opus", Rung: 2},
+		{Model: "gemini", Rung: 1},
+		{Model: "sonnet", Rung: 1},
+		{Model: "haiku", Rung: 0},
+	}
+	record := &fallback.ExecutionRecord{Attempts: []fallback.AttemptOutcome{{Model: "gpt", Backend: "gateway", StatusCode: http.StatusInternalServerError, Retryable: true}}}
+
+	var order []string
+	for _, index := range router.failoverOrder(ctx, record) {
+		order = append(order, ctx.VSREligibleModelRefs[index].Model)
+	}
+	require.Equal(t, []string{"opus", "gemini", "sonnet", "haiku", "gpt", "gpt-mini"}, order)
+
+	router.noteFailedVendor(ctx, record)
+	now := time.Now()
+	require.True(t, ctx.routingMemory.memory.Avoiding("OpenAI", now))
+	for _, vendor := range []string{"Google", "Anthropic", "gateway"} {
+		require.False(t, ctx.routingMemory.memory.Avoiding(vendor, now), vendor)
+	}
+	for model, want := range map[string]string{"gemini": "gemini", "sonnet": "sonnet", "gpt-mini": "gemini", "gpt": "opus"} {
+		var selected config.ModelRef
+		for _, ref := range ctx.VSREligibleModelRefs {
+			if ref.Model == model {
+				selected = ref
+			}
+		}
+		require.Equal(t, want, router.avoidFailedVendor(ctx, &selected, ctx.VSREligibleModelRefs).Model, model)
+	}
+}
+
+// A model whose card names no publisher counts its primary backend.
+func TestAModelWithoutAPublisherCountsItsBackend(t *testing.T) {
+	router := failoverRouter(t, true)
+	withPublishers(router)
+	params := router.Config.ModelConfig["haiku"]
+	params.Publisher = ""
+	router.Config.ModelConfig["haiku"] = params
+	ctx := failoverContext(router, t.Name())
+	router.noteFailedVendor(ctx, &fallback.ExecutionRecord{Attempts: []fallback.AttemptOutcome{{Model: "haiku", Backend: "gateway-anthropic", StatusCode: http.StatusBadGateway, Retryable: true}}})
+	require.True(t, ctx.routingMemory.memory.Avoiding("gateway-anthropic", time.Now()))
+	require.False(t, ctx.routingMemory.memory.Avoiding("Anthropic", time.Now()))
+}
