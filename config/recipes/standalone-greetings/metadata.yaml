@@ -1,0 +1,17 @@
+schema_version: vllm-sr/recipe-metadata/v1
+id: standalone-greetings
+name: Standalone Greeting Routing
+version: 0.1.0
+description: Opt-in deterministic routing of initial English and Simplified Chinese greetings to an operator-selected lightweight
+  chat model.
+authors:
+  - name: vLLM Semantic Router Contributors
+    url: https://github.com/vllm-project/semantic-router/graphs/contributors
+license: Apache-2.0
+tags:
+  - cost
+  - latency
+  - heuristic
+links:
+  source: https://github.com/vllm-project/semantic-router/tree/main/config/recipes/standalone-greetings
+  documentation: https://github.com/vllm-project/semantic-router/blob/main/config/recipes/standalone-greetings/README.md

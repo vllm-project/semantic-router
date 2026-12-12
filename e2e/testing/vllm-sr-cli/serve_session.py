@@ -161,7 +161,6 @@ class ServeSessionMixin:
         *,
         env: dict[str, str] | None = None,
         endpoint: str = "host.docker.internal:8000",
-        base_url: str | None = None,
         provider: str | None = None,
         api_key_env: str | None = None,
         api_only: bool = False,
@@ -169,18 +168,19 @@ class ServeSessionMixin:
         ensure_models_dir: bool = False,
         skip_processing: bool = False,
         looper: bool = False,
+        listener_apis: dict[str, object] | None = None,
         arguments: tuple[str, ...] = (),
     ):
         """Start one background serve session and clean it up automatically."""
         self.write_minimal_canonical_config(
             endpoint=endpoint,
-            base_url=base_url,
             provider=provider,
             api_key_env=api_key_env,
             api_only=api_only,
             managed_storage=managed_storage,
             skip_processing=skip_processing,
             looper=looper,
+            listener_apis=listener_apis,
         )
         if ensure_models_dir:
             os.makedirs(os.path.join(self.test_dir, "models"), exist_ok=True)

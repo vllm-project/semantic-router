@@ -4,6 +4,8 @@
  *   signalCompile, signalValidate, signalDecompile, signalFormat, signalParseAST
  */
 
+import type { RouterConfigWarning } from '../utils/configSaveWarnings'
+
 // ---------- Diagnostics ----------
 
 export type DiagLevel = 'error' | 'warning' | 'constraint'
@@ -53,7 +55,14 @@ export type BoolExprNode =
   | { type: 'and'; left: BoolExprNode; right: BoolExprNode; pos: ASTPosition }
   | { type: 'or'; left: BoolExprNode; right: BoolExprNode; pos: ASTPosition }
   | { type: 'not'; expr: BoolExprNode; pos: ASTPosition }
-  | { type: 'signal_ref'; signalType: string; signalName: string; pos: ASTPosition }
+  | {
+      type: 'signal_ref'
+      signalType: string
+      signalName: string
+      /** Condition qualifiers written in the reference, such as label or predicate. */
+      fields?: DSLFieldObject
+      pos: ASTPosition
+    }
 
 export interface ASTSignalDecl {
   signalType: string
@@ -74,8 +83,6 @@ export interface ASTProjectionPartitionDecl {
 export interface ASTProjectionScoreInput {
   signalType: string
   signalName: string
-  kb?: string
-  metric?: string
   weight: number
   valueSource?: string
   match?: number
@@ -173,6 +180,10 @@ export interface ASTTestBlockDecl {
 }
 
 export interface ASTEntrypointDecl {
+  reviewModel?: string
+  memoryModel?: string
+  allowLossyTranslation?: string[]
+  reasoningEffortPolicy?: 'always' | 'when_client_unset' | 'never'
   modelNames: string[]
   recipe: string
   pos: ASTPosition
@@ -226,6 +237,26 @@ export interface ParseASTResult {
   error?: string
 }
 
+/** The configuration a server-side editor view was built from. */
+export interface ActiveDSLSource {
+  hash: string
+  bytes: number
+}
+
+/** The active configuration as the editor opens it, built on the server. */
+export interface ActiveDSLView extends ParseASTResult {
+  dsl: string
+  source: ActiveDSLSource
+  readonly: boolean
+  /** Fields of a newer Router's config this Dashboard does not know; the view leaves them out and is read-only. */
+  unknown_fields?: string[]
+}
+
+/** The compile of the active configuration's DSL. */
+export interface ActiveDSLCompiled extends CompileResult {
+  source: ActiveDSLSource
+}
+
 export interface DecompileResult {
   dsl: string
   error?: string
@@ -252,10 +283,16 @@ export interface DeployProgress {
   message: string
 }
 
+/** How a saved deployment reached the running Router. */
+export type DeployOutcome = 'reloaded' | 'reload-unknown' | 'restart-required' | 'persisted'
+
 export interface DeployResult {
   status: 'success' | 'error'
   version?: string
   message: string
+  outcome?: DeployOutcome
+  /** The Router's warnings about the deployed configuration. */
+  warnings?: RouterConfigWarning[]
 }
 
 export interface ConfigVersion {

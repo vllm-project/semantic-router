@@ -43,6 +43,17 @@ type Options struct {
 	MaxResponseBytes int64
 	MaxErrorBytes    int64
 	TLSConfig        *tls.Config
+	// Query is the encoded query of the deployment's endpoint, which every
+	// call carries before its operation's own.
+	Query string
+	// HedgeAfter, when positive, sends a second attempt of a retry-safe
+	// operation that has not answered after it; the first success wins.
+	HedgeAfter time.Duration
+	// MaxInFlight, when positive, bounds this client's calls in flight; a call
+	// beyond it fails at once with ErrOverloaded.
+	MaxInFlight int
+	// Breaker refuses calls with ErrBreakerOpen after consecutive failures.
+	Breaker BreakerOptions
 }
 
 // Request carries one operation payload plus headers that belong to that
@@ -68,6 +79,8 @@ type Client struct {
 	authorize func(context.Context, *http.Request) error
 	options   Options
 	http      *http.Client
+	inFlight  slots
+	breaker   *breaker
 }
 
 func New(
@@ -88,6 +101,9 @@ func New(
 	if err := validateOptions(options); err != nil {
 		return nil, err
 	}
+	if _, err := url.ParseQuery(options.Query); err != nil || strings.ContainsAny(options.Query, "?#") {
+		return nil, fmt.Errorf("connector query is not a valid query string")
+	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if options.TLSConfig != nil {
@@ -101,6 +117,8 @@ func New(
 			Transport:     transport,
 			CheckRedirect: rejectRedirect,
 		},
+		inFlight: newSlots(options.MaxInFlight),
+		breaker:  newBreaker(options.Breaker),
 	}, nil
 }
 
@@ -129,6 +147,37 @@ func isRedirectStatus(statusCode int) bool {
 	}
 }
 
+// joinPath appends operation to the base URL's path, keeping the base path's
+// percent-encoded segments encoded. The base URL is operator supplied, so a
+// segment such as tenant%2Fblue names one path segment; re-joining only the
+// decoded URL.Path would turn its %2F into a separator and send the operation
+// to a different route. The joined escaped path is unescaped again for Path,
+// and RawPath keeps the escaped form so url.URL keeps emitting it; when the
+// two agree nothing was escaped and RawPath stays empty, as for an ordinary
+// base path. An operation path that is not validly escaped falls back to the
+// decoded join, which escapes it as a literal path.
+func joinPath(base *url.URL, operation string) (decoded, escaped string) {
+	joined := path.Join(base.EscapedPath(), operation)
+	resolved, err := url.PathUnescape(joined)
+	if err != nil {
+		return path.Join(base.Path, operation), ""
+	}
+	if resolved == joined {
+		return joined, ""
+	}
+	return resolved, joined
+}
+
+func joinQuery(base, operation string) string {
+	switch {
+	case base == "":
+		return operation
+	case operation == "":
+		return base
+	}
+	return base + "&" + operation
+}
+
 func validateOptions(options Options) error {
 	if options.AttemptTimeout <= 0 {
 		return fmt.Errorf("connector attempt timeout must be positive")
@@ -138,6 +187,9 @@ func validateOptions(options Options) error {
 	}
 	if options.MaxRequestBytes <= 0 || options.MaxResponseBytes <= 0 || options.MaxErrorBytes <= 0 {
 		return fmt.Errorf("connector body limits must be positive")
+	}
+	if options.HedgeAfter < 0 || options.MaxInFlight < 0 || options.Breaker.Failures < 0 || options.Breaker.Open < 0 {
+		return fmt.Errorf("connector hedge, in-flight and breaker bounds must not be negative")
 	}
 	return nil
 }
@@ -200,8 +252,23 @@ func (c *Client) doRequest(ctx context.Context, operation Operation, request Req
 		}
 	}
 
+	probe, err := c.breaker.admit()
+	if err != nil {
+		return Result{}, &Error{Kind: KindBreakerOpen, Operation: operation.Name, Cause: err}
+	}
+	if !c.inFlight.tryAcquire() {
+		c.breaker.abandonProbe(probe)
+		return Result{}, &Error{Kind: KindOverloaded, Operation: operation.Name, Cause: ErrOverloaded}
+	}
+	defer c.inFlight.release()
+	result, err := c.attempts(ctx, operation, request)
+	c.breaker.record(probe, countsAgainstBreaker(err))
+	return result, err
+}
+
+func (c *Client) attempts(ctx context.Context, operation Operation, request Request) (Result, error) {
 	for attempt := 1; ; attempt++ {
-		result, connectorErr := c.doAttempt(ctx, operation, request, attempt)
+		result, connectorErr := c.hedgedAttempt(ctx, operation, request, attempt)
 		if connectorErr == nil {
 			result.Attempts = attempt
 			return result, nil
@@ -297,10 +364,9 @@ func (c *Client) newRequest(
 ) (*http.Request, *Error) {
 	target := *c.baseURL
 	if operation.Path != "" {
-		target.Path = path.Join(c.baseURL.Path, operation.Path)
-		target.RawPath = ""
+		target.Path, target.RawPath = joinPath(c.baseURL, operation.Path)
 	}
-	target.RawQuery = operation.Query
+	target.RawQuery = joinQuery(c.options.Query, operation.Query)
 	httpRequest, err := http.NewRequestWithContext(ctx, operation.Method, target.String(), bytes.NewReader(request.Body))
 	if err != nil {
 		return nil, &Error{Kind: KindRequest, Operation: operation.Name, Attempt: attempt, Cause: err}
@@ -340,8 +406,8 @@ func (c *Client) readResponse(
 				Kind:      KindResponse,
 				Operation: operation.Name,
 				Attempt:   attempt,
-				Retryable: operation.RetrySafe && ctx.Err() == nil,
-				Cause:     readErr,
+				Retryable: operation.RetrySafe && ctx.Err() == nil && retryableStatus(response.StatusCode),
+				Cause:     fmt.Errorf("read error body of HTTP status %d: %w", response.StatusCode, readErr),
 			}
 		}
 		return Result{}, &Error{
@@ -350,6 +416,7 @@ func (c *Client) readResponse(
 			StatusCode: response.StatusCode,
 			Attempt:    attempt,
 			Retryable:  operation.RetrySafe && retryableStatus(response.StatusCode),
+			RetryAfter: response.Header.Get("Retry-After"),
 			body:       errorBody,
 			truncated:  truncated,
 		}

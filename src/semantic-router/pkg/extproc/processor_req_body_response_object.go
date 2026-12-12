@@ -3,6 +3,7 @@ package extproc
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
@@ -23,7 +24,7 @@ func (r *OpenAIRouter) materializeResponseObjectContext(request *llmprotocol.Req
 		return false, nil
 	}
 
-	changed, err := r.prependStoredResponseHistory(request, state.ConversationHistory)
+	changed, err := r.prependStoredResponseHistory(ctx, request, state.ConversationHistory, state.HasTopLevelInstructions)
 	if err != nil {
 		return false, err
 	}
@@ -38,13 +39,15 @@ func (r *OpenAIRouter) materializeResponseObjectContext(request *llmprotocol.Req
 }
 
 func (r *OpenAIRouter) prependStoredResponseHistory(
+	ctx *RequestContext,
 	request *llmprotocol.Request,
 	stored []*responseapi.StoredResponse,
+	hasTopLevelInstructions bool,
 ) (bool, error) {
 	if len(stored) == 0 {
 		return false, nil
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -52,10 +55,39 @@ func (r *OpenAIRouter) prependStoredResponseHistory(
 	if err != nil {
 		return false, fmt.Errorf("materialize retained Responses history: %w", err)
 	}
-	if len(history) == 0 {
+	if history == nil || len(history.Instructions) == 0 && len(history.Messages) == 0 {
 		return false, nil
 	}
-	request.Messages = append(history, request.Messages...)
+	if err := llmprotocol.ClaimHistoryToolNames(request, *history); err != nil {
+		return false, err
+	}
+	// The developer and system items at the start of the stored input lead the
+	// request, after this request's top-level instructions, as they did in
+	// their own turn. This request's input follows the stored turns, so the
+	// developer and system items at its start take their place in the
+	// conversation there, as every later one already does. The earlier
+	// request's top-level instructions are not carried over.
+	at := 0
+	if hasTopLevelInstructions {
+		at = min(1, len(request.Instructions))
+	}
+	current := request.Instructions[at:]
+	instructions := append(slices.Clip(request.Instructions[:at]), history.Instructions...)
+	messages := history.Messages
+	if len(messages) == 0 {
+		instructions = append(instructions, current...)
+	} else {
+		for _, instruction := range current {
+			messages = append(messages, llmprotocol.Message{Role: instruction.Role, Content: instruction.Content, Name: instruction.Name})
+		}
+	}
+	continued := *request
+	continued.Messages = slices.Concat(messages, request.Messages)
+	if err := llmprotocol.RefuseUnansweredToolCalls(continued); err != nil {
+		return false, err
+	}
+	request.Instructions = instructions
+	request.Messages = continued.Messages
 	return true, nil
 }
 
@@ -75,7 +107,7 @@ func clearResponseObjectControls(request *llmprotocol.Request) bool {
 func materializeStoredResponseHistory(
 	engine *protocolcodec.Engine,
 	storedResponses []*responseapi.StoredResponse,
-) ([]llmprotocol.Message, error) {
+) (*llmprotocol.Request, error) {
 	if engine == nil {
 		return nil, fmt.Errorf("protocol engine is unavailable")
 	}
@@ -97,7 +129,7 @@ func materializeStoredResponseHistory(
 	if err != nil {
 		return nil, err
 	}
-	return request.Messages, nil
+	return &request, nil
 }
 
 func storedResponseItems(storedResponses []*responseapi.StoredResponse) ([]json.RawMessage, error) {
@@ -130,7 +162,9 @@ func storedResponseItems(storedResponses []*responseapi.StoredResponse) ([]json.
 func marshalStoredInputItems(items []responseapi.InputItem) ([]json.RawMessage, error) {
 	encoded := make([]json.RawMessage, 0, len(items))
 	for _, item := range items {
-		item.Status = ""
+		if item.Type != responseapi.ItemTypeImageGenerationCall {
+			item.Status = ""
+		}
 		body, err := json.Marshal(item)
 		if err != nil {
 			return nil, err
@@ -143,7 +177,9 @@ func marshalStoredInputItems(items []responseapi.InputItem) ([]json.RawMessage, 
 func marshalStoredOutputItems(items []responseapi.OutputItem) ([]json.RawMessage, error) {
 	encoded := make([]json.RawMessage, 0, len(items))
 	for _, item := range items {
-		item.Status = ""
+		if item.Type != responseapi.ItemTypeImageGenerationCall {
+			item.Status = ""
+		}
 		body, err := json.Marshal(item)
 		if err != nil {
 			return nil, err

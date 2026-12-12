@@ -1,12 +1,20 @@
 import { useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
-import styles from './PlaygroundPage.module.css'
-import AnimatedBackground from '../components/AnimatedBackground'
+import { PageContainer } from '../ui'
 import ChatComponent from '../components/ChatComponent'
+import RoutePreviewPlayground from '../components/RoutePreviewPlayground'
+import { useAuth } from '../contexts/AuthContext'
+import { canRunInference } from '../utils/accessControl'
 import { isPlaygroundInvocation } from '../types/playgroundInvocation'
+import { InsightsDataProviders } from './insightsModelLabelSupport'
 
 const PlaygroundPage = () => {
+  const { user } = useAuth()
+  return canRunInference(user) ? <ChatPlayground /> : <RoutePreviewPlayground />
+}
+
+const ChatPlayground = () => {
   const location = useLocation()
   const navigate = useNavigate()
   const locationState =
@@ -24,17 +32,16 @@ const PlaygroundPage = () => {
   }, [location.hash, location.pathname, location.search, navigate])
 
   return (
-    <div className={styles.container}>
-      <AnimatedBackground speed="slow" />
-      <div className={styles.chatWrapper}>
+    <PageContainer width="full">
+      <InsightsDataProviders>
         <ChatComponent
           endpoint="/api/router/v1/chat/completions"
-          feedbackInsightsBasePath="/insights"
+          feedbackInsightsBasePath="/observe/requests"
           invocation={invocation}
           onInvocationConsumed={handleInvocationConsumed}
         />
-      </div>
-    </div>
+      </InsightsDataProviders>
+    </PageContainer>
   )
 }
 

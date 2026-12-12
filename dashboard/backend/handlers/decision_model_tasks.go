@@ -21,7 +21,7 @@ func DecisionTaskCatalogHandler(configPath, upstream string, providers ...router
 		transport.provider = providers[0]
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			decisionModelError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Task discovery requires GET")
 			return
 		}
@@ -42,7 +42,8 @@ func DecisionTaskCatalogHandler(configPath, upstream string, providers ...router
 			decisionModelError(w, 503, "configuration_unavailable", "The saved task configuration is unavailable")
 			return
 		}
-		cfg, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(data)
+		readable, _ := readableRouterConfig(data)
+		cfg, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(readable)
 		if err != nil {
 			decisionModelError(w, 503, "configuration_unavailable", "The saved task configuration could not be read")
 			return

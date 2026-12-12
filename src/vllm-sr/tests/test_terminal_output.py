@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 
 import click
+import pytest
 from cli import terminal
-from cli.terminal import echo, error, fields, heading, warning
+from cli.terminal import echo, error, fields, heading, success, warning
 from cli.url_display import redact_url
 from cli.utils import get_logger
 from click.testing import CliRunner
@@ -110,6 +111,31 @@ def test_long_error_wraps_on_a_narrow_terminal(monkeypatch) -> None:
     assert result.exit_code == 0
     assert result.stderr.startswith("Error: Configuration")
     assert max(map(len, result.stderr.splitlines())) <= 40
+
+
+@pytest.mark.parametrize("charset", ["gbk", "cp1252", "ascii"])
+def test_success_uses_ascii_label_when_stdout_cannot_encode_check_mark(
+    charset: str,
+) -> None:
+    @click.command()
+    def command() -> None:
+        success("done")
+
+    result = CliRunner(charset=charset).invoke(command)
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "OK: done\n"
+
+
+def test_success_keeps_check_mark_on_utf8_stdout() -> None:
+    @click.command()
+    def command() -> None:
+        success("done")
+
+    result = CliRunner().invoke(command)
+
+    assert result.exit_code == 0
+    assert result.stdout == "✓ done\n"
 
 
 def test_display_url_redacts_userinfo_and_credential_parameters() -> None:

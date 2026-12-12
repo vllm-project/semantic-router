@@ -6,12 +6,14 @@ import json
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
+from shlex import quote
 from typing import Any
 from urllib.parse import urlsplit
 
 import click
 import yaml
 
+from cli.commands.runtime_paths import ConfigSourceRevision
 from cli.local_stack_config import (
     LocalStack,
     local_stack,
@@ -19,9 +21,9 @@ from cli.local_stack_config import (
     stack_document,
 )
 from cli.router_management_client import (
+    API_ROOT,
     RouterManagementClient,
     RouterManagementError,
-    default_management_base_url,
 )
 
 # A mutation answers once the Router has activated the change, which includes
@@ -50,10 +52,15 @@ def _document_for(
     so the Router keeps its management listener and service endpoints.
     """
 
-    if not _targets_local_stack(endpoint) or mode != "replace":
+    if mode != "replace":
+        return _read(config_path), None
+    target = _local_management_endpoint(endpoint) if endpoint is not None else None
+    if endpoint is not None and target is None:
         return _read(config_path), None
     stack = local_stack()
-    if stack is None:
+    if stack is None or (
+        target is not None and not stack.publishes_management_endpoint(*target)
+    ):
         return _read(config_path), None
     if not stack.owns(config_path):
         raise click.ClickException(
@@ -65,13 +72,21 @@ def _document_for(
     return stack_document(stack, config_path), stack
 
 
-def _targets_local_stack(endpoint: str | None) -> bool:
-    """Whether the request goes to the local stack's management API."""
+def _local_management_endpoint(endpoint: str) -> tuple[str, int] | None:
+    """A direct loopback URL whose published listener can belong to the stack."""
 
-    if endpoint is None:
-        return True
-    target, local = urlsplit(endpoint), urlsplit(default_management_base_url())
-    return target.hostname in _LOOPBACK_HOSTS and target.port == local.port
+    target = urlsplit(endpoint.strip())
+    if (
+        target.scheme != "http"
+        or target.hostname not in _LOOPBACK_HOSTS
+        or target.path.rstrip("/") not in {"", API_ROOT}
+        or target.query
+        or target.fragment
+        or target.username is not None
+        or target.password is not None
+    ):
+        return None
+    return target.hostname, target.port if target.port is not None else 80
 
 
 def _timeout_message(error: RouterManagementError, timeout: float) -> str:
@@ -83,10 +98,24 @@ def _timeout_message(error: RouterManagementError, timeout: float) -> str:
     )
 
 
+def _merge_restart_error(
+    error: RouterManagementError, endpoint: str | None
+) -> click.ClickException:
+    endpoint_arg = f" --endpoint {quote(endpoint)}" if endpoint is not None else ""
+    return click.ClickException(
+        f"Restart required: {error.detail or error}. Apply the merge patch to the "
+        "complete source configuration. For a local stack, stage it with "
+        f"`vllm-sr config apply --mode replace --config <full-config>{endpoint_arg}`. "
+        "Keep your original connection options. "
+        "For other deployments, restart the Router with the updated configuration."
+    )
+
+
 def _restart_required(
     error: RouterManagementError,
     stack: LocalStack | None,
     config_path: Path,
+    source_revision: ConfigSourceRevision | None,
     plan: Any,
 ) -> None:
     reason = error.detail or str(error)
@@ -96,7 +125,9 @@ def _restart_required(
             "change; restart it with the new configuration (on Kubernetes, roll "
             "it out with `helm upgrade`)."
         )
-    runtime_config = save_pending_restart(stack, config_path, reason)
+    runtime_config = save_pending_restart(
+        stack, config_path, reason, expected_source=source_revision
+    )
     message = "Restart required: run `vllm-sr serve` to apply."
     click.echo(f"{message} ({reason})", err=True)
     _json(
@@ -203,6 +234,8 @@ def config_plan(
         result = _client(endpoint, timeout, token_env).plan_config(document, mode)
     except RouterManagementError as error:
         if error.code == RESTART_REQUIRED:
+            if mode == "merge":
+                raise _merge_restart_error(error, endpoint) from error
             raise click.ClickException(
                 f"Restart required: {error.detail or error}. `vllm-sr config apply` "
                 "saves the change for the next `vllm-sr serve`."
@@ -236,11 +269,15 @@ def config_apply(
 ) -> None:
     """Plan, compare-and-swap, persist, and hot-reload a configuration.
 
-    A change the running Router can't take without a restart is saved for the
-    next `vllm-sr serve` of a local stack, as the Dashboard saves one.
+    For a change that requires a restart, a local stack can stage a complete
+    configuration for the next `vllm-sr serve`. Apply merge patches to the
+    complete source configuration first, then use `--mode replace`.
     """
 
     client = _client(endpoint, timeout, token_env)
+    source_revision = (
+        ConfigSourceRevision.capture(config_path) if mode == "replace" else None
+    )
     document, stack = _document_for(config_path, mode, endpoint)
     plan = None
     try:
@@ -256,7 +293,9 @@ def config_apply(
         mutation = client.apply_config(document, mode, current_etag)
     except RouterManagementError as error:
         if error.code == RESTART_REQUIRED:
-            _restart_required(error, stack, config_path, plan)
+            if mode == "merge":
+                raise _merge_restart_error(error, endpoint) from error
+            _restart_required(error, stack, config_path, source_revision, plan)
             return
         if error.timed_out:
             raise click.ClickException(_timeout_message(error, timeout)) from error

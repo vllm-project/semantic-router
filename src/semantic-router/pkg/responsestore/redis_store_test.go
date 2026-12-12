@@ -6,14 +6,50 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/alicebob/miniredis/v2/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/testutil/storagetest"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
+
+func TestRedisStoreConcurrentStartupProbe(t *testing.T) {
+	redis := miniredis.RunT(t)
+	store, err := OpenRedisStore(StoreConfig{Redis: RedisStoreConfig{Address: redis.Addr()}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	started, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	firstPing := sync.OnceFunc(func() { close(started); <-release })
+	redis.Server().SetPreHook(func(_ *server.Peer, cmd string, _ ...string) bool {
+		if strings.EqualFold(cmd, "ping") {
+			firstPing()
+		}
+		return false
+	})
+	done := make(chan bool, 1)
+	go func() { done <- store.StartupReady(t.Context()) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no startup ping reached Redis")
+	}
+	require.False(t, store.StartupReady(t.Context()), "another arrival must not wait behind the ping")
+	unblock()
+	require.True(t, <-done)
+	commands := redis.CommandCount()
+	require.True(t, store.StartupReady(t.Context()))
+	require.Equal(t, commands, redis.CommandCount(), "healthy requests must not send another ping")
+}
 
 type redisStoreConfigTestCase struct {
 	name        string

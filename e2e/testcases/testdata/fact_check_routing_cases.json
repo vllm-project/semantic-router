@@ -1,0 +1,30 @@
+[
+  {
+    "name": "Factual question that needs fact checking",
+    "description": "needs_fact_check matches when the System One fixture answers FACT_CHECK_NEEDED at 0.97, and strict_fact_check's 0.99 floor rejects the same answer",
+    "query": "When was the Eiffel Tower completed and how tall is it? __SYSTEMONE_CHOICE__ FACT_CHECK_NEEDED",
+    "expected_decision": "grounded_answer",
+    "expected_matched_signal": "needs_fact_check",
+    "should_match": true
+  },
+  {
+    "name": "Rewriting turn after a factual turn",
+    "description": "fact_check reads only the current user turn: the marker on the earlier factual turn never reaches the decision model, which answers its first option, NO_FACT_CHECK_NEEDED, so only the rule labelled with it matches",
+    "messages": [
+      {"role": "user", "content": "When was the Eiffel Tower completed? __SYSTEMONE_CHOICE__ FACT_CHECK_NEEDED"},
+      {"role": "assistant", "content": "It was completed in 1889."},
+      {"role": "user", "content": "Rewrite that answer as a short, playful sentence."}
+    ],
+    "expected_decision": "creative_answer",
+    "expected_matched_signal": "no_fact_check_needed",
+    "should_match": true
+  },
+  {
+    "name": "Decision model unavailable",
+    "description": "A 503 leaves the fact-check question unanswered and fact_check fails open, so no rule matches and the request falls back to default-route",
+    "query": "__SYSTEMONE_UNAVAILABLE__ When was the Eiffel Tower completed?",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  }
+]

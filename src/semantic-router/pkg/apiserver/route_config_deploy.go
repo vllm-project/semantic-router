@@ -86,6 +86,9 @@ type RouterConfigUpdateResponse struct {
 	// Activation is the update's attempt; a rejected one (its NACK) carries
 	// structured reasons.
 	Activation *configActivationResponse `json:"activation,omitempty"`
+	// Warnings name the literal keys the update kept in the configuration
+	// because the deployment has no key store it can write.
+	Warnings []config.ConfigWarning `json:"warnings,omitempty"`
 }
 
 type configHashResponse struct {
@@ -93,7 +96,10 @@ type configHashResponse struct {
 	GeneratedRuntimeHash string `json:"generated_runtime_hash"`
 	ActiveRuntimeHash    string `json:"active_runtime_hash,omitempty"`
 	// ActiveVersion is the version of the configuration snapshot that serves.
-	ActiveVersion    uint64                    `json:"active_version,omitempty"`
+	ActiveVersion uint64 `json:"active_version,omitempty"`
+	// ActiveTag is the operator-chosen tag of the document that serves,
+	// when it sets one.
+	ActiveTag        string                    `json:"active_tag,omitempty"`
 	ActivationStatus string                    `json:"activation_status"`
 	Activation       *configActivationResponse `json:"activation,omitempty"`
 	// LastRejection is the most recent rejected update, if any.
@@ -166,9 +172,11 @@ func (s *ClassificationAPIServer) handleConfigRollback(w http.ResponseWriter, r 
 	origin := managementOrigin(r, configsnapshot.SourceRollback)
 	origin.RollbackOf = target.version
 	afterAttempt := s.configActivationAttempt()
-	if !s.writeRouterConfigFiles(w, paths, existingData, target.document, origin) {
+	save, ok := s.writeRouterConfigFiles(w, paths, existingData, target.document, origin)
+	if !ok {
 		return
 	}
+	target.document = save.Data
 
 	logging.Infof(
 		"Config rolled back to version %s via API: sourceConfigPath=%s, runtimeConfigPath=%s",
@@ -177,7 +185,7 @@ func (s *ClassificationAPIServer) handleConfigRollback(w http.ResponseWriter, r 
 		paths.runtimePath,
 	)
 
-	s.writeRollbackSuccess(w, target, paths.runtimePath, backupDir, afterAttempt)
+	s.writeRollbackSuccess(w, target, paths.runtimePath, backupDir, afterAttempt, save.Warnings())
 }
 
 func backupFilePath(backupDir, version string) string {
@@ -265,6 +273,7 @@ func (s *ClassificationAPIServer) writeRollbackSuccess(
 	runtimePath string,
 	backupDir string,
 	afterAttempt uint64,
+	warnings []config.ConfigWarning,
 ) {
 	version, backupData := target.id, target.document
 	etag := configDocumentETag(backupData)
@@ -299,6 +308,7 @@ func (s *ClassificationAPIServer) writeRollbackSuccess(
 		RollbackOf:           target.version,
 		Message:              message,
 		Activation:           s.configActivationAfter(runtimeHash, afterAttempt),
+		Warnings:             warnings,
 	})
 }
 
@@ -571,7 +581,8 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 		return
 	}
 
-	activeHash := s.activeConfigDocumentHash()
+	active := s.activeConfigIdentity()
+	activeHash := active.hash
 	status := s.configActivationStatus(runtimeHash, activeHash)
 	if kubernetesTarget && status != "active" {
 		// A mismatch here can never resolve by polling: the ConfigMap write
@@ -582,7 +593,8 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 		SourceConfigHash:     sourceHash,
 		GeneratedRuntimeHash: runtimeHash,
 		ActiveRuntimeHash:    activeHash,
-		ActiveVersion:        s.activeConfigVersion(activeHash),
+		ActiveVersion:        active.version,
+		ActiveTag:            active.tag,
 		ActivationStatus:     status,
 		Activation:           s.configActivation(runtimeHash),
 		LastRejection:        s.lastConfigRejection(),

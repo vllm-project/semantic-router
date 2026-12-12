@@ -177,7 +177,10 @@ OWN_SOURCE_SUFFIXES = {
     ("tools", "security", "ast_security_scanner.py"),
     ("tools", "security", "scan_malicious_code.py"),
 }
-SKIP_DIR_PATTERNS = {
+# Weight, checkpoint and build-output directory names. A directory is skipped
+# only when its whole name matches (case-insensitively), so source trees such
+# as pkg/modelservice or src/training/model_classifier are still scanned.
+SKIP_DIR_NAMES = {
     "model",
     "models",
     "weights",
@@ -186,18 +189,12 @@ SKIP_DIR_PATTERNS = {
     "safetensors",
     "target",
     "site-packages",
-    "lora_",
-    "mmbert",
-    "pii_",
 }
 MAX_FILE_SIZE = 2 * 1024 * 1024
 
 
 def should_skip_dir(d: str) -> bool:
-    if d in SKIP_DIRS:
-        return True
-    dl = d.lower()
-    return any(p in dl for p in SKIP_DIR_PATTERNS)
+    return d in SKIP_DIRS or d.lower() in SKIP_DIR_NAMES
 
 
 def _is_own_source(filepath: str) -> bool:

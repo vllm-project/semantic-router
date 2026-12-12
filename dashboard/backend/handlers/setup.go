@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/safefetch"
@@ -29,6 +32,12 @@ type SetupStateResponse struct {
 	HasModels    bool   `json:"hasModels"`
 	HasDecisions bool   `json:"hasDecisions"`
 	CanActivate  bool   `json:"canActivate"`
+	// PublicBaseURL is the gateway address clients use, as the deployment
+	// declares it in VLLM_SR_PUBLIC_BASE_URL; omitted when it declares none.
+	PublicBaseURL string `json:"publicBaseUrl,omitempty"`
+	// PublicRequiresKey reports VLLM_SR_PUBLIC_REQUIRES_KEY: clients of the
+	// public address send an API key.
+	PublicRequiresKey bool `json:"publicRequiresKey,omitempty"`
 }
 
 // unreadableConfigReason is used when this handler cannot decode the router
@@ -78,15 +87,16 @@ type setupConfigSummary struct {
 }
 
 func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) http.HandlerFunc {
+	public := publicEndpointFromEnv()
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
 		resolution := setupResolver.Resolve()
 
-		configFile, err := readSetupConfigFile(configPath)
+		facts, err := setupConfigFactsOf(configPath)
 		if err != nil {
 			// The setup state resolved, so answer rather than 500. The frontend
 			// already coerces a failed fetch to "not in setup mode" silently;
@@ -101,26 +111,68 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 				reason = unreadableConfigReason
 			}
 			writeSetupStateResponse(w, SetupStateResponse{
-				SetupMode: resolution.Active,
-				Reason:    reason,
+				SetupMode:         resolution.Active,
+				Reason:            reason,
+				ListenerPort:      listenerPortFromListenersBlock(configPath),
+				PublicBaseURL:     public.baseURL,
+				PublicRequiresKey: public.requiresKey,
 			})
 			return
 		}
 
-		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
 		resp := SetupStateResponse{
-			SetupMode:    resolution.Active,
-			Reason:       resolution.Reason,
-			ListenerPort: firstListenerPort(configFile),
-			Models:       summary.Models,
-			Decisions:    summary.Decisions,
-			HasModels:    summary.Models > 0,
-			HasDecisions: summary.Decisions > 0,
-			CanActivate:  summary.Models > 0 && summary.Decisions > 0,
+			SetupMode:         resolution.Active,
+			Reason:            resolution.Reason,
+			ListenerPort:      facts.ListenerPort,
+			Models:            facts.Models,
+			Decisions:         facts.Decisions,
+			HasModels:         facts.Models > 0,
+			HasDecisions:      facts.Decisions > 0,
+			CanActivate:       facts.Models > 0 && facts.Decisions > 0,
+			PublicBaseURL:     public.baseURL,
+			PublicRequiresKey: public.requiresKey,
 		}
 
 		writeSetupStateResponse(w, resp)
 	}
+}
+
+// setupConfigFacts are what the setup state and Status read from the config
+// file: its size in models and decisions, and its first listener.
+type setupConfigFacts struct {
+	ListenerPort    int
+	ListenerAddress string
+	ListenerTLS     bool
+	Models          int
+	Decisions       int
+}
+
+// setupConfigFactsOf reads those facts from the config file, decoding and
+// summarizing a large configuration once per revision: every page load asks
+// for them before the first page renders.
+func setupConfigFactsOf(configPath string) (setupConfigFacts, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	encoded, err := configViews.get(fmt.Sprintf("setup:%x", sha256.Sum256(data)), func() ([]byte, error) {
+		configFile, decodeErr := decodeConfigDocument[setupConfigFile](data)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
+		facts := setupConfigFacts{ListenerPort: firstListenerPort(&configFile), Models: summary.Models, Decisions: summary.Decisions}
+		if listeners := configFile.Listeners; len(listeners) > 0 {
+			facts.ListenerAddress, facts.ListenerTLS = listeners[0].Address, listeners[0].TLS != nil
+		}
+		return json.Marshal(facts)
+	})
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	var facts setupConfigFacts
+	err = json.Unmarshal(encoded, &facts)
+	return facts, err
 }
 
 func writeSetupStateResponse(w http.ResponseWriter, resp SetupStateResponse) {
@@ -142,7 +194,7 @@ func SetupValidateHandler(configPath string, setupResolver *setupmode.Resolver) 
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		candidate, err = realizeSetupCandidateConfig(configPath, candidate, true)
+		candidate, err = realizeSetupCandidateConfig(configPath, candidate)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Setup runtime realization failed: %v", err), http.StatusBadRequest)
 			return
@@ -202,7 +254,7 @@ func SetupActivateHandler(
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		candidate, err = realizeSetupCandidateConfig(configPath, candidate, false)
+		candidate, err = realizeSetupCandidateConfig(configPath, candidate)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Setup runtime realization failed: %v", err), http.StatusBadRequest)
 			return
@@ -240,7 +292,7 @@ func SetupActivateHandler(
 			return
 		}
 
-		if auth.RejectRevokedMutation(w, r) {
+		if rejectKeyReferenceRedirect(w, r, previousData, yamlData) || auth.RejectRevokedMutation(w, r) {
 			return
 		}
 		if _, freshErr := checkConfigMapMutationFresh(configPath); freshErr != nil {
@@ -253,8 +305,8 @@ func SetupActivateHandler(
 			return
 		}
 
-		if writeErr := writeConfigAtomically(configPath, yamlData); writeErr != nil {
-			writeConfigPersistenceError(w, writeErr)
+		if yamlData, _, err = persistConfig(configPath, yamlData); err != nil {
+			writeConfigPersistenceError(w, err)
 			return
 		}
 		if configActivationDeferred() {
@@ -263,7 +315,7 @@ func SetupActivateHandler(
 			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
 				Status:    "persisted",
 				SetupMode: true,
-				Message:   "Setup saved to the Kubernetes ConfigMap. Roll out Router and Envoy to activate it.",
+				Message:   "Setup saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
 			})
 			return
 		}
@@ -414,6 +466,30 @@ func firstListenerPort(configFile *setupConfigFile) int {
 	return configFile.Listeners[0].Port
 }
 
+// listenersBlock is the only part of the config listenerPortFromListenersBlock
+// decodes, so a config the full schema rejects (for example an older schema
+// version) still reports the port its Router will listen on.
+type listenersBlock struct {
+	Listeners []struct {
+		Port int `yaml:"port"`
+	} `yaml:"listeners"`
+}
+
+// listenerPortFromListenersBlock returns the first listener's port, or 0 when
+// the config cannot be read or declares none. Like the setup resolver, it
+// decodes one block alone and never surfaces the parser error.
+func listenerPortFromListenersBlock(configPath string) int {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return 0
+	}
+	var block listenersBlock
+	if err := yaml.Unmarshal(data, &block); err != nil || len(block.Listeners) == 0 {
+		return 0
+	}
+	return block.Listeners[0].Port
+}
+
 func buildSetupCandidateConfig(
 	configPath string,
 	bodyReader io.Reader,
@@ -488,9 +564,6 @@ func parseSetupCanonicalConfig(raw []byte) (*setupConfigFile, error) {
 		len(parsed.Listeners) == 0 &&
 		len(parsed.Providers.Models) == 0 &&
 		parsed.Global == nil &&
-		len(parsed.Routing.ModelCards) == 0 &&
-		len(parsed.Routing.Decisions) == 0 &&
-		countCanonicalSignals(parsed.Routing.Signals) == 0 &&
 		len(parsed.Entrypoints) == 0 &&
 		len(parsed.Recipes) == 0 {
 		return nil, fmt.Errorf("remote config is empty")
@@ -563,14 +636,6 @@ func mergeSetupCanonicalConfig(base, patch routerconfig.CanonicalConfig) routerc
 		patch.Providers.Defaults.DefaultReasoningEffort != "" {
 		merged.Providers = patch.Providers
 	}
-	if len(patch.Routing.ModelCards) > 0 ||
-		len(patch.Routing.Decisions) > 0 ||
-		countCanonicalSignals(patch.Routing.Signals) > 0 ||
-		len(patch.Routing.Projections.Partitions) > 0 ||
-		len(patch.Routing.Projections.Scores) > 0 ||
-		len(patch.Routing.Projections.Mappings) > 0 {
-		merged.Routing = patch.Routing
-	}
 	if len(patch.Entrypoints) > 0 {
 		merged.Entrypoints = patch.Entrypoints
 	}
@@ -579,6 +644,9 @@ func mergeSetupCanonicalConfig(base, patch routerconfig.CanonicalConfig) routerc
 	}
 	if patch.Global != nil {
 		merged.Global = patch.Global
+	}
+	if patch.Evaluation != nil {
+		merged.Evaluation = patch.Evaluation
 	}
 	return merged
 }
