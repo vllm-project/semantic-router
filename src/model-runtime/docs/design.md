@@ -1162,8 +1162,14 @@ identity. Over the base's text model sit gated LoRA adapters
 on per forward, on the rows `ForwardBatch.adapter` names. A gated Linear
 returns `base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(dtype)` on its
 rows and `base(x)` itself on the others, so a forward with every adapter off
-is the base's. Fused layers and graphs would bypass the gate, so a model with
-gated adapters runs eager on GPUs.
+is the base's. Fused layers would bypass the gate, so a model with gated
+adapters runs without them on GPUs. Its graphs are captured per adapter (every
+adapter off included) and read the gated rows from a device buffer each replay
+rewrites; d3-turbo's branched forwards, which run with every adapter off, replay
+their own, and so do its noncausal forwards (vela3-turbo's replay rows and span
+windows), under the noncausal masks. On a noncausal base (d3-lite, -mini and
+-flash), a span pass is a forward of the base's own layout, so its window replays
+these graphs too.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |

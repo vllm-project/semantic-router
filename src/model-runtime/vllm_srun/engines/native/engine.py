@@ -257,6 +257,7 @@ class NativeEngineModel(EngineModel):
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
+        self.noncausal_graphs: fast.Graphs | None = None
         self.threads_resolver = (
             adaptive_threads.AdaptiveThreads(
                 self._cpu_threads, serve=adaptive_threads.serving_enabled()
@@ -274,11 +275,8 @@ class NativeEngineModel(EngineModel):
             else packed_unavailable(backbone, self.kernels)
         )
         if self.gated:
-            # Fused layers bypass the wrapped Linears and graphs replay with every adapter off.
             self.fast["gated_adapters"] = self.gated
-            if self.device.type == "cuda":
-                self.fast["fast_path_skipped"] = "gated adapters run eager"
-        elif self.device.type == "cuda" and not spec.encoder:
+        if self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
             nvfp4
@@ -308,10 +306,15 @@ class NativeEngineModel(EngineModel):
         does (``fast.NoncausalMasks``), so its graphs capture those. A
         block-masked (state-once) backbone takes only the fused layers and
         builds its row masks per forward (``state_once_mask``); its branched
-        forwards replay their own graphs (``branch_graphs``).
+        forwards replay their own graphs (``branch_graphs``), and so do its
+        noncausal forwards (``noncausal_graphs``), under ``fast.NoncausalMasks``.
         """
         options, backbone = self.options, self.backbone
-        if options.fused_kernels:
+        gate = self.gate if self.gated else None
+        if options.fused_kernels and self.gated:
+            # Fused layers bypass the wrapped Linears.
+            self.fast["fused_skipped"] = "gated adapters run eager"
+        elif options.fused_kernels:
             reason = fast.fused_unavailable(backbone, self.kernels)
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
@@ -327,6 +330,9 @@ class NativeEngineModel(EngineModel):
                 max_tokens=branch_graph_tokens(backbone),
                 max_bytes=BRANCH_GRAPH_BYTES,
                 first_capture_tokens=BRANCH_GRAPH_TOKENS,
+            )
+            self.noncausal_graphs = fast.Graphs(
+                backbone, fast.NoncausalMasks(self.unmasked_above), gate=gate
             )
         if not self.noncausal and getattr(backbone, "layout", "causal") != "causal":
             return
@@ -348,7 +354,7 @@ class NativeEngineModel(EngineModel):
             )
         elif options.graphs:
             assert self.masks is not None
-            self.graphs = fast.Graphs(backbone, self.masks)
+            self.graphs = fast.Graphs(backbone, self.masks, gate=gate)
 
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
@@ -363,6 +369,8 @@ class NativeEngineModel(EngineModel):
             out["graphs"] = self.graphs.receipt()
         if self.branch_graphs is not None:
             out["branch_graphs"] = self.branch_graphs.receipt()
+        if self.noncausal_graphs is not None:
+            out["noncausal_graphs"] = self.noncausal_graphs.receipt()
         if self.encoder_graphs:
             out["encoder_graphs"] = graph_receipt(self.encoder_graphs)
         if self.reduced:
@@ -695,7 +703,7 @@ class NativeEngineModel(EngineModel):
         """Backbone graphs captured or attempted so far (each such forward runs its body several times)."""
         return sum(
             graphs.stats["captures"] + graphs.stats["failed"]
-            for graphs in (self.graphs, self.branch_graphs)
+            for graphs in (self.graphs, self.branch_graphs, self.noncausal_graphs)
             if graphs is not None
         )
 
@@ -981,8 +989,10 @@ class NativeEngineModel(EngineModel):
         with torch.inference_mode(), self.autocast():
             if batch.images is not None:
                 hidden = self._forward_images(batch, input_ids, attention_mask, padded)
-            elif batch.noncausal:
-                # A noncausal request runs eager: the graphs and fast masks hold the model's own layout.
+            elif batch.noncausal and self.noncausal_graphs is not None:
+                hidden = self.noncausal_graphs(input_ids, attention_mask, batch.lengths)
+            elif batch.noncausal and not self.noncausal:
+                # A noncausal request on another layout runs eager: the graphs and fast masks hold the model's own.
                 hidden = self._forward_noncausal(input_ids, attention_mask, padded)
             elif self.graphs is not None:
                 hidden = self.graphs(input_ids, attention_mask, batch.lengths)
