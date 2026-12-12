@@ -51,7 +51,7 @@ export interface DecisionModelActivation {
 }
 
 export interface DecisionModelApplyResult {
-  status: 'success' | 'restart_required' | 'persisted'
+  status: 'success' | 'restart_required' | 'persisted' | 'pending'
   message: string
   warnings: RouterConfigWarning[]
 }
@@ -62,14 +62,20 @@ export async function readDecisionModelApplyResult(
   if (!response.ok) throw new Error(await responseErrorMessage(response))
   const result = (await response.json()) as { status?: string; message?: string }
   const warnings = configSaveWarnings(result)
-  if (result.status === 'restart_required' || result.status === 'persisted') {
+  if (
+    result.status === 'restart_required' ||
+    result.status === 'persisted' ||
+    result.status === 'pending'
+  ) {
     return {
       status: result.status,
       message:
         result.message ||
         (result.status === 'restart_required'
           ? 'Configuration saved. Run vllm-sr serve to activate the selected model.'
-          : 'Configuration saved. Roll out the routing deployments to activate the selected model.'),
+          : result.status === 'pending'
+            ? 'Configuration saved. The Router picks it up after the kubelet sync.'
+            : 'Configuration saved. Roll out the routing deployments to activate the selected model.'),
       warnings,
     }
   }

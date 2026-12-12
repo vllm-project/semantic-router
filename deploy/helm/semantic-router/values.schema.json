@@ -260,6 +260,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "liveReload": {
+          "type": "boolean",
+          "description": "Mount the config ConfigMap as a directory the kubelet refreshes in place, so a saved config activates without a rollout."
+        },
         "applyValuesRevision": {
           "type": "string",
           "description": "Change this revision to apply chart config values once on upgrade; the same revision preserves later runtime edits."

@@ -26,6 +26,8 @@ import {
   cn,
 } from '../ui'
 import { useReadonly } from '../contexts/ReadonlyContext'
+import ConfigSaveWarnings from '../components/ConfigSaveWarnings'
+import type { RouterConfigWarning } from '../utils/configSaveWarnings'
 import type { SetupActivationState, SetupStep, SetupValidationState } from './setupWizardSupport'
 import type { SetupRouterReadiness } from './setupRouterReadiness'
 
@@ -39,6 +41,8 @@ interface ReviewActivatePanelProps {
   validationError: string | null
   activationState: SetupActivationState
   activationError: string | null
+  /** Warnings the save returned, such as a key moved into the key Secret. */
+  activationWarnings: RouterConfigWarning[]
   validatedCounts: {
     models: number
     decisions: number
@@ -79,6 +83,7 @@ export function ReviewActivatePanel({
   validationError,
   activationState,
   activationError,
+  activationWarnings,
   validatedCounts,
   modelsCount,
   generatedDecisions,
@@ -213,6 +218,7 @@ export function ReviewActivatePanel({
           </Alert>
         </div>
       ) : null}
+      <ConfigSaveWarnings warnings={activationWarnings} />
 
       <Collapsible
         open={open}
@@ -314,6 +320,7 @@ export function SetupSuccessView({
   leaving,
   readiness,
   activationMessage,
+  warnings = [],
   onTest,
   onDashboard,
 }: {
@@ -323,11 +330,14 @@ export function SetupSuccessView({
   leaving: boolean
   readiness: SetupRouterReadiness
   activationMessage?: string | null
+  warnings?: RouterConfigWarning[]
   onTest: () => void
   onDashboard: () => void
 }) {
   if (readiness.state !== 'ready') {
     const stopped = readiness.state === 'stopped'
+    const syncing = readiness.state === 'syncing'
+    const superseded = readiness.state === 'superseded'
     return (
       <div
         className="flex h-full flex-col items-center justify-center px-6 py-10 text-center sm:px-10"
@@ -342,29 +352,50 @@ export function SetupSuccessView({
         >
           {stopped ? (
             <TriangleAlert className="size-7" aria-hidden />
+          ) : superseded ? (
+            <Info className="size-7" aria-hidden />
           ) : (
             <Loader2 className="size-7 animate-spin" aria-hidden />
           )}
         </span>
         <div className="mt-8 flex w-full max-w-xl flex-col items-center">
           <h2 className="text-xl font-semibold tracking-[-0.02em]">
-            {stopped ? 'Your router is not running' : 'Starting your router'}
+            {stopped
+              ? 'Your router is not running'
+              : superseded
+                ? 'Setup was replaced'
+                : syncing
+                  ? 'Waiting for the ConfigMap sync'
+                  : 'Starting your router'}
           </h2>
           <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-muted-foreground">
             {stopped
               ? 'Setup was saved, but the Router did not start. Check the `vllm-sr serve` output for the start-up error, fix it, and run `vllm-sr serve` again. This page updates when the Router is up.'
-              : 'Setup was saved. Apps can call the router once it is ready; this page updates on its own.'}
+              : superseded
+                ? 'A later save replaced this setup before the Router activated it. Review the current configuration, or activate setup again if you still need this one.'
+                : syncing
+                  ? 'Setup was saved to the ConfigMap. The Router keeps serving the previous configuration until the kubelet sync lands; this page updates on its own.'
+                  : 'Setup was saved. Apps can call the router once it is ready; this page updates on its own.'}
           </p>
           {readiness.detail || activationMessage ? (
             <div className="mt-5 w-full text-left">
               <Alert
                 tone={stopped ? 'danger' : 'neutral'}
-                title={stopped ? 'Router status' : 'Start-up progress'}
+                title={
+                  stopped
+                    ? 'Router status'
+                    : superseded
+                      ? 'Setup superseded'
+                      : syncing
+                        ? 'ConfigMap sync'
+                        : 'Start-up progress'
+                }
               >
                 {readiness.detail || activationMessage}
               </Alert>
             </div>
           ) : null}
+          <ConfigSaveWarnings warnings={warnings} />
           <p className="mt-4 text-xs text-muted-foreground">{summary}</p>
           <div className="mt-8 flex flex-wrap justify-center gap-2">
             <Button size="lg" variant="outline" onClick={onDashboard} loading={leaving}>
@@ -436,6 +467,7 @@ export function SetupSuccessView({
           </div>
         </div>
         <p className="mt-4 text-xs text-muted-foreground">{summary}</p>
+        <ConfigSaveWarnings warnings={warnings} />
         <div className="mt-8 flex flex-wrap justify-center gap-2">
           <Button variant="outline" size="lg" onClick={onTest} disabled={leaving}>
             <Send />

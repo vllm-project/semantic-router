@@ -50,6 +50,9 @@
 {{- if and $dashboardManagement (regexMatch "^--?(enable-api|api-port|api-bind|management-remote-exposure|management-auth-mode)(=|$)" (toString .)) -}}
 {{- fail (printf "args must not set %s when dashboard.managementApi.enabled is true: set the management API in config and service.api.targetPort" (toString .)) -}}
 {{- end -}}
+{{- if and $.Values.configMap.liveReload (regexMatch "^--?config(=|$)" (toString .)) -}}
+{{- fail (printf "args must not set %s when configMap.liveReload is true: the chart starts the Router with -config=/app/config-live/config.yaml so kubelet-refreshed saves activate without a rollout" (toString .)) -}}
+{{- end -}}
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- if not $standalone -}}
@@ -169,6 +172,11 @@ spec:
           # follow service.grpc.targetPort reach a port it listens on.
           - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
+          {{- if .Values.configMap.liveReload }}
+          # The directory mount refreshes in place, so the Router loads a saved
+          # document without a rollout.
+          - -config=/app/config-live/config.yaml
+          {{- end }}
           {{- with .Values.args }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
@@ -210,6 +218,16 @@ spec:
                 fieldPath: metadata.namespace
           - name: VLLM_SR_K8S_KEY_SECRET_NAME
             value: {{ include "semantic-router.keySecretName" . | quote }}
+          {{- if .Values.configMap.liveReload }}
+          # The Router watches the directory mount the kubelet refreshes, and
+          # reports activation as pending until the synced document loads.
+          - name: VLLM_SR_K8S_CONFIG_LIVE_RELOAD
+            value: "true"
+          # Relative assets (tools_db.json, knowledge_bases) keep resolving
+          # under the image's bundled /app/config, not the live mount.
+          - name: VLLM_SR_CONFIG_BASE_DIR
+            value: /app/config
+          {{- end }}
           # One Router replica keeps its configuration history on the persistent
           # models volume, where rollback versions survive the rollout a ConfigMap
           # edit causes. Replicas that would share it, or a Pod without a persistent
@@ -249,6 +267,13 @@ spec:
           mountPath: /app/config/tools_db.json
           subPath: tools_db.json
           readOnly: true
+        {{- if .Values.configMap.liveReload }}
+        # A directory mount, not subPath: the kubelet rewrites its keys in
+        # place, so a saved ConfigMap change reaches the running Router.
+        - name: config-volume
+          mountPath: /app/config-live
+          readOnly: true
+        {{- end }}
         {{- if and .Values.knowledgeBases.enabled .Values.knowledgeBases.existingConfigMap }}
         - name: knowledge-bases-volume
           mountPath: {{ .Values.knowledgeBases.mountPath | quote }}

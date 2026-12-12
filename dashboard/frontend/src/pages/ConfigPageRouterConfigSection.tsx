@@ -588,6 +588,12 @@ export default function ConfigPageRouterConfigSection({
             ? 'Roll out the Router deployment to apply it.'
             : 'Roll out the Router and Envoy deployments to apply it.'),
       })
+    } else if (status === 'pending') {
+      toast('Saved to the ConfigMap', {
+        description:
+          message ??
+          'The Router picks it up after the kubelet sync. Poll the config hash until it is active.',
+      })
     } else if (status === 'unconfirmed') {
       toast.warning('Saved, but the Router has not confirmed it', { description: message })
     } else {

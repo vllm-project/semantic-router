@@ -47,6 +47,9 @@ type KeySave struct {
 	Kept    []string
 	store   KeyStore
 	created []KeyRef
+	// createdEnv are the paths whose key moved into a new environment entry,
+	// which a running process reads only when it starts.
+	createdEnv []string
 }
 
 // Discard removes the copies the save stored, for a save that did not write
@@ -57,9 +60,10 @@ func (s KeySave) Discard() {
 	}
 }
 
-// Warnings describe the keys the save kept as written.
+// Warnings describe the keys the save kept as written, and the keys it moved
+// into a new environment entry a running process reads only when it starts.
 func (s KeySave) Warnings() []ConfigWarning {
-	warnings := make([]ConfigWarning, 0, len(s.Kept))
+	warnings := make([]ConfigWarning, 0, len(s.Kept)+len(s.createdEnv))
 	for _, path := range s.Kept {
 		warnings = append(warnings, ConfigWarning{
 			Code:  "literal_key_kept",
@@ -67,6 +71,14 @@ func (s KeySave) Warnings() []ConfigWarning {
 			Message: "the key stays in the configuration as written: this deployment has no key store it can write, " +
 				"such as a Kubernetes ConfigMap without the chart's key Secret; keep the key in a Secret and " +
 				"reference it with auth.api_key_env, or as a ${NAME} listener key",
+		})
+	}
+	for _, path := range s.createdEnv {
+		warnings = append(warnings, ConfigWarning{
+			Code:  "key_environment_restart_required",
+			Field: path,
+			Message: "the key moved to a new environment entry that the running Router and Dashboard loaded when " +
+				"they started; restart or roll them out to read this key, or reference a key already in their environment",
 		})
 	}
 	return warnings
@@ -137,6 +149,9 @@ func (m *keyMover) ref(path string, node *yaml.Node) (KeyRef, error) {
 	ref, created, err := m.store.Ref(key, m.create)
 	if created {
 		m.save.created = append(m.save.created, ref)
+		if ref.Env != "" {
+			m.save.createdEnv = append(m.save.createdEnv, path)
+		}
 	}
 	if err == nil && ref == (KeyRef{}) && m.create {
 		m.save.Kept = append(m.save.Kept, path)

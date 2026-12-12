@@ -17,7 +17,7 @@ const deployment: ModelRuntimeDeployment = {
 }
 
 describe('decision model deployment management', () => {
-  it.each(['restart_required', 'persisted'] as const)(
+  it.each(['restart_required', 'persisted', 'pending'] as const)(
     'keeps a 202 %s result distinct from an applied configuration',
     async (status) => {
       const result = await readDecisionModelApplyResult(
