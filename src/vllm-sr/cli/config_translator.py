@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
 import yaml
+from pydantic import ValidationError
 
 from cli.consts import (
     PLATFORM_CUDA,
@@ -24,7 +25,7 @@ from cli.consts import (
     VLLM_SR_CONTAINER_IMAGE_ROCM,
 )
 from cli.recipe_package import literal_credential_paths
-from cli.runtime_env_names import runtime_env_name_is_allowed
+from cli.runtime_env_names import entrypoint_key_env_names, runtime_env_name_is_allowed
 from cli.utils import get_logger, load_config
 
 log = get_logger(__name__)
@@ -183,6 +184,7 @@ def _validate_canonical_config(user_config: object) -> None:
 
     if not isinstance(user_config, dict) or not user_config:
         raise ValueError("Kubernetes Router config must be a non-empty mapping")
+    _validate_entrypoint_client_auth(user_config.get("entrypoints"))
     config_bytes = yaml.safe_dump(user_config).encode("utf-8")
     credential_paths = literal_credential_paths(
         config_bytes,
@@ -193,6 +195,24 @@ def _validate_canonical_config(user_config: object) -> None:
             f"Kubernetes Router credential config.{credential_paths[0]} must use an "
             "uppercase, non-reserved environment reference such as ${CREDENTIAL_ENV}"
         )
+
+
+def _validate_entrypoint_client_auth(entrypoints: object) -> None:
+    if not isinstance(entrypoints, list):
+        return
+    from cli.models import EntrypointClientAuth  # noqa: PLC0415
+
+    for index, entrypoint in enumerate(entrypoints):
+        auth = entrypoint.get("client_auth") if isinstance(entrypoint, dict) else None
+        if auth is None:
+            continue
+        try:
+            EntrypointClientAuth.model_validate(auth)
+        except ValidationError:
+            raise ValueError(
+                f"config.entrypoints[{index}].client_auth must declare bearer_api_key "
+                "and distinct environment variable names in api_key_envs"
+            ) from None
 
 
 def _validate_profile_configmap_credentials(profile_values: object) -> None:
@@ -379,8 +399,10 @@ def _translate_env_vars(
     """Map non-sensitive env vars into ``env:`` and wire a secret via ``envFromSecrets:``."""
     from cli.commands.runtime_support import sensitive_env_names  # noqa: PLC0415
 
-    sensitive_names = sensitive_env_names(config_file) | _environment_reference_names(
-        values
+    sensitive_names = (
+        sensitive_env_names(config_file)
+        | _environment_reference_names(values)
+        | entrypoint_key_env_names(values.get("configOverride"))
     )
     env_list = _validated_env_entries(values.get("env", []), "env", sensitive_names)
     extra_env = _validated_env_entries(

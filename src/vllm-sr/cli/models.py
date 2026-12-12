@@ -56,6 +56,7 @@ from .context_bands import (
     validate_context_band,
 )
 from .durations import parse_duration
+from .runtime_env_names import valid_entrypoint_key_env_name
 
 RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
@@ -3252,6 +3253,24 @@ class CandidateRequirements(BaseModel):
     context: Optional[Literal["known_limits"]] = None
 
 
+class EntrypointClientAuth(BaseModel):
+    """Client key references carried by configuration tools."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    type: Literal["bearer_api_key"]
+    api_key_envs: List[StrictStr] = Field(min_length=1)
+
+    @field_validator("api_key_envs")
+    @classmethod
+    def validate_key_env_names(cls, names: list[str]) -> list[str]:
+        if any(not valid_entrypoint_key_env_name(name) for name in names):
+            raise ValueError("api_key_envs entries must be environment variable names")
+        if len(set(names)) != len(names):
+            raise ValueError("api_key_envs entries must be distinct")
+        return names
+
+
 class Entrypoint(BaseModel):
     """Request-facing virtual model names mapped to one routing recipe."""
 
@@ -3260,6 +3279,7 @@ class Entrypoint(BaseModel):
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
     recipe: str = Field(min_length=1)
+    client_auth: EntrypointClientAuth | None = None
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)

@@ -173,6 +173,37 @@ func TestRedactSensitiveConfigValue(t *testing.T) {
 	}
 }
 
+func TestConfigPatchPreservesEntrypointClientAuthReferences(t *testing.T) {
+	const secret = "management-entrypoint-key-fixture"
+	t.Setenv("FAST_CURRENT", secret)
+	base, err := decodeYAMLDocument([]byte(`version: v0.5
+entrypoints:
+  - model_names: [fast]
+    recipe: default
+    client_auth:
+      type: bearer_api_key
+      api_key_envs: [FAST_CURRENT, FAST_NEXT]
+  - model_names: [public]
+    recipe: default
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := map[string]any{"tag": "revision-two"}
+	merged := mergeConfigDocuments(base, patch)
+	view, err := json.Marshal(redactSensitiveConfigValue(merged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(view), `"client_auth":{"api_key_envs":["FAST_CURRENT","FAST_NEXT"],"type":"bearer_api_key"}`) ||
+		!strings.Contains(string(view), `"tag":"revision-two"`) || strings.Contains(string(view), secret) {
+		t.Fatalf("config view lost key references or resolved a value: %s", view)
+	}
+	if _, err := normalizeRouterConfigDocument(merged); err == nil || !strings.Contains(err.Error(), "entrypoint client authentication is not available yet") {
+		t.Fatalf("a management write must still enforce the publication gate, got %v", err)
+	}
+}
+
 func TestConfigGetRedactsSecretsForViewerAndOperator(t *testing.T) {
 	const canary = "redact-me-canary-value-0001"
 	configPath := writeConfigWithPlaintextSecret(t, canary)

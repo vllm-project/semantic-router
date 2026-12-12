@@ -49,6 +49,38 @@ class DashboardManagementTest(unittest.TestCase):
         container = deployment["spec"]["template"]["spec"]["containers"][0]
         return {entry["name"]: entry for entry in container["env"]}
 
+    def test_entrypoint_client_auth_survives_config_rendering(self):
+        entrypoints = [
+            {
+                "model_names": ["company/fast", "company/fast-v2"],
+                "recipe": "default",
+                "client_auth": {
+                    "type": "bearer_api_key",
+                    "api_key_envs": ["FAST_CURRENT", "FAST_NEXT"],
+                },
+            },
+            {"model_names": ["company/public"], "recipe": "default"},
+        ]
+        secret_refs = [
+            {
+                "name": name,
+                "valueFrom": {"secretKeyRef": {"name": "entrypoint-keys", "key": key}},
+            }
+            for name, key in (("FAST_CURRENT", "current"), ("FAST_NEXT", "next"))
+        ]
+        manifests = self.manifests(
+            {
+                "dashboard": {"enabled": True},
+                "config": {"entrypoints": entrypoints},
+                "extraEnv": secret_refs,
+            }
+        )
+        configmap = manifests["ConfigMap", f"{RELEASE}-config"]["data"]["config.yaml"]
+        self.assertEqual(yaml.safe_load(configmap)["entrypoints"], entrypoints)
+        self.assertNotIn("entrypoint-keys", configmap)
+        for ref in secret_refs:
+            self.assertEqual(self.env(manifests, "")[ref["name"]], ref)
+
     def test_dashboard_image_uses_the_global_registry(self):
         manifests = self.manifests(
             {
