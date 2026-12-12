@@ -1,7 +1,7 @@
 ---
 title: "d3-mini"
 sidebar_label: "d3-mini"
-sidebar_position: 5
+sidebar_position: 6
 description: "A 4B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-mini."
 custom_edit_url: null
 ---
