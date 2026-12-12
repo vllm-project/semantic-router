@@ -466,7 +466,7 @@ func (s *QdrantStore) recordRetrieval(ctx context.Context, id string) error {
 			return fmt.Errorf("memory %q not found", id)
 		}
 
-		claim := "access_claim_" + uuid.NewString()
+		claim := qdrantAccessClaimPrefix + uuid.NewString()
 		now := time.Now()
 		wait := true
 		_, err = s.client.SetPayload(ctx, &qdrant.SetPayloadPoints{
@@ -558,6 +558,14 @@ func (s *QdrantStore) dropClaimField(ctx context.Context, pointID *qdrant.PointI
 }
 
 func (s *QdrantStore) Get(ctx context.Context, id string) (*Memory, error) {
+	point, err := s.getPoint(ctx, id, false)
+	if err != nil {
+		return nil, err
+	}
+	return payloadToMemory(point.Payload), nil
+}
+
+func (s *QdrantStore) getPoint(ctx context.Context, id string, withVectors bool) (*qdrant.RetrievedPoint, error) {
 	if !s.enabled {
 		return nil, fmt.Errorf("qdrant store is not enabled")
 	}
@@ -566,6 +574,7 @@ func (s *QdrantStore) Get(ctx context.Context, id string) (*Memory, error) {
 		CollectionName: s.collectionName,
 		Ids:            []*qdrant.PointId{arbitraryIDToUUID(id)},
 		WithPayload:    qdrant.NewWithPayload(true),
+		WithVectors:    qdrant.NewWithVectors(withVectors),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("qdrant get failed: %w", err)
@@ -573,59 +582,7 @@ func (s *QdrantStore) Get(ctx context.Context, id string) (*Memory, error) {
 	if len(pts) == 0 {
 		return nil, fmt.Errorf("memory %q not found", id)
 	}
-
-	return payloadToMemory(pts[0].Payload), nil
-}
-
-func (s *QdrantStore) Update(ctx context.Context, id string, mem *Memory) error {
-	startTime := time.Now()
-	operation := "update"
-	status := "success"
-	defer func() {
-		RecordMemoryStoreOperation("qdrant", operation, status, time.Since(startTime).Seconds())
-	}()
-
-	if !s.enabled {
-		status = "error"
-		return fmt.Errorf("qdrant store is not enabled")
-	}
-
-	existing, err := s.Get(ctx, id)
-	if err != nil {
-		status = "error"
-		return err
-	}
-
-	mem.ID = id
-	if mem.CreatedAt.IsZero() {
-		mem.CreatedAt = existing.CreatedAt
-	}
-	emb := mem.Embedding
-	if len(emb) == 0 {
-		var err error
-		emb, err = embedForWrite(ctx, mem.Content, s.embeddingConfig)
-		if err != nil {
-			status = "error"
-			return fmt.Errorf("failed to generate embedding: %w", err)
-		}
-	}
-	mem.UpdatedAt = time.Now()
-
-	wait := true
-	_, err = s.client.Upsert(ctx, &qdrant.UpsertPoints{
-		CollectionName: s.collectionName,
-		Wait:           &wait,
-		Points: []*qdrant.PointStruct{{
-			Id:      arbitraryIDToUUID(id),
-			Vectors: qdrant.NewVectorsDense(emb),
-			Payload: qdrant.NewValueMap(memoryToPayload(mem)),
-		}},
-	})
-	if err != nil {
-		status = "error"
-		return fmt.Errorf("qdrant update failed: %w", err)
-	}
-	return nil
+	return pts[0], nil
 }
 
 func (s *QdrantStore) List(ctx context.Context, opts ListOptions) (*ListResult, error) {
