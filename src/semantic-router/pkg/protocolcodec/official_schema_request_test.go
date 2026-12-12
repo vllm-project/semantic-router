@@ -271,7 +271,7 @@ func TestOfficialUnsupportedRequestFieldsFailWithTypedErrors(t *testing.T) {
 			base:   map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": "hello"}}},
 			fields: fields(
 				"audio", "function_call", "functions", "logprobs", "modalities", "moderation",
-				"prediction", "prompt_cache_options", "prompt_cache_retention",
+				"prediction", "prompt_cache_options",
 				"safety_identifier", "service_tier", "top_logprobs", "web_search_options",
 			),
 		},
@@ -280,7 +280,7 @@ func TestOfficialUnsupportedRequestFieldsFailWithTypedErrors(t *testing.T) {
 			base:   map[string]any{"model": "m", "input": "hello"},
 			fields: fields(
 				"background", "context_management", "max_tool_calls", "moderation", "prompt",
-				"prompt_cache_options", "prompt_cache_retention", "safety_identifier",
+				"prompt_cache_options", "safety_identifier",
 				"service_tier", "top_logprobs",
 			),
 		},

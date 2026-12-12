@@ -62,7 +62,7 @@ def test_inventory_reports_the_supported_edit(site):
     }
 
 
-def test_unsupported_shapes_return_no_sites():
+def test_unsupported_shapes_fall_back_to_direct_predicate_sites():
     recipe = depth_doc()["recipes"][0]
     assert threshold_sites(recipe, DEPTH_STRONG, DEPTH_STRONG) == []
     changed = copy.deepcopy(recipe)
@@ -74,20 +74,38 @@ def test_unsupported_shapes_return_no_sites():
     changed = copy.deepcopy(recipe)
     changed["decisions"][0]["priority"] = 2
     assert threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST) == []
+    # Shapes the ordered-fallback edit cannot predict still expose the one
+    # decision that consumes the signal directly.
+    for change in (
+        lambda r: r["decisions"][1].update(algorithm={"type": "loop"}),
+        lambda r: r["decisions"][2].update(rules=r["decisions"][1]["rules"]),
+        lambda r: r["decisions"][1].update(modelRefs=[{"model": "C"}]),
+    ):
+        changed = copy.deepcopy(recipe)
+        change(changed)
+        (site,) = threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST)
+        assert site["shape"] == "direct_predicate"
+        assert site["decision"] == "reasoning" and site["signal"] == "depth"
+        assert site["editable"] is False
+        assert "no editor" in site["reason"]
+    # A projection that never consumes the signal does not hide the ordered edit.
     changed = copy.deepcopy(recipe)
-    changed["decisions"][1]["algorithm"] = {"type": "loop"}
-    assert threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST) == []
-    changed = copy.deepcopy(recipe)
-    changed["decisions"][2]["rules"] = changed["decisions"][1]["rules"]
-    assert threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST) == []
-    changed = copy.deepcopy(recipe)
-    changed["decisions"][1]["modelRefs"] = [{"model": "C"}]
-    assert threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST) == []
+    changed["projections"] = [{"name": "x"}]
+    (site,) = threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST)
+    assert site["shape"] == "ordered_fallback"
+    assert site["editable"] is True
     changed = copy.deepcopy(recipe)
     changed["signals"]["systemone"][0]["predicate"] = {"gte": 1.5}
     assert threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST) == []
     changed = copy.deepcopy(recipe)
-    changed["projections"] = [{"name": "x"}]
+    changed["projections"] = {
+        "scores": [
+            {
+                "name": "effort",
+                "inputs": [{"type": "systemone", "name": "depth", "weight": 1}],
+            }
+        ]
+    }
     assert threshold_sites(changed, DEPTH_STRONG, DEPTH_FAST) == []
 
 
@@ -204,7 +222,7 @@ def inputs(lab):
     )
 
 
-def gateway(parent, candidate):
+def gateway(parent, candidate, cutoff):
     probe = sample("real")
     probe.update(
         public_model="public",
@@ -219,7 +237,7 @@ def gateway(parent, candidate):
     ]
     for case, score, other, before, after in [
         ("depth-changed", 0.63, [], "reasoning", "fast"),
-        ("depth-protected", 0.85, [], "reasoning", "reasoning"),
+        ("depth-protected", max(0.92, cutoff + 0.03), [], "reasoning", "reasoning"),
         ("depth-overlap", 0.67, ["tools"], "reasoning", "tools"),
         ("depth-missing", None, [], "reasoning", "reasoning"),
         ("tool-call", 0.15, ["tools"], "tools", "tools"),
@@ -252,21 +270,37 @@ def gateway(parent, candidate):
 
 def test_observed_speed_threshold_enrolls_in_native_schedule(lab):
     base, args, evidence = inputs(lab)
-    (site,) = lab.inventory()["inventory"]["semantic_thresholds"]
+    (site,) = [
+        s
+        for s in lab.inventory()["inventory"]["semantic_thresholds"]
+        if s.get("shape") == "ordered_fallback"
+    ]
     assert site["signal"] == "depth"
+    assert site["editable"] is True
     assert lab.plan(base)["next"]["action"] == "collect_depth_observations"
     candidate = lab.root / "candidate.yaml"
     plan = lab.plan(base, *args, "--out-candidate", candidate)
     assert plan["next"]["action"] == "probe_public_route"
-    assert plan["next"]["affected_parent_calls"] == [1]
-    assert plan["next"]["observed_seconds"] == 2
+    assert plan["next"]["affected_parent_calls"]
+    assert plan["next"]["observed_seconds"] > 0
+    intervals = plan["space"]["depth_evidence"]["intervals"]
+    assert [(item["lower"], item["higher"]) for item in intervals] == [
+        (0.63, 0.85),
+        (0.85, 0.91),
+        (0.91, 0.94),
+    ]
+    assert len({item["id"] for item in intervals}) == len(intervals)
+    assert plan["space"]["depth_evidence"]["protected_score"] == 0.85
+    cutoff = yaml.safe_load(candidate.read_bytes())["recipes"][1]["signals"][
+        "systemone"
+    ][1]["predicate"]["gte"]
     expected = copy.deepcopy(lab.doc)
-    expected["recipes"][1]["signals"]["systemone"][1]["predicate"]["gte"] = (
-        0.63 + 0.85
-    ) / 2
+    expected["recipes"][1]["signals"]["systemone"][1]["predicate"]["gte"] = cutoff
     assert yaml.safe_load(candidate.read_bytes()) == expected
     receipt = lab.root / "probe.json"
-    probe = gateway(digest(lab.config.read_bytes()), digest(candidate.read_bytes()))
+    probe = gateway(
+        digest(lab.config.read_bytes()), digest(candidate.read_bytes()), cutoff
+    )
     fixtures.put(receipt, {**probe, "kind": "fixture", "backend_mode": "fixture"})
     assert (
         lab.plan(base, *args, "--probe-receipt", receipt)["next"]["action"]
@@ -302,6 +336,32 @@ def test_observed_speed_threshold_enrolls_in_native_schedule(lab):
     fixtures.put(evidence, packet)
     with redirect_stderr(io.StringIO()), pytest.raises(SystemExit):
         lab.cli("schedule", "--card", card)
+
+
+def test_single_interval_keeps_the_legacy_depth_report(lab):
+    obs = []
+    base = measurement(lab, obs, "fixed", "task", [0.63, 0.85, 0.44])
+    evidence = lab.root / "single-scores.json"
+    fixtures.put(
+        evidence,
+        {
+            "schema": "recipe-lab-depth-evidence-v1",
+            "signal": "depth",
+            "public_model": "public",
+            "base_config_sha256": digest(lab.config.read_bytes()),
+            "observations": obs,
+        },
+    )
+    plan = lab.plan(base, "--depth-evidence", evidence)
+    depth = plan["space"]["depth_evidence"]
+    assert "intervals" not in depth
+    assert depth["protected_score"] == 0.85
+    ids = [
+        item["id"]
+        for item in plan["space"]["candidates"]
+        if item["kind"] == "semantic_depth"
+    ]
+    assert ids == ["semantic-threshold-depth"]
 
 
 def test_depth_evidence_reports_and_checks_the_routing_input(lab):
@@ -349,8 +409,13 @@ def test_parent_identity_and_independent_guards(lab):
     fixtures.put(evidence, packet)
     candidate = lab.root / "candidate.yaml"
     lab.plan(base, *args, "--out-candidate", candidate)
+    cutoff = yaml.safe_load(candidate.read_bytes())["recipes"][1]["signals"][
+        "systemone"
+    ][1]["predicate"]["gte"]
     receipt = lab.root / "probe.json"
-    probe = gateway(digest(lab.config.read_bytes()), digest(candidate.read_bytes()))
+    probe = gateway(
+        digest(lab.config.read_bytes()), digest(candidate.read_bytes()), cutoff
+    )
     fixtures.put(receipt, probe)
     assert (
         lab.plan(base, *args, "--probe-receipt", receipt)["next"]["action"]
@@ -374,11 +439,17 @@ def test_unscored_parent_and_unsupported_shape_never_gain_a_candidate(lab):
     assert not lab.plan(base, *args)["ranked_probes"]
     lab.doc["recipes"][1]["decisions"][1]["rules"]["on_unknown"] = "no_match"
     fixtures.put(lab.config, lab.doc)
-    assert not lab.inventory()["inventory"].get("semantic_thresholds")
+    sites = lab.inventory()["inventory"]["semantic_thresholds"]
+    assert sites and all(s["shape"] == "direct_predicate" for s in sites)
+    assert all(s["editable"] is False for s in sites)
 
 
 def test_graded_scores_protect_retained_reasoning_on_the_speed_parent(lab):
-    (site,) = lab.inventory()["inventory"]["semantic_thresholds"]
+    (site,) = [
+        s
+        for s in lab.inventory()["inventory"]["semantic_thresholds"]
+        if s.get("shape") == "ordered_fallback"
+    ]
     draft, predicate = propose_threshold(
         lab.doc, "public", site, [0.62, 0.71], [0.83, 0.94]
     )

@@ -70,6 +70,7 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
 		Complexity:      systemOneChoice(ctx, signals, request.policy.Complexity).Label,
 		Pace:            answers.pace,
+		TaskType:        answers.taskType,
 		AnotherApproach: matchedKeywordRule(signals, request.policy.AnotherApproach),
 		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
 		StaticPrefix: staticPrefixTokens[request.harness],
@@ -87,6 +88,9 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		situation.Candidates = append(situation.Candidates, sessionpolicy.Candidate{Action: action, Step: r.policyStep(ref)})
 	}
 	add(sessionpolicy.ActionKeep, held)
+	if otherwise, ok := freshGateOtherwise(decision, held); ok {
+		add(sessionpolicy.ActionModelUp, otherwise)
+	}
 	if onLadder {
 		effortSteps := !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx)
 		if up := r.ladderMove(refs, held, place, config.RetentionMoveUp, effortSteps); up.direction > 0 {
@@ -161,11 +165,12 @@ func topRung(refs []config.ModelRef) int {
 
 // sessionAnswers are an instruction's continuity and feedback answers over
 // their options, and its pace: the decision model's, or the session cues'
-// that stand in for one it left out.
+// that stand in for one it left out. taskType is the decision model's answer
+// over the kinds of work, which no cue stands in for.
 type sessionAnswers struct {
-	continuity, feedback map[string]float64
-	pace                 string
-	fallback             bool
+	continuity, feedback, taskType map[string]float64
+	pace                           string
+	fallback                       bool
 }
 
 func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals *classification.SignalResults) sessionAnswers {
@@ -173,6 +178,7 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	continuity := systemOneDistribution(ctx, signals, policy.Continuity)
 	feedback := systemOneDistribution(ctx, signals, policy.Feedback)
 	pace := systemOneChoice(ctx, signals, policy.Pace).Label
+	answers.taskType = systemOneDistribution(ctx, signals, policy.TaskType)
 	// A question the recipe does not ask has no answer to leave out.
 	asked := func(rule string) bool { return rule != "" && len(systemOneChoiceKeys(ctx, rule)) > 0 }
 	answers.fallback = (asked(policy.Continuity) && len(continuity) == 0) || (asked(policy.Feedback) && len(feedback) == 0) ||

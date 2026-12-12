@@ -108,6 +108,33 @@ type DecisionSessionPolicy struct {
 	// ValueUSD is what an instruction the decision matches is worth when it
 	// is solved first time; without it the policy's value_usd applies.
 	ValueUSD *float64 `yaml:"value_usd,omitempty" json:"value_usd,omitempty" jsonschema:"minimum=0"`
+	// FreshGate turns the session policy's fresh gate on for the decision.
+	FreshGate *DecisionFreshGate `yaml:"fresh_gate,omitempty" json:"fresh_gate,omitempty"`
+}
+
+// DecisionFreshGate is the fresh gate on a decision: a new task the gate
+// passes starts on Model, every other new task the decision matches on
+// Otherwise, and a move up from Model goes to Otherwise. Both are models of
+// the decision's ladder. Observe records what the gate would do; apply
+// routes by it.
+type DecisionFreshGate struct {
+	Mode      string `yaml:"mode" json:"mode" jsonschema:"enum=observe,enum=apply"`
+	Model     string `yaml:"model" json:"model"`
+	Otherwise string `yaml:"otherwise" json:"otherwise"`
+}
+
+// The fresh gate's modes.
+const (
+	FreshGateModeObserve = "observe"
+	FreshGateModeApply   = "apply"
+)
+
+// FreshGateOf is the fresh gate a decision turns on, nil without one.
+func FreshGateOf(decision *Decision) *DecisionFreshGate {
+	if decision == nil || decision.SessionPolicy == nil {
+		return nil
+	}
+	return decision.SessionPolicy.FreshGate
 }
 
 // The moves of retention.move along a decision's ladder (ModelRef.Rung),

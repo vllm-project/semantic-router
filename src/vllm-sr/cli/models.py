@@ -1780,6 +1780,7 @@ class RouterLearningSessionPolicyQuestions(BaseModel):
     role: Optional[StrictStr] = None
     pace: Optional[StrictStr] = None
     complexity: Optional[StrictStr] = None
+    task_type: Optional[StrictStr] = None
 
 
 class RouterLearningSessionPolicyCues(BaseModel):
@@ -1827,6 +1828,18 @@ class RouterLearningSessionFailover(BaseModel):
     cooldown_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
 
 
+class RouterLearningSessionFreshGate(BaseModel):
+    """The calibration of the gate on the step an agent session's new task
+    starts on, which decisions turn on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    calibration_id: Optional[StrictStr] = None
+    score_threshold: Optional[float] = Field(default=None, ge=-1, le=2)
+    type_threshold: Optional[float] = Field(default=None, ge=0, le=1)
+    code_harnesses: Optional[List[StrictStr]] = None
+
+
 class RouterLearningSessionPolicyConfig(BaseModel):
     """Protection's session policy: a routing memory of each agent session."""
 
@@ -1844,6 +1857,7 @@ class RouterLearningSessionPolicyConfig(BaseModel):
     value_usd: Optional[float] = Field(default=None, ge=0)
     margin_usd: Optional[float] = Field(default=None, ge=0)
     failover: Optional[RouterLearningSessionFailover] = None
+    fresh_gate: Optional[RouterLearningSessionFreshGate] = None
 
 
 class RouterLearningProtectionConfig(BaseModel):
@@ -2025,12 +2039,24 @@ class DecisionRetention(BaseModel):
 OUTPUT_KINDS = ("text", "image", "audio", "video")
 
 
+class DecisionFreshGate(BaseModel):
+    """A decision's fresh gate: the model a new task the gate passes starts
+    on, and the one every other new task starts on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "apply"]
+    model: StrictStr
+    otherwise: StrictStr
+
+
 class DecisionSessionPolicy(BaseModel):
     """A decision's override of protection's session policy."""
 
     model_config = ConfigDict(extra="forbid")
 
     value_usd: Optional[float] = Field(default=None, ge=0)
+    fresh_gate: Optional[DecisionFreshGate] = None
 
 
 class DecisionOutput(BaseModel):

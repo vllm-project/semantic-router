@@ -90,6 +90,7 @@ and
 | `questions.continuity`, `feedback`, `pace` | the rules of those names | The `systemone` rules whose answers the memory records. |
 | `questions.role` | none | A role question to record as well. |
 | `questions.complexity` | none | A choice of `easy`, `medium` or `hard` the policy scores with; without it every instruction is `medium`. |
+| `questions.task_type` | the rule of that name | A choice of `code`, `knowledge`, `writing` or `other`, the kind of work the instruction asks for; the policy's record carries its probabilities as `task_type`. |
 | `cues.another_approach` | `approach_cue` | A keyword rule whose match is an explicit ask for another approach. |
 | `cues.satisfied`, `side`, `back`, `wrong`, `faster`, `deeper` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue`, `faster_cue`, `deeper_cue` | Keyword rules that stand in for a continuity, feedback or pace answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
 | `calibration_id`, `priors_file` | placeholder rates | The base success rates the policy scores each step with, and the calibration the file must name. |
@@ -98,6 +99,8 @@ and
 | `decisions[].session_policy.value_usd` | `value_usd` | The same worth for the instructions one decision matches, such as more for code than for chat. |
 | `margin_usd` | `0.02` | How much better than keep another action must score. |
 | `failover.enabled`, `failover.cooldown_seconds` | `false`, `600` | Fail a session over to other vendors after a server error, and keep it off the vendor this long; see [Failover After a Server Error](#failover-after-a-server-error). |
+| `fresh_gate.calibration_id`, `score_threshold`, `type_threshold`, `code_harnesses` | none, none, `0.5`, none | The fresh gate's calibration: the least score that starts coding work on the gated model, how sure the task-type answer must be of `code`, and the harnesses whose instructions are coding work; see [The Fresh Gate](#the-fresh-gate). |
+| `decisions[].session_policy.fresh_gate` | none | Turn the fresh gate on for a decision: its `mode` (`observe` or `apply`), the `model` a new task the gate passes starts on, and the `otherwise` model every other new task starts on. |
 
 The policy asks its questions on every instruction the recipe routes, whether
 or not a decision reads them. A question that reads the same input as the
@@ -357,7 +360,9 @@ remembers:
   order. A model's vendor is its card's publisher (`providers.models[].publisher`,
   or its catalog card's), so an error from one vendor leaves the others behind
   the same gateway route alone. A model whose card names no publisher counts
-  its primary backend, the one its circuit breaker counts.
+  its backend, the one its circuit breaker counts. A LoRA adapter's card is
+  its base model's, and an error counts the card and backend that served it,
+  since several base models may declare adapters of the same name.
 - **The session keeps off the vendor** for `cooldown_seconds`: a selection
   that lands on it moves to the nearest-rung candidate on another vendor of
   the decision's ladder, and an instruction held on one of its models is not
@@ -374,6 +379,75 @@ Which statuses start a fallback stays with the fallback policy's
 `retryable_status_codes`: failover orders the candidates a fallback tries,
 and only a server error that starts one starts a cool-down. List `500` there
 for an empty 500 to fail over.
+
+## The Fresh Gate {#the-fresh-gate}
+
+The model a new task starts on decides most of what a session spends. The
+fresh gate starts a new coding task on a smaller model when the decision
+model's answers make it likely enough to succeed there, and every other new
+task on a larger one. Its thresholds come from a calibration, so the
+decisions that turn it on start tasks by evidence rather than by the
+ladder's order.
+
+On a decision that sets `session_policy.fresh_gate`, an instruction that
+starts a task (the session's first, or one the continuity answer reads as
+`new`) goes through these steps:
+
+- **Is it coding work?** Yes when its harness is one of
+  `fresh_gate.code_harnesses`, such as Claude Code or Codex, or when the
+  task-type answer gives `code` at least `type_threshold`.
+- **Its score** is P(complexity: easy) + P(role: ask) − P(complexity: hard),
+  from the rules `questions.complexity` and `questions.role` name.
+- **The step it starts on** is the decision's `model` when it is coding work
+  scoring at least `score_threshold`, and its `otherwise` model when it is
+  not.
+
+A move up from the gate's `model`, such as a retention move after the user
+says the answer is wrong, goes to its `otherwise` model rather than to the
+next rung, and the policy scores `model_up` there.
+
+`observe` records what the gate would do. `apply` routes by it: the
+selection moves to the gate's step when the request can be served there and
+the selection is not hard-locked, and the selection method reads
+`fresh_gate`. Continuing instructions, tool turns and retention moves pass
+the gate by.
+
+Replay records the gate under `session_policy.fresh_gate`:
+
+- its `mode` and `calibration_id`;
+- whether the instruction is coding work (`code`) and what said so
+  (`type_source`, with `harness` or `p_code`);
+- the `score` against its `threshold`, and `pass`;
+- the `model` it starts the task on, and whether it was `applied`, with a
+  `reason` when apply mode left the selection.
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        session_policy:
+          enabled: true
+          questions: {complexity: complexity, role: role, task_type: task_type}
+          fresh_gate:
+            calibration_id: example-gate@1
+            score_threshold: -0.8
+            type_threshold: 0.5
+            code_harnesses: [claude_code, codex, opencode, openclaw]
+recipes:
+  - name: default
+    decisions:
+      - name: work
+        modelRefs: [{model: haiku}, {model: sonnet}, {model: opus}]
+        session_policy:
+          fresh_gate: {mode: observe, model: haiku, otherwise: sonnet}
+```
+
+The thresholds belong to the decision model's answers as a bench calibrated
+them: a new decision model, or new wording for its questions, needs a new
+calibration.
 
 ## Limitations
 

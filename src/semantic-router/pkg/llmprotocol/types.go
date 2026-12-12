@@ -155,9 +155,16 @@ type Message struct {
 	Name            string // Chat Completions participant name; formats without one drop it.
 	// WithToolResults marks user content the client sent in the same message
 	// as tool results, which decoding splits into a message of its own: text
-	// next to an Anthropic tool_result block. It continues the tool loop
-	// rather than starting a user turn. It is not a wire field.
+	// next to an Anthropic tool_result block. Decoding also sets it on a
+	// ToolResultMedia message. It continues the tool loop rather than
+	// starting a user turn. It is not a wire field.
 	WithToolResults bool `json:",omitempty"`
+	// ToolResultMedia marks a user message that only carries a tool result's
+	// media: a client whose format cannot put an image or a file in a tool
+	// result sends it in a user message right after the tool results
+	// (MarkToolResultMedia). Its text is the client's label for the media,
+	// not the user's, and it opens no turn. It is not a wire field.
+	ToolResultMedia bool `json:",omitempty"`
 	// SourcePosition is the client message this one was decoded from, counted
 	// from one, so a refusal can name the client's own field. Only Anthropic
 	// Messages decoding sets it; zero means unknown, as for a message the
@@ -382,6 +389,9 @@ type Request struct {
 	// PromptCacheKey is an OpenAI cache-routing hint. It never changes model
 	// output, but targets that cannot carry it must reject it, not drop it.
 	PromptCacheKey string
+	// PromptCacheRetention is an OpenAI prompt-cache retention hint, in_memory
+	// or 24h. Like PromptCacheKey it never changes model output.
+	PromptCacheRetention string
 	// ExtensionFields holds operator-whitelisted top-level request members
 	// the wire format does not declare (Policy.AllowedRequestExtensions),
 	// captured opaquely at ingress. Same-format dispatch merges them back;

@@ -34,6 +34,9 @@ type routingMemoryRequest struct {
 	harness  string
 	trace    *sessionpolicy.Trace
 	resolved map[int]string
+	// gate is the fresh gate's reading of an instruction that starts a task,
+	// which the matched decision's gate decides on.
+	gate *sessionpolicy.GateTrace
 	// failedOver is whether a fallback served the request, failover what the
 	// session's failover did in it, and failoverNoted how many of the
 	// fallback chain's attempts it has read.
@@ -104,10 +107,13 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 	if request.trace == nil {
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
-			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace,
+			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
 			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
 		})
 		request.trace = &trace
+	}
+	if request.gate != nil && request.gate.Mode != "" {
+		request.trace.Gate = request.gate
 	}
 	request.memory.Begin(sessionpolicy.Instruction{
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,

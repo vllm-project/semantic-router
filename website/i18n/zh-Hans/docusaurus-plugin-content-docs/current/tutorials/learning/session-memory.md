@@ -76,6 +76,7 @@ global:
 | `questions.continuity`、`feedback`、`pace` | 同名规则 | 记忆记录其答案的 `systemone` 规则。 |
 | `questions.role` | 无 | 另外记录的角色问题。 |
 | `questions.complexity` | 无 | 策略用来打分的 `easy`、`medium` 或 `hard` 选择题；没有它时每条指令都按 `medium` 处理。 |
+| `questions.task_type` | 同名规则 | `code`、`knowledge`、`writing` 或 `other` 的选择题，即指令要求的工作类型；策略的记录以 `task_type` 记下它的各项概率。 |
 | `cues.another_approach` | `approach_cue` | 其匹配表示明确要求换一种方法的关键词规则。 |
 | `cues.satisfied`、`side`、`back`、`wrong`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
 | `calibration_id`、`priors_file` | 占位比率 | 策略为每个步骤打分所用的基础成功率，以及文件必须声明的校准。 |
@@ -84,6 +85,8 @@ global:
 | `decisions[].session_policy.value_usd` | `value_usd` | 某个决策匹配的指令的同一价值，例如代码比闲聊更高。 |
 | `margin_usd` | `0.02` | 其他动作的得分必须比 keep 高出多少。 |
 | `failover.enabled`、`failover.cooldown_seconds` | `false`、`600` | 在服务端错误后让会话切换到其他厂商，并在这段时间内避开该厂商；见[服务端错误后的故障转移](#failover-after-a-server-error)。 |
+| `fresh_gate.calibration_id`、`score_threshold`、`type_threshold`、`code_harnesses` | 无、无、`0.5`、无 | 起步门槛的标定：让编码工作从门槛模型起步的最低分数、任务类型答案判为 `code` 所需的把握，以及其指令算作编码工作的 harness；见[新任务的起步门槛](#the-fresh-gate)。 |
+| `decisions[].session_policy.fresh_gate` | 无 | 为某个决策开启起步门槛：它的 `mode`（`observe` 或 `apply`）、门槛通过的新任务起步的 `model`，以及其余新任务起步的 `otherwise` 模型。 |
 
 无论是否有决策读取这些问题，策略都会在 recipe 路由的每条指令上提出它们。与该指令其他问题读取相同输入的问题，会共享它们的那次调用。以下情况配置会被拒绝：
 
@@ -245,12 +248,59 @@ global:
 
 网关某条路由后面的一个模型返回空的 500 时，同一请求在这条路由的其他模型上往往也会这样失败。开启 `session_policy.failover.enabled` 后，Router 会为它记住的会话据此处理：
 
-- **请求的回退**先尝试另一个厂商的候选，按与失败步骤的阶梯距离由近到远，然后按决策的顺序尝试其余候选。模型的厂商是其模型卡的发布方（`providers.models[].publisher`，或其目录卡片的发布方），所以一个厂商的错误不会影响同一条网关路由后面的其他厂商。模型卡未写发布方的模型，以其主后端（即其熔断器所统计的那个）作为厂商。
+- **请求的回退**先尝试另一个厂商的候选，按与失败步骤的阶梯距离由近到远，然后按决策的顺序尝试其余候选。模型的厂商是其模型卡的发布方（`providers.models[].publisher`，或其目录卡片的发布方），所以一个厂商的错误不会影响同一条网关路由后面的其他厂商。模型卡未写发布方的模型，以其后端（即其熔断器所统计的那个）作为厂商。LoRA 适配器的模型卡是其基础模型的；由于多个基础模型可能声明同名的适配器，一次错误计入实际处理它的模型卡和后端。
 - **会话在 `cooldown_seconds` 内避开该厂商**：落到该厂商的选择会移到决策阶梯上另一厂商、阶梯距离最近的候选；持有在该厂商某个模型上的指令不会被放回去。被硬锁定的选择不会移动。
 - 当回退的回答持有当前步骤时，记忆中的当前步骤记为 `how: failover`。
 - Replay 在 `session_policy.failover` 下记录故障转移做了什么：开始避开的厂商（`avoided`）、是否重排了回退链（`reordered`），以及被移动的选择（`moved`，含 `vendor`、`from` 和 `to`）。
 
 与策略的 observe 模式不同，故障转移会改变路由，所以默认关闭。哪些状态码会触发回退仍由回退策略的 `retryable_status_codes` 决定：故障转移只决定回退尝试候选的顺序，也只有触发了回退的服务端错误才会开始冷却期。要让空的 500 触发故障转移，请把 `500` 列进去。
+
+## 新任务的起步门槛 {#the-fresh-gate}
+
+新任务从哪个模型起步，决定了会话的大部分开销。当决策模型的回答表明较小的模型足够可能成功时，起步门槛（fresh gate）让新的编码任务从较小的模型起步，其余新任务从较大的模型起步。它的阈值来自一次标定，所以开启它的决策按证据而不是按阶梯顺序决定任务的起步模型。
+
+在设置了 `session_policy.fresh_gate` 的决策上，开始一个任务的指令（会话的第一条，或连续性答案判为 `new` 的指令）依次经过：
+
+- **是否是编码工作？** 它的 harness 属于 `fresh_gate.code_harnesses`（例如 Claude Code 或 Codex）时是；任务类型答案给 `code` 的概率不低于 `type_threshold` 时也是。
+- **它的分数**是 P(complexity: easy) + P(role: ask) − P(complexity: hard)，来自 `questions.complexity` 和 `questions.role` 指定的规则。
+- **它起步的步骤**：分数不低于 `score_threshold` 的编码工作从决策的 `model` 起步，其余从其 `otherwise` 模型起步。
+
+从门槛的 `model` 向上的移动（例如用户说回答错了之后的 retention 移动）会去它的 `otherwise` 模型，而不是下一级阶梯；策略也在那里评估 `model_up`。
+
+`observe` 只记录门槛会怎么做。`apply` 按它路由：当请求能在门槛的步骤上得到服务且选择未被硬锁定时，选择移到该步骤，选择方法记为 `fresh_gate`。延续中的指令、工具轮次和 retention 移动不经过门槛。
+
+Replay 在 `session_policy.fresh_gate` 下记录门槛：
+
+- 它的 `mode` 和 `calibration_id`；
+- 指令是否是编码工作（`code`）以及依据（`type_source`，附 `harness` 或 `p_code`）；
+- `score` 与其 `threshold`，以及 `pass`；
+- 任务起步的 `model`，以及是否 `applied`；apply 模式没有移动选择时附 `reason`。
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        session_policy:
+          enabled: true
+          questions: {complexity: complexity, role: role, task_type: task_type}
+          fresh_gate:
+            calibration_id: example-gate@1
+            score_threshold: -0.8
+            type_threshold: 0.5
+            code_harnesses: [claude_code, codex, opencode, openclaw]
+recipes:
+  - name: default
+    decisions:
+      - name: work
+        modelRefs: [{model: haiku}, {model: sonnet}, {model: opus}]
+        session_policy:
+          fresh_gate: {mode: observe, model: haiku, otherwise: sonnet}
+```
+
+阈值属于经基准标定的决策模型回答：换了决策模型，或改了它的问题措辞，都需要重新标定。
 
 ## 限制 {#limitations}
 

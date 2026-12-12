@@ -62,8 +62,14 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 				return fmt.Errorf("%s.%s must be within [%d, %d], got %d", sessionPolicyField, bound.field, bound.min, bound.max, *bound.value)
 			}
 		}
+		if err := validateFreshGateCalibration(session.FreshGate); err != nil {
+			return err
+		}
 	}
 	for _, decision := range cfg.AllRoutingDecisions() {
+		if err := validateDecisionFreshGate(&decision, policy); err != nil {
+			return err
+		}
 		if decision.SessionPolicy == nil || decision.SessionPolicy.ValueUSD == nil {
 			continue
 		}
@@ -98,6 +104,7 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"role", session.Questions.Role},
 			{"pace", session.Questions.Pace},
 			{"complexity", session.Questions.Complexity},
+			{"task_type", session.Questions.TaskType},
 		} {
 			if question.name != nil && *question.name != "" && !slices.ContainsFunc(rules, func(rule systemOneRuleName) bool { return rule.name == *question.name }) {
 				logging.Warnf("%s.questions.%s names %q, which no recipe declares as a systemone rule; the memory records no answer for it",

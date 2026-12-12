@@ -28,9 +28,10 @@ from recipe_lab.planning.planning_replay import (
     token_fit,
 )
 
-# The supported edit is exactly one primary lane, one overlap lane and one
-# rule-less fallback lane.
+# The ordered-fallback edit is exactly one primary lane, one overlap lane and
+# one rule-less fallback lane.
 SUPPORTED_LANES = 3
+REQUIREMENTS = {"context": "known_limits", "capabilities": "declared"}
 
 
 def score_value(value):
@@ -45,14 +46,33 @@ def references(rule, name):
     )
 
 
-def threshold_sites(recipe, strong, fast):
-    """The supported edit has one private binary signal and an ordered static fallback."""
+def _static(lane):
+    return (lane.get("algorithm") or {}).get("type") == "static"
+
+
+def _projection_inputs(recipe):
+    """SystemOne signals a projection consumes, so their predicate is not the cutoff."""
+    projections = recipe.get("projections")
+    if not isinstance(projections, dict):
+        return set()
+    names = set()
+    for score in projections.get("scores") or []:
+        if not isinstance(score, dict):
+            continue
+        for item in score.get("inputs") or []:
+            if isinstance(item, dict) and item.get("type") == "systemone":
+                names.add(str(item.get("name", "")).split(":", 1)[0])
+    return names
+
+
+def _ordered_fallback_sites(recipe, strong, fast):
+    """The Speed edit: one private binary signal and an ordered static fallback."""
     if strong == fast:
         return []
-    if recipe.get("strategy") != "priority" or recipe.get("candidate_requirements") != {
-        "context": "known_limits",
-        "capabilities": "declared",
-    }:
+    if (
+        recipe.get("strategy") != "priority"
+        or recipe.get("candidate_requirements") != REQUIREMENTS
+    ):
         return []
     lanes = recipe.get("decisions", [])
     priorities = [lane.get("priority") for lane in lanes]
@@ -78,6 +98,7 @@ def threshold_sites(recipe, strong, fast):
         return []
     result = []
     signals = recipe.get("signals", {}).get("systemone", [])
+    projected = _projection_inputs(recipe)
     for signal in signals:
         name = signal["name"]
         rules = primary.get("rules", {})
@@ -94,26 +115,103 @@ def threshold_sites(recipe, strong, fast):
             }
             or rules.get("operator") not in ("OR", "AND")
             or references(overlap["rules"], name)
-            or recipe.get("projections")
+            or name in projected
         ):
             continue
         result.append(
             {
                 "feature": "semantic_depth",
+                "shape": "ordered_fallback",
                 "signal": name,
                 "before": signal["predicate"]["gte"],
                 "primary": primary["name"],
                 "overlap": overlap["name"],
                 "fallback": fallback["name"],
                 "bindings": bindings,
+                "editable": True,
+                "requires": "plan-dev --depth-evidence, then a paired probe",
             }
         )
     return result
 
 
+def _direct_sites(recipe, strong, fast):
+    """Every signal one static decision consumes directly, independent of lane count."""
+    if strong == fast or recipe.get("strategy") != "priority":
+        return []
+    if recipe.get("candidate_requirements") != REQUIREMENTS:
+        return []
+    lanes = recipe.get("decisions", [])
+    priorities = [lane.get("priority") for lane in lanes]
+    names = [lane.get("name") for lane in lanes]
+    if (
+        not lanes
+        or len(set(names)) != len(lanes)
+        or any(type(p) is not int for p in priorities)
+        or len(set(priorities)) != len(lanes)
+    ):
+        return []
+    projected = _projection_inputs(recipe)
+    result = []
+    seen = set()
+    for signal in recipe.get("signals", {}).get("systemone", []):
+        name = signal.get("name")
+        if not isinstance(name, str) or name in seen or name in projected:
+            continue
+        seen.add(name)
+        predicate = signal.get("predicate")
+        if set(predicate or {}) != {"gte"} or not score_value(predicate["gte"]):
+            continue
+        consumers = [
+            lane for lane in lanes if references(lane.get("rules") or {}, name)
+        ]
+        if len(consumers) != 1 or not _static(consumers[0]):
+            continue
+        lane = consumers[0]
+        refs = lane.get("modelRefs", [])
+        if (
+            not refs
+            or any(not isinstance(r, dict) or set(r) != {"model"} for r in refs)
+            or any(r["model"] not in (strong, fast) for r in refs)
+        ):
+            continue
+        result.append(
+            {
+                "feature": "semantic_depth",
+                "shape": "direct_predicate",
+                "signal": name,
+                "before": predicate["gte"],
+                "decision": lane["name"],
+                "priority": lane["priority"],
+                "models": [r["model"] for r in refs],
+                "editable": False,
+                "reason": "a direct predicate has no editor; a semantic space is deferred to PR12",
+                "requires": "move one declared confidence predicate; declarations shared by several decisions or consumed through a projection are excluded",
+            }
+        )
+    return result
+
+
+def threshold_sites(recipe, strong, fast):
+    """Recognize the ordered Speed edit first, then direct single-decision predicates."""
+    sites = _ordered_fallback_sites(recipe, strong, fast)
+    covered = {site["signal"] for site in sites}
+    sites.extend(
+        site
+        for site in _direct_sites(recipe, strong, fast)
+        if site["signal"] not in covered
+    )
+    return sites
+
+
 def propose_threshold(doc, public_model, site, eligible_scores, protected_scores):
     """Move observed eligible scores below the lowest protected reasoning score."""
     original = require_isolated(doc, public_model)
+    check(
+        site.get("shape") == "ordered_fallback"
+        and {"bindings", "primary", "fallback"} <= set(site),
+        "threshold site differs from the target recipe",
+    )
     strong = site["bindings"][site["primary"]][0]
     fast = site["bindings"][site["fallback"]][0]
     check(
@@ -199,6 +297,10 @@ def add_candidate(path, doc, space, configs, tasks, cards):
     sites = space["inventory"].get("semantic_thresholds", [])
     site = next((s for s in sites if s["signal"] == packet["signal"]), None)
     check(site, "signal has no supported single-site priority edit")
+    check(
+        site.get("shape") == "ordered_fallback",
+        "depth evidence requires the ordered-fallback site, not a direct predicate",
+    )
     fast, strong = space["fast"], space["strong"]
     aliases = {m: cards[m].get("provider_model_id") or m for m in (fast, strong)}
     observed = {}
@@ -266,16 +368,21 @@ def add_candidate(path, doc, space, configs, tasks, cards):
         "parent_reasoning_scores": sorted(scores),
     }
     space["depth_evidence"] = result
+    intervals = []
     for lower in sorted(eligible_scores):
         higher = min((s for s in scores if s > lower), default=None)
         if higher is None:
             continue
-        # With only parent grades, probe the smallest observed change first.
+        # With only parent grades, one candidate per observed score interval.
         draft, predicate = propose_threshold(
             doc, space["public_model"], site, [lower], [higher]
         )
         data = yaml.safe_dump(draft, sort_keys=False, allow_unicode=True).encode()
+        # The first interval keeps the historical id and bytes; later
+        # intervals carry their own boundary so ids stay unique.
         ident = "semantic-threshold-" + site["signal"]
+        if intervals:
+            ident += f"-{lower:g}-{higher:g}"
         configs[ident] = data
         space["candidates"].append(
             {
@@ -290,11 +397,16 @@ def add_candidate(path, doc, space, configs, tasks, cards):
                 },
             }
         )
-        result["protected_score"] = higher
-        return by_trace
-    result["reason"] = (
-        "need a fast-eligible passing parent call and a higher observed reasoning score to protect"
-    )
+        if not intervals:
+            # The legacy single-interval field keeps the first protected score.
+            result["protected_score"] = higher
+        intervals.append({"lower": lower, "higher": higher, "id": ident})
+    if not intervals:
+        result["reason"] = (
+            "need a fast-eligible passing parent call and a higher observed reasoning score to protect"
+        )
+    elif len(intervals) > 1:
+        result["intervals"] = intervals
     return by_trace
 
 

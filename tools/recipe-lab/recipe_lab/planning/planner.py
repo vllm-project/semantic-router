@@ -32,6 +32,11 @@ def add_arguments(subs):
     inventory.add_argument("--config", required=True, type=Path)
     inventory.add_argument("--public-model", required=True)
     inventory.add_argument("--strong", required=True)
+    inventory.add_argument(
+        "--signal-evidence",
+        type=Path,
+        help="signal-evidence packet used to count re-routed requests per edit class",
+    )
     dev = subs.add_parser(
         "plan-dev", help="rank candidate probes using verified development requests"
     )
@@ -236,11 +241,27 @@ def reference_candidate(
 
 def inventory_for(doc, source_sha, public, strong, args):
     fast = args.fast
-    space = build_space(doc, public_model=public, strong=strong, fast=fast)
+    rendered = {}
+    space = build_space(
+        doc, public_model=public, strong=strong, fast=fast, rendered=rendered
+    )
+    packet = getattr(args, "signal_evidence", None)
+    if packet:
+        from recipe_lab.search.exposure import annotate  # noqa: PLC0415
+
+        space["exposure"] = annotate(
+            doc,
+            space,
+            packet,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=source_sha,
+        )
     cards = model_cards(doc)
     recipe = require_isolated(doc, public)
     candidates = list(space["candidates"])
-    configs = {}
+    configs = {key: value.encode("utf-8") for key, value in rendered.items()}
     if args.edit_space:
         from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
 
@@ -797,6 +818,18 @@ def next_probe(choices, evidence, space, feedback):
                 "action": "inspect_backend_limits",
                 "reason": "matched requests exceed a declared limit",
             }
+        sites = [
+            site
+            for site in space["inventory"].get("semantic_thresholds", [])
+            if site.get("shape") == "ordered_fallback"
+        ]
+        if sites and not space.get("depth_evidence"):
+            return {
+                "action": "collect_depth_observations",
+                "signals": [site["signal"] for site in sites],
+                "reason": "need complete development scores, competing decisions and fast eligibility for a passing task",
+                "input": "--depth-evidence",
+            }
         opaque = next(
             (
                 c
@@ -820,17 +853,6 @@ def next_probe(choices, evidence, space, feedback):
                     "send the same boundary requests through parent and candidate",
                     "compare winning decision, qualified backend and effective parameters",
                 ],
-            }
-        sites = space["inventory"].get("semantic_thresholds")
-        if sites:
-            return {
-                "action": "collect_depth_observations",
-                "signals": [site["signal"] for site in sites],
-                "reason": space.get("depth_evidence", {}).get(
-                    "reason",
-                    "need complete development scores, competing decisions and fast eligibility for a passing task",
-                ),
-                "input": "--depth-evidence",
             }
         if any(c["kind"] == "requires_probe" for c in space["candidates"]):
             return {

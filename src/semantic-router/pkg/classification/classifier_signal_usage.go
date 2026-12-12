@@ -44,7 +44,7 @@ func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
 	if !policy.Enabled {
 		return
 	}
-	for _, name := range []string{policy.Continuity, policy.Feedback, policy.Role, policy.Pace, policy.Complexity} {
+	for _, name := range []string{policy.Continuity, policy.Feedback, policy.Role, policy.Pace, policy.Complexity, policy.TaskType} {
 		if name == "" {
 			continue
 		}
