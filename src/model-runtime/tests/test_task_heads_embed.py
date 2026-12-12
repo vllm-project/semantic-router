@@ -296,3 +296,81 @@ def test_qwen3_embedder_on_the_native_decoder(tmp_path):
     )[0, -1]
     expected = (alone / (alone.norm() + 1e-12)).tolist()
     np.testing.assert_allclose(body["data"][0]["embedding"], expected, atol=1e-5)
+
+
+@pytest.mark.parametrize("option", ["encoder_compile", "encoder_bf16_autocast"])
+def test_qwen3_embedding_rejects_direct_engine_encoder_options(tmp_path, option):
+    from vllm_srun import dtypes
+
+    root = embed_packages.write_qwen3_embedding_package(tmp_path / "qw")
+    family = TaskHeadsFamily(RegistryOptions())
+    spec = dtypes.apply(
+        family.describe(family.verify(PackageRef(root))), "bfloat16", False
+    )
+    assert spec.encoder and not spec.kernel_variants
+    with pytest.raises(ValueError, match=f"{option}.*backbone 'qwen3'"):
+        NativeEngine().load(
+            spec,
+            CPUAccelerator(),
+            CPU,
+            EngineOptions(threads=1, **{option: True}),
+        )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"encoder_enable_compile": False, "encoder_enable_autocast": False},
+        {"encoder_enable_compile": True},
+        {"encoder_enable_autocast": True},
+    ],
+)
+def test_qwen3_embedding_runtime_encoder_options(tmp_path, monkeypatch, options):
+    from starlette.testclient import TestClient
+    from vllm_srun.api.app import create_app
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime
+
+    root = embed_packages.write_qwen3_embedding_package(tmp_path / "qw")
+    devices = CPUAccelerator().devices()
+    monkeypatch.setattr(
+        CPUAccelerator,
+        "devices",
+        lambda self: [replace(device, arch="aarch64") for device in devices],
+    )
+    for backend in ("cuda", "hip", "xpu"):
+        monkeypatch.setattr(torch.version, backend, None, raising=False)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("decoder-backed embeddings must not compile an encoder")
+
+    monkeypatch.setattr(torch, "compile", forbidden)
+    runtime = Runtime(
+        ServeConfig(
+            models=(
+                ModelConfig(model=str(root), device="cpu", dtype="bfloat16", **options),
+            ),
+            threads=1,
+        )
+    )
+    try:
+        enabled = next((name for name, value in options.items() if value), None)
+        if enabled:
+            with pytest.raises(ValueError, match=f"{enabled}.*backbone 'qwen3'"):
+                runtime.start(background=False)
+            return
+        runtime.start(background=False)
+        client = TestClient(create_app(runtime))
+        card = client.get("/v1/models").json()["data"][0]
+        assert card["engine_args"]["encoder_enable_compile"] is False
+        assert card["engine_args"]["encoder_enable_autocast"] is False
+        engine = runtime.lookup(None).model.engine_model
+        assert engine.encoder_compilation() is None
+        assert not engine.encoder_bf16_autocast
+        response = client.post("/v1/embeddings", json={"input": ["hello", "a cat"]})
+        assert response.status_code == 200, response.text
+        vectors = [item["embedding"] for item in response.json()["data"]]
+        assert len(vectors) == 2 and np.isfinite(vectors).all()
+    finally:
+        runtime.stop()

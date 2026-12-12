@@ -60,6 +60,10 @@ def engine_args_error(deployment: dict) -> str | None:
     shared = deployment.get("enable_shared_context")
     if shared is not None and not isinstance(shared, bool):
         return "enable_shared_context must be a boolean"
+    for name in ("encoder_enable_compile", "encoder_enable_autocast"):
+        value = deployment.get(name)
+        if value is not None and not isinstance(value, bool):
+            return f"{name} must be a boolean"
     limit = deployment.get("max_model_len")
     if limit is not None:
         if not _is_int(limit) or limit < 1:

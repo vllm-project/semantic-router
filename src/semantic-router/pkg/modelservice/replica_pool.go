@@ -120,6 +120,8 @@ func (p *replicaPool) workerCard(w replicaWorker) (ModelCard, error) {
 		if card.ModelSHA256 == "" {
 			return ModelCard{}, fmt.Errorf("replica does not report model identity")
 		}
+	} else if field := encoderArgsMismatch(p.declaration, card.EngineArgs); field != "" {
+		return ModelCard{}, fmt.Errorf("replica %s does not match deployment", field)
 	}
 	return card, nil
 }
@@ -489,6 +491,18 @@ func engineArgsMismatch(declaration config.ModelDeployment, args EngineArgs) str
 		return "dtype"
 	case declaration.EnableSharedContext != nil && *declaration.EnableSharedContext != args.EnableSharedContext:
 		return "enable_shared_context"
+	}
+	return encoderArgsMismatch(declaration, args)
+}
+
+// Encoder settings are assertions even for a single attached worker. Missing
+// observations from older runtimes must not silently satisfy explicit settings.
+func encoderArgsMismatch(declaration config.ModelDeployment, args EngineArgs) string {
+	if declaration.EncoderEnableCompile != nil && (args.EncoderEnableCompile == nil || *declaration.EncoderEnableCompile != *args.EncoderEnableCompile) {
+		return "encoder_enable_compile"
+	}
+	if declaration.EncoderEnableAutocast != nil && (args.EncoderEnableAutocast == nil || *declaration.EncoderEnableAutocast != *args.EncoderEnableAutocast) {
+		return "encoder_enable_autocast"
 	}
 	return ""
 }

@@ -6,6 +6,7 @@ import pytest
 import torch
 from torch import nn
 from vllm_srun.accel import onednn
+from vllm_srun.accel.cpu import native_bf16
 from vllm_srun.accel.onednn import PackedLinear
 from vllm_srun.engines.native.reduced import (
     linear_bytes,
@@ -54,7 +55,7 @@ def test_packed_linear_reports_an_unsupported_cpu(monkeypatch):
 
 
 def runnable(kind):
-    reason = unavailable(kind, CPU)
+    reason = unavailable(kind, CPU, native_bf16())
     if reason:
         pytest.skip(reason)
 

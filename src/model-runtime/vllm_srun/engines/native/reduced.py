@@ -90,9 +90,7 @@ def unavailable(
     if kind in ("int8", "float32-packed") and device.type != "cpu":
         return f"{kind} copies run on CPUs"
     if kind == "bfloat16" and device.type == "cpu" and not native_bf16:
-        return (
-            "this CPU computes BF16 without native instructions (AVX-512 BF16 or AMX)"
-        )
+        return "this CPU computes BF16 without native instructions (AArch64 BF16, AVX-512 BF16 or AMX)"
     if kind == "float32-packed":
         return onednn.unavailable_reason()
     if kind == "int8" and "fbgemm" not in torch.backends.quantized.supported_engines:

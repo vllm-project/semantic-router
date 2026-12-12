@@ -60,7 +60,11 @@ class EngineArgs:
     model's family. ``max_model_len`` is the most input tokens one question of
     a Decision model may have: it lowers the package's limit, never raises it,
     and a longer question fails with ``max_length_exceeded`` before any
-    forward; None keeps the package's limit.
+    forward; None keeps the package's limit. ``encoder_enable_compile`` selects
+    native CPU encoder compilation with freezing; ``encoder_enable_autocast``
+    independently permits encoder-only BF16 autocast. For each, None resolves
+    automatically at model placement, True requests enablement and False
+    disables it. Explicit dtype takes precedence over autocast selection.
     """
 
     max_num_seqs: int | None = None
@@ -69,8 +73,14 @@ class EngineArgs:
     dtype: str = "auto"
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    encoder_enable_compile: bool | None = None
+    encoder_enable_autocast: bool | None = None
 
     def __post_init__(self) -> None:
+        for name in ("encoder_enable_compile", "encoder_enable_autocast"):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, bool):
+                raise ValueError(f"{name} must be a boolean")
         if self.max_num_seqs is not None:
             if isinstance(self.max_num_seqs, bool) or not isinstance(
                 self.max_num_seqs, int
@@ -118,6 +128,8 @@ class EngineArgs:
             "dtype": self.dtype,
             "enable_shared_context": shared_context,
             "max_model_len": self.max_model_len,
+            "encoder_enable_compile": self.encoder_enable_compile,
+            "encoder_enable_autocast": self.encoder_enable_autocast,
         }
 
 
@@ -156,6 +168,8 @@ class ModelConfig:
     dtype: str | None = None
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    encoder_enable_compile: bool | None = None
+    encoder_enable_autocast: bool | None = None
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""

@@ -83,6 +83,72 @@ def test_engine_arguments_default_to_merging_requests():
     ).engine_args.enable_shared_context
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("name", ["encoder_enable_compile", "encoder_enable_autocast"])
+def test_independent_encoder_flag(name, enabled):
+    args = build_parser().parse_args(
+        [
+            "serve",
+            "m",
+            f"--{'' if enabled else 'no-'}{name.replace('_enable_', '-')}",
+        ]
+    )
+    config = config_from_args(args)
+    assert getattr(config.engine_args, name) is enabled
+    other = (
+        "encoder_enable_autocast"
+        if name == "encoder_enable_compile"
+        else "encoder_enable_compile"
+    )
+    assert getattr(config.engine_args, other) is None
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_per_model_encoder_flags_override_process_defaults(tmp_path, enabled):
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        "models:\n"
+        "  - model: m\n"
+        f"    encoder_enable_compile: {str(enabled).lower()}\n"
+        f"    encoder_enable_autocast: {str(not enabled).lower()}\n"
+    )
+    config = config_from_args(
+        build_parser().parse_args(
+            [
+                "serve",
+                "--models",
+                str(path),
+                "--no-encoder-compile" if enabled else "--encoder-compile",
+                "--encoder-autocast" if enabled else "--no-encoder-autocast",
+            ]
+        )
+    )
+    effective = config.models[0].engine_args(config.engine_args)
+    assert effective.encoder_enable_compile is enabled
+    assert effective.encoder_enable_autocast is not enabled
+
+
+@pytest.mark.parametrize("name", ["encoder-compile", "encoder-autocast"])
+@pytest.mark.parametrize("value", ["true", "false", "invalid"])
+def test_encoder_cli_switches_reject_assigned_values(name, value):
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["serve", "m", f"--{name}={value}"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("value", [1, "true"])
+@pytest.mark.parametrize("name", ["encoder_enable_compile", "encoder_enable_autocast"])
+def test_encoder_flags_reject_non_booleans(name, value):
+    with pytest.raises(ValueError, match=f"{name} must be a boolean"):
+        EngineArgs(**{name: value})
+
+
+def test_omitted_encoder_flags_defer_automatic_selection_to_the_worker():
+    config = config_from_args(build_parser().parse_args(["serve", "m"]))
+    assert config.engine_args.encoder_enable_compile is None
+    assert config.engine_args.encoder_enable_autocast is None
+
+
 @pytest.mark.parametrize(
     "argv, message",
     [

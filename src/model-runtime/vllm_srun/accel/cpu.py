@@ -115,12 +115,42 @@ def x86_vendor() -> str | None:
 
 
 def native_bf16() -> bool:
-    """Whether the CPU kernels compute BF16 natively: AVX-512 BF16 or AMX, and oneDNN not capped below them."""
+    """Whether BF16 is native: AArch64 BF16 or x86 BF16/AMX, respecting x86 oneDNN caps."""
+    if platform.machine().lower() in ("aarch64", "arm64"):
+        # Do not infer BF16 support from SVE alone.
+        capabilities = getattr(torch.cpu, "get_capabilities", None)
+        if capabilities is None:
+            return False
+        features = capabilities()
+        return bool(features.get("bf16") or features.get("sve_bf16"))
     cap = os.environ.get("ONEDNN_MAX_CPU_ISA") or os.environ.get("DNNL_MAX_CPU_ISA")
     if cap and cap.upper() in EMULATED_BF16_ISAS:
         return False
     probes = ("_is_avx512_bf16_supported", "_is_amx_tile_supported")
     return any(getattr(torch.cpu, probe, lambda: False)() for probe in probes)
+
+
+def native_int8() -> bool:
+    """Whether the CPU has INT8 dot-product/matrix instructions, not backend availability.
+
+    False does not mean INT8 cannot run; True does not identify the kernel
+    oneDNN selects or promise a speedup over floating-point execution.
+    """
+    capabilities = getattr(torch.cpu, "get_capabilities", None)
+    if capabilities is None:
+        return bool(getattr(torch.cpu, "_is_vnni_supported", lambda: False)())
+    features = capabilities()
+    return any(
+        features.get(feature, False)
+        for feature in (
+            "dot",
+            "i8mm",
+            "avx_vnni",
+            "avx512_vnni",
+            "avx_vnni_int8",
+            "amx_int8",
+        )
+    )
 
 
 def device_thread() -> ThreadPoolExecutor:
@@ -231,6 +261,7 @@ class CPUAccelerator(Accelerator):
         return {
             "bf16_autocast": False,
             "native_bf16": device.bf16,
+            "native_int8": native_int8(),
             "graphs": False,
             "triton": False,
             # A private flag: a PyTorch that drops it is taken to have LAPACK,

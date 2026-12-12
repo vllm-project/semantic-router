@@ -47,6 +47,8 @@ SERVE_OPTION_GROUPS = (
             "batch_window_ms",
             "dtype",
             "enable_shared_context",
+            "encoder_enable_compile",
+            "encoder_enable_autocast",
         ),
     ),
     OptionGroup(

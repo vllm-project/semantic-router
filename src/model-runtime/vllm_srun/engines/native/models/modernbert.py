@@ -46,8 +46,8 @@ BAND_FROM = {"cpu": 1024, "cuda": 2048}
 # mask it copies for them stay this small on rows of any length.
 BAND_CALL_TOKENS = 4096
 DEFAULT_THETA = {FULL: 160_000.0, SLIDING: 10_000.0}
-# cos / sin per layer type for each grid width of a layout.
-Rotary = dict[int, dict[str, tuple[torch.Tensor, torch.Tensor]]]
+# cos / sin per layer type for each grid, in layout order (not width-keyed).
+Rotary = tuple[dict[str, tuple[torch.Tensor, torch.Tensor]], ...]
 ACTIVATIONS: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
     "gelu": F.gelu,
     "gelu_pytorch_tanh": lambda x: F.gelu(x, approximate="tanh"),
@@ -233,6 +233,14 @@ class Band:
     window: int
     mask: torch.Tensor
 
+    def call_blocks(self, device_type: str) -> int:
+        """Number of query blocks per SDPA call, shared with region dispatch."""
+        return (
+            max(1, BAND_CALL_TOKENS // self.block)
+            if device_type == "cpu"
+            else self.mask.shape[2]
+        )
+
 
 def band(
     key_valid: torch.Tensor | None,
@@ -272,7 +280,7 @@ def banded_attention(
     """
     rows, heads, width, dim = query.shape
     count, block = blocks.mask.shape[2], blocks.block
-    step = count if query.device.type != "cpu" else max(1, BAND_CALL_TOKENS // block)
+    step = blocks.call_blocks(query.device.type)
     if step >= count:
         return _band_call(kernels, query, key, value, blocks, scale, 0, count)
     out = query.new_empty(rows, heads, width, dim)
@@ -369,6 +377,48 @@ class Layout:
     order: torch.Tensor | None = None
     restore: torch.Tensor | None = None
     sizes: tuple[int, ...] = ()
+
+    def compile_region(self) -> tuple[Any, ...]:
+        """Host-side structural key; tensor values and dynamic sizes stay guarded.
+
+        Banded attention unrolls one call per group of blocks. Masks and packed
+        layouts also select different Python branches. Do not key on widths:
+        neighboring lengths with the same structure should share a graph.
+        """
+        groups = []
+        for group in self.groups:
+            blocks = group.band
+            band_region = None
+            if blocks is not None:
+                step = blocks.call_blocks(blocks.mask.device.type)
+                band_region = (
+                    blocks.block,
+                    blocks.window,
+                    (blocks.mask.shape[2] + step - 1) // step,
+                    group.width % blocks.block == 0,
+                )
+            masks = tuple(
+                (
+                    kind,
+                    (
+                        None
+                        if mask is None
+                        else (mask.dtype, tuple(min(size, 2) for size in mask.shape))
+                    ),
+                )
+                for kind, mask in group.masks.items()
+            )
+            groups.append(
+                (
+                    group.packed,
+                    group.index is not None,
+                    min(group.rows, 2),
+                    min(group.width, 2),
+                    masks,
+                    band_region,
+                )
+            )
+        return (self.order is not None, self.restore is not None, tuple(groups))
 
     def split(self, tokens: torch.Tensor) -> list[tuple[Group, torch.Tensor]]:
         """Each group with its slice of the layers' token-major values."""
@@ -547,18 +597,20 @@ class ModernBertAttention(nn.Module):
         layout: Layout,
         kernels: KernelSet,
     ) -> torch.Tensor:
-        """``rotary`` holds each grid width's cos / sin per layer type."""
+        """``rotary`` holds each grid's cos / sin per layer type, in layout order."""
         parts = [
             group.to_tokens(
                 self.attend(
                     group.to_rows(projected),
-                    rotary[group.width][kind],
+                    rotary[index][kind],
                     kind,
                     group,
                     kernels,
                 )
             )
-            for group, projected in layout.split(self.Wqkv(hidden_states))
+            for index, (group, projected) in enumerate(
+                layout.split(self.Wqkv(hidden_states))
+            )
         ]
         out: torch.Tensor = self.Wo(parts[0] if len(parts) == 1 else torch.cat(parts))
         return out
@@ -721,12 +773,11 @@ class ModernBertBackbone(nn.Module):
         out: dict[int, torch.Tensor] = {}
         if 0 in exits:
             out[0] = exit_state(0, hidden_states)
-        # One table per grid width: cos / sin of a longer table's prefix can differ
+        # One table per grid: cos / sin of a longer table's prefix can differ
         # in the last bit (vectorized tails), and Transformers computes its own width.
-        rotary = {
-            width: self.rotary_emb(hidden_states, width)
-            for width in {group.width for group in layout.groups}
-        }
+        rotary = tuple(
+            self.rotary_emb(hidden_states, group.width) for group in layout.groups
+        )
         for count, layer in enumerate(self.layers[: max(exits)], start=1):
             hidden_states = layer(hidden_states, rotary, layout, self.kernels)
             if count in exits:

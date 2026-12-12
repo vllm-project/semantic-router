@@ -201,7 +201,7 @@ func TestManagedCommandAndModelsFile(t *testing.T) {
 	}
 	seqs, shared, inputs := 4, false, 32000
 	plan := planProcesses(map[string]config.ModelDeployment{
-		"kai": {Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/Decision-2.0-Kai-0.6B", Revision: strings.Repeat("b", 40), Device: "cpu", MaxNumSeqs: &seqs, EnableSharedContext: &shared, MaxModelLen: &inputs},
+		"kai": {Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/Decision-2.0-Kai-0.6B", Revision: strings.Repeat("b", 40), Device: "cpu", MaxNumSeqs: &seqs, EnableSharedContext: &shared, MaxModelLen: &inputs, EncoderEnableCompile: &shared, EncoderEnableAutocast: &shared},
 	}, nil, "", 0, "")[0]
 	path := filepath.Join(t.TempDir(), "models.json")
 	if err := plan.writeModelsFile(path); err != nil {
@@ -215,6 +215,9 @@ func TestManagedCommandAndModelsFile(t *testing.T) {
 	}
 	if !strings.Contains(file, `"max_model_len": 32000`) {
 		t.Fatalf("models file must pass max_model_len: %s", data)
+	}
+	if !strings.Contains(file, `"encoder_enable_compile": false`) || !strings.Contains(file, `"encoder_enable_autocast": false`) {
+		t.Fatalf("encoder options must preserve explicit false: %s", data)
 	}
 	if strings.Contains(file, "profile") || strings.Contains(file, "dtype") || strings.Contains(file, "max_num_batched_tokens") {
 		t.Fatalf("unset engine arguments must keep the runtime's defaults: %s", data)
@@ -633,7 +636,7 @@ func TestEncodeQuestionSendsNullForMissingDescriptions(t *testing.T) {
 func fakeModels(entries []modelEntry) *runtimetest.Runtime {
 	models := make([]runtimetest.Model, 0, len(entries))
 	for _, entry := range entries {
-		model := runtimetest.Model{ID: entry.Name}
+		model := runtimetest.Model{ID: entry.Name, EncoderEnableCompile: entry.EncoderEnableCompile, EncoderEnableAutocast: entry.EncoderEnableAutocast}
 		switch {
 		case strings.Contains(entry.Model, "Encoder-307M-PII"):
 			model.Heads = []runtimetest.Head{{Name: "default", Kind: "token", Labels: []string{"O", "B-PERSON", "I-PERSON"}}}

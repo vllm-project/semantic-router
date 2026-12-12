@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 import torch
-from vllm_srun.accel import gpu
+from vllm_srun.accel import cpu, gpu
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.accel.rocm import ROCmAccelerator
@@ -58,11 +58,103 @@ def test_parse_device():
     [(False, False, False), (True, False, True), (False, True, True)],
 )
 def test_cpu_devices_report_native_bf16(monkeypatch, avx512_bf16, amx, native):
+    monkeypatch.setattr(cpu.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(torch.cpu, "_is_avx512_bf16_supported", lambda: avx512_bf16)
     monkeypatch.setattr(torch.cpu, "_is_amx_tile_supported", lambda: amx)
     (device,) = CPUAccelerator().devices()
     assert device.bf16 is native
     assert CPUAccelerator().capabilities(device)["native_bf16"] is native
+
+
+@pytest.mark.parametrize("arch", ["aarch64", "ARM64"])
+@pytest.mark.parametrize(
+    "features",
+    [
+        {},
+        {"bf16": True},
+        {"sve_bf16": True},
+        {"sve": True},
+        {"bf16": False, "sve_bf16": False},
+        {"avx512_bf16": True, "amx_bf16": True},
+    ],
+)
+def test_aarch64_bf16_uses_torch_capabilities_when_available(
+    monkeypatch, arch, features
+):
+    monkeypatch.setattr(cpu.platform, "machine", lambda: arch)
+    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: features, raising=False)
+    (device,) = CPUAccelerator().devices()
+    native = bool(features.get("bf16") or features.get("sve_bf16"))
+    assert device.bf16 is native
+    assert CPUAccelerator().capabilities(device)["native_bf16"] is native
+    assert CPUAccelerator().capabilities(device)["bf16_autocast"] is False
+    suffix = "bf16_native" if native else "bf16_emulated"
+    assert CPUAccelerator().golden_reference(device).endswith(suffix)
+
+
+def test_aarch64_bf16_is_conservative_on_older_torch(monkeypatch):
+    monkeypatch.setattr(cpu.platform, "machine", lambda: "aarch64")
+    monkeypatch.delattr(torch.cpu, "get_capabilities", raising=False)
+    monkeypatch.setattr(torch.cpu, "_is_avx512_bf16_supported", lambda: True)
+    monkeypatch.setattr(torch.cpu, "_is_amx_tile_supported", lambda: True)
+    assert cpu.native_bf16() is False
+
+
+@pytest.mark.parametrize(
+    ("features", "native"),
+    [
+        ({}, False),
+        ({"sve": True, "bf16": True}, False),
+        ({"avx2": True, "amx_tile": True}, False),
+        ({"dot": False, "i8mm": False}, False),
+        ({"dot": True}, True),
+        ({"i8mm": True}, True),
+        ({"avx_vnni": True}, True),
+        ({"avx512_vnni": True}, True),
+        ({"avx_vnni_int8": True}, True),
+        ({"amx_int8": True}, True),
+    ],
+)
+def test_native_int8_reports_instructions_not_general_simd_support(
+    monkeypatch, features, native
+):
+    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: features, raising=False)
+    assert cpu.native_int8() is native
+    (device,) = CPUAccelerator().devices()
+    assert CPUAccelerator().capabilities(device)["native_int8"] is native
+
+
+@pytest.mark.parametrize("vnni", [False, True])
+def test_native_int8_uses_the_existing_vnni_probe_on_older_torch(monkeypatch, vnni):
+    monkeypatch.delattr(torch.cpu, "get_capabilities", raising=False)
+    monkeypatch.setattr(torch.cpu, "_is_vnni_supported", lambda: vnni, raising=False)
+    assert cpu.native_int8() is vnni
+
+
+def test_native_int8_is_conservative_without_a_probe(monkeypatch):
+    monkeypatch.delattr(torch.cpu, "get_capabilities", raising=False)
+    monkeypatch.delattr(torch.cpu, "_is_vnni_supported", raising=False)
+    assert cpu.native_int8() is False
+
+
+@pytest.mark.parametrize(
+    ("capability", "feature"), [("native_bf16", "bf16"), ("native_int8", "dot")]
+)
+@pytest.mark.parametrize("supported", [False, True])
+def test_aarch64_cpu_placement_checks_detected_capabilities(
+    monkeypatch, capability, feature, supported
+):
+    monkeypatch.setattr(cpu.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(
+        torch.cpu, "get_capabilities", lambda: {feature: supported}, raising=False
+    )
+    spec = replace(SPEC, requires={"cpu": (capability,)})
+    if supported:
+        placement = place(spec, "cpu", 1000)
+        assert placement.accelerator.capabilities(placement.device)[capability]
+    else:
+        with pytest.raises(UnsupportedDeviceError, match=capability):
+            place(spec, "cpu", 1000)
 
 
 def test_cpu_placement_and_budget():

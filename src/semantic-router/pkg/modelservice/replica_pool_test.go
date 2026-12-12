@@ -18,6 +18,53 @@ import (
 
 const poolArtifact = "vllm-sr/Decision-2.0-Kai-0.6B"
 
+func TestAttachedEncoderOptionsAreAssertionsForOneOrManyWorkers(t *testing.T) {
+	enabled, disabled := true, false
+	for _, count := range []int{1, 2} {
+		for _, wanted := range []*bool{nil, &disabled, &enabled} {
+			for _, observed := range []*bool{nil, &disabled, &enabled} {
+				for _, name := range []string{"encoder_enable_compile", "encoder_enable_autocast"} {
+					models := make([]runtimetest.Model, count)
+					declaration := config.ModelDeployment{}
+					for i := range models {
+						models[i] = runtimetest.Model{ID: "worker", Joint: true}
+						if name == "encoder_enable_compile" {
+							declaration.EncoderEnableCompile, models[i].EncoderEnableCompile = wanted, observed
+						} else {
+							declaration.EncoderEnableAutocast, models[i].EncoderEnableAutocast = wanted, observed
+						}
+					}
+					lease, _ := testDeclaredReplicaPool(t, declaration, models...)
+					_, ok := lease.CurrentCard("primary")
+					matches := wanted == nil || (observed != nil && *observed == *wanted)
+					if ok != matches {
+						t.Fatalf("%s workers=%d wanted=%v observed=%v: ready=%v", name, count, wanted, observed, ok)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestEncoderOptionsArePartOfManagedWorkerIdentity(t *testing.T) {
+	enabled, disabled := true, false
+	d := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "models/encoder", Device: "cpu"}
+	key := func() string {
+		return planProcesses(map[string]config.ModelDeployment{"primary": d}, nil, "", 4, "cpu")[0].key
+	}
+	seen := make(map[string]bool)
+	for _, compile := range []*bool{nil, &disabled, &enabled} {
+		for _, autocast := range []*bool{nil, &disabled, &enabled} {
+			d.EncoderEnableCompile, d.EncoderEnableAutocast = compile, autocast
+			identity := key()
+			if seen[identity] {
+				t.Fatal("changing either encoder option must replace the managed worker")
+			}
+			seen[identity] = true
+		}
+	}
+}
+
 func testReplicaPool(t *testing.T, models ...runtimetest.Model) (*Lease, []*runtimetest.Runtime) {
 	t.Helper()
 	return testDeclaredReplicaPool(t, config.ModelDeployment{}, models...)

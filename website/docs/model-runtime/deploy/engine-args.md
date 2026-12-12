@@ -31,6 +31,8 @@ global:
 | `--batch-window-ms` | `batch_window_ms` | `2.0` | How long the scheduler waits after the first request to collect more. |
 | `--dtype` | `dtype` | `auto` | Precision the model computes in: `auto`, `float32`, `bfloat16` or `float16`. |
 | `--enable-shared-context`, `--no-enable-shared-context` | `enable_shared_context` | the model family's | Compute the shared state of a multi-question decision request once. |
+| `--encoder-compile`, `--no-encoder-compile` | `encoder_enable_compile` | automatic ([below](#cpu-encoder-optimizations)) | Compile text encoders with freezing. |
+| `--encoder-autocast`, `--no-encoder-autocast` | `encoder_enable_autocast` | automatic ([below](#cpu-encoder-optimizations)) | Permit encoder-only BF16 autocast. |
 | `--max-model-len` | `max_model_len` | the package's limit | Most input tokens one question of a Decision model may have; lowers the package's limit ([below](#input-limit)). |
 
 ## Batching
@@ -190,6 +192,61 @@ only `auto`.
 To hold a Decision 3.0 model in fewer bits, serve one of its
 [quantized packages](../quantization/overview.md) instead: a quantized package
 is its own model, with its own answers.
+
+## CPU encoder optimizations
+
+Both options target nonquantized FP32/BF16 native CPU text encoders
+without reduced copies, including compatible non-Vela models.
+Explicit `false` disables only that option.
+Unsupported explicit enablement fails rather than silently falling back.
+Supported backbones are BERT, ModernBERT and UltraBERT. Decoder-backed embedders
+such as Qwen3-Embedding do not support either option, even with explicit BF16
+weights: omitted options stay off and explicit `true` is rejected.
+
+The options resolve independently on the selected worker:
+
+| Execution environment | Compile when omitted | Autocast permission when omitted | Explicit enablement |
+| --- | --- | --- | --- |
+| Compatible AArch64 CPU encoder on Linux, CPU-only torch with required compiler features | On | On | Supported |
+| Compatible AArch64 CPU encoder on a non-Linux OS | Off | On | Compilation requires compiler features |
+| Compatible AArch64 CPU encoder, CUDA/ROCm/XPU torch build | Off | On | Compilation requires compiler features |
+| Compatible AArch64 CPU encoder, missing compiler features | Off | On | Compilation rejected |
+| Compatible non-AArch64 CPU encoder | Off | Off | Compilation requires compiler features |
+| Unsupported backbone, engine, device or weight layout/precision | Off | Off | Rejected |
+
+Compiler features are checked at model placement, without imposing a newer
+minimum PyTorch version. A GPU-enabled torch build does not opt into compilation
+even when the selected device is CPU. The Linux restriction applies only to the
+default; other operating systems can still opt in explicitly. Autocast permission
+does not itself imply BF16 execution; the precision requirements below still apply.
+
+Both CLIs use paired switches; omission leaves automatic selection intact.
+YAML/JSON deployments and `vllm-srun --models` use the snake_case deployment
+fields with Boolean values:
+
+```bash
+vllm-srun serve vllm-sr/vela3-fast --device cpu --encoder-compile --encoder-autocast
+```
+
+Autocast requires `dtype: auto`, FP32 weights and native BF16 hardware; otherwise
+it has no effect. Explicit `float32` prevents it;
+explicit `bfloat16` uses BF16 weights. Heads, decoders and image/audio towers are
+unchanged. Neither option supports FP16 weights.
+
+Per-model values override process defaults; omitted `vllm-sr serve` flags preserve
+saved settings. Changed managed settings replace the worker; attached runtime settings
+are checked, not applied. `/v1/models` reports resolved selections in `engine_args`.
+
+Compilation includes freezing, requires a C++ toolchain and adds startup time and
+memory. Unseen shapes may compile after readiness: warm representative traffic
+before measuring latency. Compiler failures propagate without eager fallback.
+Original weights and eager reference forwards remain unchanged.
+
+These defaults are **experimental**. Accuracy evidence covers `vela3-fast`,
+`vela3.1-fast`, `vela3.1-pico-150m` and `vela3.1-pico-380m` on Neoverse V2 with
+PyTorch 2.14.1+cpu. Primary predictions agree with FP32 eager on 99.91% of the
+sampled pairs, see the
+[accuracy record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-encoder-accuracy.md) for task metrics and sampling methodology.
 
 ## Shared context
 

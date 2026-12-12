@@ -41,16 +41,18 @@ func (p *processPlan) attachedClientKey() string {
 
 // modelEntry is one model of a --models file; unset engine arguments keep the runtime's defaults.
 type modelEntry struct {
-	Model               string   `json:"model"`
-	Revision            string   `json:"revision,omitempty"`
-	Name                string   `json:"name"`
-	Device              string   `json:"device"`
-	MaxNumSeqs          *int     `json:"max_num_seqs,omitempty"`
-	MaxNumBatchedTokens *int     `json:"max_num_batched_tokens,omitempty"`
-	BatchWindowMS       *float64 `json:"batch_window_ms,omitempty"`
-	Dtype               string   `json:"dtype,omitempty"`
-	EnableSharedContext *bool    `json:"enable_shared_context,omitempty"`
-	MaxModelLen         *int     `json:"max_model_len,omitempty"`
+	Model                 string   `json:"model"`
+	Revision              string   `json:"revision,omitempty"`
+	Name                  string   `json:"name"`
+	Device                string   `json:"device"`
+	MaxNumSeqs            *int     `json:"max_num_seqs,omitempty"`
+	MaxNumBatchedTokens   *int     `json:"max_num_batched_tokens,omitempty"`
+	BatchWindowMS         *float64 `json:"batch_window_ms,omitempty"`
+	Dtype                 string   `json:"dtype,omitempty"`
+	EnableSharedContext   *bool    `json:"enable_shared_context,omitempty"`
+	EncoderEnableCompile  *bool    `json:"encoder_enable_compile,omitempty"`
+	EncoderEnableAutocast *bool    `json:"encoder_enable_autocast,omitempty"`
+	MaxModelLen           *int     `json:"max_model_len,omitempty"`
 }
 
 // planProcesses assigns every logical deployment worker its own process. The
@@ -91,6 +93,7 @@ func planProcesses(deployments map[string]config.ModelDeployment, command []stri
 					Model: deployment.Artifact, Revision: deployment.Revision, Name: name, Device: device,
 					MaxNumSeqs: deployment.MaxNumSeqs, MaxNumBatchedTokens: deployment.MaxNumBatchedTokens, BatchWindowMS: deployment.BatchWindowMS,
 					Dtype: deployment.Dtype, EnableSharedContext: deployment.EnableSharedContext, MaxModelLen: deployment.MaxModelLen,
+					EncoderEnableCompile: deployment.EncoderEnableCompile, EncoderEnableAutocast: deployment.EncoderEnableAutocast,
 				}}
 				if device == "cpu" {
 					plan.threads = cpuThreads(cores)

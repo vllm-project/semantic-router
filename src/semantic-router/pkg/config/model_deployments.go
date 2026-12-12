@@ -38,6 +38,14 @@ type ModelDeployment struct {
 	// EnableSharedContext computes the shared state of a multi-question
 	// request once; unset leaves it to the model family (on for Decision 2.0).
 	EnableSharedContext *bool `yaml:"enable_shared_context,omitempty" json:"enable_shared_context,omitempty"`
+	// EncoderEnableCompile selects lazy native CPU encoder compilation with
+	// freezing; unset enables compatible AArch64 CPU encoders only with a CPU-only
+	// torch build supporting the required compiler features, off otherwise.
+	EncoderEnableCompile *bool `yaml:"encoder_enable_compile,omitempty" json:"encoder_enable_compile,omitempty"`
+	// EncoderEnableAutocast independently permits encoder-only BF16 autocast
+	// with dtype auto, FP32 weights and native BF16 hardware. Unset enables
+	// compatible AArch64 CPU encoders, off otherwise; explicit dtype wins.
+	EncoderEnableAutocast *bool `yaml:"encoder_enable_autocast,omitempty" json:"encoder_enable_autocast,omitempty"`
 	// MaxModelLen is the most input tokens one question of a local Decision
 	// deployment may have: it lowers the package's limit and never raises it.
 	// Unset keeps the package's limit; attached endpoints and replicas refuse it.

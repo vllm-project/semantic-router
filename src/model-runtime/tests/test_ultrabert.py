@@ -81,6 +81,7 @@ def test_padding_never_changes_a_rows_hidden_states(package) -> None:
 def test_cpu_key_masks_match_the_dense_masks_bit_for_bit(package, monkeypatch) -> None:
     module = backbone(package)
     monkeypatch.setattr(ultrabert, "LOCAL_QUERIES", 8)
+    monkeypatch.setattr(ultrabert, "SDPA_QUERY_BLOCKS", 6)
     torch.manual_seed(3)
     ids = torch.randint(1, 300, (3, 21))
     valid = torch.ones(3, 21, dtype=torch.bool)
@@ -94,12 +95,32 @@ def test_cpu_key_masks_match_the_dense_masks_bit_for_bit(package, monkeypatch) -
     assert torch.equal(found[module.num_layers], expected[module.num_layers])
 
 
-@pytest.mark.parametrize("width", [1057, 1089, 1121, 2100])
-def test_cpu_local_attention_chunks_match_one_dense_call(width) -> None:
-    # A tail of 33 to 97 queries after a 1,024-query chunk, and a full second
-    # chunk with a short tail, at the chunk size vela3-fast runs.
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize(
+    "width",
+    [
+        1023,
+        1024,
+        1025,
+        1057,
+        1089,
+        1121,
+        1791,
+        1792,
+        1793,
+        2048,
+        2049,
+        2100,
+        2815,
+        2816,
+        2817,
+    ],
+)
+def test_cpu_local_attention_chunks_match_one_dense_call(width, dtype) -> None:
+    # Cover full chunks and both sides of the short-tail merge boundaries at
+    # vela3-fast's real chunk size, including padded keys in a second row.
     torch.manual_seed(width)
-    query, key, value = (torch.randn(2, 2, width, 64) for _ in range(3))
+    query, key, value = (torch.randn(2, 2, width, 64, dtype=dtype) for _ in range(3))
     valid = torch.ones(2, width, dtype=torch.bool)
     valid[1, width - 300 :] = False
     dense = additive_masks(valid, 2, width, 64, torch.float32)[SLIDING]
@@ -111,6 +132,37 @@ def test_cpu_local_attention_chunks_match_one_dense_call(width) -> None:
     )
     found = ultrabert.local_attention(kernels, query, key, value, key_mask, 64, 0.125)
     assert torch.equal(found, expected)
+
+
+def test_cpu_local_attention_reuses_graphs_within_chunk_regions() -> None:
+    # Isolate Dynamo's chunk-region graph reuse from Inductor code generation.
+    graphs = []
+
+    def backend(graph, inputs):
+        graphs.append(graph)
+        return graph.forward
+
+    compiled = torch.compile(
+        ultrabert.local_attention, backend=backend, fullgraph=True, dynamic=True
+    )
+    kernels = reference_kernels("cpu")
+    regions = (
+        (530, 1045, 1546, 1088, 1552, 1023, 1024, 1025, 1791),
+        (1792, 1793, 2047, 2048, 2049, 2815),
+        (2816, 2817, 3072),
+    )
+    for expected_graphs, widths in enumerate(regions, 1):
+        for width in widths:
+            torch.manual_seed(width)
+            query, key, value = (torch.randn(1, 1, width, 8) for _ in range(3))
+            key_mask = torch.zeros(1, 1, 1, width)
+            with torch.no_grad():
+                expected = ultrabert.local_attention(
+                    kernels, query, key, value, key_mask, 64, 0.125
+                )
+                actual = compiled(kernels, query, key, value, key_mask, 64, 0.125)
+            assert torch.equal(actual, expected)
+            assert len(graphs) == expected_graphs
 
 
 def test_tokens_past_the_local_window_reach_a_token_only_through_global_layers(
