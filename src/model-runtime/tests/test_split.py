@@ -8,7 +8,7 @@ import pytest
 import torch
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.accel.kernels import reference_kernels
-from vllm_srun.engines.native import models
+from vllm_srun.engines.native import fast, models
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.engines.native.models.common import ALL_KEYS
 from vllm_srun.engines.native.models.forest import Forest, ForestShape
@@ -80,6 +80,23 @@ def test_a_split_backbone_answers_like_one_device():
     split.split_across(Split((CPU, CPU), (0, 0, 0, 0, 1, 1, 1, 1)))
     for want, got in zip(answers(whole, CPU), answers(split, CPU), strict=True):
         assert torch.equal(want, got)
+
+
+def test_stage_graphs_run_each_stage_like_one_device():
+    whole = backbone()
+    split = copy.deepcopy(whole)
+    split.kernels = whole.kernels
+    split.split_across(Split((CPU, CPU), (0, 0, 0, 1, 1, 1, 1, 1)))
+    graphs = fast.StageGraphs(split, fast.Masks())
+    assert [len(layers) for _, layers, _ in graphs.stages] == [3, 5]
+    ids = torch.randint(1, VOCAB, (3, 12), generator=torch.Generator().manual_seed(1))
+    for lengths in ([12, 9, 5], [12, 12, 12]):
+        mask = torch.zeros_like(ids)
+        for row, length in enumerate(lengths):
+            mask[row, :length] = 1
+        with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16):
+            assert torch.equal(whole(ids, mask), graphs(ids, mask, lengths))
+    assert [stage["eager"] for stage in graphs.receipt()] == [2, 2]
 
 
 def test_a_split_names_every_layer_in_order():

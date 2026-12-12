@@ -30,14 +30,19 @@ four scored panels), so it runs at the published precision by default:
   batches of Index traffic, led to GPU memory access faults. On CUDA the same
   runner also replays Vela 2.0's forest forward (``models/forest.py``) per
   exact forest shape; ROCm keeps forests eager, because an eager forward while
-  a forest graph of eight or more Vela-4B layers is alive faults there.
+  a forest graph of eight or more Vela-4B layers is alive faults there. A
+  split backbone (``vllm_srun.split``) runs one runner per stage
+  (``StageGraphs``), each capturing on its own device and within its budget.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 import types
 from collections.abc import Callable, Hashable
+from contextlib import nullcontext
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import torch
@@ -63,7 +68,12 @@ from .quantized import project
 
 if TYPE_CHECKING:
     from .models.qwen3 import Qwen3Backbone, Qwen3Layer
-    from .models.qwen3_5 import GatedAttention, GatedDeltaNet, Qwen3_5Layer
+    from .models.qwen3_5 import (
+        GatedAttention,
+        GatedDeltaNet,
+        Qwen3_5Backbone,
+        Qwen3_5Layer,
+    )
 
 FUSED_SLOTS: dict[str | None, tuple[str, ...]] = {
     "qwen3": ("add_rmsnorm", "residual_add", "silu_mul", "attn_prep"),
@@ -938,3 +948,84 @@ class Graphs:
 
     def receipt(self) -> dict[str, Any]:
         return {**self.stats, "cached": len(self.graphs)}
+
+
+class StageGraphs:
+    """Graphs of a split backbone's padded forward (``vllm_srun.split``), one ``Graphs`` per stage.
+
+    The embeddings and rotary tables run eager on the towers' device. Each
+    stage's layers, their masks and, after the last layer, the final norm are
+    captured per exact padded shape on the stage's device, made current, and
+    charged to that device's budget. A stage whose capture is refused runs
+    eager, as one device does.
+    """
+
+    def __init__(self, backbone: Qwen3_5Backbone, masks: Masks):
+        split = backbone.split
+        assert split is not None, "split the backbone before capturing its stages"
+        self.backbone = backbone
+        self.masks = masks
+        self.stages = [
+            (
+                split.devices[stage],
+                [backbone.layers[index] for index, _ in layers],
+                Graphs(backbone, masks),
+            )
+            for stage, layers in itertools.groupby(
+                enumerate(split.layers), lambda item: item[1]
+            )
+        ]
+
+    def __call__(
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, lengths: list[int]
+    ) -> torch.Tensor:
+        rows, length = input_ids.shape
+        padded = any(n != length for n in lengths)
+        hidden = self.backbone.embed_tokens(input_ids)
+        positions = (
+            torch.arange(length, device=hidden.device)
+            .view(1, 1, -1)
+            .expand(4, rows, -1)
+        )
+        cos, sin = self.backbone.rotary_emb(hidden, positions[1:])
+        for device, layers, graphs in self.stages:
+            inputs = tuple(
+                value.to(device) for value in (hidden, cos, sin, attention_mask)
+            )
+            with torch.cuda.device(device) if device.type == "cuda" else nullcontext():
+                hidden = graphs.run(
+                    (rows, length, padded),
+                    inputs,
+                    partial(self._stage, layers, padded),
+                    rows * length,
+                )
+        output: torch.Tensor = hidden.to(input_ids.device)
+        return output
+
+    def _stage(
+        self,
+        layers: list[nn.Module],
+        padded: bool,
+        hidden: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        attention_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        masks = self.masks.build(attention_mask, padded)
+        for layer in layers:
+            hidden = layer(
+                hidden,
+                (cos, sin),
+                masks["full"],
+                masks["linear"],
+                self.backbone.kernels,
+            )
+        if layers[-1] is self.backbone.layers[-1]:
+            hidden = self.backbone.norm(hidden)
+        return hidden
+
+    def receipt(self) -> list[dict[str, Any]]:
+        return [
+            {"device": str(device), **graphs.receipt()}
+            for device, _, graphs in self.stages
+        ]
