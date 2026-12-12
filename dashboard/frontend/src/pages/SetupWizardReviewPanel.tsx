@@ -41,6 +41,8 @@ interface ReviewActivatePanelProps {
   validationError: string | null
   activationState: SetupActivationState
   activationError: string | null
+  /** Warnings the save returned, such as a key moved into the key Secret. */
+  activationWarnings: RouterConfigWarning[]
   validatedCounts: {
     models: number
     decisions: number
@@ -81,6 +83,7 @@ export function ReviewActivatePanel({
   validationError,
   activationState,
   activationError,
+  activationWarnings,
   validatedCounts,
   modelsCount,
   generatedDecisions,
@@ -215,6 +218,7 @@ export function ReviewActivatePanel({
           </Alert>
         </div>
       ) : null}
+      <ConfigSaveWarnings warnings={activationWarnings} />
 
       <Collapsible
         open={open}

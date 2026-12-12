@@ -4,11 +4,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { ReviewActivatePanel } from './SetupWizardReviewPanel'
+import type { RouterConfigWarning } from '../utils/configSaveWarnings'
+import type { SetupActivationState } from './setupWizardSupport'
 
 const renderPanel = (overrides: {
   isReadonly?: boolean
   activationBlockedReason?: string | null
   activationNotice?: string | null
+  activationState?: SetupActivationState
+  activationWarnings?: RouterConfigWarning[]
 }) =>
   renderToStaticMarkup(
     createElement(ReviewActivatePanel, {
@@ -19,8 +23,9 @@ const renderPanel = (overrides: {
       listenerPort: 8899,
       validationState: 'valid',
       validationError: null,
-      activationState: 'idle',
+      activationState: overrides.activationState ?? 'idle',
       activationError: null,
+      activationWarnings: overrides.activationWarnings ?? [],
       validatedCounts: { models: 1, decisions: 1, signals: 0, canActivate: true },
       modelsCount: 1,
       generatedDecisions: 1,
@@ -68,5 +73,29 @@ describe('setup review panel activation states', () => {
     const source = readFileSync(new URL('./SetupWizardPage.tsx', import.meta.url), 'utf8')
     expect(source).toContain('activationBlockedReason !== null')
     expect(source).toMatch(/const setupCapability = useCapability\(['"]setup['"]\)/)
+  })
+
+  it('shows the saved key warning while a persisted 202 waits for a rollout', () => {
+    const message =
+      'the key moved to a new environment entry that the running pods read when they start'
+    const markup = renderPanel({
+      activationState: 'persisted',
+      activationWarnings: [
+        {
+          code: 'key_environment_restart_required',
+          field: 'providers.models[test-model].backend_refs[primary].api_key',
+          message,
+        },
+      ],
+    })
+    expect(markup).toContain('Saved; rollout required')
+    expect(markup).toContain('Saved. The Router reports a warning')
+    expect(markup).toContain(message)
+  })
+
+  it('passes the activation warnings from the response to the review panel', () => {
+    const source = readFileSync(new URL('./SetupWizardPage.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('setActivationWarnings(response.warnings ?? [])')
+    expect(source).toContain('activationWarnings={activationWarnings}')
   })
 })

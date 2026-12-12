@@ -876,6 +876,7 @@ const SetupWizardPage: React.FC = () => {
                           validationError={validationError}
                           activationState={activationState}
                           activationError={activationError}
+                          activationWarnings={activationWarnings}
                           validatedCounts={validatedCounts}
                           modelsCount={generatedCounts.models}
                           generatedDecisions={generatedCounts.decisions}
