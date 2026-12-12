@@ -60,6 +60,7 @@ SERVE_OPTION_GROUPS = (
             "minimal",
             "readonly",
             "algorithm",
+            "startup_timeout",
         ),
     ),
     OptionGroup(
@@ -78,7 +79,6 @@ SERVE_OPTION_GROUPS = (
             "dashboard_image",
             "with_dashboard",
             "with_observability",
-            "startup_timeout",
             "replace_active_config",
             "recipe_env_names",
             "device_ids",

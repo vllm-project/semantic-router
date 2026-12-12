@@ -94,6 +94,44 @@
         }
       }
     },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "storageClassName": {
+              "type": "string"
+            },
+            "accessMode": {
+              "type": "string",
+              "enum": [
+                "ReadWriteOnce",
+                "ReadWriteOncePod",
+                "ReadWriteMany"
+              ]
+            },
+            "size": {
+              "type": "string"
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "existingClaim": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "safetyGuards": {
       "type": "object",
       "additionalProperties": true,
@@ -101,6 +139,10 @@
         "rejectMultiReplicaLocalLearningState": {
           "type": "boolean",
           "description": "Reject multi-replica router renders when active config enables Router Learning request-time local state."
+        },
+        "requirePinnedImages": {
+          "type": "boolean",
+          "description": "Require effective Router and Dashboard image tags to be valid tags other than latest."
         }
       }
     },
@@ -233,6 +275,22 @@
         },
         "allowOpenBootstrap": {
           "type": "boolean"
+        },
+        "managementApi": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "existingSecret": {
+              "type": "string"
+            },
+            "existingSecretKey": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         },
         "replicaCount": {
           "type": "integer",

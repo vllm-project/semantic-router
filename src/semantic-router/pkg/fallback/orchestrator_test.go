@@ -661,3 +661,64 @@ func TestOrchestrator_EvaluateAttempt_2xxWithErrorIsFailedAttempt(t *testing.T) 
 		t.Errorf("failed attempt must be marked Discarded")
 	}
 }
+
+// One person's refused login or spent plan says nothing about the backend: with
+// per-user credentials a 429 never opens the breaker other requests share,
+// while a 503 still does.
+func TestPerUserRefusalsLeaveTheSharedBreakerClosed(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.RetryableStatusCodes = append(policy.RetryableStatusCodes, 401, 403, 429)
+	policy.CircuitBreaker = CircuitBreakerConfig{ConsecutiveFailures: 1, CooldownPeriod: time.Minute, HalfOpenProbes: 1}
+	safe := CommitState{}
+	for _, status := range []int{401, 403, 429} {
+		orch := NewOrchestrator(policy.ForPerUserCredentials(), nil)
+		exec := orch.NewExecutionRecord("req", "route", "claude")
+		orch.EvaluateAttempt(context.Background(), exec, AttemptOutcome{AttemptID: "a", Ordinal: 1, Model: "claude", Backend: "anthropic", StatusCode: status}, safe)
+		if state := orch.circuitBreaker.GetState("anthropic"); state != StateClosed {
+			t.Fatalf("%d opened the shared breaker: %s", status, state)
+		}
+	}
+	shared := NewOrchestrator(policy, nil)
+	shared.EvaluateAttempt(context.Background(), shared.NewExecutionRecord("req", "route", "m"), AttemptOutcome{AttemptID: "a", Ordinal: 1, Model: "m", Backend: "b", StatusCode: 429}, safe)
+	if state := shared.circuitBreaker.GetState("b"); state != StateOpen {
+		t.Fatalf("a server-key 429 left the breaker %s", state)
+	}
+	perUser := NewOrchestrator(policy.ForPerUserCredentials(), nil)
+	perUser.EvaluateAttempt(context.Background(), perUser.NewExecutionRecord("req", "route", "m"), AttemptOutcome{AttemptID: "a", Ordinal: 1, Model: "m", Backend: "b", StatusCode: 503}, safe)
+	if state := perUser.circuitBreaker.GetState("b"); state != StateOpen {
+		t.Fatalf("a 503 left the per-user breaker %s", state)
+	}
+}
+
+// A failed answer to a request that moved up its ladder falls back though the
+// policy does not list its status, and a client's cancellation still ends the
+// request.
+func TestAnEscalationFailureFallsBackWhateverThePolicyLists(t *testing.T) {
+	policy := DefaultEnabledPolicy()
+	orch := NewOrchestrator(policy, NewBackendCircuitBreaker(policy.CircuitBreaker))
+	commit := CommitState{BodyReplayable: true}
+
+	for _, test := range []struct {
+		name       string
+		attempt    AttemptOutcome
+		ctx        context.Context
+		fallsBack  bool
+		wantReason string
+	}{
+		{"a 500 the policy does not list", AttemptOutcome{Model: "top", Backend: "b1", StatusCode: 500, Error: errors.New("upstream returned status 500")}, context.Background(), false, ""},
+		{"the same 500 on an escalation", AttemptOutcome{Model: "top", Backend: "b2", StatusCode: 500, Error: errors.New("upstream returned status 500"), EscalationFailure: true}, context.Background(), true, "escalation_internal_server_error"},
+		{"an escalation the client canceled", AttemptOutcome{Model: "top", Backend: "b3", StatusCode: 500, Error: context.Canceled, EscalationFailure: true}, context.Background(), false, ""},
+	} {
+		exec := orch.NewExecutionRecord("req", "decision", "top")
+		result := orch.EvaluateAttempt(test.ctx, exec, test.attempt, commit)
+		if result.CanFallback != test.fallsBack {
+			t.Errorf("%s: can fall back %v (%s), want %v", test.name, result.CanFallback, result.Reason, test.fallsBack)
+		}
+		if test.wantReason != "" && exec.Attempts[0].TriggerClass != TriggerClass5xx {
+			t.Errorf("%s: trigger %q", test.name, exec.Attempts[0].TriggerClass)
+		}
+		if test.wantReason != "" && !exec.Attempts[0].Retryable {
+			t.Errorf("%s: attempt not retryable", test.name)
+		}
+	}
+}

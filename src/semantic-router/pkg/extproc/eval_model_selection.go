@@ -65,20 +65,20 @@ func (r *OpenAIRouter) SelectModelForEval(
 	var excluded int
 	if strict {
 		var err error
-		eligibleModelRefs, err = r.eligibleDemandModelRefs(requirements, decision.ModelRefs, input.Demand)
+		eligibleModelRefs, err = r.evalStrictEligibleModelRefs(&input, decision, requirements)
 		if err != nil {
 			return evalSelectionUnavailable(err.Error())
 		}
 		excluded = len(decision.ModelRefs) - len(eligibleModelRefs)
-		input.ContextTokenCount = input.Demand.InputTokens
 	} else {
-		if r.contextIneligibleAlgorithmModelCount(decision, input.ContextTokenCount) > 0 {
-			return evalSelectionUnavailable("an explicitly configured algorithm model cannot satisfy the request context")
+		var unavailable string
+		eligibleModelRefs, excluded, unavailable = r.evalContextEligibleModelRefs(&input, decision)
+		if unavailable != "" {
+			return evalSelectionUnavailable(unavailable)
 		}
-		eligibleModelRefs, excluded = r.contextEligibleModelRefs(decision.ModelRefs, input.ContextTokenCount)
 	}
 	if len(eligibleModelRefs) == 0 && excluded > 0 {
-		return evalSelectionUnavailable("no decision model can satisfy the request context")
+		return evalSelectionUnavailable(evalNoContextEligibleModel)
 	}
 	if excluded > 0 {
 		eligibleDecision := *decision
@@ -93,7 +93,7 @@ func (r *OpenAIRouter) SelectModelForEval(
 		return evalSelectionUnavailable(err.Error())
 	}
 	algorithmType := evalAlgorithmType(decision)
-	if strict && config.IsLooperAlgorithmType(algorithmType) {
+	if strict && config.IsExecutorAlgorithmType(algorithmType) {
 		return services.EvalModelSelection{Status: services.EvalSelectionExecutionRequired, Method: algorithmType, Reason: "each generated algorithm stage must satisfy its actual capabilities and output budget"}
 	}
 	if selectionResult, resolved := r.evalSelectionBeforeDryRun(decision, algorithmType); resolved {
@@ -109,6 +109,99 @@ func (r *OpenAIRouter) SelectModelForEval(
 		}
 	}
 	return r.selectEvalCandidate(input, decision, method, nil)
+}
+
+// evalStrictEligibleModelRefs applies the known-limits filter, its reserve
+// fallback included, and counts the eval request as that filter did.
+func (r *OpenAIRouter) evalStrictEligibleModelRefs(input *services.EvalModelSelectionInput, decision *config.Decision, requirements *config.CandidateRequirements) ([]config.ModelRef, error) {
+	eligible, err := r.eligibleDemandModelRefs(requirements, decision.ModelRefs, &input.Demand, minimumContextCandidates(decision))
+	input.ContextTokenCount, input.ContextReserveTokens = input.Demand.InputTokens, input.Demand.InputReserveTokens
+	return eligible, err
+}
+
+const (
+	evalAlgorithmModelExceedsContext = "an explicitly configured algorithm model cannot satisfy the request context"
+	evalNoContextEligibleModel       = "no decision model can satisfy the request context"
+	evalFinalAdmissionRefused        = "no decision model's window holds the request beside its output limit"
+)
+
+// evalContextEligibleModelRefs applies the routing window filter to an eval
+// request. With the decoded request it is live routing's filter, decided on
+// the request's byte bound and the Router's count; without one, the estimate
+// decides. A non-empty reason makes the selection unavailable.
+func (r *OpenAIRouter) evalContextEligibleModelRefs(input *services.EvalModelSelectionInput, decision *config.Decision) ([]config.ModelRef, int, string) {
+	if input.SemanticRequest == nil {
+		return r.evalEstimatedContextEligibleModelRefs(input, decision)
+	}
+	ctx, err := r.newEvalRequestContext(*input, decision)
+	if err != nil {
+		return nil, 0, err.Error()
+	}
+	if len(r.contextIneligibleAlgorithmModels(ctx, decision, contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount))) > 0 {
+		return nil, 0, evalAlgorithmModelExceedsContext
+	}
+	eligible, err := r.contextEligibleDecisionModelRefs(decision.ModelRefs, decision.Name, ctx.VSRContextTokenCount, minimumContextCandidates(decision), ctx)
+	if err != nil {
+		return nil, 0, evalNoContextEligibleModel
+	}
+	if eligible, err = r.evalFinalAdmission(ctx, eligible); err != nil {
+		return nil, 0, err.Error()
+	}
+	if len(eligible) == 0 && len(decision.ModelRefs) > 0 {
+		return nil, 0, evalFinalAdmissionRefused
+	}
+	input.ContextTokenCount, input.ContextReserveTokens = ctx.VSRContextTokenCount, ctx.VSRContextReserveTokens
+	return eligible, len(decision.ModelRefs) - len(eligible), ""
+}
+
+// evalFinalAdmission keeps the candidates live routing's final admission
+// accepts (admitFinalRequest): their windows hold the input beside the output
+// reserve. Live routing compresses a request, or renders its automatic output
+// limit, before that check; Preview runs neither, so those keep every candidate.
+func (r *OpenAIRouter) evalFinalAdmission(ctx *RequestContext, refs []config.ModelRef) ([]config.ModelRef, error) {
+	request := ctx.SemanticRequest
+	if request.Sampling.AutomaticOutput || contextOverflowConfig(r.Config, ctx) != nil {
+		return refs, nil
+	}
+	admitted := make([]config.ModelRef, 0, len(refs))
+	for _, ref := range refs {
+		window := r.contextWindowSize(ref.Model)
+		if window <= 0 {
+			admitted = append(admitted, ref)
+			continue
+		}
+		_, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, request, ctx)
+		if isDispatchBudgetError(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		admitted = append(admitted, ref)
+	}
+	return admitted, nil
+}
+
+// evalEstimatedContextEligibleModelRefs is the window filter, its reserve
+// fallback included, for an eval request the codec could not decode.
+func (r *OpenAIRouter) evalEstimatedContextEligibleModelRefs(input *services.EvalModelSelectionInput, decision *config.Decision) ([]config.ModelRef, int, string) {
+	if len(r.contextIneligibleAlgorithmModels(nil, decision, max(0, input.ContextTokenCount-input.ContextReserveTokens))) > 0 {
+		return nil, 0, evalAlgorithmModelExceedsContext
+	}
+	eligible, excluded := r.contextEligibleModelRefs(nil, decision.ModelRefs, input.ContextTokenCount)
+	if excluded == 0 || input.ContextReserveTokens <= 0 {
+		return eligible, excluded, ""
+	}
+	ctx, err := r.prepareEvalRequest(*input, decision)
+	if err != nil {
+		return eligible, excluded, ""
+	}
+	withoutReserves := max(0, input.ContextTokenCount-input.ContextReserveTokens)
+	if fallback, fallbackExcluded, ok := r.reserveFallbackModelRefs(decision.ModelRefs, eligible, withoutReserves, minimumContextCandidates(decision), ctx); ok {
+		input.ContextTokenCount, input.ContextReserveTokens = withoutReserves, 0
+		return fallback, fallbackExcluded, ""
+	}
+	return eligible, excluded, ""
 }
 
 func evalAlgorithmType(decision *config.Decision) string {
@@ -130,7 +223,7 @@ func (r *OpenAIRouter) evalSelectionBeforeDryRun(
 			Reason:        "configured final-output model for the multi-model algorithm",
 		}, true
 	}
-	if config.IsLooperAlgorithmType(algorithmType) {
+	if config.IsExecutorAlgorithmType(algorithmType) {
 		return services.EvalModelSelection{
 			Status: services.EvalSelectionExecutionRequired,
 			Method: algorithmType,
@@ -157,21 +250,15 @@ func (r *OpenAIRouter) selectEvalCandidate(
 			return evalSelectionUnavailable(prepareErr.Error())
 		}
 	}
-	costWeight, qualityWeight := r.getSelectionWeights(decision.Algorithm)
-	tpot, ttft := r.getLatencyAwarePercentiles(decision.Algorithm)
 	selectionContext := &selection.SelectionContext{
-		Query:                      input.Query,
-		DecisionName:               decision.Name,
-		RecipeName:                 input.Recipe,
-		CategoryName:               input.Category,
-		CandidateModels:            decision.ModelRefs,
-		CandidateIterations:        decision.CandidateIterations,
-		InputTokens:                input.ContextTokenCount,
-		CostWeight:                 costWeight,
-		QualityWeight:              qualityWeight,
-		LatencyAwareTPOTPercentile: tpot,
-		LatencyAwareTTFTPercentile: ttft,
-		CandidateDemands:           requestContext.AutomaticCandidateDemands,
+		Query:               input.Query,
+		DecisionName:        decision.Name,
+		RecipeName:          input.Recipe,
+		CategoryName:        input.Category,
+		CandidateModels:     decision.ModelRefs,
+		CandidateIterations: decision.CandidateIterations,
+		InputTokens:         input.ContextTokenCount,
+		CandidateDemands:    requestContext.AutomaticCandidateDemands,
 	}
 	if requestContext.learningPreview != nil {
 		selectionContext.SessionID = requestContext.SessionID
@@ -186,9 +273,19 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		base := (&selection.SelectionResult{Reasoning: "single declared candidate"}).WithCandidate(*defaultCandidate)
 		return r.finishEvalLearning(requestContext, selectionContext, base, defaultCandidate, "single")
 	}
-	if len(selectionContext.CandidateDemands) == 0 && selection.CandidateRequirementsEnabled(r.candidateRequirements(requestContext)) {
-		selectionContext.InputTokens = input.Demand.InputTokens
-		if input.Demand.MaxOutputTokens != nil {
+	// The input and the output budget are the effective request's, with or
+	// without candidate requirements, as live selection reads them: the input
+	// leaves the output limit out and counts reserves when the window filter
+	// still does.
+	if len(selectionContext.CandidateDemands) == 0 {
+		demand := input.Demand
+		if input.ContextReserveTokens <= 0 {
+			demand = demand.WithoutReserves()
+		}
+		if demand.Known {
+			selectionContext.InputTokens = demand.InputTokens
+		}
+		if input.Demand.MaxOutputTokens != nil && *input.Demand.MaxOutputTokens > 0 {
 			selectionContext.ExpectedOutputTokens = int(*input.Demand.MaxOutputTokens)
 		}
 	}
@@ -251,7 +348,7 @@ func configuredLooperFinalModel(decision *config.Decision) (string, bool) {
 // model, which keeps no state between requests.
 func evalSupportsDryRunSelection(method selection.SelectionMethod) bool {
 	switch method {
-	case selection.MethodStatic, selection.MethodMultiFactor, selection.MethodLatencyAware, selection.MethodDecision:
+	case selection.MethodStatic, selection.MethodMultiFactor, selection.MethodSystemOne:
 		return true
 	default:
 		return false

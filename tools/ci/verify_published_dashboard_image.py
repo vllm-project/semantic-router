@@ -19,6 +19,11 @@ EXPECTED_HEALTH = {
     "status": "healthy",
     "service": "semantic-router-dashboard",
 }
+DEFAULT_PORT = 8700
+# The image listens on DASHBOARD_PORT when it is set (#7705). The port does not
+# depend on the platform, so one variant also runs on this port.
+OVERRIDE_PORT = 9700
+PORT_OVERRIDE_PLATFORM = "linux/amd64"
 IMAGE_BY_DIGEST = re.compile(r"^\S+@sha256:[0-9a-f]{64}$")
 MANIFEST_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
@@ -99,9 +104,9 @@ def verify_manifest(image: str) -> dict[str, str]:
     return platforms
 
 
-def published_port(container: str) -> int:
+def published_port(container: str, port: int = DEFAULT_PORT) -> int:
     """Return the ephemeral host port mapped to the Dashboard HTTP port."""
-    output = run_command(["docker", "port", container, "8700/tcp"]).stdout.strip()
+    output = run_command(["docker", "port", container, f"{port}/tcp"]).stdout.strip()
     first_binding = output.splitlines()[0] if output else ""
     raw_port = first_binding.rsplit(":", 1)[-1]
     if not raw_port.isdigit():
@@ -138,9 +143,11 @@ def validate_health_response(status: int, body: bytes) -> None:
             )
 
 
-def wait_for_health(container: str, timeout_seconds: float = 90) -> None:
+def wait_for_health(
+    container: str, timeout_seconds: float = 90, port: int = DEFAULT_PORT
+) -> None:
     """Wait until the Dashboard container serves its healthy response."""
-    url = f"http://127.0.0.1:{published_port(container)}/healthz"
+    url = f"http://127.0.0.1:{published_port(container, port)}/healthz"
     deadline = time.monotonic() + timeout_seconds
     last_error = "health endpoint was not ready"
 
@@ -162,11 +169,16 @@ def wait_for_health(container: str, timeout_seconds: float = 90) -> None:
     )
 
 
-def verify_runtime(image: str, platform: str) -> None:
-    """Start one published platform variant and verify its health endpoint."""
+def verify_runtime(image: str, platform: str, port: int = DEFAULT_PORT) -> None:
+    """Start one published platform variant and verify its health endpoint.
+
+    A port other than the default is passed as DASHBOARD_PORT, as the Helm
+    chart does for a non-default dashboard.service.targetPort.
+    """
     container = (
         f"published-dashboard-{platform.rsplit('/', 1)[-1]}-{uuid.uuid4().hex[:8]}"
     )
+    port_env = [] if port == DEFAULT_PORT else ["--env", f"DASHBOARD_PORT={port}"]
     command = [
         "docker",
         "run",
@@ -176,7 +188,8 @@ def verify_runtime(image: str, platform: str) -> None:
         "--name",
         container,
         "--publish",
-        "127.0.0.1::8700",
+        f"127.0.0.1::{port}",
+        *port_env,
         "--env",
         "DASHBOARD_READONLY=true",
         "--env",
@@ -194,7 +207,7 @@ def verify_runtime(image: str, platform: str) -> None:
 
     try:
         run_command(command)
-        wait_for_health(container)
+        wait_for_health(container, port=port)
     except VerificationError as error:
         logs = run_command(["docker", "logs", container], check=False)
         detail = (logs.stderr + logs.stdout).strip()
@@ -206,7 +219,7 @@ def verify_runtime(image: str, platform: str) -> None:
     finally:
         run_command(["docker", "rm", "--force", container], check=False)
 
-    print(f"Published Dashboard runtime: {platform} /healthz is healthy")
+    print(f"Published Dashboard runtime: {platform} /healthz on {port} is healthy")
 
 
 def main() -> int:
@@ -231,7 +244,10 @@ def main() -> int:
             # Docker's classic image store cannot pull a second architecture
             # through the same multi-platform digest after the first one.
             # Each child digest is immutable and was verified in that index.
-            verify_runtime(f"{repository}@{platforms[platform]}", platform)
+            image = f"{repository}@{platforms[platform]}"
+            verify_runtime(image, platform)
+            if platform == PORT_OVERRIDE_PLATFORM:
+                verify_runtime(image, platform, port=OVERRIDE_PORT)
     except VerificationError as error:
         print(f"Published Dashboard verification failed: {error}", file=sys.stderr)
         return 1

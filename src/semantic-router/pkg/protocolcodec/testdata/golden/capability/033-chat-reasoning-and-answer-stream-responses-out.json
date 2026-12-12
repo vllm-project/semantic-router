@@ -5,7 +5,7 @@
       {
         "data": {
           "response": {
-            "created_at": 0,
+            "created_at": 100,
             "error": null,
             "id": "chatcmpl_1",
             "incomplete_details": null,
@@ -29,7 +29,7 @@
       {
         "data": {
           "response": {
-            "created_at": 0,
+            "created_at": 100,
             "error": null,
             "id": "chatcmpl_1",
             "incomplete_details": null,
@@ -53,7 +53,7 @@
       {
         "data": {
           "item": {
-            "id": "item_4d94af3ee49557647cd32b30",
+            "id": "rs_8329d808884cf7bf55a5dfac",
             "status": "in_progress",
             "summary": [],
             "type": "reasoning"
@@ -67,40 +67,13 @@
       {
         "data": {
           "content_index": 0,
-          "delta": "inspect the evidence",
-          "item_id": "item_4d94af3ee49557647cd32b30",
+          "item_id": "rs_8329d808884cf7bf55a5dfac",
           "output_index": 0,
-          "sequence_number": 3,
-          "type": "response.reasoning_text.delta"
-        },
-        "event": "response.reasoning_text.delta"
-      },
-      {
-        "data": {
-          "item": {
-            "content": [],
-            "id": "item_112b331d384e12d9f8d38a0f",
-            "role": "assistant",
-            "status": "in_progress",
-            "type": "message"
-          },
-          "output_index": 1,
-          "sequence_number": 4,
-          "type": "response.output_item.added"
-        },
-        "event": "response.output_item.added"
-      },
-      {
-        "data": {
-          "content_index": 0,
-          "item_id": "item_112b331d384e12d9f8d38a0f",
-          "output_index": 1,
           "part": {
-            "annotations": [],
             "text": "",
-            "type": "output_text"
+            "type": "reasoning_text"
           },
-          "sequence_number": 5,
+          "sequence_number": 3,
           "type": "response.content_part.added"
         },
         "event": "response.content_part.added"
@@ -108,24 +81,38 @@
       {
         "data": {
           "content_index": 0,
-          "delta": "final answer",
-          "item_id": "item_112b331d384e12d9f8d38a0f",
-          "output_index": 1,
-          "sequence_number": 6,
-          "type": "response.output_text.delta"
+          "delta": "inspect the evidence",
+          "item_id": "rs_8329d808884cf7bf55a5dfac",
+          "output_index": 0,
+          "sequence_number": 4,
+          "type": "response.reasoning_text.delta"
         },
-        "event": "response.output_text.delta"
+        "event": "response.reasoning_text.delta"
       },
       {
         "data": {
           "content_index": 0,
-          "item_id": "item_4d94af3ee49557647cd32b30",
+          "item_id": "rs_8329d808884cf7bf55a5dfac",
           "output_index": 0,
-          "sequence_number": 7,
+          "sequence_number": 5,
           "text": "inspect the evidence",
           "type": "response.reasoning_text.done"
         },
         "event": "response.reasoning_text.done"
+      },
+      {
+        "data": {
+          "content_index": 0,
+          "item_id": "rs_8329d808884cf7bf55a5dfac",
+          "output_index": 0,
+          "part": {
+            "text": "inspect the evidence",
+            "type": "reasoning_text"
+          },
+          "sequence_number": 6,
+          "type": "response.content_part.done"
+        },
+        "event": "response.content_part.done"
       },
       {
         "data": {
@@ -136,23 +123,64 @@
                 "type": "reasoning_text"
               }
             ],
-            "id": "item_4d94af3ee49557647cd32b30",
+            "id": "rs_8329d808884cf7bf55a5dfac",
             "status": "completed",
             "summary": [],
             "type": "reasoning"
           },
           "output_index": 0,
-          "sequence_number": 8,
+          "sequence_number": 7,
           "type": "response.output_item.done"
         },
         "event": "response.output_item.done"
       },
       {
         "data": {
-          "content_index": 0,
-          "item_id": "item_112b331d384e12d9f8d38a0f",
+          "item": {
+            "content": [],
+            "id": "msg_d9dbffec41021f92e21b11ee",
+            "role": "assistant",
+            "status": "in_progress",
+            "type": "message"
+          },
           "output_index": 1,
+          "sequence_number": 8,
+          "type": "response.output_item.added"
+        },
+        "event": "response.output_item.added"
+      },
+      {
+        "data": {
+          "content_index": 0,
+          "item_id": "msg_d9dbffec41021f92e21b11ee",
+          "output_index": 1,
+          "part": {
+            "annotations": [],
+            "text": "",
+            "type": "output_text"
+          },
           "sequence_number": 9,
+          "type": "response.content_part.added"
+        },
+        "event": "response.content_part.added"
+      },
+      {
+        "data": {
+          "content_index": 0,
+          "delta": "final answer",
+          "item_id": "msg_d9dbffec41021f92e21b11ee",
+          "output_index": 1,
+          "sequence_number": 10,
+          "type": "response.output_text.delta"
+        },
+        "event": "response.output_text.delta"
+      },
+      {
+        "data": {
+          "content_index": 0,
+          "item_id": "msg_d9dbffec41021f92e21b11ee",
+          "output_index": 1,
+          "sequence_number": 11,
           "text": "final answer",
           "type": "response.output_text.done"
         },
@@ -161,14 +189,14 @@
       {
         "data": {
           "content_index": 0,
-          "item_id": "item_112b331d384e12d9f8d38a0f",
+          "item_id": "msg_d9dbffec41021f92e21b11ee",
           "output_index": 1,
           "part": {
             "annotations": [],
             "text": "final answer",
             "type": "output_text"
           },
-          "sequence_number": 10,
+          "sequence_number": 12,
           "type": "response.content_part.done"
         },
         "event": "response.content_part.done"
@@ -183,13 +211,13 @@
                 "type": "output_text"
               }
             ],
-            "id": "item_112b331d384e12d9f8d38a0f",
+            "id": "msg_d9dbffec41021f92e21b11ee",
             "role": "assistant",
             "status": "completed",
             "type": "message"
           },
           "output_index": 1,
-          "sequence_number": 11,
+          "sequence_number": 13,
           "type": "response.output_item.done"
         },
         "event": "response.output_item.done"
@@ -197,7 +225,7 @@
       {
         "data": {
           "response": {
-            "created_at": 0,
+            "created_at": 100,
             "error": null,
             "id": "chatcmpl_1",
             "incomplete_details": null,
@@ -213,7 +241,7 @@
                     "type": "reasoning_text"
                   }
                 ],
-                "id": "item_4d94af3ee49557647cd32b30",
+                "id": "rs_8329d808884cf7bf55a5dfac",
                 "status": "completed",
                 "summary": [],
                 "type": "reasoning"
@@ -226,7 +254,7 @@
                     "type": "output_text"
                   }
                 ],
-                "id": "item_112b331d384e12d9f8d38a0f",
+                "id": "msg_d9dbffec41021f92e21b11ee",
                 "role": "assistant",
                 "status": "completed",
                 "type": "message"
@@ -241,7 +269,7 @@
             "usage": {
               "input_tokens": 2,
               "input_tokens_details": {
-                "cached_tokens": null
+                "cached_tokens": 0
               },
               "output_tokens": 5,
               "output_tokens_details": {
@@ -250,7 +278,7 @@
               "total_tokens": 7
             }
           },
-          "sequence_number": 12,
+          "sequence_number": 14,
           "type": "response.completed"
         },
         "event": "response.completed"

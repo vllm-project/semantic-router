@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -53,7 +54,11 @@ func recordRestart(configPath string, detail string) (string, error) {
 }
 
 // How long the Dashboard waits for the Router to judge a saved document.
-const routerVerdictTimeout = 15 * time.Second
+var routerVerdictTimeout = 15 * time.Second
+
+// errRouterVerdictUnconfirmed is a saved document the Router neither took nor
+// refused within routerVerdictTimeout. It may still do either.
+var errRouterVerdictUnconfirmed = errors.New("the Router did not judge the saved document in time")
 
 var routerVerdict struct {
 	sync.RWMutex
@@ -75,56 +80,76 @@ func ConfigureRouterVerdict(routerAPIURL string, provider routerauth.CredentialP
 	}
 }
 
-// routerRestartReason waits for the Router to take or refuse the document
-// with this SHA-256 and returns why it needs a restart, if that is the only
-// reason it refused.
-func routerRestartReason(ctx context.Context, documentSHA256 string) (string, bool) {
+// waitForRouterVerdict waits for the Router to take or refuse the document with
+// this SHA-256, written at writtenAt. A refusal is a restartNeededError when a
+// restart is the only reason, and an error with the Router's reasons
+// otherwise. Without a Router the document counts as applied, and without its
+// verdict in time the answer is errRouterVerdictUnconfirmed.
+func waitForRouterVerdict(ctx context.Context, documentSHA256 string, writtenAt time.Time) error {
 	routerVerdict.RLock()
 	endpoint, client, provider := routerVerdict.endpoint, routerVerdict.client, routerVerdict.provider
 	routerVerdict.RUnlock()
 	if endpoint == "" {
-		return "", false
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, routerVerdictTimeout)
 	defer cancel()
 	for {
 		if response, err := fetchRouterConfigHash(ctx, client, endpoint, provider); err == nil {
-			if detail, done, restart := judgeRouterAttempt(response, documentSHA256); done {
-				return detail, restart
+			// A retry of the same bytes can first see a rejection from the
+			// previous write, before the Router starts processing this one.
+			if attempt := response.Activation; attempt != nil && !attempt.StartedAt.IsZero() && attempt.StartedAt.Before(writtenAt) {
+				response.Activation = nil
+			}
+			if done, verdict := judgeRouterAttempt(response, documentSHA256); done {
+				return verdict
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return "", false
+			return errRouterVerdictUnconfirmed
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
 }
 
 // judgeRouterAttempt reads the Router's verdict on one document: done once the
-// Router activated or refused it, restart when every reason it gave is
-// restart_required.
-func judgeRouterAttempt(response routerConfigHash, documentSHA256 string) (detail string, done bool, restart bool) {
+// Router activated, superseded or refused it, with the refusal as the error.
+func judgeRouterAttempt(response routerConfigHash, documentSHA256 string) (done bool, err error) {
 	digest := strings.TrimPrefix(documentSHA256, "sha256:")
 	if response.GeneratedRuntimeHash != digest {
-		return "", false, false
+		return false, nil
+	}
+	if response.ActiveRuntimeHash == digest {
+		// A restored document may already be active without a new attempt.
+		return true, nil
 	}
 	attempt := response.Activation
-	switch {
-	case attempt == nil || attempt.Status == "preparing" || strings.TrimPrefix(attempt.DocumentHash, "sha256:") != digest:
-		return "", false, false
-	case attempt.Status == "active":
-		return "", response.ActiveRuntimeHash == digest, false
+	if attempt == nil || strings.TrimPrefix(attempt.DocumentHash, "sha256:") != digest {
+		return false, nil
+	}
+	switch attempt.Status {
+	case "superseded":
+		// A later document replaced it; its own save reports on it.
+		return true, nil
+	case "failed", "rejected":
+	default:
+		return false, nil
 	}
 	if len(attempt.Reasons) == 0 {
-		return "", true, false
+		return true, fmt.Errorf("the Router did not apply it: its attempt %s", attempt.Status)
 	}
+	restart := true
 	messages := make([]string, 0, len(attempt.Reasons))
 	for _, reason := range attempt.Reasons {
-		if reason.Code != restartRequiredCode {
-			return "", true, false
-		}
+		restart = restart && reason.Code == restartRequiredCode
 		messages = append(messages, reason.Message)
 	}
-	return strings.Join(messages, "; "), true, true
+	if restart {
+		return true, &restartNeededError{detail: strings.Join(messages, "; ")}
+	}
+	for i, reason := range attempt.Reasons {
+		messages[i] = fmt.Sprintf("%s (%s)", reason.Message, reason.Code)
+	}
+	return true, fmt.Errorf("the Router did not apply it: %s", strings.Join(messages, "; "))
 }

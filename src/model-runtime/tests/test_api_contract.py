@@ -9,6 +9,7 @@ import jsonschema
 import pytest
 import yaml
 from starlette.testclient import TestClient
+from vllm_srun import errors
 from vllm_srun.api.app import API_VERSION, OPENAPI_PATH, create_app
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.plugins.base import PackageRef
@@ -50,6 +51,16 @@ def client(qwen3_runtime):
 
 def post(client, body, path="/v1/decisions"):
     return client.post(path, json=body)
+
+
+def test_the_contract_lists_every_reason_in_its_order():
+    """The runtime's fixed reason words are the contract's enum, in the same order."""
+    question = [
+        reason for reasons in errors.QUESTION_REASONS.values() for reason in reasons
+    ]
+    words = [*errors.MEDIA_REASONS, *errors.REQUEST_REASONS, *question]
+    reason = SPEC["components"]["schemas"]["ErrorBody"]["properties"]["reason"]
+    assert reason["enum"] == list(dict.fromkeys(words))
 
 
 def test_decisions_response_matches_the_contract(client):
@@ -100,6 +111,8 @@ def test_the_card_reports_the_configured_engine_arguments(qwen3_package):
             "batch_window_ms": 2.0,
             "dtype": "auto",
             "enable_shared_context": False,
+            "max_model_len": None,
+            "layer_yield_tokens": 0,
         }
         body = {
             "state": STATE,
@@ -155,12 +168,13 @@ def test_metadata_keeps_loaded_identity_when_model_has_a_public_alias(
     try:
         request = {
             "model": "public-alias",
-            "state": STATE,
-            "questions": QUESTIONS,
-            "states": {"second": {"state": STATE, "questions": QUESTIONS}},
+            "states": {
+                "first": {"state": STATE, "questions": QUESTIONS},
+                "second": {"state": STATE, "questions": QUESTIONS},
+            },
             "options": {"return_meta": True},
         }
-        client = TestClient(create_app(runtime))
+        client = TestClient(create_app(runtime, systemone_schema="vllm-sr/4.0"))
         response = post(client, request, "/v1/systemone")
         assert response.status_code == 200
         body = response.json()
@@ -168,7 +182,7 @@ def test_metadata_keeps_loaded_identity_when_model_has_a_public_alias(
         info = runtime.lookup("public-alias").model.info
         assert info.id == "Decision-2.0-Tiny-Qwen3" and info.repo == repo_id
         expected_id = repo_id or info.id
-        for envelope in (body, body["states"]["second"]):
+        for envelope in (body, *body["states"].values()):
             assert envelope["model"] == "public-alias"
             assert envelope["meta"]["model_id"] == expected_id
             assert envelope["meta"]["revision"] == revision
@@ -177,11 +191,9 @@ def test_metadata_keeps_loaded_identity_when_model_has_a_public_alias(
         response = post(client, request, "/v1/systemone")
         hidden = response.json()
         assert response.status_code == 200 and "meta" not in hidden
-        assert "meta" not in hidden["states"]["second"]
-        assert hidden["answers"] == body["answers"]
-        assert (
-            hidden["states"]["second"]["answers"] == body["states"]["second"]["answers"]
-        )
+        for name, entry in hidden["states"].items():
+            assert "meta" not in entry
+            assert entry["answers"] == body["states"][name]["answers"]
     finally:
         runtime.stop()
 
@@ -430,6 +442,22 @@ def test_body_that_is_not_json(client):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize("path", ["/v1/decisions", "/v1/bundle"])
+def test_a_body_nested_too_deeply_is_an_invalid_request(client, path):
+    # Python 3.14 still parses 20,000 levels; no supported version parses these.
+    depth = 100_000
+    response = client.post(
+        path,
+        content=b"[" * depth + b"]" * depth,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    check("ErrorResponse", response.json())
+    error = response.json()["error"]
+    assert error["code"] == "invalid_request"
+    assert error["message"] == "the request body is nested too deeply"
+
+
 @pytest.mark.parametrize(
     "field,old,surrogate",
     [
@@ -535,6 +563,8 @@ def test_models_health_metrics_and_openapi(client):
         "batch_window_ms": 2.0,
         "dtype": "auto",
         "enable_shared_context": True,
+        "max_model_len": None,
+        "layer_yield_tokens": 0,
     }
     assert card["numerics"] == "approximate" and "profile" not in card
     assert card["limits"]["max_options"] == 255 and card["limits"]["max_levels"] == 10
@@ -677,3 +707,22 @@ def test_a_client_that_disconnects_cancels_its_call(path):
     assert cancelled == [path]
     assert sent[0]["status"] == 499
     runtime.metrics.requests.labels.assert_called_with(endpoint=path, status="499")
+
+
+@pytest.mark.parametrize("path", ["/v1/classify", "/v1/bundle"])
+def test_an_exception_that_leaves_a_handler_is_counted_as_a_500(path):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    async def work(*args):
+        raise RuntimeError("the forward broke")
+
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(max_request_bytes=1024),
+        metrics=MagicMock(),
+        call=work,
+        bundle=work,
+    )
+    app = TestClient(create_app(runtime), raise_server_exceptions=False)
+    assert app.post(path, json={}).status_code == 500
+    runtime.metrics.requests.labels.assert_called_once_with(endpoint=path, status="500")

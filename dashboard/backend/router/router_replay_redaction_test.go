@@ -156,7 +156,7 @@ func TestRedactReplayResponseBodyRedactsListPayload(t *testing.T) {
 	}
 }
 
-func TestRedactRouterReplayResponseSkipsWriteCapableUsers(t *testing.T) {
+func TestRedactRouterReplayResponseSkipsContentReaders(t *testing.T) {
 	t.Parallel()
 
 	originalBody := []byte(`{"id":"replay-1","request_body":"secret request","tool_trace":{"flow":"secret flow"}}`)
@@ -166,7 +166,7 @@ func TestRedactRouterReplayResponseSkipsWriteCapableUsers(t *testing.T) {
 	}
 	req = req.WithContext(auth.WithAuthContext(req.Context(), auth.AuthContext{
 		Role:  auth.RoleWrite,
-		Perms: map[string]bool{auth.PermConfigWrite: true},
+		Perms: map[string]bool{auth.PermConfigWrite: true, auth.PermRequestContentRead: true},
 	}))
 
 	resp := &http.Response{
@@ -186,7 +186,39 @@ func TestRedactRouterReplayResponseSkipsWriteCapableUsers(t *testing.T) {
 		t.Fatalf("io.ReadAll() error = %v", err)
 	}
 	if string(actualBody) != string(originalBody) {
-		t.Fatalf("response body changed for write-capable user: got %s want %s", actualBody, originalBody)
+		t.Fatalf("response body changed for a content reader: got %s want %s", actualBody, originalBody)
+	}
+}
+
+// config.write alone no longer shows what requests carried: only
+// requests.content.read does.
+func TestRedactRouterReplayResponseRedactsConfigWritersWithoutContentRead(t *testing.T) {
+	t.Parallel()
+
+	req, err := http.NewRequest(http.MethodGet, "http://dashboard.local/api/v1/observability/replays/replay-1", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequest() error = %v", err)
+	}
+	req = req.WithContext(auth.WithAuthContext(req.Context(), auth.AuthContext{
+		Role:  auth.RoleWrite,
+		Perms: map[string]bool{auth.PermConfigWrite: true, auth.PermReplayRead: true},
+	}))
+	body := []byte(`{"id":"replay-1","request_body":"secret request"}`)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(bytes.NewReader(body)),
+		Request:    req,
+	}
+	if redactErr := redactRouterReplayResponse(resp); redactErr != nil {
+		t.Fatalf("redactRouterReplayResponse() error = %v", redactErr)
+	}
+	actualBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("io.ReadAll() error = %v", err)
+	}
+	if bytes.Contains(actualBody, []byte("secret request")) {
+		t.Fatalf("a config writer without requests.content.read got the request body: %s", actualBody)
 	}
 }
 
@@ -252,6 +284,38 @@ func TestRedactRouterReplayResponseDoesNotTrustContentType(t *testing.T) {
 				t.Fatalf("Replay response leaked private content for Content-Type %q: %s", contentType, redacted)
 			}
 		})
+	}
+}
+
+func TestRedactRouterReplayResponseRedactsTrajectoryRoutes(t *testing.T) {
+	t.Parallel()
+
+	body := []byte(`{"object":"router_replay.trajectory","session_id":"session-1","messages":[],"routes":[{"record_id":"replay-1","selected_model":"model-a","selection_reasoning":"private-canary","session_reason":"private-canary"}]}`)
+	req, err := http.NewRequest(http.MethodGet, "http://dashboard.local/api/v1/observability/replays/trajectory?session_id=session-1", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequest() error = %v", err)
+	}
+	req = req.WithContext(auth.WithAuthContext(req.Context(), auth.AuthContext{
+		Role:  auth.RoleRead,
+		Perms: map[string]bool{auth.PermReplayRead: true},
+	}))
+	resp := &http.Response{
+		StatusCode:    http.StatusOK,
+		Header:        http.Header{"Content-Type": []string{"application/json"}},
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+		Request:       req,
+	}
+
+	if redactErr := redactRouterReplayResponse(resp); redactErr != nil {
+		t.Fatalf("redactRouterReplayResponse() error = %v", redactErr)
+	}
+	redacted, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("io.ReadAll() error = %v", err)
+	}
+	if bytes.Contains(redacted, []byte("private-canary")) || !bytes.Contains(redacted, []byte(`"selected_model":"model-a"`)) {
+		t.Fatalf("trajectory routes were not redacted to routing metadata: %s", redacted)
 	}
 }
 

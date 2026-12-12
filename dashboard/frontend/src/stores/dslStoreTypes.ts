@@ -23,6 +23,12 @@ interface DSLState {
   /** Parsed AST from last successful parse (for Visual Builder) */
   ast: ASTProgram | null
   baseConfigYaml: string
+  /** Set when baseConfigYaml was loaded from the Router rather than imported. */
+  baseConfigFromRouter: boolean
+  /** The hash of the active configuration the draft was loaded from, or ''. */
+  activeConfigHash: string
+  /** Fields of the active config this Dashboard does not know, which the loaded draft leaves out. */
+  activeUnknownFields: string[]
 
   // --- Runtime ---
   compilerReady: boolean
@@ -88,7 +94,7 @@ interface DSLActions {
   loadDsl(source: string): void
 
   /** Load YAML and decompile its complete DSL-owned surface. */
-  importYaml(yaml: string): Promise<void>
+  importYaml(yaml: string, fromRouter?: boolean): Promise<void>
 
   /** Fetch current router YAML and decompile its complete DSL-owned surface. */
   loadFromRouter(): Promise<void>

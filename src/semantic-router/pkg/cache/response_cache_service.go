@@ -34,23 +34,57 @@ func DefaultResponseCacheServiceOptions() ResponseCacheServiceOptions {
 type inflightExact struct {
 	done      chan struct{}
 	expiresAt time.Time
+	// expiry ends the lease of a leader that never stores, such as one whose
+	// request failed or was canceled.
+	expiry *time.Timer
 }
 
 type SingleflightLease struct {
 	Identity CacheIdentity
 	Key      string
 	Leader   bool
+	// entry is the flight this lease leads. A lease that expires hands the key
+	// to a new leader, and releasing the old lease must not end that one.
+	entry *inflightExact
+}
+
+// responseCacheEpochs holds the flush and invalidation counters that every
+// resolved cache key carries. Services built for successive config
+// generations share one instance so a reload does not resurrect flushed rows.
+type responseCacheEpochs struct {
+	mu         sync.Mutex
+	global     uint64
+	partitions map[string]uint64
+}
+
+func newResponseCacheEpochs() *responseCacheEpochs {
+	return &responseCacheEpochs{partitions: make(map[string]uint64)}
+}
+
+func (e *responseCacheEpochs) current(partitionKey string) (uint64, uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.global, e.partitions[partitionKey]
+}
+
+func (e *responseCacheEpochs) advance(partition *CachePartition) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if partition == nil {
+		e.global++
+		return
+	}
+	e.partitions[partition.Key()]++
 }
 
 type ResponseCacheService struct {
 	store   TypedCacheStore
 	l1      *exactL1
 	options ResponseCacheServiceOptions
+	epochs  atomic.Pointer[responseCacheEpochs]
 
-	mu              sync.Mutex
-	globalEpoch     uint64
-	partitionEpochs map[string]uint64
-	inflight        map[string]*inflightExact
+	mu       sync.Mutex
+	inflight map[string]*inflightExact
 
 	exactHits           atomic.Int64
 	semanticHits        atomic.Int64
@@ -80,13 +114,23 @@ func NewResponseCacheService(
 	if options.SingleflightLease == 0 {
 		options.SingleflightLease = defaults.SingleflightLease
 	}
-	return &ResponseCacheService{
-		store:           store,
-		l1:              newExactL1(options.L1MaxEntries, options.L1TTL),
-		options:         options,
-		partitionEpochs: make(map[string]uint64),
-		inflight:        make(map[string]*inflightExact),
+	service := &ResponseCacheService{
+		store:    store,
+		l1:       newExactL1(options.L1MaxEntries, options.L1TTL),
+		options:  options,
+		inflight: make(map[string]*inflightExact),
 	}
+	service.epochs.Store(newResponseCacheEpochs())
+	return service
+}
+
+// AdoptEpochs makes s share previous's flush and invalidation counters, so a
+// service rebuilt by a config reload keeps treating flushed entries as misses.
+func (s *ResponseCacheService) AdoptEpochs(previous *ResponseCacheService) {
+	if s == nil || previous == nil || s == previous {
+		return
+	}
+	s.epochs.Store(previous.epochs.Load())
 }
 
 func (s *ResponseCacheService) ResolveIdentity(identity CacheIdentity) CacheIdentity {
@@ -99,10 +143,7 @@ func (s *ResponseCacheService) ResolveIdentity(identity CacheIdentity) CacheIden
 		identity.Partition.Epoch = identity.Partition.configuredEpoch
 	}
 	partitionKey := identity.Partition.Key()
-	s.mu.Lock()
-	globalEpoch := s.globalEpoch
-	partitionEpoch := s.partitionEpochs[partitionKey]
-	s.mu.Unlock()
+	globalEpoch, partitionEpoch := s.epochs.Load().current(partitionKey)
 	configuredEpoch := identity.Partition.Epoch
 	identity.Partition.configuredEpoch = configuredEpoch
 	identity.Partition.resolvedEmbeddingIdentity = s.options.EmbeddingIdentity
@@ -184,11 +225,13 @@ func (s *ResponseCacheService) LookupExactCoalesced(
 		lookup.Identity.Partition.Key(),
 		lookup.Identity.ExactFingerprint,
 	)
-	leader, done := s.acquireSingleflight(key)
+	leader, entry := s.acquireSingleflight(key)
+	done := entry.done
 	lease := SingleflightLease{
 		Identity: lookup.Identity,
 		Key:      key,
 		Leader:   leader,
+		entry:    entry,
 	}
 	if leader {
 		return result, lease, nil
@@ -213,6 +256,17 @@ func (s *ResponseCacheService) LookupExactCoalesced(
 	}
 }
 
+// ReleaseLease completes a lookup lease whose request will not store, so
+// followers proceed to the upstream instead of waiting out the lease. It is
+// safe to call for every lease: a follower's or a hit's lease holds no key,
+// and a key the store already completed is no longer inflight.
+func (s *ResponseCacheService) ReleaseLease(lease SingleflightLease) {
+	if s == nil || !lease.Leader || lease.Key == "" {
+		return
+	}
+	s.completeSingleflight(lease.Key, lease.entry)
+}
+
 func (s *ResponseCacheService) StoreExact(ctx context.Context, write CacheWrite) error {
 	if s == nil || s.store == nil {
 		return nil
@@ -222,7 +276,7 @@ func (s *ResponseCacheService) StoreExact(ctx context.Context, write CacheWrite)
 		write.Identity.Partition.Key(),
 		write.Identity.ExactFingerprint,
 	)
-	defer s.completeSingleflight(key)
+	defer s.completeSingleflight(key, nil)
 	if write.TTL.NoStore {
 		return nil
 	}
@@ -237,38 +291,56 @@ func (s *ResponseCacheService) StoreExact(ctx context.Context, write CacheWrite)
 	return nil
 }
 
+// LookupSemantic recalls the fresh cached entries most similar to the
+// lookup's query, within its bounds, most similar first. A caller serves at
+// most one of them and counts the lookup with RecordSemantic.
 func (s *ResponseCacheService) LookupSemantic(
 	ctx context.Context,
 	lookup SemanticLookup,
-) (result CacheResult, err error) {
-	start := time.Now()
-	defer func() {
-		s.recordOperation("lookup_semantic", lookup.Identity, result, err, start)
-	}()
+) (SemanticRecall, error) {
 	if s == nil || s.store == nil {
-		return CacheResult{HitKind: HitKindMiss}, nil
+		return SemanticRecall{}, nil
 	}
 	lookup.Identity = s.ResolveIdentity(lookup.Identity)
-	result, err = s.store.LookupSemantic(ctx, lookup)
+	recall, err := s.store.LookupSemantic(ctx, lookup)
 	if err != nil {
 		s.failOpen.Add(1)
-		return CacheResult{}, err
+		return SemanticRecall{}, err
 	}
-	if result.Found && lookup.MaxAge != nil &&
-		(!result.AgeKnown || result.Age > *lookup.MaxAge) {
+	fresh := recall.Candidates[:0]
+	for _, candidate := range recall.Candidates {
+		if lookup.MaxAge != nil && (!candidate.AgeKnown || candidate.Age > *lookup.MaxAge) {
+			continue
+		}
+		candidate.HitKind, candidate.Source = HitKindSemantic, CacheSourceL2
+		fresh = append(fresh, candidate)
+	}
+	if len(fresh) == 0 && len(recall.Candidates) > 0 {
 		s.staleMisses.Add(1)
-		result = CacheResult{HitKind: HitKindMiss}
 	}
-	if result.Found {
-		result.HitKind = HitKindSemantic
-		result.Source = CacheSourceL2
+	recall.Candidates = fresh
+	return recall, nil
+}
+
+// RecordSemantic counts one semantic lookup that began at start by what it
+// served: hit, or a miss when hit is not found.
+func (s *ResponseCacheService) RecordSemantic(identity CacheIdentity, hit CacheResult, err error, start time.Time) {
+	if s == nil {
+		return
+	}
+	switch {
+	case err != nil:
+	case hit.Found:
 		s.semanticHits.Add(1)
 		s.l2Hits.Add(1)
-	} else {
-		result.HitKind = HitKindMiss
+		if adapter, ok := s.store.(*LegacyBackendAdapter); ok {
+			adapter.servedSemantic(hit)
+		}
+	default:
+		hit.HitKind = HitKindMiss
 		s.misses.Add(1)
 	}
-	return result, nil
+	s.recordOperation("lookup_semantic", identity, hit, err, start)
 }
 
 func (s *ResponseCacheService) StoreSemantic(ctx context.Context, write CacheWrite) error {
@@ -325,27 +397,24 @@ func (s *ResponseCacheService) Stats(ctx context.Context) (CacheStats, error) {
 	return stats, nil
 }
 
+// Invalidate advances the epoch of one partition, which turns its entries
+// into misses. Advancing the global epoch is Flush's: a selector without a
+// partition is refused. No backend counts a partition's entries, so the
+// result says the count is unknown.
 func (s *ResponseCacheService) Invalidate(
 	_ context.Context,
 	selector CacheSelector,
 	dryRun bool,
 ) (InvalidationResult, error) {
-	if selector.Partition == nil && selector.Epoch == "" {
-		return InvalidationResult{}, fmt.Errorf("invalidation requires a partition or epoch selector")
+	if selector.Partition == nil {
+		return InvalidationResult{}, fmt.Errorf("invalidation requires selector.partition; flush advances the global epoch")
 	}
-	result := InvalidationResult{DryRun: dryRun}
+	result := InvalidationResult{DryRun: dryRun, CountUnknown: true}
 	if dryRun {
 		metrics.RecordResponseCacheInvalidation(string(s.Capabilities().Backend), "invalidate", true)
 		return result, nil
 	}
-	s.mu.Lock()
-	if selector.Partition != nil {
-		key := selector.Partition.Key()
-		s.partitionEpochs[key]++
-	} else {
-		s.globalEpoch++
-	}
-	s.mu.Unlock()
+	s.epochs.Load().advance(selector.Partition)
 	s.l1.clear()
 	s.invalidations.Add(1)
 	metrics.RecordResponseCacheInvalidation(string(s.Capabilities().Backend), "invalidate", false)
@@ -356,26 +425,19 @@ func (s *ResponseCacheService) Flush(
 	_ context.Context,
 	selector CacheSelector,
 ) (InvalidationResult, error) {
-	s.mu.Lock()
-	if selector.Partition == nil {
-		s.globalEpoch++
-	} else {
-		s.partitionEpochs[selector.Partition.Key()]++
-	}
-	s.mu.Unlock()
+	s.epochs.Load().advance(selector.Partition)
 	s.l1.clear()
 	s.invalidations.Add(1)
 	metrics.RecordResponseCacheInvalidation(string(s.Capabilities().Backend), "flush", false)
-	return InvalidationResult{}, nil
+	return InvalidationResult{CountUnknown: true}, nil
 }
 
 func (s *ResponseCacheService) CurrentEpoch() string {
 	if s == nil {
 		return "0"
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return strconv.FormatUint(s.globalEpoch, 10)
+	global, _ := s.epochs.Load().current("")
+	return strconv.FormatUint(global, 10)
 }
 
 func (s *ResponseCacheService) recordOperation(
@@ -418,32 +480,50 @@ func (s *ResponseCacheService) recordOperation(
 	}
 }
 
-func (s *ResponseCacheService) acquireSingleflight(key string) (bool, <-chan struct{}) {
+func (s *ResponseCacheService) acquireSingleflight(key string) (bool, *inflightExact) {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if active, ok := s.inflight[key]; ok {
 		if now.Before(active.expiresAt) {
-			return false, active.done
+			return false, active
 		}
-		close(active.done)
-		delete(s.inflight, key)
+		s.endSingleflightLocked(key, active)
 	}
 	active := &inflightExact{
 		done:      make(chan struct{}),
 		expiresAt: now.Add(s.options.SingleflightLease),
 	}
+	active.expiry = time.AfterFunc(s.options.SingleflightLease, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.inflight[key] == active {
+			s.endSingleflightLocked(key, active)
+		}
+	})
 	s.inflight[key] = active
-	return true, active.done
+	return true, active
 }
 
-func (s *ResponseCacheService) completeSingleflight(key string) {
+// completeSingleflight ends key's flight. A nil entry ends whichever flight
+// holds the key, which only the store path does: it runs after the write, so
+// waking a newer leader's waiters early costs them one more lookup, not a
+// wrong answer. A lease release names its own entry and leaves a newer
+// leader's flight alone.
+func (s *ResponseCacheService) completeSingleflight(key string, entry *inflightExact) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	active, ok := s.inflight[key]
-	if !ok {
+	if !ok || (entry != nil && active != entry) {
 		return
 	}
+	s.endSingleflightLocked(key, active)
+}
+
+// endSingleflightLocked wakes key's waiters and removes its entry. Callers
+// hold s.mu.
+func (s *ResponseCacheService) endSingleflightLocked(key string, active *inflightExact) {
+	active.expiry.Stop()
 	close(active.done)
 	delete(s.inflight, key)
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/binding"
@@ -47,7 +48,6 @@ func stubPassingReload(t *testing.T) {
 	buildReloadRouter = func(cfg *config.RouterConfig, _ ...*binding.Pool) (*OpenAIRouter, error) {
 		return &OpenAIRouter{Config: cfg, resources: newResourceScope()}, nil
 	}
-	warmupReloadRouter = func(*OpenAIRouter) error { return nil }
 }
 
 func TestFileReloadActivatesTheNextSnapshotVersion(t *testing.T) {
@@ -167,6 +167,76 @@ func TestRoutersWhoseDocumentsShareADirectoryKeepSeparateHistories(t *testing.T)
 				t.Fatalf("%s's history holds another document's v%d: %q", path, record.Version, record.Document)
 			}
 		}
+	}
+}
+
+func TestFileReloadKeepsAResponseCacheFlush(t *testing.T) {
+	server, _, path := newLifecycleTestServer(t)
+	stubPassingReload(t)
+	ctx := context.Background()
+	// One backend outlives both generations, as an external store such as Redis does.
+	backend := cache.NewInMemoryCache(cache.InMemoryCacheOptions{Enabled: true, MaxEntries: 16})
+	t.Cleanup(func() { _ = backend.Close() })
+	cachedRouter := func(cfg *config.RouterConfig) *OpenAIRouter {
+		return (&routerComponents{
+			cfg:           cfg,
+			resources:     newResourceScope(),
+			semanticCache: backend,
+			responseCache: cache.NewResponseCacheService(
+				cache.NewLegacyBackendAdapter(backend, cache.InMemoryCacheType),
+				cache.DefaultResponseCacheServiceOptions(),
+			),
+		}).buildRouter()
+	}
+	identity := cache.CacheIdentity{
+		Partition:        cache.CachePartition{Decision: "route", SelectedModel: "model", Protocol: "openai:body"},
+		ExactFingerprint: "flushed",
+	}
+	found := func(service *cache.ResponseCacheService) bool {
+		t.Helper()
+		result, err := service.LookupExact(ctx, cache.ExactLookup{Identity: identity})
+		if err != nil {
+			t.Fatalf("LookupExact() error = %v", err)
+		}
+		return result.Found
+	}
+
+	if err := server.service.swapSnapshot(
+		cachedRouter(server.service.GetRouter().Config), server.service.Snapshot(), nil,
+	); err != nil {
+		t.Fatalf("swapSnapshot() error = %v", err)
+	}
+	previous := server.service.GetRouter().responseCacheService()
+	if err := previous.StoreExact(ctx, cache.CacheWrite{
+		Identity: identity, ResponseBody: []byte("stale"), TTL: cache.TTL(time.Minute),
+	}); err != nil {
+		t.Fatalf("StoreExact() error = %v", err)
+	}
+	if !found(previous) {
+		t.Fatal("stored entry missed before the flush")
+	}
+	if _, err := previous.Flush(ctx, cache.CacheSelector{}); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	t.Logf("before reload: epoch=%s, flushed entry found=%v", previous.CurrentEpoch(), found(previous))
+
+	candidate := &config.RouterConfig{}
+	writeReloadTestDocument(t, path, "candidate", candidate)
+	parseReloadConfig = func(string) (*config.RouterConfig, error) { return candidate, nil }
+	buildReloadRouter = func(cfg *config.RouterConfig, _ ...*binding.Pool) (*OpenAIRouter, error) {
+		return cachedRouter(cfg), nil
+	}
+	if err := server.reloadRouterFromFile(path); err != nil {
+		t.Fatalf("reloadRouterFromFile() error = %v", err)
+	}
+	if server.service.GetRouter().Config != candidate {
+		t.Fatal("the reload did not activate the candidate")
+	}
+	reloaded := server.service.GetRouter().responseCacheService()
+	served := found(reloaded)
+	t.Logf("after reload: epoch=%s, flushed entry found=%v", reloaded.CurrentEpoch(), served)
+	if served {
+		t.Fatal("reloaded router served an entry flushed before the reload")
 	}
 }
 

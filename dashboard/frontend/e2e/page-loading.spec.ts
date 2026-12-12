@@ -23,7 +23,7 @@ test('sign-in remains usable while its decorative animation module is stalled', 
   await page.goto('/login')
   await expect(page.getByLabel('Email')).toBeEditable()
   await expect(page.getByLabel('Password', { exact: true })).toBeEditable()
-  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
 })
 
 test('a stalled capabilities read releases the access retry gate and a retry recovers', async ({

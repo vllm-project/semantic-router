@@ -14,6 +14,17 @@ import (
 
 var errManagerClosed = errors.New("MCP manager is closed")
 
+// ErrServerNotFound marks a server ID that is not in the server list. The
+// errors that wrap it read "server with ID <id> not found".
+var ErrServerNotFound = errors.New("not found")
+
+// ErrServerAlreadyExists marks an attempt to add a server with a duplicate ID.
+var ErrServerAlreadyExists = errors.New("already exists")
+
+func serverNotFound(id string) error {
+	return fmt.Errorf("server with ID %s %w", id, ErrServerNotFound)
+}
+
 // Manager is the MCP client manager. Server configs are persisted in workflowstore;
 // active client connections remain in memory only.
 type Manager struct {
@@ -105,7 +116,7 @@ func (m *Manager) AddServer(config *ServerConfig) error {
 	defer m.mu.Unlock()
 
 	if _, exists := m.configs[config.ID]; exists {
-		return fmt.Errorf("server with ID %s already exists", config.ID)
+		return fmt.Errorf("server with ID %s %w", config.ID, ErrServerAlreadyExists)
 	}
 	if err := m.persistConfig(config); err != nil {
 		return err
@@ -136,11 +147,17 @@ func (m *Manager) UpdateServer(config *ServerConfig) error {
 
 	existing, exists := m.configs[config.ID]
 	if !exists {
-		return fmt.Errorf("server with ID %s not found", config.ID)
+		return serverNotFound(config.ID)
 	}
 	merged, err := mergeRedactedServerConfig(existing, config)
 	if err != nil {
 		return fmt.Errorf("update server config: %w", err)
+	}
+	// A partial body merges into the stored configuration, so the structural
+	// invariants are checked against what the merge produced rather than the
+	// request; the security policy is vetted at the API door.
+	if err := validateServerStructure(merged); err != nil {
+		return err
 	}
 
 	if err := m.persistConfig(merged); err != nil {
@@ -159,7 +176,7 @@ func (m *Manager) DeleteServer(id string) error {
 
 	_, exists := m.configs[id]
 	if !exists {
-		return fmt.Errorf("server with ID %s not found", id)
+		return serverNotFound(id)
 	}
 
 	if m.store != nil {
@@ -179,7 +196,7 @@ func (m *Manager) GetServerStatus(id string) (*ServerState, error) {
 
 	config, ok := m.configs[id]
 	if !ok {
-		return nil, fmt.Errorf("server with ID %s not found", id)
+		return nil, serverNotFound(id)
 	}
 
 	client, ok := m.clients[id]
@@ -307,6 +324,9 @@ func (m *Manager) resolveConnectionTestConfig(config *ServerConfig) (*ServerConf
 func (m *Manager) TestConnection(ctx context.Context, config *ServerConfig) error {
 	resolved, err := m.resolveConnectionTestConfig(config)
 	if err != nil {
+		return err
+	}
+	if err = ValidateServerConfig(resolved); err != nil {
 		return err
 	}
 	client, err := NewClient(resolved)

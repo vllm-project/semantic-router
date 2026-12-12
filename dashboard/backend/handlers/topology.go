@@ -27,9 +27,13 @@ const (
 
 // TestQueryRequest represents a test query request
 type TestQueryRequest struct {
-	Query string        `json:"query"`
-	Mode  TestQueryMode `json:"mode"`
-	Model string        `json:"model,omitempty"`
+	Query    string            `json:"query"`
+	Mode     TestQueryMode     `json:"mode"`
+	Model    string            `json:"model,omitempty"`
+	Recipe   string            `json:"recipe,omitempty"`
+	Messages []json.RawMessage `json:"messages,omitempty"`
+	Metadata map[string]string `json:"metadata,omitempty"`
+	Tools    []json.RawMessage `json:"tools,omitempty"`
 }
 
 // MatchedSignal represents a matched signal
@@ -58,6 +62,9 @@ type EvaluatedRule struct {
 
 // TestQueryResult represents the test query result
 type TestQueryResult struct {
+	RequestedModel              string            `json:"requestedModel,omitempty"`
+	Recipe                      string            `json:"recipe,omitempty"`
+	Algorithm                   string            `json:"algorithm,omitempty"`
 	HTTPStatus                  int               `json:"-"`
 	EvalTrace                   json.RawMessage   `json:"evalTrace,omitempty"`
 	SignalErrors                map[string]string `json:"signalErrors,omitempty"`
@@ -102,14 +109,20 @@ func TopologyTestQueryHandler(configPath, routerAPIURL string, credentialProvide
 			return
 		}
 
-		if strings.TrimSpace(req.Query) == "" {
-			http.Error(w, "Query cannot be empty", http.StatusBadRequest)
+		req.Model = strings.TrimSpace(req.Model)
+		req.Recipe = strings.TrimSpace(req.Recipe)
+		if strings.TrimSpace(req.Query) == "" && len(req.Messages) == 0 {
+			http.Error(w, "Query or messages are required", http.StatusBadRequest)
 			return
 		}
 
 		// Default to dry-run mode
 		if req.Mode == "" {
 			req.Mode = TestQueryModeDryRun
+		}
+		if req.Mode != TestQueryModeDryRun && !mayRunInference(r) {
+			http.Error(w, "Forbidden: only a dry-run preview is allowed without inference.run", http.StatusForbidden)
+			return
 		}
 
 		start := time.Now()
@@ -143,11 +156,22 @@ func TopologyTestQueryHandler(configPath, routerAPIURL string, credentialProvide
 	}
 }
 
-// RouterIntentRequest is the request body for Router's /api/v1/diagnostics/classify/intent
+// mayRunInference reports whether the caller may make a model answer. A
+// request without an authenticated caller, such as an internal or test call,
+// is not limited here.
+func mayRunInference(r *http.Request) bool {
+	ac, ok := dashboardauth.AuthFromContext(r)
+	return !ok || ac.Perms[dashboardauth.PermInferenceRun]
+}
+
+// RouterIntentRequest forwards the supported routing preview envelope unchanged.
 type RouterIntentRequest struct {
-	Text    string               `json:"text"`
-	Model   string               `json:"model,omitempty"`
-	Options *RouterIntentOptions `json:"options,omitempty"`
+	Text     string               `json:"text,omitempty"`
+	Messages []json.RawMessage    `json:"messages,omitempty"`
+	Metadata map[string]string    `json:"metadata,omitempty"`
+	Tools    []json.RawMessage    `json:"tools,omitempty"`
+	Model    string               `json:"model,omitempty"`
+	Options  *RouterIntentOptions `json:"options,omitempty"`
 }
 
 type RouterIntentOptions struct {
@@ -155,27 +179,28 @@ type RouterIntentOptions struct {
 }
 
 type RouterMatchedSignals struct {
-	Keywords     []string `json:"keywords,omitempty"`
-	Embeddings   []string `json:"embeddings,omitempty"`
-	Domains      []string `json:"domains,omitempty"`
-	FactCheck    []string `json:"fact_check,omitempty"`
-	UserFeedback []string `json:"user_feedback,omitempty"`
-	Preferences  []string `json:"preferences,omitempty"`
-	Language     []string `json:"language,omitempty"`
-	Context      []string `json:"context,omitempty"`
-	Structure    []string `json:"structure,omitempty"`
-	Complexity   []string `json:"complexity,omitempty"`
-	Modality     []string `json:"modality,omitempty"`
-	Authz        []string `json:"authz,omitempty"`
-	Jailbreak    []string `json:"jailbreak,omitempty"`
-	PII          []string `json:"pii,omitempty"`
-	KB           []string `json:"kb,omitempty"`
-	Conversation []string `json:"conversation,omitempty"`
-	Event        []string `json:"event,omitempty"`
-	Projection   []string `json:"projection,omitempty"`
+	Keywords      []string `json:"keywords,omitempty"`
+	Domains       []string `json:"domains,omitempty"`
+	FactCheck     []string `json:"fact_check,omitempty"`
+	UserFeedback  []string `json:"user_feedback,omitempty"`
+	TurnRelation  []string `json:"turn_relation,omitempty"`
+	Language      []string `json:"language,omitempty"`
+	Context       []string `json:"context,omitempty"`
+	Complexity    []string `json:"complexity,omitempty"`
+	Modality      []string `json:"modality,omitempty"`
+	Authz         []string `json:"authz,omitempty"`
+	Jailbreak     []string `json:"jailbreak,omitempty"`
+	Safety        []string `json:"safety,omitempty"`
+	PII           []string `json:"pii,omitempty"`
+	Conversation  []string `json:"conversation,omitempty"`
+	Metadata      []string `json:"metadata,omitempty"`
+	InputModality []string `json:"input_modality,omitempty"`
+	SystemOne     []string `json:"systemone,omitempty"`
+	Projection    []string `json:"projection,omitempty"`
 }
 
 type RouterEvalDecisionResult struct {
+	Algorithm           string                `json:"algorithm,omitempty"`
 	Confidence          *float64              `json:"confidence"`
 	ConfidenceAvailable *bool                 `json:"confidence_available,omitempty"`
 	DecisionName        string                `json:"decision_name"`
@@ -186,7 +211,9 @@ type RouterEvalDecisionResult struct {
 
 // RouterEvalResponse is the response from Router's /api/v1/routing/preview endpoint.
 type RouterEvalResponse struct {
-	Error *struct {
+	RequestedModel string `json:"requested_model,omitempty"`
+	Recipe         string `json:"recipe,omitempty"`
+	Error          *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
@@ -217,12 +244,18 @@ func failedTestQueryResult(req TestQueryRequest, warning string, status int) *Te
 
 // callRouterAPI calls the real Router API and preserves its evaluation diagnostics.
 func callRouterAPI(ctx context.Context, req TestQueryRequest, routerAPIURL, configPath string, credentialProvider ...routerauth.CredentialProvider) *TestQueryResult {
+	if failure := validateTopologyScope(req, configPath); failure != nil {
+		return failure
+	}
 	ctx, cancel := context.WithTimeout(ctx, topologyPreviewTimeout(configPath))
 	defer cancel()
 	intentReq := RouterIntentRequest{
-		Text:    req.Query,
-		Model:   req.Model,
-		Options: &RouterIntentOptions{ReturnProbabilities: true},
+		Text:     req.Query,
+		Messages: req.Messages,
+		Metadata: req.Metadata,
+		Tools:    req.Tools,
+		Model:    req.Model,
+		Options:  &RouterIntentOptions{ReturnProbabilities: true},
 	}
 	reqBody, err := json.Marshal(intentReq)
 	if err != nil {
@@ -248,7 +281,7 @@ func callRouterAPI(ctx context.Context, req TestQueryRequest, routerAPIURL, conf
 	if err != nil {
 		log.Printf("Router API preview failed: %v", err)
 		if errors.Is(err, context.DeadlineExceeded) {
-			return failedTestQueryResult(req, "Router preview timed out. Retry after the classifiers finish warming up.", http.StatusGatewayTimeout)
+			return failedTestQueryResult(req, "Router preview timed out. Retry after the models finish warming up.", http.StatusGatewayTimeout)
 		}
 		return failedTestQueryResult(req, "Router API unavailable; live preview could not complete.", http.StatusBadGateway)
 	}
@@ -268,6 +301,9 @@ func callRouterAPI(ctx context.Context, req TestQueryRequest, routerAPIURL, conf
 		}
 		result := failedTestQueryResult(req, warning, status)
 		if decodeErr == nil && (routerResp.DecisionError != "" || len(routerResp.EvalTrace) > 0) {
+			if failure := verifyTopologyScope(req, &routerResp); failure != nil {
+				return failure
+			}
 			result = convertRouterResponse(req, &routerResp, configPath)
 			result.IsAccurate = false
 			result.HTTPStatus = status
@@ -281,12 +317,15 @@ func callRouterAPI(ctx context.Context, req TestQueryRequest, routerAPIURL, conf
 		log.Printf("Failed to decode Router API preview: %v", decodeErr)
 		return failedTestQueryResult(req, "Failed to parse Router API response", http.StatusBadGateway)
 	}
+	if failure := verifyTopologyScope(req, &routerResp); failure != nil {
+		return failure
+	}
 	return convertRouterResponse(req, &routerResp, configPath)
 }
 
 func topologyPreviewTimeout(configPath string) time.Duration {
 	settings := routerconfig.RoutingPreviewConfig{}
-	if cfg, err := routerconfig.Parse(configPath); err == nil {
+	if cfg, err := ReadPersistedRouterConfig(configPath); err == nil {
 		settings = cfg.API.RoutingPreview
 	}
 	return settings.RequestTimeout() + routerconfig.RoutingPreviewResponseWriteAllowance

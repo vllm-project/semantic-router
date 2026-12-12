@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log"
@@ -24,7 +25,13 @@ func GlobalConfigYAMLHandler(configPath string) http.HandlerFunc {
 			return
 		}
 
-		globalYAML, err := readEffectiveGlobalYAML(configPath)
+		data, err := readPersistedDashboardConfig(configPath)
+		if err != nil {
+			log.Printf("Failed to read global config: %v", err)
+			http.Error(w, "Failed to read global config", http.StatusInternalServerError)
+			return
+		}
+		globalYAML, err := effectiveGlobalYAMLView(data, callerCanViewConfigSecrets(r))
 		if err != nil {
 			log.Printf("Failed to read global config: %v", err)
 			http.Error(w, "Failed to read global config", http.StatusInternalServerError)
@@ -77,24 +84,26 @@ func UpdateGlobalConfigYAMLHandler(configPath string, readonlyMode bool, configD
 			return
 		}
 
-		updatedYAML, err := replaceGlobalOverrideYAML(existingData, rawBody)
+		updatedYAML, warnings, err := replaceGlobalOverrideYAML(existingData, rawBody)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Global config validation failed: %v", err), http.StatusBadRequest)
 			return
 		}
 
-		if auth.RejectRevokedMutation(w, r) {
+		if rejectKeyReferenceRedirect(w, r, existingData, updatedYAML) || auth.RejectRevokedMutation(w, r) {
 			return
 		}
-		if err := writeConfigAtomically(configPath, updatedYAML); err != nil {
+		_, keptKeys, err := persistConfig(configPath, updatedYAML)
+		if err != nil {
 			writeConfigPersistenceError(w, err)
 			return
 		}
+		warnings = append(warnings, keptKeys...)
 		if rejectRevokedConfigAndRestore(w, r, configPath, configDir, existingData) {
 			return
 		}
 
-		restartMessage, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
+		pending, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
 		if applyErr != nil {
 			http.Error(w, formatRuntimeApplyError("Failed to apply config to runtime", applyErr), http.StatusInternalServerError)
 			return
@@ -103,57 +112,81 @@ func UpdateGlobalConfigYAMLHandler(configPath string, readonlyMode bool, configD
 			return
 		}
 		if configActivationDeferred() {
-			writeDeferredConfigResponse(w)
+			writeDeferredConfigResponse(w, warnings)
 			return
 		}
-		if restartMessage != "" {
-			writeRestartRequiredResponse(w, "", restartMessage)
+		if pending.status != "" {
+			writePendingResponse(w, "", pending, warnings)
 			return
 		}
 
-		if err := writeYAMLTaggedJSON(w, map[string]string{"status": "success"}); err != nil {
-			log.Printf("Error encoding response: %v", err)
-		}
+		writeConfigSavedResponse(w, warnings)
 	}
 }
 
-func readEffectiveGlobalYAML(configPath string) ([]byte, error) {
-	data, err := readPersistedDashboardConfig(configPath)
+// effectiveGlobalYAMLView is the effective global block a viewer reads, with
+// secrets redacted for one without the secrets permission. Each revision's
+// view is built once: it parses the whole configuration.
+func effectiveGlobalYAMLView(data []byte, withCredentials bool) ([]byte, error) {
+	return configViews.get(fmt.Sprintf("globalraw:%x:%t", sha256.Sum256(data), withCredentials), func() ([]byte, error) {
+		globalYAML, err := effectiveGlobalYAMLOf(data)
+		if err != nil || withCredentials {
+			return globalYAML, err
+		}
+		return redactConfigYAML(globalYAML)
+	})
+}
+
+func effectiveGlobalYAMLOf(data []byte) ([]byte, error) {
+	defaults := routerconfig.DefaultCanonicalGlobal()
+	global := &defaults
+	// A field this build does not know elsewhere in config.yaml, such as a
+	// newer Router's capability, must not hide the global view: the defaults
+	// merged with what config.yaml writes under global still describe it.
+	readable, _ := readableRouterConfig(data)
+	if parsed, parseErr := routerconfig.ParseYAMLBytesWithoutEnvExpansion(readable); parseErr != nil {
+		log.Printf("Global config view: config.yaml did not parse, showing its written global block: %v", parseErr)
+	} else if canonical := routerconfig.CanonicalGlobalFromRouterConfig(parsed); canonical != nil {
+		global = canonical
+	}
+
+	var effective yaml.Node
+	if err := effective.Encode(global); err != nil {
+		return nil, fmt.Errorf("marshal effective global config: %w", err)
+	}
+	// The typed global omits an explicit false or empty value, which a save of
+	// this view would turn back into its default: show what config.yaml writes.
+	written, err := decodeConfigDocument[canonicalConfigTransport](data)
 	if err != nil {
 		return nil, err
 	}
-
-	parsed, err := routerconfig.ParseYAMLBytes(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse config.yaml: %w", err)
+	if written.globalOverrideRaw != nil {
+		if err = mergeMappingNodes(&effective, written.globalOverrideRaw); err != nil {
+			return nil, err
+		}
 	}
-
-	global := routerconfig.CanonicalGlobalFromRouterConfig(parsed)
-	if global == nil {
-		defaults := routerconfig.DefaultCanonicalGlobal()
-		global = &defaults
-	}
-
-	globalYAML, err := yaml.Marshal(global)
+	globalYAML, err := yaml.Marshal(&effective)
 	if err != nil {
 		return nil, fmt.Errorf("marshal effective global config: %w", err)
 	}
 	return globalYAML, nil
 }
 
-func replaceGlobalOverrideYAML(existingData, rawGlobalYAML []byte) ([]byte, error) {
+// replaceGlobalOverrideYAML returns the config with its global block
+// replaced, once the Router's validator accepts it, and the Router's warnings.
+func replaceGlobalOverrideYAML(existingData, rawGlobalYAML []byte) ([]byte, []routerconfig.ConfigWarning, error) {
 	existingDoc, err := parseYAMLDocument(existingData)
 	if err != nil {
-		return nil, fmt.Errorf("parse config.yaml: %w", err)
+		return nil, nil, fmt.Errorf("parse config.yaml: %w", err)
 	}
 	root, err := documentMappingNode(existingDoc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	globalOverride, hasOverride, err := parseRawGlobalOverrideNode(rawGlobalYAML)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if hasOverride {
@@ -164,14 +197,19 @@ func replaceGlobalOverrideYAML(existingData, rawGlobalYAML []byte) ([]byte, erro
 
 	updatedYAML, err := marshalYAMLDocument(existingDoc)
 	if err != nil {
-		return nil, fmt.Errorf("marshal updated config: %w", err)
+		return nil, nil, fmt.Errorf("marshal updated config: %w", err)
 	}
 
-	if _, err := routerconfig.ParseYAMLBytes(updatedYAML); err != nil {
-		return nil, err
+	updatedYAML, err = restoreConfigSecrets(existingData, updatedYAML)
+	if err != nil {
+		return nil, nil, err
+	}
+	parsed, err := routerconfig.ParseYAMLBytes(updatedYAML)
+	if err != nil {
+		return nil, nil, err
 	}
 
-	return updatedYAML, nil
+	return updatedYAML, savedConfigWarnings(existingData, parsed), nil
 }
 
 func parseRawGlobalOverrideNode(raw []byte) (*yaml.Node, bool, error) {
@@ -213,6 +251,9 @@ func mergeGlobalOverridePatchYAML(existingData, rawPatch []byte) ([]byte, error)
 	if err != nil {
 		return nil, fmt.Errorf("invalid request body: %w", err)
 	}
+	// The patch arrives as JSON: write its values in the file's block style,
+	// not as JSON's flow lists and quoted strings.
+	clearYAMLStyle(patchRoot)
 
 	existingGlobal := mappingValueNode(root, "global")
 	if existingGlobal == nil {
@@ -223,9 +264,51 @@ func mergeGlobalOverridePatchYAML(existingData, rawPatch []byte) ([]byte, error)
 	if existingGlobal.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("config.yaml global block must be a YAML mapping")
 	}
-	if err := mergeMappingNodes(existingGlobal, patchRoot); err != nil {
+	if err := mergeMappingPatch(existingGlobal, patchRoot); err != nil {
 		return nil, err
 	}
 
 	return marshalYAMLDocument(existingDoc)
+}
+
+func clearYAMLStyle(node *yaml.Node) {
+	node.Style = 0
+	for _, child := range node.Content {
+		clearYAMLStyle(child)
+	}
+}
+
+// mergeMappingPatch applies src to dst as a JSON merge patch (RFC 7396): a
+// null value removes its key, a mapping merges into the mapping at its key,
+// and any other value replaces it. Removing keys from a mapping that does not
+// exist writes nothing.
+func mergeMappingPatch(dst, src *yaml.Node) error {
+	if dst.Kind != yaml.MappingNode || src.Kind != yaml.MappingNode {
+		return fmt.Errorf("merge requires YAML mapping nodes")
+	}
+	for i := 0; i+1 < len(src.Content); i += 2 {
+		key, value := src.Content[i].Value, src.Content[i+1]
+		switch {
+		case value.Kind == yaml.ScalarNode && value.ShortTag() == "!!null":
+			deleteMappingValueNode(dst, key)
+		case value.Kind == yaml.MappingNode:
+			target := mappingValueNode(dst, key)
+			if target != nil && target.Kind == yaml.MappingNode {
+				if err := mergeMappingPatch(target, value); err != nil {
+					return err
+				}
+				continue
+			}
+			created := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			if err := mergeMappingPatch(created, value); err != nil {
+				return err
+			}
+			if target != nil || len(created.Content) > 0 || len(value.Content) == 0 {
+				setMappingValueNode(dst, key, created)
+			}
+		default:
+			setMappingValueNode(dst, key, value)
+		}
+	}
+	return nil
 }
