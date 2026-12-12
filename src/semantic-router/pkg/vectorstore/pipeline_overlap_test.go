@@ -35,7 +35,8 @@ func overlapFixtureText() string {
 }
 
 // staticWindowContents mirrors chunkStatic's window math for an untrimmed
-// ASCII/CJK fixture, so tests can assert the exact expected windows.
+// ASCII/CJK fixture, including the stop-at-end rule that drops no extra
+// trailing window once a chunk reaches the end of the text.
 func staticWindowContents(text string, maxSize, overlap int) []string {
 	runes := []rune(text)
 	step := maxSize - overlap
@@ -49,6 +50,9 @@ func staticWindowContents(text string, maxSize, overlap int) []string {
 			end = len(runes)
 		}
 		windows = append(windows, string(runes[start:end]))
+		if end == len(runes) {
+			break
+		}
 	}
 	return windows
 }
@@ -80,7 +84,7 @@ var _ = Describe("StaticChunkConfig overlap decoding", func() {
 			Expect(contents).To(Equal(staticWindowContents(text, 800, wantOverlap)))
 		},
 		Entry("omitted overlap keeps the default", `{"type":"static","static":{"max_chunk_size_tokens":800}}`,
-			400, []int{800, 800, 800, 800, 800, 400}),
+			400, []int{800, 800, 800, 800, 800}),
 		Entry("explicit zero overlap produces disjoint windows",
 			`{"type":"static","static":{"max_chunk_size_tokens":800,"chunk_overlap_tokens":0}}`,
 			0, []int{800, 800, 800}),
@@ -96,7 +100,7 @@ var _ = Describe("StaticChunkConfig overlap decoding", func() {
 		}
 
 		chunks := ChunkText(overlapFixtureText(), strategy)
-		Expect(chunkContentLengths(chunks)).To(Equal([]int{800, 800, 800, 800, 800, 400}))
+		Expect(chunkContentLengths(chunks)).To(Equal([]int{800, 800, 800, 800, 800}))
 	})
 })
 
@@ -140,7 +144,7 @@ var _ = Describe("Static overlap during file ingestion", func() {
 			}
 		},
 		Entry("omitted overlap keeps the default", `{"type":"static","static":{"max_chunk_size_tokens":800}}`,
-			400, []int{800, 800, 800, 800, 800, 400}),
+			400, []int{800, 800, 800, 800, 800}),
 		Entry("explicit zero overlap produces disjoint windows",
 			`{"type":"static","static":{"max_chunk_size_tokens":800,"chunk_overlap_tokens":0}}`,
 			0, []int{800, 800, 800}),
