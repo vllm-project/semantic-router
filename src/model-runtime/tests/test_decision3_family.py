@@ -716,8 +716,8 @@ def test_every_model_records_goldens_and_kernel_choices(model):
         "cpu:x86_64:avx2:bf16_emulated",
     }
     if model.repo_id == "vllm-sr/d3.1-nano":
-        # Only its generic FP32 CPU reference is recorded so far.
-        expected, devices, bf16 = {"cpu"}, set(), set()
+        # Only its generic FP32 CPU and its H200 references are recorded so far.
+        expected, devices, bf16 = {"cpu", "cuda:sm_90"}, {"cuda:sm_90"}, set()
     elif model.repo_id == "vllm-sr/d3-edge":
         expected.add("cuda:sm_89")
         devices.add("cuda:sm_89")
@@ -746,8 +746,8 @@ def test_every_model_records_goldens_and_kernel_choices(model):
         choices = model.kernel_choices[device]
         assert choices["fla"] == "0.5.2"
         assert set(choices["kernels"]) == FLA_KERNELS
-    if "cuda:sm_89" in devices:
-        assert model.kernel_choices["cuda:sm_89"]["triton"] == "3.6.0"
+    for device in devices & {"cuda:sm_89", "cuda:sm_90"}:
+        assert model.kernel_choices[device]["triton"] == "3.6.0"
 
 
 def test_cpu_references_are_recorded_with_the_pinned_pytorch():
