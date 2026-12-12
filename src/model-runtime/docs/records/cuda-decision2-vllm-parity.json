@@ -1,0 +1,96 @@
+{
+ "context": {
+  "date": "2026-12-11",
+  "hardware": "NVIDIA H200 sm_90 143771 MiB driver 580.196.11",
+  "python": "3.12.16",
+  "torch": "2.14.0+cu130",
+  "triton": "3.8.0",
+  "vllm": "0.35.0",
+  "fla": "0.5.2",
+  "code": "#8484 ccb94d338 plus the --engine option of tools/gpu_parity.py and tools/gpu_bench.py",
+  "device": "cuda:0"
+ },
+ "panel": "mmlu_pro test split revision b189ec765aa7, first 400 questions, one five-way choice question each",
+ "jobs": [
+  {
+   "model": "Decision-2.0-Kai-0.6B",
+   "prompts": 400,
+   "vllm_vs_native": {
+    "identical_prompts": 0,
+    "category_changes": 1,
+    "missing": 0,
+    "max_abs_drift": 0.01765100053917873
+   },
+   "vllm_rerun": {
+    "identical_prompts": 400,
+    "category_changes": 0,
+    "missing": 0,
+    "max_abs_drift": 0.0
+   }
+  },
+  {
+   "model": "Decision-2.0-Eos-0.8B",
+   "prompts": 400,
+   "vllm_vs_native": {
+    "identical_prompts": 0,
+    "category_changes": 3,
+    "missing": 0,
+    "max_abs_drift": 0.019317898094392827
+   },
+   "vllm_rerun": {
+    "identical_prompts": 400,
+    "category_changes": 0,
+    "missing": 0,
+    "max_abs_drift": 0.0
+   }
+  },
+  {
+   "model": "Decision-2.0-Sol-2B",
+   "prompts": 400,
+   "vllm_vs_native": {
+    "identical_prompts": 0,
+    "category_changes": 5,
+    "missing": 0,
+    "max_abs_drift": 0.014967543243371795
+   },
+   "vllm_rerun": {
+    "identical_prompts": 400,
+    "category_changes": 0,
+    "missing": 0,
+    "max_abs_drift": 0.0
+   }
+  },
+  {
+   "model": "Decision-2.0-Nox-4B",
+   "prompts": 400,
+   "vllm_vs_native": {
+    "identical_prompts": 0,
+    "category_changes": 4,
+    "missing": 0,
+    "max_abs_drift": 0.020584921043620807
+   },
+   "vllm_rerun": {
+    "identical_prompts": 400,
+    "category_changes": 0,
+    "missing": 0,
+    "max_abs_drift": 0.0
+   }
+  },
+  {
+   "model": "Decision-2.0-Lux-9B",
+   "prompts": 400,
+   "vllm_vs_native": {
+    "identical_prompts": 0,
+    "category_changes": 2,
+    "missing": 0,
+    "max_abs_drift": 0.017973750159256008
+   },
+   "vllm_rerun": {
+    "identical_prompts": 400,
+    "category_changes": 0,
+    "missing": 0,
+    "max_abs_drift": 0.0
+   }
+  }
+ ]
+}
