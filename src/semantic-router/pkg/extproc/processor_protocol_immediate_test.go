@@ -143,7 +143,7 @@ func TestImmediateResponsesIDsIgnoreSharedRequestID(t *testing.T) {
 			second := memoryPolicyContext(nil)
 			second.TraceContext = t.Context()
 			second.SourceFormat = llmprotocol.OpenAIResponsesV1
-			state, err := router.ResponseAPIFilter.PrepareObjectState(t.Context(), *second.SemanticRequest, nil)
+			state, err := router.prepareResponseObjectState(second, *second.SemanticRequest, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -19,7 +19,7 @@ config:
             weight: 1
   # One recipe per signal, each behind its own entrypoint, so the signals'
   # decisions never compete for priority (#3178) and one deployment serves all
-  # five cases.
+  # nine cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -34,6 +34,14 @@ config:
       recipe: complexity
     - model_names: [vllm-sr/preference]
       recipe: preference
+    - model_names: [vllm-sr/user-feedback]
+      recipe: user_feedback
+    - model_names: [vllm-sr/fact-check]
+      recipe: fact_check
+    - model_names: [vllm-sr/safety]
+      recipe: safety
+    - model_names: [vllm-sr/text-state]
+      recipe: text_state
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -51,6 +59,11 @@ config:
             operator: OR
             method: regex
             keywords: ['(?m)^\s*\d+\.\s+']
+          # A literal keyword in Thai, which has no spaces between words.
+          - name: thai_price
+            description: Thai prompts that ask for a price.
+            operator: OR
+            keywords: ['ราคา']
       decisions:
         - name: many_questions_routing
           description: Route requests with four or more explicit questions.
@@ -71,6 +84,17 @@ config:
             conditions:
               - type: keyword
                 name: numbered_steps
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: thai_price_routing
+          description: Route Thai prompts that ask for a price.
+          priority: 80
+          rules:
+            operator: AND
+            conditions:
+              - type: keyword
+                name: thai_price
           modelRefs:
             - model: general-expert
               use_reasoning: false
@@ -131,7 +155,26 @@ config:
               source:
                 type: message
                 role: developer
+          - name: late_session
+            description: The request is the third or later user turn of the session (zero-based turn index >= 2).
+            feature:
+              type: count
+              source:
+                type: turn_index
+            predicate:
+              gte: 2
       decisions:
+        - name: late_session_routing
+          description: Route later-session turns through the late-session lane.
+          priority: 105
+          rules:
+            operator: AND
+            conditions:
+              - type: conversation
+                name: late_session
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
         - name: multi_turn_user_routing
           description: Route requests whose conversation signal matches multi_turn_user.
           priority: 100
@@ -255,14 +298,188 @@ config:
           modelRefs:
             - model: general-expert
               use_reasoning: false
+    - name: user_feedback
+      signals:
+        # The System One fixture answers the feedback preset with the option
+        # a case's __SYSTEMONE_CHOICE__ marker names, else SAT, which no rule
+        # lists.
+        user_feedbacks:
+          - name: wrong_answer
+            description: User says the previous answer was wrong or did not work.
+            labels: [WRONG_ANSWER]
+          - name: need_clarification
+            description: User asks for clarification of the previous answer.
+            labels: [NEED_CLARIFICATION]
+      decisions:
+        - name: wrong_answer_escalation
+          description: Route turns the user_feedback signal reads as a correction.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: user_feedback
+                name: wrong_answer
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: clarification_followup
+          description: Route turns the user_feedback signal reads as a request for clarification.
+          priority: 90
+          rules:
+            operator: AND
+            conditions:
+              - type: user_feedback
+                name: need_clarification
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for turns matching no feedback rule.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    - name: fact_check
+      signals:
+        # The System One fixture answers the fact-check preset with the option
+        # a case's __SYSTEMONE_CHOICE__ marker names, else its first option,
+        # NO_FACT_CHECK_NEEDED, at probability 0.97 (the other gets 0.03).
+        fact_check:
+          - name: needs_fact_check
+            description: Requests whose answer relies on factual claims that should be verified.
+          - name: no_fact_check_needed
+            description: Creative or rewriting requests that need no fact verification.
+            labels: [NO_FACT_CHECK_NEEDED]
+          # Above the fixture's 0.97, so it never matches: the predicate, not
+          # the label alone, decides a match.
+          - name: strict_fact_check
+            description: Requests that need fact checking with near certainty.
+            predicate:
+              gte: 0.99
+      decisions:
+        - name: strict_grounded_answer
+          description: Route requests the strict_fact_check rule matches.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: fact_check
+                name: strict_fact_check
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: grounded_answer
+          description: Route requests whose answer needs fact checking.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: fact_check
+                name: needs_fact_check
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: creative_answer
+          description: Route requests whose answer needs no fact checking.
+          priority: 90
+          rules:
+            operator: AND
+            conditions:
+              - type: fact_check
+                name: no_fact_check_needed
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests the decision model left unanswered.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    - name: safety
+      signals:
+        # A rule without labels asks the harm choice question of the current
+        # user turn. The System One fixture answers the option a case's
+        # __SYSTEMONE_CHOICE__ marker names, else safe, which no rule matches.
+        safety:
+          - name: unsafe_request
+            description: Request that violates a safety policy.
+      decisions:
+        - name: unsafe_request_guard
+          description: Route requests the safety signal reads as unsafe.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: safety
+                name: unsafe_request
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests matching no safety rule.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    # The previous instruction, the answer the current one replies to and the
+    # current instruction go as one labelled text to a deployment that takes
+    # text states only; an object state would fail the rule.
+    - name: text_state
+      signals:
+        systemone:
+          - name: follow_up
+            deployment: fake-systemone-text
+            question:
+              type: choice
+              instructions: Does the current instruction follow up on the previous instruction?
+              choices:
+                - key: new_task
+                  description: The current instruction starts a new task.
+                - key: follow_up
+                  description: The current instruction continues the previous instruction's task.
+            input:
+              history_turns: 1
+              render: text
+      decisions:
+        - name: follow_up_route
+          description: Route instructions the text state reads as a follow-up.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: systemone
+                name: follow_up
+                label: follow_up
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for new tasks.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
   global:
     router:
       strategy: priority
     model_catalog:
       deployments:
-        # provider-mocker's System One fixture answers the complexity and
-        # preference rules, so each case's label is pinned by its
-        # __SYSTEMONE_CHOICE__ marker
+        # provider-mocker's System One fixture answers the complexity,
+        # preference, user_feedback, fact_check and safety rules, so each case's
+        # label is pinned by its __SYSTEMONE_CHOICE__ marker
         # (tools/test/services/provider-mocker/README.md).
         fake-systemone:
           provider: systemone
@@ -272,8 +489,20 @@ config:
           timeout_ms: 5000
           capabilities:
             question_types: [choice, noul, span]
+        # The same fixture behind a gateway that takes text states only.
+        fake-systemone-text:
+          provider: systemone
+          endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1/systemone/text
+          model: e2e/fake-systemone
+          schema: vllm-sr/4.0
+          timeout_ms: 5000
+          capabilities:
+            question_types: [choice, noul, span]
       bindings:
         complexity: fake-systemone
+        user_feedback: fake-systemone
+        fact_check: fake-systemone
+        safety: fake-systemone
     services:
       response_api:
         enabled: true

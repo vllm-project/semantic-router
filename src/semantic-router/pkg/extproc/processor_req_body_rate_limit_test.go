@@ -10,6 +10,7 @@ import (
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
 )
@@ -51,6 +52,23 @@ func TestApplyRateLimitEnforcesRequestRulesAndRetainsSettlementContext(t *testin
 	}
 }
 
+func TestDeferredModelQuotaRefusesCacheHitBeforeRecordingIt(t *testing.T) {
+	router := &OpenAIRouter{RateLimiter: ratelimit.NewRateLimitResolver(ratelimit.NewLocalLimiter([]ratelimit.Rule{{
+		Name: "model", Match: ratelimit.RuleMatch{Model: "wide"}, RequestsPerUnit: 1, Unit: time.Hour,
+	}}))}
+	if response := router.applyRateLimit(&RequestContext{}, "wide"); response != nil {
+		t.Fatalf("first request was rejected: %v", response)
+	}
+	ctx := &RequestContext{CacheSelectedModel: "wide"}
+	if response := router.reserveRateLimit(ctx, "small"); response != nil {
+		t.Fatalf("proposal was rejected: %v", response)
+	}
+	response, done := router.finishExactCacheLookup(ctx, "decision", cache.CacheResult{Found: true}, nil, 0, 0)
+	if !done || response.GetImmediateResponse().GetStatus().GetCode() != 429 || ctx.VSRCacheHit || ctx.RouterReplayID != "" {
+		t.Fatalf("blocked cache hit was recorded or served: %v, done=%v, cache_hit=%v, replay=%q", response, done, ctx.VSRCacheHit, ctx.RouterReplayID)
+	}
+}
+
 // Retry-After is a whole number of seconds, so a fractional wait rounds up: a
 // client that waits the advertised time must not be rejected by the same window.
 func TestRateLimitResponseRoundsRetryAfterUp(t *testing.T) {
@@ -78,6 +96,28 @@ func TestRateLimitResponseRoundsRetryAfterUp(t *testing.T) {
 			}
 			if want := "Retry after " + tc.want + " seconds."; !strings.Contains(string(immediate.GetBody()), want) {
 				t.Errorf("body = %s, want it to contain %q", immediate.GetBody(), want)
+			}
+		})
+	}
+}
+
+func TestRateLimitResetRoundsUpToWindowEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  time.Time
+		want string
+	}{
+		{"no reset", time.Time{}, ""},
+		{"exact second", time.Unix(100, 0), "100"},
+		{"one nanosecond later", time.Unix(100, 1), "101"},
+		{"half second later", time.Unix(100, 500_000_000), "101"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := (&OpenAIRouter{}).createRateLimitResponse(
+				&ratelimit.Decision{Limit: 1, ResetAt: tc.end},
+			)
+			if got := immediateHeaderValue(response, "x-ratelimit-reset"); got != tc.want {
+				t.Errorf("x-ratelimit-reset = %q, want %q", got, tc.want)
 			}
 		})
 	}

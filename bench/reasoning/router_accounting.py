@@ -24,6 +24,7 @@ RESPONSE_PATH_HEADER = "x-vsr-response-path"
 
 COST_METRIC = "llm_model_cost_total"
 ROUTING_LATENCY_METRIC = "llm_model_routing_latency_seconds"
+PROCESS_START_TIME_METRIC = "process_start_time_seconds"
 COST_BASIS = "configured pricing (x-vsr-cost), not a provider bill"
 
 _METRIC_SAMPLE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+(\S+)")
@@ -146,7 +147,7 @@ def parse_metrics_text(text: str) -> MetricSamples:
     for line in text.splitlines():
         match = _METRIC_SAMPLE.match(line)
         if not match or not match.group(1).startswith(
-            (COST_METRIC, ROUTING_LATENCY_METRIC)
+            (COST_METRIC, ROUTING_LATENCY_METRIC, PROCESS_START_TIME_METRIC)
         ):
             continue
         value = parse_float(match.group(3))
@@ -164,27 +165,54 @@ def scrape_metrics(url: str, timeout: float = 10.0) -> MetricSamples:
 
 def metrics_delta(before: MetricSamples, after: MetricSamples) -> dict[str, Any]:
     """What the router recorded between two scrapes, including any other traffic."""
+    process_start_key = (PROCESS_START_TIME_METRIC, ())
+    previous_process_start = before.get(process_start_key)
+    current_process_start = after.get(process_start_key)
+    process_restarted = (
+        previous_process_start is not None
+        and current_process_start is not None
+        and current_process_start != previous_process_start
+    )
+
     cost_by_model: dict[str, dict[str, float]] = {}
     for (name, labels), value in after.items():
         if name != COST_METRIC:
             continue
-        spent = value - before.get((name, labels), 0.0)
+        previous = before.get((name, labels), 0.0)
+        counter_reset = process_restarted or value < previous
+        spent = value if counter_reset else value - previous
         if spent <= 0:
             continue
         label_map = dict(labels)
         model_costs = cost_by_model.setdefault(label_map.get("model", ""), {})
         model_costs[label_map.get("currency", "")] = round(spent, 8)
 
-    def diff(suffix: str) -> float:
-        key = (ROUTING_LATENCY_METRIC + suffix, ())
-        return after.get(key, 0.0) - before.get(key, 0.0)
+    count_key = (ROUTING_LATENCY_METRIC + "_count", ())
+    sum_key = (ROUTING_LATENCY_METRIC + "_sum", ())
+    current_count = after.get(count_key)
+    current_sum = after.get(sum_key)
+    previous_count = before.get(count_key, 0.0)
+    previous_sum = before.get(sum_key, 0.0)
 
-    decisions = diff("_count")
+    decisions = 0.0
+    latency_sum = None
+    if current_count is not None:
+        counter_reset = (
+            process_restarted
+            or current_count < previous_count
+            or (current_sum is not None and current_sum < previous_sum)
+        )
+        decisions = current_count if counter_reset else current_count - previous_count
+        if current_sum is not None:
+            latency_sum = current_sum if counter_reset else current_sum - previous_sum
+
     return {
         "cost_basis": COST_BASIS.replace("x-vsr-cost", COST_METRIC),
         "cost_by_model": dict(sorted(cost_by_model.items())),
         "routing_decisions": int(decisions),
         "routing_latency_ms_mean": (
-            round(diff("_sum") / decisions * 1000, 3) if decisions > 0 else None
+            round(latency_sum / decisions * 1000, 3)
+            if latency_sum is not None and decisions > 0 and latency_sum >= 0
+            else None
         ),
     }

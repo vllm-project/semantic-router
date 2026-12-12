@@ -176,6 +176,9 @@ func multiFactorAlgorithmToFields(m *config.MultiFactorSelectionConfig, fields m
 	if m == nil {
 		return
 	}
+	if m.RuntimeMetrics != nil {
+		fields["runtime_metrics"] = runtimeMetricsValue(m.RuntimeMetrics)
+	}
 	if m.Weights != nil {
 		fields["weights"] = multiFactorWeightsValue(m.Weights)
 	}
@@ -191,9 +194,20 @@ func multiFactorAlgorithmToFields(m *config.MultiFactorSelectionConfig, fields m
 	if m.ExpectedOutputTokens != nil {
 		fields["expected_output_tokens"] = IntValue{V: *m.ExpectedOutputTokens}
 	}
+	if m.Estimates != nil {
+		fields["estimates"] = multiFactorEstimatesValue(m.Estimates)
+	}
 	setStringValue(fields, "latency_metric", m.LatencyMetric)
 	setIntValue(fields, "latency_percentile", m.LatencyPercentile)
 	setStringValue(fields, "on_no_candidates", m.OnNoCandidates)
+}
+
+func multiFactorEstimatesValue(estimates *config.MultiFactorEstimatesConfig) ObjectValue {
+	fields := map[string]Value{}
+	setStringValue(fields, "mode", estimates.Mode)
+	setStringValue(fields, "deployment", estimates.Deployment)
+	setIntValue(fields, "timeout_ms", estimates.TimeoutMs)
+	return ObjectValue{Fields: fields}
 }
 
 func qualityEvidenceValue(quality *config.QualityEvidenceConfig) ObjectValue {
@@ -254,6 +268,38 @@ func multiFactorWeightsValue(weights *config.MultiFactorWeightsConfig) ObjectVal
 	setFloatValue(fields, "latency", weights.Latency)
 	setFloatValue(fields, "cost", weights.Cost)
 	setFloatValue(fields, "load", weights.Load)
+	setFloatValue(fields, "kv_pressure", weights.KVPressure)
+	setFloatValue(fields, "headroom", weights.Headroom)
+	setFloatValue(fields, "queue", weights.Queue)
+	setFloatValue(fields, "cache_affinity", weights.CacheAffinity)
+	return ObjectValue{Fields: fields}
+}
+
+func runtimeMetricsValue(metrics *config.RuntimeMetricsConfig) ObjectValue {
+	fields := map[string]Value{}
+	if metrics == nil {
+		return ObjectValue{Fields: fields}
+	}
+	setStringValue(fields, "type", metrics.Type)
+	setStringValue(fields, "endpoint", metrics.Endpoint)
+	setStringValue(fields, "bearer_token_env", metrics.BearerTokenEnv)
+	setStringValue(fields, "on_error", metrics.OnError)
+	setIntValue(fields, "timeout_millis", metrics.TimeoutMillis)
+	setIntValue(fields, "refresh_millis", metrics.RefreshMillis)
+	if len(metrics.SchedulingEndpoints) > 0 {
+		fields["scheduling_endpoints"] = stringMapObjectValue(metrics.SchedulingEndpoints)
+	}
+	if len(metrics.ModelIDs) > 0 {
+		fields["model_ids"] = stringMapObjectValue(metrics.ModelIDs)
+	}
+	return ObjectValue{Fields: fields}
+}
+
+func stringMapObjectValue(values map[string]string) ObjectValue {
+	fields := make(map[string]Value, len(values))
+	for key, value := range values {
+		fields[key] = StringValue{V: value}
+	}
 	return ObjectValue{Fields: fields}
 }
 
@@ -266,5 +312,6 @@ func multiFactorSLOValue(slo *config.MultiFactorSLOConfig) ObjectValue {
 	setFloatValue(fields, "max_ttft_ms", slo.MaxTTFTMs)
 	setFloatValue(fields, "max_cost_per_1m", slo.MaxCostPer1M)
 	setIntValue(fields, "max_inflight", slo.MaxInflight)
+	setFloatValue(fields, "max_estimated_cost", slo.MaxEstimatedCost)
 	return ObjectValue{Fields: fields}
 }

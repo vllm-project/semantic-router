@@ -124,7 +124,9 @@ def _initialize():
                 weight=BENCHMARK_WEIGHTS[identity],
             )
         from .legacy_reasoning import ADAPTERS  # noqa: PLC0415 - registry cycle
+        from .router_flow_gpqa import ADAPTER  # noqa: PLC0415 - registry cycle
 
+        found[ADAPTER.id] = ADAPTER
         found.update((adapter.id, adapter) for adapter in ADAPTERS)
         # Only the operator's installed Python environment supplies entry points.
         for entry in entry_points(group="vllm_sr.sr_bench.adapters"):

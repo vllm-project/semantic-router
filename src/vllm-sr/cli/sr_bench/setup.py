@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from .legacy_reasoning import CONFIGURATIONS, ENVIRONMENT, REQUIREMENTS, SOURCE_REVISION
+from .router_flow_gpqa import BENCHMARK, EVALSCOPE_REVISION, EVALSCOPE_VERSION
 
 GRADER_BASE_IMAGE = "docker.io/library/python:3.12-slim-bookworm"
 
@@ -22,6 +23,14 @@ PACKAGES = {
         "revision": SOURCE_REVISION,
         "python": "3.12",
         "sparse": ["bench/reasoning"],
+    },
+    BENCHMARK: {
+        "env": "GPQA_EVALSCOPE",
+        "module": "evalscope",
+        "version": EVALSCOPE_VERSION,
+        "repo": "https://github.com/modelscope/evalscope.git",
+        "revision": EVALSCOPE_REVISION,
+        "python": "3.12",
     },
     "tau3": {
         "env": "TAU3",

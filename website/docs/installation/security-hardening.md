@@ -344,7 +344,8 @@ headers:
   (`global.services.authz.identity.user_id_header`).
 - **A dedicated header.** Configuration rejects a `header` that carries a
   client credential (`Authorization`, `api-key`, `x-api-key` and similar) or
-  an identity header.
+  an identity header. It also rejects `x-vsr-listener`, where an Envoy gateway
+  names its listener to the Router.
 
 #### Where it goes
 

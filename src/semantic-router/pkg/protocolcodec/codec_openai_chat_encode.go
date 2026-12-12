@@ -9,6 +9,8 @@ import (
 
 func (OpenAIChatCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
 	request, projectionDiagnostics := llmprotocol.ProjectResponsesReasoning(request, llmprotocol.OpenAIChatV1, false)
+	request, placementDiagnostics := llmprotocol.ProjectInstructionsAfterToolResults(request, llmprotocol.OpenAIChatV1)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, placementDiagnostics, policy.Limits.Diagnostics)
 	for _, message := range request.Messages {
 		if err := requireReasoningRepresentation(llmprotocol.OpenAIChatV1, message.Content); err != nil {
 			return nil, projectionDiagnostics, err
@@ -137,6 +139,7 @@ func encodeChatBaseRequest(request llmprotocol.Request) chatRequestWire {
 		ChatTemplateKwargs: request.ChatTemplateKwargs, CacheSalt: request.CacheSalt,
 		TopK: request.Sampling.TopK, MinP: request.Sampling.MinP, LogitBias: request.Sampling.LogitBias,
 		RepetitionPenalty: request.Sampling.RepetitionPenalty, PromptCacheKey: request.PromptCacheKey,
+		PromptCacheRetention: encodePromptCacheRetention(request.PromptCacheRetention),
 	}
 	if request.TextVerbosity != "" {
 		wire.Verbosity, _ = json.Marshal(request.TextVerbosity)

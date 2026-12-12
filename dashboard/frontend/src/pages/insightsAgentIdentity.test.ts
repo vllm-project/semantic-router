@@ -122,7 +122,7 @@ describe('agent context', () => {
     expect(sessionActionLabel('none')).toBe('Not applied')
     expect(sessionActionLabel(undefined)).toBeUndefined()
     expect(sessionReasonText('missing_identity')).toBe('No session identity on the request')
-    expect(sessionReasonText('')).toBe('Hidden from this viewer')
+    expect(sessionReasonText('')).toBe('Content hidden')
     expect(sessionReasonText('brand_new_reason')).toBe('brand new reason')
   })
 })

@@ -5,12 +5,12 @@ import { Bot, ChevronRight, ExternalLink, GitBranch, Info, KeyRound, ListTree } 
 import { Badge, Button, Card, EmptyState, Skeleton, Tooltip, cn } from '../ui'
 
 import { callEvents, runEventCounts } from './insightsAgentEvents'
-import { AgentEventChips } from './InsightsAgentEvents'
+import { AgentEventChips } from './InsightsAgentEvents.tsx'
 import { REQUEST_CLASS_LABELS } from './insightsAgentIdentity'
 import InsightsDecisionBadge from './InsightsDecisionBadge'
 import { formatLatency, formatTokenCount, useNow } from './insightsDisplayFormat'
 import { InsightsLoadError, InsightsUnavailable, Pager, RelativeTime } from './InsightsDisplay'
-import { HarnessLogo } from './InsightsHarness'
+import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, HARNESS_SIGNALS } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
 import { ModelChip } from './insightsModelLabelSupport'
@@ -47,6 +47,7 @@ function runFiltersOf(filters: RequestFilters): RunFilters {
   return {
     search: filters.search,
     session: filters.session || undefined,
+    model: filters.model || undefined,
     range: filters.range,
     harness: filters.harness.map((value) => (value === API_CLIENT_FILTER ? API_RUN_FILTER : value)),
     status: [],

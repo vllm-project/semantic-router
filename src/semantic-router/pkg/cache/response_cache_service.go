@@ -48,15 +48,43 @@ type SingleflightLease struct {
 	entry *inflightExact
 }
 
+// responseCacheEpochs holds the flush and invalidation counters that every
+// resolved cache key carries. Services built for successive config
+// generations share one instance so a reload does not resurrect flushed rows.
+type responseCacheEpochs struct {
+	mu         sync.Mutex
+	global     uint64
+	partitions map[string]uint64
+}
+
+func newResponseCacheEpochs() *responseCacheEpochs {
+	return &responseCacheEpochs{partitions: make(map[string]uint64)}
+}
+
+func (e *responseCacheEpochs) current(partitionKey string) (uint64, uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.global, e.partitions[partitionKey]
+}
+
+func (e *responseCacheEpochs) advance(partition *CachePartition) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if partition == nil {
+		e.global++
+		return
+	}
+	e.partitions[partition.Key()]++
+}
+
 type ResponseCacheService struct {
 	store   TypedCacheStore
 	l1      *exactL1
 	options ResponseCacheServiceOptions
+	epochs  atomic.Pointer[responseCacheEpochs]
 
-	mu              sync.Mutex
-	globalEpoch     uint64
-	partitionEpochs map[string]uint64
-	inflight        map[string]*inflightExact
+	mu       sync.Mutex
+	inflight map[string]*inflightExact
 
 	exactHits           atomic.Int64
 	semanticHits        atomic.Int64
@@ -86,13 +114,23 @@ func NewResponseCacheService(
 	if options.SingleflightLease == 0 {
 		options.SingleflightLease = defaults.SingleflightLease
 	}
-	return &ResponseCacheService{
-		store:           store,
-		l1:              newExactL1(options.L1MaxEntries, options.L1TTL),
-		options:         options,
-		partitionEpochs: make(map[string]uint64),
-		inflight:        make(map[string]*inflightExact),
+	service := &ResponseCacheService{
+		store:    store,
+		l1:       newExactL1(options.L1MaxEntries, options.L1TTL),
+		options:  options,
+		inflight: make(map[string]*inflightExact),
 	}
+	service.epochs.Store(newResponseCacheEpochs())
+	return service
+}
+
+// AdoptEpochs makes s share previous's flush and invalidation counters, so a
+// service rebuilt by a config reload keeps treating flushed entries as misses.
+func (s *ResponseCacheService) AdoptEpochs(previous *ResponseCacheService) {
+	if s == nil || previous == nil || s == previous {
+		return
+	}
+	s.epochs.Store(previous.epochs.Load())
 }
 
 func (s *ResponseCacheService) ResolveIdentity(identity CacheIdentity) CacheIdentity {
@@ -105,10 +143,7 @@ func (s *ResponseCacheService) ResolveIdentity(identity CacheIdentity) CacheIden
 		identity.Partition.Epoch = identity.Partition.configuredEpoch
 	}
 	partitionKey := identity.Partition.Key()
-	s.mu.Lock()
-	globalEpoch := s.globalEpoch
-	partitionEpoch := s.partitionEpochs[partitionKey]
-	s.mu.Unlock()
+	globalEpoch, partitionEpoch := s.epochs.Load().current(partitionKey)
 	configuredEpoch := identity.Partition.Epoch
 	identity.Partition.configuredEpoch = configuredEpoch
 	identity.Partition.resolvedEmbeddingIdentity = s.options.EmbeddingIdentity
@@ -379,9 +414,7 @@ func (s *ResponseCacheService) Invalidate(
 		metrics.RecordResponseCacheInvalidation(string(s.Capabilities().Backend), "invalidate", true)
 		return result, nil
 	}
-	s.mu.Lock()
-	s.partitionEpochs[selector.Partition.Key()]++
-	s.mu.Unlock()
+	s.epochs.Load().advance(selector.Partition)
 	s.l1.clear()
 	s.invalidations.Add(1)
 	metrics.RecordResponseCacheInvalidation(string(s.Capabilities().Backend), "invalidate", false)
@@ -392,13 +425,7 @@ func (s *ResponseCacheService) Flush(
 	_ context.Context,
 	selector CacheSelector,
 ) (InvalidationResult, error) {
-	s.mu.Lock()
-	if selector.Partition == nil {
-		s.globalEpoch++
-	} else {
-		s.partitionEpochs[selector.Partition.Key()]++
-	}
-	s.mu.Unlock()
+	s.epochs.Load().advance(selector.Partition)
 	s.l1.clear()
 	s.invalidations.Add(1)
 	metrics.RecordResponseCacheInvalidation(string(s.Capabilities().Backend), "flush", false)
@@ -409,9 +436,8 @@ func (s *ResponseCacheService) CurrentEpoch() string {
 	if s == nil {
 		return "0"
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return strconv.FormatUint(s.globalEpoch, 10)
+	global, _ := s.epochs.Load().current("")
+	return strconv.FormatUint(global, 10)
 }
 
 func (s *ResponseCacheService) recordOperation(

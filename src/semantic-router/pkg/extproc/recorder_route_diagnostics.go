@@ -35,7 +35,7 @@ func buildReplayRouteDiagnostics(
 		FusionQuorum:                   ctx.VSRFusionQuorum,
 		Looper:                         ctx.VSRLooperDiagnostics,
 		OriginalModel:                  originalModel,
-		ProposalModel:                  finalModel,
+		ProposalModel:                  firstNonEmpty(ctx.admissionProposalModel, finalModel),
 		SelectedModel:                  finalModel,
 		SessionAction:                  replaySessionActionNone,
 		MemoryBackend:                  ctx.MemoryBackend,
@@ -63,7 +63,9 @@ func buildReplayRouteDiagnostics(
 		RoutingInputSkippedMessages:    ctx.RoutingInput.SkippedMessages,
 		RoutingInputStrippedBlocks:     ctx.RoutingInput.StrippedBlocks,
 		RequestDemandSnapshots:         cloneRequestDemandSnapshots(ctx.RequestDemandSnapshots),
+		FinalAdmission:                 ctx.finalAdmission.Clone(),
 		SignalErrors:                   cloneReplayStringMap(ctx.VSRSignalErrors),
+		SignalDeployments:              cloneReplayStringMap(ctx.VSRSignalDeployments),
 		AppliedUnknownPolicies:         ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies,
 		DecisionRanking:                replayDecisionRanking(ctx.VSRDecisionDiagnostics.Ranking),
 		Retention:                      ctx.RetentionOutcome.Clone(),
@@ -178,11 +180,22 @@ func firstNonEmpty(values ...string) string {
 }
 
 func sessionPolicyMapForReplay(ctx *RequestContext) map[string]interface{} {
-	policy, ok := protectionLearningPolicyForContext(ctx)
-	if !ok {
-		return nil
+	var mapped map[string]interface{}
+	if policy, ok := protectionLearningPolicyForContext(ctx); ok {
+		mapped = cloneReplayInterfaceMap(policy.ToMap())
 	}
-	return cloneReplayInterfaceMap(policy.ToMap())
+	for name, entry := range map[string]map[string]interface{}{
+		"utility": sessionPolicyTraceForReplay(ctx), "failover": sessionFailoverForReplay(ctx),
+	} {
+		if entry == nil {
+			continue
+		}
+		if mapped == nil {
+			mapped = map[string]interface{}{}
+		}
+		mapped[name] = entry
+	}
+	return mapped
 }
 
 // replayDecisionRanking carries the ranking the engine recorded into the

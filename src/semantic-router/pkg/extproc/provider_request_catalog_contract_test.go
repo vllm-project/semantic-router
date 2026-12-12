@@ -43,6 +43,16 @@ type catalogReasoningWireCase struct {
 func TestBuiltInCatalogReasoningWireContracts(t *testing.T) {
 	tests := []catalogReasoningWireCase{
 		{
+			name: "Fireworks Muse Spark Open default effort", catalog: "meta/muse-spark-open", provider: "fireworks",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "xhigh"},
+		},
+		{
+			name: "Fireworks Muse Spark Open low effort", catalog: "meta/muse-spark-open", provider: "fireworks",
+			enabled: true, effort: "low", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "low"},
+		},
+		{
 			name: "Azure Astra Chat xhigh effort", catalog: "openai/gpt-6-astra", provider: "azure-openai",
 			providerModelID: "astra-prod",
 			enabled:         true, effort: "xhigh", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
@@ -439,6 +449,22 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 			}},
 		},
 		{
+			name: "SGLang Ling 3.1 Flash thinking switch", catalog: "inclusionai/ling-3.1-flash", provider: "sglang",
+			enabled: true, mode: config.ReasoningModeEnabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": true,
+			}},
+		},
+		{
+			name: "vLLM Ling 3.0 Flash thinking disabled", catalog: "inclusionai/ling-3.0-flash", provider: "vllm",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": false,
+			}},
+		},
+		{
 			name: "Nemotron Cascade switch disabled", catalog: "nvidia/nemotron-cascade-2-30b-a3b", provider: "vllm",
 			enabled: false, mode: config.ReasoningModeDisabled,
 			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
@@ -453,6 +479,18 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
 				"enable_thinking": true,
 			}},
+		},
+		{
+			name: "Reflection Beam max effort", catalog: "reflection/beam-1.0", provider: "reflection",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "max",
+			wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls:  map[string]interface{}{"reasoning_effort": "max"},
+		},
+		{
+			name: "Reflection Beam low effort", catalog: "reflection/beam-1.0", provider: "reflection",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "low",
+			wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls:  map[string]interface{}{"reasoning_effort": "low"},
 		},
 		{
 			name: "Novita top-level switch", catalog: "xiaomi/mimo-v2-flash", provider: "novita",

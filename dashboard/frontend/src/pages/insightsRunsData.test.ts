@@ -51,7 +51,7 @@ describe('agent run filters', () => {
     )
   })
 
-  it('asks the runs API for the search and for the runs with a call in the range', () => {
+  it('passes the search, model and time range to the runs API', () => {
     const minute = Math.floor(Date.parse('2026-11-18T10:42:30Z') / 60_000)
     expect(
       Object.fromEntries(new URLSearchParams(runsQuery({ search: 'loop', range: '1h' }, minute))),
@@ -59,6 +59,7 @@ describe('agent run filters', () => {
       search: 'loop',
       since: '2026-11-18T09:42:00.000Z',
     })
+    expect(runsQuery({ search: '', range: 'all', model: 'model-a' }, minute)).toBe('model=model-a')
     expect(runsQuery({ search: ' ', range: 'all' }, minute)).toBe('')
   })
 

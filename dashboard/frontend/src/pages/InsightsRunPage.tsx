@@ -56,6 +56,7 @@ import { formatDateTime } from '../utils/dateTime'
 
 import { callEvents, type AgentEvent } from './insightsAgentEvents'
 import { compactIdentifier, displaySessionId } from './insightsAgentIdentity'
+import { aggregateCostBasisHint } from './insightsCostAccounting'
 import { formatTokenCount } from './insightsDisplayFormat'
 import {
   InsightsLoadError,
@@ -64,7 +65,7 @@ import {
   SummaryStrip,
   SummaryTile,
 } from './InsightsDisplay'
-import { HarnessLogo, HarnessName } from './InsightsHarness'
+import { HarnessLogo, HarnessName } from './InsightsHarness.tsx'
 import { DEFAULT_PAGE_SIZE, pageHolding } from './insightsListData'
 import { InsightsDataProviders, modelLabel, useModelLabels } from './insightsModelLabelSupport'
 import { getReviewsPath, getSessionRequestsPath } from './insightsReviewSupport'
@@ -80,6 +81,7 @@ import { RunDiagram, RunLegend, RunSegmentPanel } from './InsightsRunDiagram'
 import { RunAgentsPanel, RunCallsPanel, RunOutcomesPanel } from './InsightsRunPanels'
 import { RunEvents, RunStatus } from './InsightsRunsView'
 import {
+  callsHint,
   countText,
   filterRunCalls,
   formatRunDuration,
@@ -485,7 +487,7 @@ function AgentRun() {
           label="Calls"
           icon={<Zap className="text-chart-2" />}
           value={run.calls.toLocaleString()}
-          hint={failures ? `${failures.toLocaleString()} failed or blocked` : 'None failed'}
+          hint={callsHint(run, calls)}
           tone={failures ? 'negative' : undefined}
         />
         <SummaryTile
@@ -514,7 +516,7 @@ function AgentRun() {
             unpricedText(cost) ??
             (run.cost.by_currency?.some((entry) => entry.router_call_spend > 0)
               ? 'Router calls included'
-              : 'Configured-rate estimate')
+              : aggregateCostBasisHint())
           }
         />
         <SummaryTile

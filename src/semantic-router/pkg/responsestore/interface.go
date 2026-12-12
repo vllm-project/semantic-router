@@ -7,6 +7,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
@@ -29,10 +31,18 @@ type ResponseStore interface {
 	// Returns ErrNotFound if the response doesn't exist.
 	DeleteResponse(ctx context.Context, responseID string) error
 
+	// DeleteResponseIf authorizes the origin of the live record and deletes only
+	// that record. An authorization error is returned intact.
+	DeleteResponseIf(ctx context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) error
+
 	// GetConversationChain retrieves all responses in a conversation chain
 	// starting from the given response ID and going back via previous_response_id.
 	// Returns responses in chronological order (oldest first).
 	GetConversationChain(ctx context.Context, responseID string) ([]*responseapi.StoredResponse, error)
+
+	// ReadAuthorizedChain checks each origin before following its parent link.
+	// A failed check returns the error without any history.
+	ReadAuthorizedChain(ctx context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error)
 
 	// ListResponsesByConversation lists all responses for a conversation.
 	// Returns responses in chronological order.
@@ -109,6 +119,14 @@ type StoreConfig struct {
 
 	// Redis backend configuration
 	Redis RedisStoreConfig `yaml:"redis,omitempty"`
+
+	// Client, when set, is the Redis connection to use instead of Redis's
+	// address fields, such as one of global.stores.redis, which may follow a
+	// Sentinel primary. The store owns and closes it.
+	Client redis.UniversalClient `yaml:"-" json:"-"`
+
+	// Sealer, when set, seals the Redis store's records (response_api.encryption).
+	Sealer *RecordSealer `yaml:"-" json:"-"`
 }
 
 // StoreBackendType defines available store backends.
