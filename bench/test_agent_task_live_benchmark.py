@@ -511,3 +511,38 @@ def test_accounting_headers_must_be_non_negative_numbers():
     assert bench.valid_router_header_value("routing_latency_ms", "0.412")
     assert not bench.valid_router_header_value("x-vsr-cost", "-1")
     assert not bench.valid_router_header_value("routing_latency_ms", "fast")
+
+
+def test_cached_tokens_supports_all_usage_field_paths():
+    bench = load_benchmark_module()
+
+    cases = [
+        (
+            {"prompt_tokens_details": {"cached_tokens": 40}},
+            40,
+        ),
+        (
+            {"input_tokens_details": {"cached_tokens": 40}},
+            40,
+        ),
+        ({"cached_tokens": 40}, 40),
+        ({"prompt_cache_hit_tokens": 40}, 40),
+        (
+            {
+                "prompt_tokens_details": {"other_field": 1},
+                "input_tokens_details": {"cached_tokens": 40},
+            },
+            40,
+        ),
+        (
+            {
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "input_tokens_details": {"cached_tokens": 40},
+            },
+            0,
+        ),
+        ({}, 0),
+    ]
+
+    for usage, expected in cases:
+        assert bench.cached_tokens({"usage": usage}) == expected

@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from cache_token_probe import cached_token_value
 from router_trace import routing_headers
 
 HTTP_OK = 200
@@ -415,11 +416,7 @@ def usage_value(response_json: dict[str, Any], key: str) -> int:
 
 
 def cached_tokens(response_json: dict[str, Any]) -> int:
-    usage = response_json.get("usage") if isinstance(response_json, dict) else {}
-    details = usage.get("prompt_tokens_details", {}) if isinstance(usage, dict) else {}
-    if not isinstance(details, dict):
-        return 0
-    return int(details.get("cached_tokens") or 0)
+    return int(cached_token_value(response_json) or 0)
 
 
 def run_benchmark(args: argparse.Namespace) -> list[dict[str, Any]]:
