@@ -73,8 +73,12 @@ func (d *Deployer) Install(ctx context.Context, opts InstallOptions) error {
 		args = append(args, "--set", fmt.Sprintf("%s=%s", key, value))
 	}
 
-	if opts.Wait {
-		args = append(args, "--wait")
+	if opts.Atomic || opts.Wait {
+		if opts.Atomic {
+			args = append(args, "--atomic")
+		} else {
+			args = append(args, "--wait")
+		}
 		if opts.Timeout != "" {
 			args = append(args, "--timeout", opts.Timeout)
 		}
@@ -85,6 +89,18 @@ func (d *Deployer) Install(ctx context.Context, opts InstallOptions) error {
 	}
 
 	d.log("Chart %s installed/upgraded successfully", opts.ReleaseName)
+	return nil
+}
+
+// Rollback restores the specified revision and waits for its resources.
+func (d *Deployer) Rollback(ctx context.Context, opts InstallOptions, revision string) error {
+	output, err := d.runHelmCommand(ctx, []string{
+		"rollback", opts.ReleaseName, revision,
+		"--namespace", opts.Namespace, "--kubeconfig", d.KubeConfig, "--wait", "--timeout", opts.Timeout,
+	})
+	if err != nil {
+		return fmt.Errorf("roll back Helm release: %w: %s", err, strings.TrimSpace(output))
+	}
 	return nil
 }
 
@@ -451,6 +467,8 @@ type InstallOptions struct {
 
 	// Wait waits for resources to be ready
 	Wait bool
+	// Atomic waits for resources and rolls back a failed upgrade.
+	Atomic bool
 
 	// ResetThenReuseValues reapplies the previous release's overrides on top of
 	// the new chart's defaults during an upgrade.

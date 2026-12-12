@@ -36,6 +36,32 @@ func NewProfile() *Profile {
 	return &Profile{}
 }
 
+// ModelPVCRollbackProfile runs the opt-in bounded-storage case with the
+// standalone profile's provider fixture and Router image.
+type ModelPVCRollbackProfile struct{ Profile }
+
+func (*ModelPVCRollbackProfile) Name() string { return "standalone-model-pvc-rollback" }
+
+func (*ModelPVCRollbackProfile) Description() string {
+	return "Helm model rollouts and both rollback modes on capacity-limited shared PVCs"
+}
+
+func (*ModelPVCRollbackProfile) GetTestCases() []string {
+	return []string{"standalone-helm-model-pvc-rollback"}
+}
+
+func (p *ModelPVCRollbackProfile) Setup(ctx context.Context, opts *framework.SetupOptions) error {
+	p.verbose = opts.Verbose
+	if err := p.kubectl(ctx, opts.KubeConfig, "apply", "-k", providerMockerKusto); err != nil {
+		return fmt.Errorf("apply model backend: %w", err)
+	}
+	return cluster.TagLoadedImage(ctx, opts.ClusterName, helm.RouterImageRepository+":"+opts.ImageTag, helm.DevelopmentRouterImage)
+}
+
+func (p *ModelPVCRollbackProfile) Teardown(ctx context.Context, opts *framework.TeardownOptions) error {
+	return p.kubectl(ctx, opts.KubeConfig, "delete", "--ignore-not-found", "-k", providerMockerKusto)
+}
+
 // Name returns the profile name.
 func (p *Profile) Name() string {
 	return "standalone"
