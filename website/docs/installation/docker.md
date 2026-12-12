@@ -12,7 +12,7 @@ single-host deployments that do not need Kubernetes scheduling or failover.
 | Component | Who runs it |
 | --- | --- |
 | Router, Dashboard and the services the configuration needs | The CLI |
-| An Envoy container in front of the Router | The CLI, with `--gateway extproc` (see [Gateway Modes](gateway-modes)) |
+| An Envoy container in front of the Router | The CLI, with `--gateway extproc` (see [Gateway Modes](./gateway-modes.md)) |
 | The Router's decision and embedding models | The [model runtime](../model-runtime/get-started/overview.md), which the Router starts |
 | The model servers that answer users | You |
 
@@ -105,7 +105,7 @@ Choose the connection that matches where the model server runs:
 | In a container on the same network | The model container's DNS name and service port. |
 | On another host or managed service | Its reachable HTTPS base URL and environment-backed credentials. |
 
-For a small local model, follow [Configure models with Ollama](ollama). For a
+For a small local model, follow [Configure models with Ollama](./ollama.md). For a
 GPU-backed vLLM server, choose a guide under **Hardware**. In every case,
 verify the model endpoint directly before debugging routing.
 
@@ -124,7 +124,7 @@ too; in standalone mode there is no Envoy container, and the command says so.
 Use `--minimal` to run without the Dashboard and the observability stack
 (Jaeger, Prometheus, Grafana). Use `--readonly` to keep the Dashboard available
 without allowing configuration changes. Pin images and review
-[Security Hardening](security-hardening) before exposing a listener beyond a
+[Security Hardening](./security-hardening.md) before exposing a listener beyond a
 trusted host.
 
 ### Keep the stack running across crashes and reboots

@@ -23,7 +23,7 @@ import {
 
 <a href={AGENT_SKILL_PATH}>vLLM SR Skill</a> 带领 Agent 从一台装有 Docker 的主机走到一条经过验证的路由请求，之后依然有用：同一个 Skill 负责升级栈、把配置迁移到 v0.5、诊断故障和调优路由。控制面板和 Playground 检查按需进行。请附上要使用的模型端点，例如本地的 Ollama 或 vLLM 服务、托管 API，以及部署约束；改动栈以外的任何东西之前，Agent 都会先询问。
 
-Router 启动后，[接入 Agent Harness](agent-harness)。
+Router 启动后，[接入 Agent Harness](./agent-harness.md)。
 
 :::note 发布渠道
 Skill 与本文档一样跟随 `main`。稳定版能读取 v0.5 配置时（`vllm-sr config schema` 报告 `"config_version": "v0.5"`），它安装稳定版，否则安装开发渠道，并告诉你装的是哪一个。
@@ -76,7 +76,7 @@ Agent 使用的契约与 CLI 和控制面板相同。
 | 单独运行一个决策模型 | `vllm-sr serve ARTIFACT --engine`（引擎模式） |
 | 衡量质量、延迟和成本 | `vllm-sr benchmark plan`、`vllm-sr benchmark run` |
 
-管理源（本地栈的 8080 端口）提供健康检查、发现、配置和 OpenAPI。推理监听器（8899 端口）单独提供[受支持的推理协议](protocol-compatibility)。Agent 必须分别发现两者，而不能从其中一个推断另一个。
+管理源（本地栈的 8080 端口）提供健康检查、发现、配置和 OpenAPI。推理监听器（8899 端口）单独提供[受支持的推理协议](./protocol-compatibility.md)。Agent 必须分别发现两者，而不能从其中一个推断另一个。
 
 ## 安全边界
 
@@ -85,7 +85,7 @@ Agent 使用的契约与 CLI 和控制面板相同。
 - 路由预览执行路由信号，但不执行后端生成。route probe 是到达所选后端的端到端检查。
 - 以正在运行的 Router 的发现、schema 和 OpenAPI 响应作为其已安装版本的权威来源。
 
-更深入的配置工作，请继续阅读[配置契约](configuration-contract)和[配置工作流](configuration-workflows)；关于 v0.5，请阅读[迁移指南](migrate-to-v0-5)和 [System One](../system-one/overview)。模型和 Mixture-of-Models 评估请使用 [Agent 评估循环](../benchmarking/agent-evaluation-loop)。
+更深入的配置工作，请继续阅读[配置契约](./configuration-contract.md)和[配置工作流](./configuration-workflows.md)；关于 v0.5，请阅读[迁移指南](./migrate-to-v0-5.md)和 [System One](../system-one/get-started/overview.md)。模型和 Mixture-of-Models 评估请使用 [Agent 评估循环](../benchmarking/agent-evaluation-loop.md)。
 
 ## 维护 Skill
 

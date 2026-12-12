@@ -113,6 +113,6 @@ DR-01 和 DR-08 无论采纳哪个契约都对当前行为成立。DR-02 带着�
 
 ## 参考 {#references}
 
-- [提示词分类路由](./prompt-classification-routing)
-- [Router Learning](./router-learning-memory-and-adaptations)
-- [决策概览](../tutorials/decision/overview)
+- [提示词分类路由](./prompt-classification-routing.md)
+- [Router Learning](./router-learning-memory-and-adaptations.md)
+- [决策概览](../tutorials/decision/overview.md)

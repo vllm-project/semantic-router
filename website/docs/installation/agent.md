@@ -24,7 +24,7 @@ Add the model endpoint to use, such as a local
 Ollama or vLLM server or a hosted API, and any constraints; the agent asks
 before it changes anything outside the stack.
 
-Once the Router is running, [connect your agent harness](agent-harness).
+Once the Router is running, [connect your agent harness](./agent-harness.md).
 For other tasks and contributor workflows, use the
 [skill catalog](https://github.com/vllm-project/semantic-router/blob/main/tools/agent/skills/README.md).
 For a focused local `vllm-sr serve` walkthrough, use the
@@ -41,7 +41,7 @@ For a paired A/B verdict from compatible runs, use the
 [Comparison skill](https://vllm-sr.ai/install/agent/vllm-sr-compare-configurations/SKILL.md).
 For a measured recipe improvement and calibration handoff, use the
 [Tune-recipe skill](https://vllm-sr.ai/install/agent/vllm-sr-tune-recipe/SKILL.md).
-The [skill workflows guide](agent-skills) shows how these fit together and
+The [skill workflows guide](./agent-skills.md) shows how these fit together and
 which evidence each one produces.
 
 :::note Release channel
@@ -122,7 +122,7 @@ The agent works against the same contracts used by the CLI and Dashboard.
 
 The management origin, port 8080 on a local stack, serves health, discovery,
 configuration, and OpenAPI. The inference listener, port 8899, separately
-serves the [supported inference protocols](protocol-compatibility). An agent
+serves the [supported inference protocols](./protocol-compatibility.md). An agent
 must discover both rather than infer one from the other.
 
 ## Safety boundaries
@@ -140,11 +140,11 @@ must discover both rather than infer one from the other.
   authority for its installed version.
 
 For deeper configuration work, continue with the
-[configuration contract](configuration-contract) and
-[configuration workflows](configuration-workflows); for v0.5, the
-[migration guide](migrate-to-v0-5) and [System One](../system-one/overview).
+[configuration contract](./configuration-contract.md) and
+[configuration workflows](./configuration-workflows.md); for v0.5, the
+[migration guide](./migrate-to-v0-5.md) and [System One](../system-one/get-started/overview.md).
 For model and Mixture-of-Models evaluation, use the
-[agent evaluation loop](../benchmarking/agent-evaluation-loop).
+[agent evaluation loop](../benchmarking/agent-evaluation-loop.md).
 
 ## Maintaining the Skill
 

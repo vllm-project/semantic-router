@@ -97,7 +97,7 @@ capabilities and context capacity of the assigned models. Deployment placement
 and data handling remain operator responsibilities. The public model name
 resolves to the selected provider model before backend dispatch.
 
-See [Virtual Models](../tutorials/global/entrypoints-and-recipes)
+See [Virtual Models](../tutorials/global/entrypoints-and-recipes.md)
 for the full schema and isolation rules.
 
 ## MoM V1
@@ -165,9 +165,9 @@ capability boundary, objective, or measured routing improvement.
 
 ## Next
 
-- [Models, Entrypoints, and Serving](../tutorials/global/models-entrypoints-serving)
+- [Models, Entrypoints, and Serving](../tutorials/global/models-entrypoints-serving.md)
   for the complete CLI and backend-binding workflow.
-- [Use Cases](use-cases) for practical patterns.
-- [Routing Pipeline](signal-driven-decisions) for policy composition.
-- [Algorithms](../tutorials/algorithm/overview) for selection and orchestration
+- [Use Cases](./use-cases.md) for practical patterns.
+- [Routing Pipeline](./signal-driven-decisions.md) for policy composition.
+- [Algorithms](../tutorials/algorithm/overview.md) for selection and orchestration
   choices.

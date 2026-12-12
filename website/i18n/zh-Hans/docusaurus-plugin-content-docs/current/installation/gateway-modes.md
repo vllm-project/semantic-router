@@ -10,7 +10,7 @@ translation:
 
 # Gateway 模式
 
-**gateway 模式**决定客户端流量从哪里进入，**目标**决定整套服务在哪里运行。它们与 `--engine` 是不同的选择：`--engine` 提供原生判断请求，不启用 Chat 路由；省略时启动 Router 模式。共用的前端与模型运行时见[组件架构](../overview/component-architecture)。
+**gateway 模式**决定客户端流量从哪里进入，**目标**决定整套服务在哪里运行。它们与 `--engine` 是不同的选择：`--engine` 提供原生判断请求，不启用 Chat 路由；省略时启动 Router 模式。共用的前端与模型运行时见[组件架构](../overview/component-architecture.md)。
 
 | 模式 | 客户端流量进入 | 适用场景 |
 | --- | --- | --- |
@@ -31,12 +31,12 @@ vllm-sr serve --target kubernetes --config config.yaml
 除非你需要上面列出的 Envoy 功能，否则先用 `standalone`。在 docker 目标上，切换模式就是用当前生效的配置重启：运行 `vllm-sr serve --gateway extproc`，再运行普通的 `vllm-sr serve` 即可切回。standalone 模式下没有 Envoy 容器，所以 `vllm-sr logs envoy` 和 `x-envoy-*` 响应头只属于 `extproc`。
 
 两种模式运行同一个路由核心，因此同一个请求在两种模式下得到相同的决策、相同的上游请求和相同的响应变换。
-[设计文档](../proposals/standalone-mode#与-envoy-模式的差异)列出了少数有意为之的差异，例如只有 Envoy 才会添加的
+[设计文档](../proposals/standalone-mode.md#与-envoy-模式的差异)列出了少数有意为之的差异，例如只有 Envoy 才会添加的
 `x-envoy-*` header。
 
 :::note 升级
 以前的版本总是在 Router 前面放 Envoy。现在默认是 standalone；`vllm-sr serve --gateway extproc` 会恢复 Envoy 入口。
-参见[发布说明](../release-notes/standalone-mode)。
+参见[发布说明](release-notes/standalone-mode.md)。
 :::
 
 ## standalone 模式下 Router 做什么
@@ -203,7 +203,7 @@ lifecycle:
   （`amd.com/gpu` 或 `nvidia.com/gpu`）。集群需要相应的设备插件。在 YAML 中使用 `rocm:0` 等分配序号；
   宿主机 `--device-ids` 仅用于 Docker。`--target k8s` 是 `--target kubernetes` 的旧名，仅在本版本中继续可用。
 
-不使用 CLI 时，Helm chart 读取同一个值 `gateway.mode`（默认 `standalone`）；Operator 默认以 standalone 模式运行 Router，只有当 `spec.gateway` 指定一个 Gateway 时才选择 extproc。迁移由基于 Envoy 的网关调用的现有发行版，请参阅[升级与回滚](upgrade-rollback)。
+不使用 CLI 时，Helm chart 读取同一个值 `gateway.mode`（默认 `standalone`）；Operator 默认以 standalone 模式运行 Router，只有当 `spec.gateway` 指定一个 Gateway 时才选择 extproc。迁移由基于 Envoy 的网关调用的现有发行版，请参阅[升级与回滚](./upgrade-rollback.md)。
 
 ### macOS
 
@@ -214,7 +214,7 @@ GPU 的支持见 [#4636](https://github.com/vllm-project/semantic-router/issues/
 - **在 CPU 上运行轻松：** 默认决策模型 vela3-fast（加载后约 7 GB）、307M 的 Vela embedding 模型、Vela Omni Nano，以及
   Decision 2.0 的 Kai-0.6B 和 Eos-0.8B 决策模型。
 - **更大的模型：** 在 CPU 上每个参数约需 4 字节，因此 2B 的决策模型约需 8 GB。请把 Docker 虚拟机的内存（Docker
-  Desktop：Settings、Resources）调到高于配置中各模型所需，或选用更小的模型。参见[选择模型](../model-runtime/get-started/choose-a-model)。
+  Desktop：Settings、Resources）调到高于配置中各模型所需，或选用更小的模型。参见[选择模型](../model-runtime/get-started/choose-a-model.md)。
 
 ## `vllm-sr serve` 的选项
 

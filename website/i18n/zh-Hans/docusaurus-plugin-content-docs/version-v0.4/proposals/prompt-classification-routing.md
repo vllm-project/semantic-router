@@ -87,9 +87,9 @@ flowchart LR
 
 ## 参考资料 {#references}
 
-- [信号、决策与模型选择](../overview/signal-driven-decisions)
-- [信号概览](../tutorials/signal/overview)
-- [关键词信号](../tutorials/signal/heuristic/keyword)
-- [嵌入信号](../tutorials/signal/learned/embedding)
-- [分类器信号](../tutorials/signal/learned/classifier)
+- [信号、决策与模型选择](../overview/signal-driven-decisions.md)
+- [信号概览](../tutorials/signal/overview.md)
+- [关键词信号](../tutorials/signal/heuristic/keyword.md)
+- [嵌入信号](../tutorials/signal/learned/embedding.md)
+- [分类器信号](../tutorials/signal/learned/classifier.md)
 - [相关议题 #313](https://github.com/vllm-project/semantic-router/issues/313)

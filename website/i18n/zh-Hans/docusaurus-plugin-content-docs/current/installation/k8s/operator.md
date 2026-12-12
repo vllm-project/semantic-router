@@ -25,7 +25,7 @@ Operator 不部署模型服务器。它发现或引用它们，并生成 Router 
 - OpenShift 安全默认值和可选的 Route 创建
 - standalone 模式（Router 自己提供 listener），或与现有 Gateway 集成
 
-顶层字段族以及已安装 schema 的链接，见 [SemanticRouter CRD 参考](../../api/semantic-router-crd)。
+顶层字段族以及已安装 schema 的链接，见 [SemanticRouter CRD 参考](../../api/semantic-router-crd.md)。
 
 ## 前置条件
 
@@ -231,9 +231,9 @@ spec:
       namespace: gateway-system
 ```
 
-此模式验证 Gateway 存在，并以 extproc 模式运行 Router（`-gateway=extproc`）。你必须配置 Gateway 的 ExtProc 策略，使其调用 Router Service 的 **gRPC 端口 50051**（或你配置的 `service.grpc.port`），以及指向实际模型后端、并尊重 Router 选择的路由。仅引用 Gateway 并不会安装这些策略或路由。按匹配的 [Kubernetes 网关集成指南](gateways) 了解其处理模式和后端选择约定。不要将推理 `HTTPRoute` 指向 Router 管理 API；它不实现 `/v1/chat/completions`。
+此模式验证 Gateway 存在，并以 extproc 模式运行 Router（`-gateway=extproc`）。你必须配置 Gateway 的 ExtProc 策略，使其调用 Router Service 的 **gRPC 端口 50051**（或你配置的 `service.grpc.port`），以及指向实际模型后端、并尊重 Router 选择的路由。仅引用 Gateway 并不会安装这些策略或路由。按匹配的 [Kubernetes 网关集成指南](./gateways.md) 了解其处理模式和后端选择约定。不要将推理 `HTTPRoute` 指向 Router 管理 API；它不实现 `/v1/chat/completions`。
 
-当该 ExtProc 策略以 `STREAMED` 或 `FullDuplexStreamed` 模式发送请求体时，还要按 [Streamed ExtProc](streamed-extproc) 所述设置 `spec.config.streamed_body.enabled: true`。
+当该 ExtProc 策略以 `STREAMED` 或 `FullDuplexStreamed` 模式发送请求体时，还要按 [Streamed ExtProc](./streamed-extproc.md) 所述设置 `spec.config.streamed_body.enabled: true`。
 
 ### OpenShift Route
 
@@ -267,7 +267,7 @@ spec:
           key: token
 ```
 
-应用最小权限 RBAC，并限制谁可以读取生成的 ConfigMaps、Secrets、日志和自定义资源。见[安全加固](../security-hardening)。
+应用最小权限 RBAC，并限制谁可以读取生成的 ConfigMaps、Secrets、日志和自定义资源。见[安全加固](../security-hardening.md)。
 
 ## 验证部署
 
@@ -288,8 +288,8 @@ kubectl logs deployment/my-router -c semantic-router
 
 ## 下一步
 
-- [运维 Operator 部署](operator-operations)
-- [SemanticRouter CRD 参考](../../api/semantic-router-crd)
-- [配置工作流](../configuration-workflows)
-- [Kubernetes Gateway API](gateway-api-inference-extension)
-- [存储选项](../storage-overview)
+- [运维 Operator 部署](./operator-operations.md)
+- [SemanticRouter CRD 参考](../../api/semantic-router-crd.md)
+- [配置工作流](../configuration-workflows.md)
+- [Kubernetes Gateway API](./gateway-api-inference-extension.md)
+- [存储选项](../storage-overview.md)

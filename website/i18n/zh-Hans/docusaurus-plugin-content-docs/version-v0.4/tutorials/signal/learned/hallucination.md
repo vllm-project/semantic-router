@@ -52,7 +52,7 @@ routing:
 
 幻觉规则在响应阶段观察：它检查模型回答，因此只有模型回答后才存在。它不是决策输入。决策在请求路由时、模型回答前选定，因此在规则中或通过投影直接读取该规则的决策会在配置加载时被拒绝。观察由请求所选决策的 `hallucination` 插件消费：匹配时应用 `hallucination_action`，对没有可对照检查内容的回答应用 `unverified_factual_action`。
 
-仅当请求阶段的 [fact-check](./fact-check) 信号表明提示提出值得锚定的主张、且请求携带了可对照的上下文时，检测器才有东西可检查：
+仅当请求阶段的 [fact-check](./fact-check.md) 信号表明提示提出值得锚定的主张、且请求携带了可对照的上下文时，检测器才有东西可检查：
 
 - 回答有依据上下文并已检查：`detected` 或 `not_detected`，检测器置信度在 `hallucination:<name>` 下
 - 提示需要锚定，但请求没有携带工具结果或检索上下文：unavailable，通过 `SignalErrors` 报告为 `hallucination_context_unavailable`，这是插件的 `unverified_factual_action` 所作用的情况

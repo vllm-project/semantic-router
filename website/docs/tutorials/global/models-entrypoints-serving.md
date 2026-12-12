@@ -52,15 +52,15 @@ Open **Models → Backend models**, choose **Connect model**, pick a provider,
 and enter the endpoint credentials.
 The Dashboard saves the API key to an owner-only file beside the configuration
 and writes only its path, `auth.api_key_file`, into `config.yaml`
-([Keys saved from the Dashboard or the management API](../../installation/security-hardening#keys-saved-from-the-dashboard-or-the-management-api)).
+([Keys saved from the Dashboard or the management API](../../installation/security-hardening.md#keys-saved-from-the-dashboard-or-the-management-api)).
 For compatible providers the Dashboard discovers available model IDs, so you
 can import several in one step. Use **Advanced settings** only when you need to
 override metadata, pricing, connection behavior, or select a built-in reasoning
 family. Use **Add manually** for a custom inline reasoning contract. Verify each
 connection before assigning it to a Recipe. See
-[Configure models](../../installation/model-configuration) for the YAML and
+[Configure models](../../installation/model-configuration.md) for the YAML and
 Dashboard paths and
-[Model configuration patterns](../../installation/model-configuration-patterns)
+[Model configuration patterns](../../installation/model-configuration-patterns.md)
 for the supported combinations.
 
 ### 2. Choose a Recipe
@@ -163,12 +163,12 @@ vllm-sr config migrate --config old-config.yaml
 
 ## Next
 
-- [Connect an agent harness](../../installation/agent-harness) for inference
+- [Connect an agent harness](../../installation/agent-harness.md) for inference
   connection settings, budgets, tools, and session continuity.
-- [Configure Models](../../installation/model-configuration) for model identity,
+- [Configure Models](../../installation/model-configuration.md) for model identity,
   Provider bindings, custom models, and reasoning.
-- [Virtual Models](entrypoints-and-recipes) for request resolution and isolation.
-- [Entrypoints](entrypoints) for naming and validation rules.
-- [Recipes](recipes) for lifecycle behavior and limitations.
-- [Mixture of Models](../../overview/mom-model-family) for the MoM architecture.
-- [Configuration Workflows](../../installation/configuration-workflows) for YAML, Dashboard, Helm, Operator, and DSL ownership.
+- [Virtual Models](./entrypoints-and-recipes.md) for request resolution and isolation.
+- [Entrypoints](./entrypoints.md) for naming and validation rules.
+- [Recipes](./recipes.md) for lifecycle behavior and limitations.
+- [Mixture of Models](../../overview/mom-model-family.md) for the MoM architecture.
+- [Configuration Workflows](../../installation/configuration-workflows.md) for YAML, Dashboard, Helm, Operator, and DSL ownership.

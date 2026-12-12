@@ -176,8 +176,8 @@ deployment-language replacement.
 
 ## References
 
-- [Current configuration guide](../installation/configuration)
-- [Configuration workflows](../installation/configuration-workflows)
-- [Signals, decisions, and model selection](../overview/signal-driven-decisions)
-- [Virtual Models](../tutorials/global/entrypoints-and-recipes)
+- [Current configuration guide](../installation/configuration.md)
+- [Configuration workflows](../installation/configuration-workflows.md)
+- [Signals, decisions, and model selection](../overview/signal-driven-decisions.md)
+- [Virtual Models](../tutorials/global/entrypoints-and-recipes.md)
 - [Related issue #1505](https://github.com/vllm-project/semantic-router/issues/1505)

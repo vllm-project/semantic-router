@@ -8,7 +8,7 @@ description: Versioned catalog evidence used by Model Hub and routing quality se
 
 The Open Intelligence Index is a catalog evidence graph shared by Model Hub and
 routing. It preserves versioned reported measurements and
-missing coverage. It is not the [sr-bench 1.0](sr-bench) live evaluation score.
+missing coverage. It is not the [sr-bench 1.0](./sr-bench/index.md) live evaluation score.
 Use sr-bench to measure new single-model/MoM outcomes, costs and latency; catalog
 records do not establish a fresh result on your deployment.
 
@@ -80,7 +80,7 @@ Model Hub, in the Dashboard (**Models → Model Hub**) and on the website's
 [Models page](/models), shows each model's published benchmark results with
 their sources, as evidence for that model rather than a ranking. The Model
 Arena, which ranked models by Overall, capability, and benchmark, was retired
-from both in the [Dashboard UX redesign](../proposals/dashboard-ux-redesign).
+from both in the [Dashboard UX redesign](../proposals/dashboard-ux-redesign.md).
 The index data in the catalog is unchanged and still informs multi-factor
 selection.
 
@@ -111,13 +111,13 @@ latency, cost, and load continue to work; candidate-local weight changes do not.
 `quality.min_coverage` can require more evidence than an index's own missing-data
 policy, and `quality.min_score` is a hard quality floor. This lets a deployment
 route on a deliberately partial operator index without weakening the complete-case
-1.0 Overall contract. See [Custom evaluations](custom-evaluations)
-for the YAML contract and [Multi Factor](../tutorials/algorithm/selection/multi-factor)
+1.0 Overall contract. See [Custom evaluations](./custom-evaluations.md)
+for the YAML contract and [Multi Factor](../tutorials/algorithm/selection/multi-factor.md)
 for Balanced, Accuracy-first, and Cost-first objectives.
 
 ## New measurements
 
-Evaluate a MoM through its actual routed endpoint using [sr-bench](sr-bench).
+Evaluate a MoM through its actual routed endpoint using [sr-bench](./sr-bench/index.md).
 A model-pool score or per-case oracle does not establish the quality of the live
 routing policy. Preserve dataset, model, recipe/configuration and price identities
 with measured results before publishing an operator-owned evaluation record.

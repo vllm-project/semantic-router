@@ -34,11 +34,11 @@ import {
 回答用户的模型在别处运行，例如 Ollama、vLLM 服务或托管 API。你在 Dashboard 中接入它们。
 
 :::tip 只需要类型化决策？
-如果想在没有对话后端的情况下提供决策问题服务，请改看 [System One 快速开始](../model-runtime/get-started/quickstart.md)。两种用法共用同一套[前端与模型运行时](../overview/component-architecture)。
+如果想在没有对话后端的情况下提供决策问题服务，请改看 [System One 快速开始](../model-runtime/get-started/quickstart.md)。两种用法共用同一套[前端与模型运行时](../overview/component-architecture.md)。
 :::
 
 :::note 发布渠道
-本文档跟随 `main`。standalone 模式和内置模型运行时晚于稳定版 `vllm-sr` 0.4.0，因此下面的选项卡选择开发渠道：curl 安装脚本使用 `--channel dev`，pip 和 uv 允许预发布版本。稳定版的升级方式见[升级与回滚](upgrade-rollback)。
+本文档跟随 `main`。standalone 模式和内置模型运行时晚于稳定版 `vllm-sr` 0.4.0，因此下面的选项卡选择开发渠道：curl 安装脚本使用 `--channel dev`，pip 和 uv 允许预发布版本。稳定版的升级方式见[升级与回滚](./upgrade-rollback.md)。
 :::
 
 ## 系统要求 {#requirements}
@@ -50,7 +50,7 @@ import {
 | AMD Instinct MI300X 或 MI325X | 主机上的 ROCm 驱动、Docker 能访问 `/dev/kfd` 和 `/dev/dri`，以及 `--platform rocm`。它使用的 `vllm-sr-rocm` 镜像下载约 6.5 GB，占用约 20 GB 磁盘 |
 | NVIDIA | NVIDIA Container Toolkit 和 `--platform cuda`。CUDA 已验证（H200、A100、Tesla T4 记录）。没有 bit-exact 证据的融合 kernel 不进入精确配置 |
 
-在 macOS 上，Docker 目标只使用 CPU；见[网关模式](gateway-modes#macos)。
+在 macOS 上，Docker 目标只使用 CPU；见[网关模式](./gateway-modes.md#macos)。
 
 :::tip 安装脚本选项
 向 curl 安装脚本传入 `--runtime podman` 可强制使用 Podman，传入 `--runtime skip` 可跳过容器运行时准备：
@@ -109,7 +109,7 @@ vllm-sr serve --platform rocm   # AMD GPUs
 打开 [http://localhost:8700](http://localhost:8700)。Dashboard 监听 `127.0.0.1`；在远程主机上，请先运行 `ssh -L 8700:127.0.0.1:8700 <host>`。
 
 1. **创建第一个管理员：** 名字、邮箱和密码。
-2. **接入模型：** 模型名、提供方（vLLM、Ollama、OpenAI Compatible 或 Anthropic），以及 Router 容器看到的地址，例如同一主机上的 Ollama 用 `host.docker.internal:11434`。第一个模型即为默认模型。第一个本地模型可按[使用 Ollama 配置模型](ollama)操作。
+2. **接入模型：** 模型名、提供方（vLLM、Ollama、OpenAI Compatible 或 Anthropic），以及 Router 容器看到的地址，例如同一主机上的 Ollama 用 `host.docker.internal:11434`。第一个模型即为默认模型。第一个本地模型可按[使用 Ollama 配置模型](./ollama.md)操作。
 3. **选择路由：** **From scratch** 会生成一条到该模型的默认路由。
 4. **决策模型：** 保留推荐的模型，它负责回答 Router 的信号和决策问题。
 5. **检查并激活：** 确认后选择 **Activate router**。
@@ -137,7 +137,7 @@ curl -s -D - http://localhost:8899/v1/chat/completions \
 - 对于发送了 `x-vsr-debug: true` 且被 `global.router.headers.debug` 允许的调用方，`x-vsr-trace` 的 `signals` 成员会列出命中的信号。
 
 :::note
-默认情况下，任何调用方都不会收到 `x-vsr-trace`。在本地服务上，设置 `global.router.headers.debug: any` 即可看到它。见 [Router 响应头](../api/headers)。
+默认情况下，任何调用方都不会收到 `x-vsr-trace`。在本地服务上，设置 `global.router.headers.debug: any` 即可看到它。见 [Router 响应头](api/headers.md)。
 :::
 
 ## 运维服务 {#operate-the-stack}
@@ -148,9 +148,9 @@ vllm-sr logs router -f    # Router 日志
 vllm-sr stop
 ```
 
-Router 能热加载的变更会立即生效。运行中的容器无法接受的变更（例如 listener 换了端口）会先保存，Dashboard 会提示“Restart required: run `vllm-sr serve` to apply.”。运行 `vllm-sr serve` 即可应用；在此之前，`vllm-sr status` 会一直报告。见[配置管理](configuration-management)。
+Router 能热加载的变更会立即生效。运行中的容器无法接受的变更（例如 listener 换了端口）会先保存，Dashboard 会提示“Restart required: run `vllm-sr serve` to apply.”。运行 `vllm-sr serve` 即可应用；在此之前，`vllm-sr status` 会一直报告。见[配置管理](./configuration-management.md)。
 
-`vllm-sr serve --gateway extproc` 会像 standalone 模式之前的版本那样，在 Router 前面放一个 Envoy 容器。[网关模式](gateway-modes)说明了什么时候需要它。
+`vllm-sr serve --gateway extproc` 会像 standalone 模式之前的版本那样，在 Router 前面放一个 Envoy 容器。[网关模式](./gateway-modes.md)说明了什么时候需要它。
 
 ## 安装脚本留下了什么 {#what-the-installer-leaves-behind}
 
@@ -162,7 +162,7 @@ Router 能热加载的变更会立即生效。运行中的容器无法接受的�
 | `~/.local/share/vllm-sr/runtime.env` | 安装时选定的容器运行时。`CONTAINER_RUNTIME` 可对单次运行覆盖它；它记录的运行时不在 `PATH` 中时，会回退到自动检测并给出警告。删除该文件即可恢复自动检测。 |
 | `~/.local/share/vllm-sr/first-run.log` | 仅在第一次 `vllm-sr serve` 等待设置或失败时保留。 |
 | `~/.local/bin/vllm-sr` | 启动器，固定了 `VLLM_SR_INSTALL_ROOT`。 |
-| `~/.bashrc` 或 `~/.zshrc` 中的一行，或 `~/.config/fish/completions/vllm-sr.fish` | `vllm-sr completion install` 写入的 shell 补全；见 [Shell 补全](shell-completion)。 |
+| `~/.bashrc` 或 `~/.zshrc` 中的一行，或 `~/.config/fish/completions/vllm-sr.fish` | `vllm-sr completion install` 写入的 shell 补全；见 [Shell 补全](./shell-completion.md)。 |
 
 卸载时，请在 CLI 仍然安装的情况下运行 `vllm-sr stop`，它会删除服务的容器和网络。然后删除上面的路径，包括补全那一行，否则每个新 shell 都会报告找不到命令。
 
@@ -176,10 +176,10 @@ Router 能热加载的变更会立即生效。运行中的容器无法接受的�
 
 ## 下一步 {#next}
 
-- [接入 agent harness](agent-harness)
-- [选择部署方式](deployment-options)
-- [配置模型](model-configuration)
-- [配置路由](configuration)
+- [接入 agent harness](./agent-harness.md)
+- [选择部署方式](./deployment-options.md)
+- [配置模型](./model-configuration.md)
+- [配置路由](./configuration.md)
 - [使用内置模型运行时](../model-runtime/get-started/overview.md)
-- [使用 Router API](../api/router)
-- [排查安装问题](../troubleshooting/common-errors)
+- [使用 Router API](../api/router.md)
+- [排查安装问题](../troubleshooting/common-errors.md)

@@ -68,7 +68,7 @@ configuration-wide defaults; decision-level `bypass` controls still apply.
 
 Clients must send stable session and conversation identities for protection to
 retain a model. Missing identities leave routing unprotected and produce a
-diagnostic. See [session identification](../../api/session-identification).
+diagnostic. See [session identification](../../api/session-identification.md).
 
 The reference `config/config.yaml` enables both components. To also enable online
 adaptation and share protection state across replicas, configure:
@@ -162,11 +162,11 @@ values, and hashed identity diagnostics are stored there and keyed by
 
 ## Related Pages
 
-- [Adaptation](./adaptations) explains `routing_sampling` and candidate sets.
-- [Protection](./protection) explains conversation and session stability.
-- [Decision Adaptations](./decision-adaptations) explains decision-local
+- [Adaptation](./adaptations.md) explains `routing_sampling` and candidate sets.
+- [Protection](./protection.md) explains conversation and session stability.
+- [Decision Adaptations](./decision-adaptations.md) explains decision-local
   controls.
-- [Memory And Replay](./memory-and-replay) explains diagnostics and outcomes.
+- [Memory And Replay](./memory-and-replay.md) explains diagnostics and outcomes.
 
 ## Evaluate Recipe Changes Offline
 

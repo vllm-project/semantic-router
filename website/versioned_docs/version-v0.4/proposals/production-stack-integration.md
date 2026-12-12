@@ -105,7 +105,7 @@ performance comparison.
 
 ## References
 
-- [Current Production Stack integration guide](../installation/k8s/production-stack)
+- [Current Production Stack integration guide](../installation/k8s/production-stack.md)
 - [vLLM Production Stack documentation](https://docs.vllm.ai/projects/production-stack/en/latest/)
 - [Production Stack semantic-routing use case](https://docs.vllm.ai/projects/production-stack/en/latest/use_cases/semantic-router-integration.html)
-- [Semantic Router system overview](../overview/semantic-router-overview)
+- [Semantic Router system overview](../overview/semantic-router-overview.md)

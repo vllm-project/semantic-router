@@ -15,7 +15,7 @@ Gateway API Inference Extension（GAIE）和 Semantic Router 解决路由的不�
 - **Semantic Router** 根据请求含义、策略和配方状态选择逻辑模型或池。
 - **GAIE** 将该池表示为 `InferencePool`，并让 endpoint picker 选择就绪副本。
 
-当一个公开模型 ID 可以在多个模型池之间选择，且每个池包含多个可互换的服务副本时，将两者一起使用。若每个模型直接映射到一个 Kubernetes Service，请改用更简单的网关集成，例如 [Istio](istio)。
+当一个公开模型 ID 可以在多个模型池之间选择，且每个池包含多个可互换的服务副本时，将两者一起使用。若每个模型直接映射到一个 Kubernetes Service，请改用更简单的网关集成，例如 [Istio](./istio.md)。
 
 ```text
 client
@@ -99,7 +99,7 @@ Router 在请求上写入 `x-vsr-route-model`。它在响应上以 `x-vsr-select
 vllm-sr config validate --config config.yaml
 ```
 
-然后按 [Helm 或 Operator 工作流](../configuration-workflows) 部署。直接使用 Helm 时，通过 `configOverride` 传入完整的规范文档；这会在 chart 应用其 Kubernetes 侧改写之前替换 chart 示例配置。
+然后按 [Helm 或 Operator 工作流](../configuration-workflows.md) 部署。直接使用 Helm 时，通过 `configOverride` 传入完整的规范文档；这会在 chart 应用其 Kubernetes 侧改写之前替换 chart 示例配置。
 
 ## ExtProc 之后重新评估路由
 
@@ -113,13 +113,13 @@ global:
 
 这要求 Envoy 丢弃 ExtProc 之前选定的路由，并再次评估 `HTTPRoute` 头匹配。确保网关的 ExtProc 策略保留该响应标志。仅将依赖路由的授权和其他过滤器放在重新评估之后的路由上，或明确验证其顺序。
 
-- **Istio：** 使用 ExtProc `EnvoyFilter` 及其服务 `DestinationRule`。[Istio 指南](istio) 展示了直接 Service 版本的接入方式。
-- **agentgateway：** 在其预路由阶段附加 `AgentgatewayPolicy`。见 [agentgateway](agentgateway)。
-- **Agent Router（原 Envoy AI Gateway） / Envoy Gateway：** 使用网关支持的 ExtProc 策略面。见 [Agent Router](ai-gateway)。
+- **Istio：** 使用 ExtProc `EnvoyFilter` 及其服务 `DestinationRule`。[Istio 指南](./istio.md) 展示了直接 Service 版本的接入方式。
+- **agentgateway：** 在其预路由阶段附加 `AgentgatewayPolicy`。见 [agentgateway](./agentgateway.md)。
+- **Agent Router（原 Envoy AI Gateway） / Envoy Gateway：** 使用网关支持的 ExtProc 策略面。见 [Agent Router](./ai-gateway.md)。
 
 不要把一种网关实现的接入资源应用到另一种；它们的策略 API 和处理模式不可互换。
 
-对于分片请求体或立即流式响应，还需按 [Streamed ExtProc](streamed-extproc) 配置 body 模式。
+对于分片请求体或立即流式响应，还需按 [Streamed ExtProc](./streamed-extproc.md) 配置 body 模式。
 
 ## 验证组合路径
 

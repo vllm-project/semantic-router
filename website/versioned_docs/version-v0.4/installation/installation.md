@@ -91,8 +91,8 @@ curl http://localhost:8899/v1/chat/completions \
 
 ## Next
 
-- [Choose a deployment](deployment-options)
-- [Configure models](model-configuration)
-- [Configure routing](configuration)
-- [Use the Router API](../api/router)
-- [Troubleshoot installation](../troubleshooting/common-errors)
+- [Choose a deployment](./deployment-options.md)
+- [Configure models](./model-configuration.md)
+- [Configure routing](./configuration.md)
+- [Use the Router API](../api/router.md)
+- [Troubleshoot installation](../troubleshooting/common-errors.md)

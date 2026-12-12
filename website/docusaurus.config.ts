@@ -363,7 +363,7 @@ const config: Config = {
     mermaid: true,
     format: 'mdx',
     hooks: {
-      onBrokenMarkdownLinks: 'warn',
+      onBrokenMarkdownLinks: 'throw',
     },
   },
   themes: [

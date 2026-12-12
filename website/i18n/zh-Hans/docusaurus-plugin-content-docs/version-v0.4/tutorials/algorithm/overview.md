@@ -61,17 +61,17 @@ routing:
 
 | 类型 | 状态 | 目标 | 主要依赖 | 指南 |
 |---|---|---|---|---|
-| `static` | 已支持 | 使用声明顺序或固定领域分数 | 无 | [Static](./selection/static) |
-| `router_dc` | 已支持 | 将请求语义匹配到模型描述 | 嵌入运行时和有用的模型卡片 | [Router DC](./selection/router-dc) |
-| `latency_aware` | 已支持 | 优先选择观测 TTFT/TPOT 最好的候选 | 每进程延迟观测 | [Latency Aware](./selection/latency-aware) |
-| `multi_factor` | 已支持 | 用可选 SLO 过滤器平衡质量、延迟、成本和负载 | 模型元数据和实时本地指标 | [Multi Factor](./selection/multi-factor) |
-| `hybrid` | 已支持 | 混合多个选择器分数 | 组件选择器输入 | [Hybrid](./selection/hybrid) |
-| `automix` | 实验性 | 优化估计的成本-质量值 | 候选定价和质量元数据 | [AutoMix](./selection/automix) |
-| `prompt` | 实验性 | 让有界辅助模型从已声明候选中选择 | OpenAI 兼容辅助模型和 Looper 端点 | [Prompt](./selection/prompt) |
-| `knn` | 实验性 | 跟随相似的已标注示例 | 已训练的选择器产物和嵌入 | [KNN](./selection/knn) |
-| `kmeans` | 实验性 | 通过已学习的流量簇路由 | 已训练的选择器产物和嵌入 | [KMeans](./selection/kmeans) |
-| `svm` | 实验性 | 应用已学习的决策边界 | 已训练的选择器产物和嵌入 | [SVM](./selection/svm) |
-| `mlp` | 实验性 | 应用已学习的非线性分类器 | 已训练的选择器产物 | [MLP](./selection/mlp) |
+| `static` | 已支持 | 使用声明顺序或固定领域分数 | 无 | [Static](./selection/static.md) |
+| `router_dc` | 已支持 | 将请求语义匹配到模型描述 | 嵌入运行时和有用的模型卡片 | [Router DC](./selection/router-dc.md) |
+| `latency_aware` | 已支持 | 优先选择观测 TTFT/TPOT 最好的候选 | 每进程延迟观测 | [Latency Aware](./selection/latency-aware.md) |
+| `multi_factor` | 已支持 | 用可选 SLO 过滤器平衡质量、延迟、成本和负载 | 模型元数据和实时本地指标 | [Multi Factor](./selection/multi-factor.md) |
+| `hybrid` | 已支持 | 混合多个选择器分数 | 组件选择器输入 | [Hybrid](./selection/hybrid.md) |
+| `automix` | 实验性 | 优化估计的成本-质量值 | 候选定价和质量元数据 | [AutoMix](./selection/automix.md) |
+| `prompt` | 实验性 | 让有界辅助模型从已声明候选中选择 | OpenAI 兼容辅助模型和 Looper 端点 | [Prompt](./selection/prompt.md) |
+| `knn` | 实验性 | 跟随相似的已标注示例 | 已训练的选择器产物和嵌入 | [KNN](./selection/knn.md) |
+| `kmeans` | 实验性 | 通过已学习的流量簇路由 | 已训练的选择器产物和嵌入 | [KMeans](./selection/kmeans.md) |
+| `svm` | 实验性 | 应用已学习的决策边界 | 已训练的选择器产物和嵌入 | [SVM](./selection/svm.md) |
+| `mlp` | 实验性 | 应用已学习的非线性分类器 | 已训练的选择器产物 | [MLP](./selection/mlp.md) |
 
 ### Looper 算法
 
@@ -79,11 +79,11 @@ Looper 算法通过 `global.integrations.looper.endpoint` 发起额外模型调�
 
 | 类型 | 状态 | 目标 | 指南 |
 |---|---|---|---|
-| `confidence` | 已支持 | 串行升级，直到置信度超过阈值 | [Confidence](./looper/confidence) |
-| `ratings` | 已支持 | 在有界并发下从每个候选返回一个 choice | [Ratings](./looper/ratings) |
-| `remom` | 已支持 | 在多轮中探索多条推理路径，然后合成 | [ReMoM](./looper/remom) |
-| `fusion` | 实验性 | 运行分析面板和裁判/合成阶段 | [Fusion](./looper/fusion) |
-| `workflows` | 实验性 | 执行有界的静态或规划器生成的 worker 流程 | [Router Flow](./looper/workflows) |
+| `confidence` | 已支持 | 串行升级，直到置信度超过阈值 | [Confidence](./looper/confidence.md) |
+| `ratings` | 已支持 | 在有界并发下从每个候选返回一个 choice | [Ratings](./looper/ratings.md) |
+| `remom` | 已支持 | 在多轮中探索多条推理路径，然后合成 | [ReMoM](./looper/remom.md) |
+| `fusion` | 实验性 | 运行分析面板和裁判/合成阶段 | [Fusion](./looper/fusion.md) |
+| `workflows` | 实验性 | 执行有界的静态或规划器生成的 worker 流程 | [Router Flow](./looper/workflows.md) |
 
 把实验性算法当作评测功能：在用于生产路由之前，先在自己的流量上验证。
 

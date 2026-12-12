@@ -9,7 +9,7 @@ translation:
 
 ## 概览
 
-`automix` 是实验性选择器，按配置的质量与成本，以及内部验证和升级估计，对候选模型排序。它返回一个模型；它不是串行的 [`confidence`](../looper/confidence) Looper。
+`automix` 是实验性选择器，按配置的质量与成本，以及内部验证和升级估计，对候选模型排序。它返回一个模型；它不是串行的 [`confidence`](../looper/confidence.md) Looper。
 
 该选择器受 [Automatically Mixing Language Models](https://arxiv.org/abs/2310.12963) 启发，但公开配置有意比研究系统更小。
 

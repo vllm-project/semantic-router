@@ -97,7 +97,7 @@ global:
 | --- | --- | --- |
 | `endpoint` | API 的完整 URL，包括路径前缀。Router 在其后追加操作路径（`/chat/completions`、`/embeddings`）；systemone 的 endpoint 就是提交问题的 URL。挂接的运行时可以使用 `unix:///abs/path.sock` | `http` 或 `https`；不得包含凭据或片段标识（fragment） |
 | `model` | 远程 API 用来回答的模型；在挂接的运行时上是它提供服务的模型 | `systemone`、`openai_chat`、`openai_embeddings` 必填 |
-| `auth` | `header`（默认 `Authorization`）、`prefix`（默认 `Bearer`；`""` 表示发送不带前缀的密钥），以及 `api_key_env` 和 `api_key_file`（绝对路径，每次调用时读取，因此轮换后的密钥会生效）二者之一；或 `credential: delegated`：为客户端请求发起的每次调用都携带身份验证器为该用户签发的凭据（[安全加固](security-hardening#delegate-the-users-credential-to-an-upstream)） | 密钥从不写在配置中；`credential: delegated` 不带密钥，且不适用于 `model_runtime` |
+| `auth` | `header`（默认 `Authorization`）、`prefix`（默认 `Bearer`；`""` 表示发送不带前缀的密钥），以及 `api_key_env` 和 `api_key_file`（绝对路径，每次调用时读取，因此轮换后的密钥会生效）二者之一；或 `credential: delegated`：为客户端请求发起的每次调用都携带身份验证器为该用户签发的凭据（[安全加固](./security-hardening.md#delegate-the-users-credential-to-an-upstream)） | 密钥从不写在配置中；`credential: delegated` 不带密钥，且不适用于 `model_runtime` |
 | `headers` | 其他非机密请求头 | 拒绝 `Authorization`、`Proxy-Authorization`、`X-Api-Key`、`Api-Key`、`Ocp-Apim-Subscription-Key`、`Cookie` 以及 `auth` 所用的请求头 |
 | `forward_request_headers` | 为客户端请求发起的每次调用从客户端请求中复制的请求头；参见[转发客户端请求头](#forward-client-headers) | 仅限 `systemone`、`openai_chat` 和 `openai_embeddings`；拒绝凭据、帧与身份请求头、`auth` 所用的请求头以及 Router 自己的请求头 |
 | `timeout_ms` | 单次尝试的时限 | systemone ≤ 60000；其他 ≤ 300000 |

@@ -118,7 +118,7 @@ routing:
 
 ## 参考资料 {#references}
 
-- [当前幻觉插件指南](../tutorials/plugin/hallucination)
+- [当前幻觉插件指南](../tutorials/plugin/hallucination.md)
 - [LettuceDetect](https://arxiv.org/abs/2502.17125)
 - [SelfCheckGPT](https://arxiv.org/abs/2303.08896)
 - [Self-Refine](https://arxiv.org/abs/2303.17651)

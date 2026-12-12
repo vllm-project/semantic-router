@@ -205,7 +205,7 @@ global:
 
 ## 下一步
 
-- **[信号驱动决策](./signal-driven-decisions)** — MoM 模型如何驱动路由决策
-- **[Domain](../tutorials/signal/learned/domain)** — 使用 mmbert32k-intent-classifier-merged 做路由
-- **[PII](../tutorials/signal/learned/pii)** — 配置 mmbert32k-pii-detector-merged
-- **[RAG](../tutorials/plugin/rag)** — 将 MoM 嵌入用于路由侧检索
+- **[信号驱动决策](./signal-driven-decisions.md)** — MoM 模型如何驱动路由决策
+- **[Domain](../tutorials/signal/learned/domain.md)** — 使用 mmbert32k-intent-classifier-merged 做路由
+- **[PII](../tutorials/signal/learned/pii.md)** — 配置 mmbert32k-pii-detector-merged
+- **[RAG](../tutorials/plugin/rag.md)** — 将 MoM 嵌入用于路由侧检索

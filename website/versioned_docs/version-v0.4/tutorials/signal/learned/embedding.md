@@ -8,7 +8,7 @@ Define embedding rules under `routing.signals.embeddings`.
 It depends on the embedding model configured in
 `global.model_catalog.embeddings`.
 
-Those assets can run locally or through an external OpenAI-compatible text embedding endpoint. See [Runtime embeddings](../../../installation/runtime/embeddings) for the shared provider configuration; signal candidates, thresholds, and decision conditions remain unchanged.
+Those assets can run locally or through an external OpenAI-compatible text embedding endpoint. See [Runtime embeddings](../../../installation/runtime/embeddings.md) for the shared provider configuration; signal candidates, thresholds, and decision conditions remain unchanged.
 
 ## Key Advantages
 
@@ -119,7 +119,7 @@ rule that meets its threshold, so independent predicates remain available to
 projections and decision priority. Set a positive `top_k`, such as `1` in the
 ranked example above, only when lower-ranked matches should be discarded.
 This limits emitted evidence; it does not reduce embedding inference work.
-Use recipe-local [partitions](../../projection/partitions) when a specific
+Use recipe-local [partitions](../../projection/partitions.md) when a specific
 group of competing signals should have one winner.
 
 ## Design and validate candidate sets
@@ -302,7 +302,7 @@ new calibration; Nano thresholds must not be reused for Mini.
 
 ### Distinction from the `modality` signal type
 
-`query_modality` (this section) declares **input modality** for an embedding rule — which modality of payload the query is computed from. The separate [`modality`](modality) signal type declares **output modality** (`AR`, `DIFFUSION`, `BOTH`) for routing image-generation requests. The two concepts share a name but solve different problems and live on different config surfaces.
+`query_modality` (this section) declares **input modality** for an embedding rule — which modality of payload the query is computed from. The separate [`modality`](./modality.md) signal type declares **output modality** (`AR`, `DIFFUSION`, `BOTH`) for routing image-generation requests. The two concepts share a name but solve different problems and live on different config surfaces.
 
 ## Dependencies and Limitations
 

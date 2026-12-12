@@ -11,7 +11,7 @@ translation:
 
 > **状态：** 已实现 · **创建日期：** 2026-09-04
 >
-> 本记录中的目录架构仍然现行。其原先的基准集、指数权重、覆盖率阈值和清单计数是历史快照，已被 [Open Intelligence 架构](./open-intelligence-index-and-model-arena) 取代。活动 1.0 契约请使用 [Intelligence Index](../benchmarking/open-intelligence-index)。
+> 本记录中的目录架构仍然现行。其原先的基准集、指数权重、覆盖率阈值和清单计数是历史快照，已被 [Open Intelligence 架构](./open-intelligence-index-and-model-arena.md) 取代。活动 1.0 契约请使用 [Intelligence Index](../benchmarking/open-intelligence-index.md)。
 
 ## 问题 {#problem}
 
@@ -512,7 +512,7 @@ intelligence = 100 * sum(0.20 * available value) / coverage
 | 在线学习质量共享同一名称 | 带窗口和样本数的单独 `ObservedQuality` 运行时信号 |
 | 评估报告选择一个可用数字作为质量 | 显式 `primary_metric {id, value, unit, confidence_interval}` |
 
-该发布的默认指数是内部目录策略，不序列化进用户 YAML。仅当候选有可比较结果时，选择才使用它。对缺失结果，质量因子被省略，其余可用因子被重归一化。运营方评分可以显式表示为 `vllm-sr/operator-rating@1.0.0`，但不表述为公开基准证据。后来的 [Open Intelligence Index 1.0 与 Unified Model Arena](./open-intelligence-index-and-model-arena) 取代本文档的初始基准池、覆盖率阈值和无总体排名决策。
+该发布的默认指数是内部目录策略，不序列化进用户 YAML。仅当候选有可比较结果时，选择才使用它。对缺失结果，质量因子被省略，其余可用因子被重归一化。运营方评分可以显式表示为 `vllm-sr/operator-rating@1.0.0`，但不表述为公开基准证据。后来的 [Open Intelligence Index 1.0 与 Unified Model Arena](./open-intelligence-index-and-model-arena.md) 取代本文档的初始基准池、覆盖率阈值和无总体排名决策。
 
 ## 控制面板体验 {#dashboard-experience}
 
@@ -547,7 +547,7 @@ Add Model 工作流保留提供商卡片和徽标。其数据源变更：
 
 ### 基准特定比较 {#benchmark-specific-comparisons}
 
-该初始实现不暴露综合模型排名。后来的 [Open Intelligence Index 1.0 与 Unified Model Arena](./open-intelligence-index-and-model-arena) 添加完整案例 Arena，同时保留此处描述的基准画廊。画廊默认显示每个已准入基准。目录自有领域标签缩小画廊，而不发明第二套 UI 分类法；模型搜索和创建者过滤器应用于所有可见面板。每个基准固定一个确定性、最广覆盖的版本/配置文件/指标元组，以免不同运行被混合。
+该初始实现不暴露综合模型排名。后来的 [Open Intelligence Index 1.0 与 Unified Model Arena](./open-intelligence-index-and-model-arena.md) 添加完整案例 Arena，同时保留此处描述的基准画廊。画廊默认显示每个已准入基准。目录自有领域标签缩小画廊，而不发明第二套 UI 分类法；模型搜索和创建者过滤器应用于所有可见面板。每个基准固定一个确定性、最广覆盖的版本/配置文件/指标元组，以免不同运行被混合。
 
 每条精确模型与推理力度记录作为单独着色条出现，带其创建者徽标和力度标签；没有该测量的模型被省略，而不是被赋零。面板显示基准身份、指标、方向、配置文件、来源和结果计数。它从不分页：匹配固定元组和当前过滤器的每条精确结果都在一个水平可滚动图表中渲染。桌面每行布置两个基准面板；较窄屏幕折叠为一个面板，同时保留触摸滚动。
 
@@ -715,6 +715,6 @@ website/
 - [Humanity's Last Exam](https://agi.safe.ai/)
 - [SWE-bench](https://github.com/SWE-bench/SWE-bench)
 - [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1)
-- [统一配置契约 v0.3](./unified-config-contract-v0-3)
-- [多协议适配器架构](./multi-protocol-adaptor)
-- [sr-bench 1.0](../benchmarking/sr-bench)
+- [统一配置契约 v0.3](./unified-config-contract-v0-3.md)
+- [多协议适配器架构](./multi-protocol-adaptor.md)
+- [sr-bench 1.0](../benchmarking/sr-bench/index.md)

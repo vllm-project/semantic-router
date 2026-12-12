@@ -258,7 +258,7 @@ EOF
 
 附带的 agentgateway 示例显式启用全双工流式请求体。这是该示例的选择；其他代理默认值和示例可能仍使用缓冲请求体。上面的 Semantic Router Helm 命令显式启用 `global.router.streamed_body`，让 Router 累积请求分片，并在流结束时处理完整请求体。
 
-agentgateway 不支持 `Streamed` 模式；`FullDuplexStreamed` 是其流式选项。可部署的策略在 `deploy/kubernetes/agentgateway/extproc-policy.yaml`，匹配的 Router 配置通过步骤 5 的 Helm 命令传入。协议行为和验证清单见 [Streamed ExtProc 与立即响应](./streamed-extproc)。
+agentgateway 不支持 `Streamed` 模式；`FullDuplexStreamed` 是其流式选项。可部署的策略在 `deploy/kubernetes/agentgateway/extproc-policy.yaml`，匹配的 Router 配置通过步骤 5 的 Helm 命令传入。协议行为和验证清单见 [Streamed ExtProc 与立即响应](./streamed-extproc.md)。
 
 ## 测试部署
 

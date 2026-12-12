@@ -69,5 +69,5 @@ Semantic Router 不能保证首选模型有即时容量。服务层可能排队�
 
 ## 参考资料 {#references}
 
-- [延迟感知选择](../tutorials/algorithm/selection/latency-aware)
-- [模型执行回退](./model-execution-fallback)
+- [延迟感知选择](../tutorials/algorithm/selection/latency-aware.md)
+- [模型执行回退](./model-execution-fallback.md)

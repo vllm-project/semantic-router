@@ -10,7 +10,7 @@ translation:
 
 ## 概述 {#overview}
 
-`systemone` 向决策模型提出一个你编写的类型化问题，再把答案变成一个路由事实。你用自然语言写问题：从几个选项中选一个（`choice`）、是或否（`noul`）、刻度上的等级（`score`）、这些标签中哪些适用（`set`），或者每个标签出现在文本的什么位置（`span`）。它是[应用信号](./overview#application-signals)编译后的原语，[System One](../../system-one/overview) 一章介绍了背后的模型。
+`systemone` 向决策模型提出一个你编写的类型化问题，再把答案变成一个路由事实。你用自然语言写问题：从几个选项中选一个（`choice`）、是或否（`noul`）、刻度上的等级（`score`）、这些标签中哪些适用（`set`），或者每个标签出现在文本的什么位置（`span`）。它是[应用信号](./overview.md#application-signals)编译后的原语，[System One](../../system-one/get-started/overview.md) 一章介绍了背后的模型。
 
 ## 主要优势 {#key-advantages}
 
@@ -25,7 +25,7 @@ translation:
 
 ## 何时使用 {#when-to-use}
 
-当你需要对请求做出某种判断，而现有的[应用信号](./overview#application-signals)都不涵盖时使用它。长度、关键词、输入媒体、身份等结构性事实，优先使用启发式信号。[编写自定义问题](../../system-one/use/custom-questions)从一个想法一路讲到调优好的规则。
+当你需要对请求做出某种判断，而现有的[应用信号](./overview.md#application-signals)都不涵盖时使用它。长度、关键词、输入媒体、身份等结构性事实，优先使用启发式信号。[编写自定义问题](../../system-one/use/custom-questions.md)从一个想法一路讲到调优好的规则。
 
 ## 配置 {#configuration}
 
@@ -82,7 +82,7 @@ global:
         artifact: vllm-sr/Decision-2.0-Kai-0.6B
 ```
 
-没有 `deployment` 的规则询问决策模型 `global.model_catalog.system.decision_model`（除非另行选择，否则为 vela3-fast）；[选择部署](../../system-one/deploy/deployments)介绍了本地、挂接和远程模型。部署必须能回答规则的问题类型，否则配置加载时会被拒绝。vela3-fast 回答 `choice`、`noul` 和 `span` 问题，并把 `set` 问题拆成每个标签一个 `noul` 来回答，但不回答 `score` 问题，所以 `difficulty` 询问的是一个 Decision 2.0 部署。
+没有 `deployment` 的规则询问决策模型 `global.model_catalog.system.decision_model`（除非另行选择，否则为 vela3-fast）；[选择部署](../../system-one/deploy/deployments.md)介绍了本地、挂接和远程模型。部署必须能回答规则的问题类型，否则配置加载时会被拒绝。vela3-fast 回答 `choice`、`noul` 和 `span` 问题，并把 `set` 问题拆成每个标签一个 `noul` 来回答，但不回答 `score` 问题，所以 `difficulty` 询问的是一个 Decision 2.0 部署。
 
 为早期版本编写的配置把这个信号命名为 `decision`（`recipes[].signals.decision` 和 `type: decision` 条件）。它们仍能加载，但会给出 `renamed_signal_type` 警告，`vllm-sr config migrate` 会把它们改写为 `systemone`。
 
@@ -114,11 +114,11 @@ global:
 | `set` | 有计入的标签匹配 | 该标签的概率满足 `predicate`；不设置时，模型选中了该标签 |
 | `span` | 有计入的标签匹配 | 带该标签的某个 span 概率满足 `predicate`；不设置时，模型找到了带该标签的 span |
 
-`span` 规则会指出每个标签在文本中的位置，因此[脱敏插件](../plugin/masking#masking-your-own-rules)可以隐藏它找到的内容：在插件的 `rules` 中以 `{type: systemone, name: <rule>}` 指定它。
+`span` 规则会指出每个标签在文本中的位置，因此[脱敏插件](tutorials/plugin/masking.md#masking-your-own-rules)可以隐藏它找到的内容：在插件的 `rules` 中以 `{type: systemone, name: <rule>}` 指定它。
 
 `set` 或 `span` 规则计入 `labels`（不写时为问题的所有标签），再减去 `ignore_labels`。条件可以加上自己的 `predicate`；带 `label` 的条件读取该标签的值。以下情况配置会被拒绝：`label`、`labels` 或 `ignore_labels` 中的某项不是问题的选项；条件指定了 `set` 或 `span` 规则不计入的标签（被忽略的标签，或不在其 `labels` 中的标签）；不带 label 的条件指定了没有 `labels` 的 `choice` 规则。
 
-规则发布以下值，供条件的 `predicate` 和[投影得分](../projection/scores)读取：
+规则发布以下值，供条件的 `predicate` 和[投影得分](../projection/scores.md)读取：
 
 | 问题类型 | `systemone:<name>` | `systemone:<name>:<key>` |
 | --- | --- | --- |
@@ -259,7 +259,7 @@ Now write the tests.
 - 只包含当前轮次的状态（例如会话的第一条指令）就是该轮次的文本，不带标签，与不设置 `render` 时相同。
 - `max_state_bytes` 限制每个段落的大小，过长的状态会逐段截断，因此较长的之前轮次绝不会把当前指令挤出去。
 
-[`user_feedbacks`](application/user-feedback) 和 [`turn_relation`](application/turn-relation) 规则同样接受 `input.history_turns`、`input.render` 和 `input.max_state_bytes`。同一部署中读取相同输入的规则（无论是 `systemone` 规则还是它们）读取同一段文本：该阶段在一次调用中，就同一个状态提出它们的所有问题。
+[`user_feedbacks`](./application/user-feedback.md) 和 [`turn_relation`](./application/turn-relation.md) 规则同样接受 `input.history_turns`、`input.render` 和 `input.max_state_bytes`。同一部署中读取相同输入的规则（无论是 `systemone` 规则还是它们）读取同一段文本：该阶段在一次调用中，就同一个状态提出它们的所有问题。
 
 ### 读取完整输入 {#read-the-whole-input}
 
@@ -283,7 +283,7 @@ recipes:
 
 ### 关于答案的问题 {#questions-about-the-answer}
 
-`stage: response` 针对模型的答案提问，`input.answer` 和 `input.context` 指定它读取的内容。[`response_guard`](../plugin/response-guard) 等响应插件读取这类规则；决策的规则不能读取，因为决策在答案产生之前就完成了路由，读取它的配置会被拒绝。
+`stage: response` 针对模型的答案提问，`input.answer` 和 `input.context` 指定它读取的内容。[`response_guard`](../plugin/response-guard.md) 等响应插件读取这类规则；决策的规则不能读取，因为决策在答案产生之前就完成了路由，读取它的配置会被拒绝。
 
 ### Set 和 span 问题 {#set-and-span-questions}
 
@@ -351,7 +351,7 @@ recipes:
 
 每个选项都引用了它的提示语，以及措辞所针对的反例。"Good. Continue with the tests" 既延续任务，也认可回答。提到失败的任务（例如 "fix anything that fails"）并没有评价回答。另一个话题的简短问题是新任务。
 
-决策模型没有给出答案时，决策仍可读取对话。[`conversation`](heuristic/conversation#read-how-the-turn-is-going) 事实统计失败的工具结果与测试运行、打断以及重复的指令。[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中锚定的提示语以英文和中文识别认可、旁支问题、回到之前的任务、抱怨、换一种方法的要求，以及要求更快或更仔细推理的请求。其中 `wrong_cue` 指向上一个回答，如 "that's wrong" 或 "still fails"，所以提到失败的任务不会匹配它。让会话在延续时保持其模型的决策，可以读取答案，并只在没有答案时读取提示语：
+决策模型没有给出答案时，决策仍可读取对话。[`conversation`](./heuristic/conversation.md#read-how-the-turn-is-going) 事实统计失败的工具结果与测试运行、打断以及重复的指令。[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中锚定的提示语以英文和中文识别认可、旁支问题、回到之前的任务、抱怨、换一种方法的要求，以及要求更快或更仔细推理的请求。其中 `wrong_cue` 指向上一个回答，如 "that's wrong" 或 "still fails"，所以提到失败的任务不会匹配它。让会话在延续时保持其模型的决策，可以读取答案，并只在没有答案时读取提示语：
 
 ```yaml
 recipes:

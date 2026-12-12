@@ -179,7 +179,7 @@ agentgateway uses the Gateway API `AgentgatewayPolicy` abstraction rather than r
 Buffered request bodies remain common in proxy defaults and other deployment
 examples. The bundled agentgateway example opts into streaming explicitly in
 `deploy/kubernetes/agentgateway/extproc-policy.yaml`; the Helm command in the
-[agentgateway installation guide](./agentgateway) explicitly enables
+[agentgateway installation guide](./agentgateway.md) explicitly enables
 `global.router.streamed_body`. Use both settings together when adopting that
 example.
 

@@ -85,7 +85,7 @@ a fitted or estimated batch-versus-board-power curve plus analytical and
 optional DES latency.
 
 It does not measure facility power or implement demand response. See the
-[power model](./power-model) for calibration and reporting boundaries.
+[power model](./power-model.md) for calibration and reporting boundaries.
 
 ## Queueing foundation
 

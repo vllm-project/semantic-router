@@ -43,10 +43,10 @@ translation:
 
 | 类型 | 目标 | 决策可见？ | 指南 |
 |---|---|---|---|
-| `partitions` | 从竞争的领域信号中保留一个胜者 | 否；决策仍引用获胜的原始信号 | [分区](./partitions) |
-| `scores` | 用 `weighted_sum` 组合信号值 | 否；分数供给映射或其他分数 | [分数](./scores) |
-| `mappings` | 将分数转成命名阈值输出 | 是，通过 `type: projection` | [映射](./mappings) |
-| trace | 在路由回放中解释分区、分数和映射结果 | 仅运维 | [投影 traces](./traces) |
+| `partitions` | 从竞争的领域信号中保留一个胜者 | 否；决策仍引用获胜的原始信号 | [分区](./partitions.md) |
+| `scores` | 用 `weighted_sum` 组合信号值 | 否；分数供给映射或其他分数 | [分数](./scores.md) |
+| `mappings` | 将分数转成命名阈值输出 | 是，通过 `type: projection` | [映射](./mappings.md) |
+| trace | 在路由回放中解释分区、分数和映射结果 | 仅运维 | [投影 traces](./traces.md) |
 
 当前方法是：
 

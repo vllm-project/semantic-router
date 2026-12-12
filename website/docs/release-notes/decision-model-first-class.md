@@ -34,13 +34,13 @@ embedding-similarity trick. v0.5 makes the decision model first-class:
 - **The configuration has one structure**, at schema `v0.5`.
 - **The response headers are a public set**, with one gated `x-vsr-trace`.
 
-The new [System One](../system-one/overview) chapter explains the model
+The new [System One](../system-one/get-started/overview.md) chapter explains the model
 behind all of it.
 
 ## Breaking changes
 
 This is one breaking release. Run `vllm-sr config migrate` once, then review
-the notes it prints; the [migration guide](../installation/migrate-to-v0-5)
+the notes it prints; the [migration guide](../installation/migrate-to-v0-5.md)
 lists every removed form, its load error and its rewrite.
 
 - **Config schema v0.5.** `version: v0.3` fails at load with
@@ -111,7 +111,7 @@ lists every removed form, its load error and its rewrite.
   `questions`, `images` or `videos`; a body that mixes the two forms, or an
   empty `states`, is refused with `invalid_request`. A batch's response has
   no top-level `answers`, and its `usage` counts every entry. See
-  [the API](../system-one/use/api).
+  [the API](../system-one/use/api.md).
 - **Model runtime contract 4.0.0.** A Router of this release refuses a model
   runtime of any other contract; a Router and its runtime come from one
   release.
@@ -145,7 +145,7 @@ lists every removed form, its load error and its rewrite.
   without a `router_replay` plugin used to leave that store alone; the Router
   now connects to it at startup and does not start while it is unreachable.
   Turn Replay off as above, or remove the store, to keep the old behavior. See
-  [Keep records across restarts](../tutorials/plugin/router-replay#keep-records-across-restarts)
+  [Keep records across restarts](../tutorials/plugin/router-replay.md#keep-records-across-restarts)
   for where the records go without a store.
 
 - **Request-stage `jailbreak` and `pii` rules fail closed.** When the
@@ -231,7 +231,7 @@ lists every removed form, its load error and its rewrite.
   refuses it. `backend_refs[].trusted_gateway` and
   `global.services.authz.gateway_credential` are removed: the Router and
   migrate refuse them and name the new form. See
-  [Security Hardening](../installation/security-hardening#delegate-the-users-credential-to-an-upstream).
+  [Security Hardening](../installation/security-hardening.md#delegate-the-users-credential-to-an-upstream).
 
 ## Headers
 
@@ -264,7 +264,7 @@ authenticator is `x-vsr-delegated-credential`, trusted like the identity
 headers when `global.services.authz.delegated_credential` is enabled; no
 upstream receives the header, and only a delegated upstream its value.
 
-The [response headers reference](../api/headers) lists every
+The [response headers reference](../api/headers.md) lists every
 header the registry defines.
 
 ## Removed test profiles

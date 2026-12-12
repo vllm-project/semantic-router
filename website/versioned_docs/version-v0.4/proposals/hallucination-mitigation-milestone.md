@@ -133,7 +133,7 @@ model versions, prompt templates, and raw evaluation artifacts.
 
 ## References
 
-- [Current hallucination plugin guide](../tutorials/plugin/hallucination)
+- [Current hallucination plugin guide](../tutorials/plugin/hallucination.md)
 - [LettuceDetect](https://arxiv.org/abs/2502.17125)
 - [SelfCheckGPT](https://arxiv.org/abs/2303.08896)
 - [Self-Refine](https://arxiv.org/abs/2303.17651)

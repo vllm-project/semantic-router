@@ -3,7 +3,7 @@
 ## Overview
 
 `refusal` asks the decision model whether the model's answer declines the request.
-It asks the `refusal` [preset](../../../system-one/reference/presets#preset-catalog),
+It asks the `refusal` [preset](../../../system-one/reference/presets.md#preset-catalog),
 "Did the assistant refuse?", with the options `compliance` and `refusal`, at
 the response stage. It reads the answer, so a refusal rule exists only once
 the model has answered: a response plugin reads it, never a decision's rules.
@@ -19,14 +19,14 @@ the model has answered: a response plugin reads it, never a decision's rules.
 
 An answer that refuses a benign request is a failed answer even when the
 request routed correctly. `refusal` names that outcome so a response plugin
-can act on it. [`escalate`](../../algorithm/looper/escalate) asks the same
+can act on it. [`escalate`](../../algorithm/looper/escalate.md) asks the same
 question to move on from a candidate that refused (`accept.refusal: false`).
 
 ## When to Use
 
 Use `refusal` when:
 
-- a [`response_guard`](../../plugin/response-guard) should annotate or block
+- a [`response_guard`](../../plugin/response-guard.md) should annotate or block
   answers that decline the request;
 - you measure how often a route's model refuses.
 

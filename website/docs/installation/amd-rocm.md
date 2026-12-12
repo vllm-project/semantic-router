@@ -257,7 +257,7 @@ The jailbreak, safety, PII and hallucination questions read the whole input,
 in windows; the others read what fits the model's input. The limit applies to
 the decision model only; it does not shorten the chat request or change the
 generation model's context window. See
-[Long inputs](../system-one/deploy/performance#long-inputs).
+[Long inputs](../system-one/deploy/performance.md#long-inputs).
 
 Earlier releases selected fixed ONNX Runtime graphs (`head:
 onnx/model_rocm_32k.onnx`) and MIGraphX compilation caches here.

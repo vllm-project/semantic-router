@@ -15,7 +15,7 @@ translation:
 
 外部智能体运行时通过普通推理使用的同一 OpenAI 兼容网关委托工作。这些请求携带角色、谱系、预算、能力和驻留约束，仅从提示词文本推断是不安全的。Router 必须在选择**逻辑模型**时使用该信息，而又不变成智能体编排器。
 
-[Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md) 将智能体**工作负载路由到模型通道**。[Router Flow](./router-flow-workflows) 编排有界的多**模型**工作流。[会话感知选择](https://github.com/vllm-project/semantic-router/blob/main/src/semantic-router/pkg/selection/session_aware.go) 已在模型切换期间应用工具循环和交接策略。这些都没有定义跨越 Router、网关和外部运行时接缝的版本化、有界事实和交接契约。
+[Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md) 将智能体**工作负载路由到模型通道**。[Router Flow](./router-flow-workflows.md) 编排有界的多**模型**工作流。[会话感知选择](https://github.com/vllm-project/semantic-router/blob/main/src/semantic-router/pkg/selection/session_aware.go) 已在模型切换期间应用工具循环和交接策略。这些都没有定义跨越 Router、网关和外部运行时接缝的版本化、有界事实和交接契约。
 
 ## 提案 {#proposal}
 
@@ -125,7 +125,7 @@ agentic_facts:
 - 模型配置中的智能体端点，或选择智能体而不是逻辑模型的决策；
 - 路由字段中不受限的工作流图、完整转录、凭证或隐藏推理。
 
-[Router Flow](./router-flow-workflows) worker 池仍是**仅模型**的 `modelRefs`。多模型协作算法属于 [#3037](https://github.com/vllm-project/semantic-router/issues/3037)，不属于本 epic。
+[Router Flow](./router-flow-workflows.md) worker 池仍是**仅模型**的 `modelRefs`。多模型协作算法属于 [#3037](https://github.com/vllm-project/semantic-router/issues/3037)，不属于本 epic。
 
 ## 外部协作表面 {#external-collaboration-surfaces}
 
@@ -204,7 +204,7 @@ agentic_facts:
 - [Epic #2546：可信网关上下文信封](https://github.com/vllm-project/semantic-router/issues/2546)
 - [Epic #3037：有界多模型协作算法](https://github.com/vllm-project/semantic-router/issues/3037)
 - [Agentic & Context 工作组 #2987](https://github.com/vllm-project/semantic-router/issues/2987)
-- [统一配置契约 v0.3](./unified-config-contract-v0-3)
-- [Router Flow 工作流](./router-flow-workflows)
-- [模型执行回退](./model-execution-fallback)
+- [统一配置契约 v0.3](./unified-config-contract-v0-3.md)
+- [Router Flow 工作流](./router-flow-workflows.md)
+- [模型执行回退](./model-execution-fallback.md)
 - [Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md)

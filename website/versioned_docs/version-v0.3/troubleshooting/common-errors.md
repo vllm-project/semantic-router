@@ -305,7 +305,7 @@ providers:
           protocol: http
 ```
 
-> See: [config/config.yaml](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml) and [Configuration](../installation/configuration).
+> See: [config/config.yaml](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml) and [Configuration](installation/configuration.md).
 
 ---
 

@@ -17,13 +17,13 @@ translation:
 
 | 目标 | 流程 | 训练输出 |
 | --- | --- | --- |
-| 改善语义搜索或请求相似度 | [Embedding](./mmbert-32k-models#embedding-model-bi-encoder) | 查询和文档向量 |
-| 改善检索候选的顺序 | [Reranking](./mmbert-32k-models#reranking-model-cross-encoder) | 每个查询与文档对的相关性分数 |
-| 适配领域、反馈、提示词攻击、事实核查或输出模态检测 | [分类器](./classifier-models) | 请求标签 |
-| 检测个人信息 | [PII](./classifier-models#pii-detector) | 实体片段 |
-| 应用内容风险策略 | [Safety 和 Hazard](./mmbert-safety-classifier) | 安全判断和风险类别 |
+| 改善语义搜索或请求相似度 | [Embedding](./mmbert-32k-models.md#embedding-model-bi-encoder) | 查询和文档向量 |
+| 改善检索候选的顺序 | [Reranking](./mmbert-32k-models.md#reranking-model-cross-encoder) | 每个查询与文档对的相关性分数 |
+| 适配领域、反馈、提示词攻击、事实核查或输出模态检测 | [分类器](./classifier-models.md) | 请求标签 |
+| 检测个人信息 | [PII](./classifier-models.md#pii-detector) | 实体片段 |
+| 应用内容风险策略 | [Safety 和 Hazard](./mmbert-safety-classifier.md) | 安全判断和风险类别 |
 
-[Vela 模型目录](./model-catalog)列出了全部 11 个模型。Vela 1.0 接受文本输入；[多模态嵌入](./multimodal-embeddings)属于独立家族。[后端模型评测](./model-performance-eval)和[学习式模型选择](./ml-model-selection)用于选择下游 LLM。
+[Vela 模型目录](./model-catalog.md)列出了全部 11 个模型。Vela 1.0 接受文本输入；[多模态嵌入](./multimodal-embeddings.md)属于独立家族。[后端模型评测](./model-performance-eval.md)和[学习式模型选择](./ml-model-selection.md)用于选择下游 LLM。
 
 ## 选择起始模型 {#record-the-base-and-task-lineage}
 

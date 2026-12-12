@@ -98,4 +98,4 @@ flowchart LR
 
 - [跟踪议题 #1422](https://github.com/vllm-project/semantic-router/issues/1422)
 - [PRISM 白皮书](https://github.com/user-attachments/files/25750911/PRISM-Vllm-SR-whitepaper-COMPLET-EN.pdf)
-- [信号、决策与模型选择](../overview/signal-driven-decisions)
+- [信号、决策与模型选择](../overview/signal-driven-decisions.md)

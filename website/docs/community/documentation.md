@@ -31,8 +31,10 @@ Prefer one realistic example over several near-duplicates. Do not paste local
 terminal transcripts, one-off test output, unqualified benchmark numbers, or
 implementation scorecards into long-lived user documentation.
 
-Use sentence-case headings, specify a language on fenced code blocks, and use
-relative links for other docs pages. Put website images under
+Use sentence-case headings, specify a language on fenced code blocks, and link
+to other docs pages with `.md`/`.mdx` paths (for example `./router.md`; use
+docs-root-relative paths such as `api/headers.md` when linking across a
+localized/English fallback boundary). Put website images under
 `website/static/img/`.
 
 ## Preview and validate
@@ -71,7 +73,7 @@ rewriting it; running a website build does not repair stale references.
 | Reference | Authoritative source | Regenerate | Check |
 | --- | --- | --- | --- |
 | Model Hub and built-in catalog | `config/catalog/` and built-in recipe bundles | `make model-catalog-generate` | `make model-catalog-generated-check` |
-| [CLI commands](../api/cli) | Registered Click commands in `src/vllm-sr/cli/` | `make docs-cli` | `make docs-cli-check` |
+| [CLI commands](../api/cli.md) | Registered Click commands in `src/vllm-sr/cli/` | `make docs-cli` | `make docs-cli-check` |
 | Configuration catalog | `config/fragments/` and capability guides' **Overview** | `make docs-config` | `make docs-config-check` |
 | OpenAPI and endpoint index | Go API route catalog and config schema | `make api-docs-generate` | `make api-docs-check` |
 | Operator field reference | Operator Go API types and comments | `make docs-crd` | `make docs-crd-check` |
@@ -116,9 +118,12 @@ website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/
 
 Keep translated paths aligned with their English source path. If a translation
 cannot be updated in the same pull request, remove its current-version override
-so Docusaurus serves the current English page. Keep historical `version-v*`
-translations unchanged. `make docs-check-translations` treats that fallback as
-coverage information while still failing on stale or invalid overrides.
+so Docusaurus serves the current English page. After adding or removing a
+translation override, run `node website/scripts/check-doc-links.mjs --fix` to
+update cross-locale doc links, and verify with `make docs-links-check`. Keep
+historical `version-v*` translations unchanged. `make docs-check-translations`
+treats that fallback as coverage information while still failing on stale or
+invalid overrides.
 
 For a new locale, add it to `website/docusaurus.config.ts`, generate the locale
 catalog with `npm run write-translations -- --locale <locale>`, and validate a

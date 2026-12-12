@@ -115,8 +115,8 @@ This is a provider fragment, not a complete Router config:
   configure the endpoint in the Dashboard.
 - **Match `provider_model_id`** to a model returned by vLLM's `/v1/models`
   endpoint.
-- **See** [Configuration](configuration) for a complete minimal document, and
-  [Models, Entrypoints, and Serving](../tutorials/global/models-entrypoints-serving)
+- **See** [Configuration](./configuration.md) for a complete minimal document, and
+  [Models, Entrypoints, and Serving](../tutorials/global/models-entrypoints-serving.md)
   for backend binding and routing policy.
 
 The example publishes port `8000` on the host for direct testing. Restrict that
@@ -273,5 +273,5 @@ from canonical replica placement:
 - **Placement.** Configure node placement through Helm values or the
   Operator. `--platform auto` inspects the selected cluster, not the CLI host.
 
-See [Configuration Workflows](configuration-workflows#helm) for the deployment
+See [Configuration Workflows](./configuration-workflows.md#helm) for the deployment
 boundary.

@@ -87,5 +87,5 @@ does not choose a Provider and does not replace `backend_refs[].provider`.
 
 Provider-specific reasoning modes and effort restrictions are validated
 against the effective Model and Provider mapping. See
-[Reasoning configuration](model-reasoning) before adding decision-level
+[Reasoning configuration](./model-reasoning.md) before adding decision-level
 controls.

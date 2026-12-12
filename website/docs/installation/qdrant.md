@@ -175,12 +175,12 @@ global:
 ```
 
 The store holds the backend; a
-[`response_cache` plugin](../tutorials/plugin/response-cache) turns caching on
+[`response_cache` plugin](../tutorials/plugin/response-cache.md) turns caching on
 and sets the recall's `min_similarity`.
 
 ### Agentic Memory
 
-A [`context` plugin](../tutorials/plugin/context#memory-sources) with a
+A [`context` plugin](../tutorials/plugin/context.md#memory-sources) with a
 `memory` source reads and writes this store.
 
 ```yaml
@@ -246,7 +246,7 @@ global:
 The `router_replay` plugin in `global.plugins` enables the router-wide replay
 policy. Add a route-local `router_replay`
 plugin only when a decision needs to override capture or retention behavior;
-see the [Router Replay plugin](../tutorials/plugin/router-replay).
+see the [Router Replay plugin](../tutorials/plugin/router-replay.md).
 
 ### Configuration reference
 

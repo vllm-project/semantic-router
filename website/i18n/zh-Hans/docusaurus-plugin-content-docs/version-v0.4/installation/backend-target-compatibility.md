@@ -17,9 +17,9 @@ Semantic Router 使用 `providers.models[].backend_refs[]` 作为逻辑模型名
 
 | 问题 | 事实来源 |
 | --- | --- |
-| 哪些客户端端点和后端线协议可以一起工作？ | [协议兼容性](protocol-compatibility) |
+| 哪些客户端端点和后端线协议可以一起工作？ | [协议兼容性](./protocol-compatibility.md) |
 | 哪些目标字段能在 CLI、Helm、Operator、控制面板和配方工作流中保留？ | 本页 |
-| 项目维护哪些部署栈和集成？ | [部署支持](support-matrix) |
+| 项目维护哪些部署栈和集成？ | [部署支持](./support-matrix.md) |
 
 同一份 canonical 文档可以在 CLI、Helm 和控制面板之间流转。Operator 则接受 Kubernetes 发现输入，并将其支持的子集翻译为 canonical 后端引用。
 
@@ -89,7 +89,7 @@ providers:
 
 对于可移植配置，不要在 `endpoint` 中放入 URL scheme 或路径。某些本地生成路径会接受这些形式，但并非每个维护中的生成方都对其含义达成一致。`base_url` 是 canonical URL 形式。
 
-`api_format` 属于模型，而不属于单个后端 ref。它选择后端请求和响应编解码器；后端 ref 上的 `protocol` 选择 HTTP 传输。在选择 `api_format` 之前，参见[协议兼容性](protocol-compatibility)。
+`api_format` 属于模型，而不属于单个后端 ref。它选择后端请求和响应编解码器；后端 ref 上的 `protocol` 选择 HTTP 传输。在选择 `api_format` 之前，参见[协议兼容性](./protocol-compatibility.md)。
 
 ## 生成方行为
 

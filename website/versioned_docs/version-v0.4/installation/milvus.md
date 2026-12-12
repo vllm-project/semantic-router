@@ -14,7 +14,7 @@ several Router replicas.
 For a small local deployment, an in-memory cache is simpler. Valkey or Redis
 may be a better fit when your team already operates their vector-search
 extensions. Qdrant is another dedicated vector-store option. See
-[Data and Storage](storage-overview) before selecting a backend.
+[Data and Storage](./storage-overview.md) before selecting a backend.
 
 ## What this page configures
 
@@ -225,5 +225,5 @@ embedding model without evaluation.
 ## References
 
 - [Milvus documentation](https://milvus.io/docs)
-- [Response Cache plugin](../tutorials/plugin/response-cache)
-- [Data and Storage](storage-overview)
+- [Response Cache plugin](../tutorials/plugin/response-cache.md)
+- [Data and Storage](./storage-overview.md)

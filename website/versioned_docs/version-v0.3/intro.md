@@ -88,11 +88,11 @@ Extensible plugin system for request/response processing:
 
 ## Start Here
 
-- [**Overview**](overview/goals) for project goals, semantic routing concepts, and collective intelligence.
-- [**Installation**](installation) for setup, deployment options, and configuration.
-- [**Fleet Simulator**](fleet-sim/overview) for planning GPU fleets, evaluating routing strategies, and reading the guide PDF.
-- [**Capacities**](tutorials/signal/overview) for signals, projections, decisions, plugins, algorithms, and global controls.
-- [**Proposals**](proposals/unified-config-contract-v0-3) for design work that has not yet been folded into the stable docs set.
+- [**Overview**](./overview/goals.md) for project goals, semantic routing concepts, and collective intelligence.
+- [**Installation**](./installation/installation.md) for setup, deployment options, and configuration.
+- [**Fleet Simulator**](./fleet-sim/overview.md) for planning GPU fleets, evaluating routing strategies, and reading the guide PDF.
+- [**Capacities**](./tutorials/signal/overview.md) for signals, projections, decisions, plugins, algorithms, and global controls.
+- [**Proposals**](./proposals/unified-config-contract-v0-3.md) for design work that has not yet been folded into the stable docs set.
 
 ## Contributing
 

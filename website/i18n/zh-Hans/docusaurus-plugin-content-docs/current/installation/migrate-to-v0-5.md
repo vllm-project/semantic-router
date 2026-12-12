@@ -11,7 +11,7 @@ translation:
 
 # 迁移到 v0.5 {#migrate-to-v05}
 
-v0.5 是一次破坏性版本。配置 schema 为 `v0.5`，决策模型通过 [System One](../system-one/overview) 回答每个路由判断，Router 不再读取的每种形式都会在加载时失败，并用一行说明该怎么做。`vllm-sr config migrate` 会改写所有这类形式；你只需迁移一次，然后检查它打印的说明。[发布说明](../release-notes/decision-model-first-class)总结了变化及其原因。
+v0.5 是一次破坏性版本。配置 schema 为 `v0.5`，决策模型通过 [System One](../system-one/get-started/overview.md) 回答每个路由判断，Router 不再读取的每种形式都会在加载时失败，并用一行说明该怎么做。`vllm-sr config migrate` 会改写所有这类形式；你只需迁移一次，然后检查它打印的说明。[发布说明](../release-notes/decision-model-first-class.md)总结了变化及其原因。
 
 ## 1. 运行迁移 {#1-run-the-migration}
 
@@ -153,19 +153,19 @@ recipes:
 | 没有 `labels` 或 `mmlu_categories`、名称是其他大小写形式领域的 `domains` 规则（如 `Math`） | 改为小写的领域名，规则以及引用它的每个条件、分数输入和分区一并修改 |
 | 没有 `labels` 或 `mmlu_categories`、名称又不是领域的 `domains` 规则 | 删除：分类器只报告领域，这条规则从未匹配过；需要它的决策、它在 `OR` 中的那一项和读取它的分数输入也一并删除（migrate 会逐一说明）。投影分区引用的规则保留并写成 `labels: [other]`，因为分区的默认成员曾匹配它。加载时会提示近似领域的名称（如 `maths`）只要仍有条件读取它，就保留该错误 |
 | `jailbreak` 的 `threshold`、`direction`、`include_history` | `predicate`、`stage`、`input.history`；`method: contrastive` 的阈值界定的是相似度之差而不是概率，migrate 会提示重新拟合 |
-| `jailbreak` 的 `method`、`jailbreak_patterns`、`benign_patterns` | 已移除：决策模型直接读取请求。需要确定性的硬拦截时，把这些模式写成一条 [`keywords`](../tutorials/signal/heuristic/keyword) 规则，并由一个拦截决策读取它 |
+| `jailbreak` 的 `method`、`jailbreak_patterns`、`benign_patterns` | 已移除：决策模型直接读取请求。需要确定性的硬拦截时，把这些模式写成一条 [`keywords`](../tutorials/signal/heuristic/keyword.md) 规则，并由一个拦截决策读取它 |
 | `on_error: block` 下的 `jailbreak` 和 `pii` 规则 | 规则上的 `on_unknown: match` |
 | `on_error: allow` 下的 `jailbreak` 和 `pii` 规则 | 规则上的 `on_unknown: no_match`，因为 v0.5 的这些规则默认失败即拦截 |
 | `on_unscanned: allow` 或 `block` 下的 `jailbreak` 和 `pii` 规则 | 规则上的 `on_unscanned: best_effort`（根据已读窗口判断）或 `match` |
-| `safety` 的 `threshold`、`labels`、`unsafe_labels`、`model` | `predicate`；`labels` 指定[危害类别](../system-one/reference/presets#harm-categories)；`deployment` |
-| `safety` 的 `hazard` | 它的 `categories` 对应的[危害类别](../system-one/reference/presets#harm-categories)写进规则的 `labels`，`hazard.threshold` 成为 `predicate`；不安全判定的 `threshold` 没有对应项，类别都对应不上的规则保留不安全判定（migrate 会说明这两点） |
+| `safety` 的 `threshold`、`labels`、`unsafe_labels`、`model` | `predicate`；`labels` 指定[危害类别](../system-one/reference/presets.md#harm-categories)；`deployment` |
+| `safety` 的 `hazard` | 它的 `categories` 对应的[危害类别](../system-one/reference/presets.md#harm-categories)写进规则的 `labels`，`hazard.threshold` 成为 `predicate`；不安全判定的 `threshold` 没有对应项，类别都对应不上的规则保留不安全判定（migrate 会说明这两点） |
 | `pii` 的 `threshold`、`pii_types_allowed`、`include_history`、`source: tool_result` | `predicate`、`ignore_labels`、`input.history`、`input.tool_results`；`source: tool_result` 只读取工具结果，因此变为 `input: {tool_results: true, request: false}` 并去掉 `include_history` |
 | 名为 `no_fact_check_needed` 且没有 labels 的 `fact_check` 规则 | `labels: [NO_FACT_CHECK_NEEDED]` 加一个 predicate |
 | 没有 `labels`、以名称决定选项的 `user_feedbacks` 和 `modality` 规则 | 把选项写进 `labels`；若有条件以 `label` 指定该规则的某个选项，或有分数输入写成 `<rule>:<label>`，该规则是按 v0.5 写的，保持原样 |
 | `reasks`、`topic_continuity` | 带 `labels` 的 `turn_relation`；`lookback_turns` 大于 1 的 reask 规则要求的连续重问没有对应项，`input.previous_turns` 最多为 32，migrate 会说明这两点 |
 | `complexity` 的示例库和阈值；`name: difficulty:hard` 条件 | `complexity`；`{name: difficulty, label: hard}` |
 | `modality` 名称 `AR`、`DIFFUSION`、`BOTH`；关键词回退 | `labels` `text`、`image`、`text_image`；回退变为一条 `keywords` 规则（需检查） |
-| `classifiers`、`preferences`、文本 `embeddings` 规则 | [`systemone` 问题](../system-one/use/custom-questions#questions-that-replace-removed-signals) |
+| `classifiers`、`preferences`、文本 `embeddings` 规则 | [`systemone` 问题](../system-one/use/custom-questions.md#questions-that-replace-removed-signals) |
 | 带文本锚点的图片 `embeddings` 规则 | 带 `input.image` 的 `systemone` 问题 |
 | `kb` 规则、`kb` 条件和 `kb_metric` 分数输入 | 删除：`kb` 规则永远不会匹配，所以 migrate 会删除需要它的决策、它在 `OR` 中的那一项以及基于它的分数输入；每条规则的说明会给出替代它的、覆盖其标签的 `systemone` `set` 问题 |
 | 图片锚点和音频 `embeddings` 规则 | 没有改写：编写一个 `systemone` 问题（错误信息会说明） |
@@ -241,20 +241,20 @@ recipes:
 
 | 之前 | 之后 |
 | --- | --- |
-| `tool_selection`、`global.integrations.tools` | [`tools`](../tutorials/plugin/tools) 插件的 `select` 块，包含 `tools_db_path` 和 `match.judge` |
+| `tool_selection`、`global.integrations.tools` | [`tools`](../tutorials/plugin/tools.md) 插件的 `select` 块，包含 `tools_db_path` 和 `match.judge` |
 | 写在 `tools` 配置顶层的字段（`mode`、`allow_tools` 等） | 放到 `policy` 下 |
-| `rag`、`memory`、`context_compression` | [`context`](../tutorials/plugin/context) 插件的源、`compress` 和 `budget` |
+| `rag`、`memory`、`context_compression` | [`context`](../tutorials/plugin/context.md) 插件的源、`compress` 和 `budget` |
 | `global.model_catalog.modules.prompt_compression` | `global.plugins` 中 `context` 插件的 `compress.signals` |
 | RAG 的 `top_k`、`similarity_threshold`、`rerank`；记忆的 `retrieval_limit`；压缩的 `scoring` | `match.recall` 和 `match.judge` |
 | RAG 的 `min_confidence_threshold` | 决策 `rules` 中的一个 `fact_check` 条件 |
 | `rag.reranker` 绑定和 `provider: rerank` 部署 | 已移除：由决策模型上的 `relevance` 评审代替 |
 | 已启用插件中 `backend: mcp` 的 RAG 来源，或 hybrid 来源的 `mcp` 回退 | 删除：Router 没有 MCP 工具调用器（已禁用插件中的来源保持不变）；请通过 HTTP 提供检索，并用 `backend: external_api` 读取 |
-| `hallucination`、`response_jailbreak` | 基于响应阶段信号的 [`response_guard`](../tutorials/plugin/response-guard) 规则 |
-| `semantic-cache`、`semantic_cache`、`response-cache`；扁平的缓存字段 | 带 `semantic.match` 的 [`response_cache`](../tutorials/plugin/response-cache) |
+| `hallucination`、`response_jailbreak` | 基于响应阶段信号的 [`response_guard`](../tutorials/plugin/response-guard.md) 规则 |
+| `semantic-cache`、`semantic_cache`、`response-cache`；扁平的缓存字段 | 带 `semantic.match` 的 [`response_cache`](../tutorials/plugin/response-cache.md) |
 | `global.stores.semantic_cache` | `global.stores.response_cache` |
-| `shadow_dispatch` | [`router_replay`](../tutorials/plugin/router-replay) 的 `shadow` 块 |
+| `shadow_dispatch` | [`router_replay`](../tutorials/plugin/router-replay.md) 的 `shadow` 块 |
 | 配方的 `data_policy` | 配方的 `router_replay` 插件：`replay: false` 对应 `enabled: false`，`replay_personal_data: false` 对应 `prompt_capture: verified`，其决策上的插件也一样 |
-| `emits[].retention` | 决策的 [`retention`](../tutorials/decision/retention) 属性 |
+| `emits[].retention` | 决策的 [`retention`](../tutorials/decision/retention.md) 属性 |
 | `masking` 的 `threshold` | `masking.signal`，指定一条 `pii` 规则，使用它的 `predicate` |
 | `system_prompt` 的 `mode: append` | `mode: replace`，它丢弃调用方发送的所有 system 和 developer 指令，而 `append` 只替换第一条 system 消息 |
 | `request_params` 的 `strip_unknown` | 已移除：路由器从未读取它，并且会拒绝客户端线路格式未声明的请求字段 |
@@ -409,7 +409,7 @@ providers:
 | 部署上的 `question_types` | `capabilities.question_types` |
 | 部署或副本上的 `served_name` | `model` |
 | `provider: classify` 或 `http` 的部署 | 删除：没有任何信号询问分类服务 |
-| `provider: candle`、`ort` 或 `openvino` | `provider: model_runtime`，保留其设备，并使用其工件的 Hub 仓库；`precision`、`profile` 等引擎字段见[迁移到模型运行时](../model-runtime/deploy/migrate) |
+| `provider: candle`、`ort` 或 `openvino` | `provider: model_runtime`，保留其设备，并使用其工件的 Hub 仓库；`precision`、`profile` 等引擎字段见[迁移到模型运行时](../model-runtime/deploy/migrate.md) |
 | `global.model_catalog.external[]` | 已移除；`memory_rewrite` 模型改为一个由 `global.stores.memory.query_rewrite` 指定的 `openai_chat` 部署，它的访问密钥改为环境变量 |
 | 后端的 `base_url`、`api_key_env`、`auth_header`、`auth_prefix`、`extra_headers` | `endpoint`（完整 URL）、`auth: {header, prefix, api_key_env}`、`headers` |
 | `global.router.auto_model_names`、`auto_model_name` | 默认配方的一个入口，使用上一版本所服务的名称：`auto_model_names`，否则为 `vllm-sr/auto`、`auto` 和 `auto_model_name`（未设置时为 `MoM`），因此两者都没写的早期版本文件会得到 `vllm-sr/auto`、`auto` 和 `MoM`，但已被某个配置模型占用的名称除外，对它的请求现在会到达该模型；文件自己写了默认配方的入口时，新入口放在它旁边，原入口的名称保持不变，另一个入口已服务的名称也仍归该入口 |
@@ -418,7 +418,7 @@ providers:
 | `global.integrations.looper.<algorithm>.model_names` | 使用这些名称的入口，指向迁移写出的配方：默认配方中只保留运行该算法的决策 |
 | `use_nli` 及 NLI 解释器字段 | 已移除：规则的 span 仍保留在响应中 |
 
-后端内联的 `api_key` 仍可加载，但不能与 `auth.api_key_env` 同时使用。[迁移模型资源](./model-resource-migration)完整展示了每种写法。
+后端内联的 `api_key` 仍可加载，但不能与 `auth.api_key_env` 同时使用。[迁移模型资源](./model-resource-migration.md)完整展示了每种写法。
 
 Looper 算法的 `model_names` 让 `model` 为其中某个名称的请求只经过默认配方中运行该算法的决策（`flow` 对应 `workflows` 决策）。迁移保留了这一行为：为每个列表写出一个以默认配方和算法命名的配方，它是默认配方的副本，只保留这些决策；再写出一个使用这些名称、指向该配方的入口。多出一个配方后，默认配方的入口会标记为 `default: true`。唯一的变化是：这些决策都不匹配的请求，现在与其他入口一样转到默认模型，以前则会失败。没有任何决策运行过的名称从未服务过请求，迁移会将其删除。v0.3 文件若没有为默认配方的决策所运行的某个算法列出名称，则该算法服务的是其内置名称 `vllm-sr/remom`、`vllm-sr/fusion` 或 `vllm-sr/flow`，迁移以同样的方式写出该名称。v0.3 文件的入口若使用了 v0.4 默认服务的名称，例如 `vllm-sr/auto`、`MoM` 或 `vllm-sr/fusion`，则它是为 v0.4 与 v0.5 之间的 main 编写的：v0.4 拒绝这些入口名称，而 main 只服务入口，因此迁移不会为它写出其他名称。
 
@@ -452,7 +452,7 @@ entrypoints:
 
 ### 模型及其输出 {#models-and-their-output}
 
-模型的 `modality` 关键词改写成它所代表的事实；以生成图片作答的决策在[输出契约](../tutorials/decision/output)中声明这一点：
+模型的 `modality` 关键词改写成它所代表的事实；以生成图片作答的决策在[输出契约](../tutorials/decision/output.md)中声明这一点：
 
 ```yaml removed
 providers:
@@ -501,7 +501,7 @@ providers:
 | `x-vsr-selected-modality` | trace 的 `modality` 成员 |
 | `x-session-id`、`x-claude-code-session-id` | `x-vsr-session-id`；`global.router.headers.session_id_headers` 让其他名称继续被接受 |
 
-[VSR 路由头部](../api/headers)页面列出了公开集合和每个 trace 成员。
+[VSR 路由头部](api/headers.md)页面列出了公开集合和每个 trace 成员。
 
 ## 4. 校验并启动 {#4-validate-and-start}
 
@@ -525,9 +525,9 @@ vllm-sr serve --config config.migrated.yaml --replace-active-config
 - **RAG 相关性和工具选择由决策模型评判**，语义缓存命中由它的 `same_request` 问题确认。
 - **嵌入模型只在召回功能需要时才启动**，Router 的嵌入 API 已移除。
 - **每个评审都有 `max_candidates` 上限**；更多的候选会被截断，绝不报错。
-- **System One 批量调用只使用 `states` 形式**，Router 需要契约 4.0.0 的模型运行时；见[批量请求](../system-one/use/api#the-batch-request)。
+- **System One 批量调用只使用 `states` 形式**，Router 需要契约 4.0.0 的模型运行时；见[批量请求](../system-one/use/api.md#the-batch-request)。
 - **图片决策声明 `output` 契约**，它指定的每个模型都声明所需的能力。`POST /v1/images/generations` 只会到达这样的决策；其他请求会得到 `image_route_required`。
-- **响应头是一组公开的头**，调试细节放在一个 `x-vsr-trace` 头中；[发布说明](../release-notes/decision-model-first-class#headers)把每个旧响应头映射到它的替代者。
+- **响应头是一组公开的头**，调试细节放在一个 `x-vsr-trace` 头中；[发布说明](../release-notes/decision-model-first-class.md#headers)把每个旧响应头映射到它的替代者。
 - **Looper 算法的名称会回落到默认模型。** 请求的名称若列在某个 Looper 算法的 `model_names` 中，而该算法的决策都不匹配，请求会转到默认模型，而不再失败。
 - **`kb` 规则永远不会匹配。** migrate 会删除它、需要它的决策以及它在 `OR` 中的那一项；在用 `systemone` 问题替代之前，这些请求会转到其他决策。
 - **没有决策能执行的部分会被删除**：跨两个模型的文本加图片路由，以及已启用插件中 `backend: mcp` 的 RAG 来源。每条说明都会给出恢复方法。

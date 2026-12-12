@@ -395,9 +395,9 @@ var latestTutorialOverviewDocs = []docNeedles{
 			"### The System One Primitive",
 			"### Application Signals",
 			"### Heuristic Signals",
-			"[System One](./systemone)",
-			"[Keyword](./heuristic/keyword)",
-			"[Domain](./application/domain)",
+			"[System One](./systemone.md)",
+			"[Keyword](./heuristic/keyword.md)",
+			"[Domain](./application/domain.md)",
 		},
 	},
 	{
@@ -415,8 +415,8 @@ var latestTutorialOverviewDocs = []docNeedles{
 			"An algorithm runs after a decision matches",
 			"### Selectors",
 			"### Executors",
-			"[Static](./selection/static)",
-			"[Escalate](./looper/escalate)",
+			"[Static](./selection/static.md)",
+			"[Escalate](./looper/escalate.md)",
 		},
 	},
 	{
@@ -424,8 +424,8 @@ var latestTutorialOverviewDocs = []docNeedles{
 		needles: []string{
 			"Plugins add route-local behavior after a decision matches",
 			"`recipes[].decisions[].plugins`",
-			"[Fast Response](./fast-response)",
-			"[Response Cache](./response-cache)",
+			"[Fast Response](./fast-response.md)",
+			"[Response Cache](./response-cache.md)",
 		},
 	},
 	{

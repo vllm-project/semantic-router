@@ -17,7 +17,7 @@ each signal's deployment is named.
 
 | Service | `provider` | Used by |
 | --- | --- | --- |
-| System One API (`POST <endpoint>`) | `systemone` | Every System One question: the application signals, `systemone` rules, the System One selector, judges and checks. See [Remote System One APIs](../../system-one/deploy/deployments#remote-system-one-apis) |
+| System One API (`POST <endpoint>`) | `systemone` | Every System One question: the application signals, `systemone` rules, the System One selector, judges and checks. See [Remote System One APIs](../../system-one/deploy/deployments.md#remote-system-one-apis) |
 | OpenAI-compatible embedding API (`POST <endpoint>/embeddings`) | `openai_embeddings` | Recall only: the response cache, memory, RAG and vector stores, through `embeddings.default: {deployment}` or a store's `embedding` block. Its `capabilities` declare the `dimensions` and `modalities` of its vectors. See [Remote embeddings](../../model-runtime/guides/embeddings.md#use-an-external-embedding-service) |
 | Chat API (`POST <endpoint>/chat/completions`) | `openai_chat` | The memory query rewrite that `global.stores.memory.query_rewrite` names |
 
@@ -55,7 +55,7 @@ recipes' jailbreak and domain rules, while every other question keeps the
 decision model. A recipe's own `model_bindings` binds for that recipe only,
 and naming the deployment in `global.model_catalog.system.decision_model`
 makes it answer every question. Add a
-[jailbreak rule and decision](../../tutorials/signal/application/jailbreak)
+[jailbreak rule and decision](../../tutorials/signal/application/jailbreak.md)
 to choose what happens when an attack is detected.
 
 ## Test the connection
@@ -89,5 +89,5 @@ endpoint to check capacity.
 - A remote model has no calibrated thresholds. Its presets use 0.5, with an
   `uncalibrated_preset` warning, until a rule writes its own `predicate`.
 - The parts of a request a question reads leave the host;
-  [what leaves the host](../../system-one/deploy/deployments#what-leaves-the-host)
+  [what leaves the host](../../system-one/deploy/deployments.md#what-leaves-the-host)
   lists them per signal.

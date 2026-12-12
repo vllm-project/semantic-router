@@ -99,6 +99,13 @@ class HeaderReferenceTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(reference.main(["--check"]), 0)
 
+    def test_relative_links_include_markdown_extension(self):
+        page = self.render()
+        self.assertIn("[Session identification](api/session-identification.md)", page)
+        self.assertIn(
+            "[Gateway modes](installation/gateway-modes.md#identity-headers)", page
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

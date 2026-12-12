@@ -30,16 +30,16 @@ translation:
 
 Guard 检测改变指令执行的攻击；Safety 检测内容风险，Hazard 识别风险类别。应用同时需要提示词攻击防护和内容策略时，可以组合使用。Shield 是单独训练的模型，与 Safety 使用相同的 `safe`/`unsafe` 接口；Safety 仍是默认模型，改用 Shield 的方法见英文版 [Safety 信号指南](https://vllm-sr.ai/docs/tutorials/signal/learned/safety#select-vela-shield)。
 
-Embedding 和 Reranker 提供四种编码器深度和五种维度，方便权衡质量、延迟和内存。选择方法见 [Embedding 和 Reranking](./mmbert-32k-models)。
+Embedding 和 Reranker 提供四种编码器深度和五种维度，方便权衡质量、延迟和内存。选择方法见 [Embedding 和 Reranking](./mmbert-32k-models.md)。
 
 ## 部署或定制 {#deploy-or-customize}
 
 运行已发布模型，请参阅[使用 Vela 模型](../tutorials/global/vela-models.md)，了解默认下载和 Router 配置。Model card 提供独立使用的 quickstart 和评测结果。
 
-使用自己的数据适配模型，请从[训练概览](./training-overview)开始。共享 Encoder 用于训练；路由信号使用对应的任务 checkpoint。
+使用自己的数据适配模型，请从[训练概览](./training-overview.md)开始。共享 Encoder 用于训练；路由信号使用对应的任务 checkpoint。
 
 ## 早期版本和多模态模型 {#earlier-releases-and-multimodal-models}
 
 早期 [mmBERT 分类器集合](https://huggingface.co/collections/llm-semantic-router/mom-multilingual-class)和 [mmBERT 嵌入集合](https://huggingface.co/collections/llm-semantic-router/mom-multilingual-embed)仍可用于现有集成和对比。[产物索引](https://github.com/vllm-project/semantic-router/blob/main/src/training/model_artifacts.json)保留了它们的训练入口。
 
-Vela 1.0 包含文本模型。图像和音频嵌入模型使用独立的[多模态训练指南](./multimodal-embeddings)。
+Vela 1.0 包含文本模型。图像和音频嵌入模型使用独立的[多模态训练指南](./multimodal-embeddings.md)。

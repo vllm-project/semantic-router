@@ -85,7 +85,7 @@ global:
         batch_window_ms: 1.0
 ```
 
-`vllm-sr serve` 把它们设在默认部署上，`vllm-srun serve` 则把它们作为参数，作用于它服务的每个模型（[models 文件](../reference/commands#models-file)里的条目可以各自设置）：
+`vllm-sr serve` 把它们设在默认部署上，`vllm-srun serve` 则把它们作为参数，作用于它服务的每个模型（[models 文件](../reference/commands.md#models-file)里的条目可以各自设置）：
 
 ```bash
 vllm-sr serve vllm-sr/d3-edge -e --platform rocm --device-ids 0 --max-num-seqs 256

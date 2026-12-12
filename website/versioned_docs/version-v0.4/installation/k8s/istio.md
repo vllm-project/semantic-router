@@ -165,7 +165,7 @@ kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/
 
 ## Step 8: Testing the Deployment
 
-Follow [Test a Kubernetes Gateway Deployment](gateway-testing) to resolve the
+Follow [Test a Kubernetes Gateway Deployment](./gateway-testing.md) to resolve the
 actual gateway URL, compare direct and routed model requests, inspect routing
 headers, and verify the selected backend. Do not copy the example IP or port;
 they are assigned by your cluster.
@@ -230,6 +230,6 @@ kubectl delete -f https://raw.githubusercontent.com/vllm-project/semantic-router
 
 - Replace the example models with pinned, production-operated backends.
 - Add authentication, network policy, observability, and capacity controls.
-- Use the [Gateway API Inference Extension guide](gateway-api-inference-extension)
+- Use the [Gateway API Inference Extension guide](./gateway-api-inference-extension.md)
   when each selected model needs an endpoint picker rather than a direct
   Service backend.

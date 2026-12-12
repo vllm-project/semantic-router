@@ -6,7 +6,7 @@
 
 Signals define named detectors under `routing.signals`. A decision then references those names from `routing.decisions`, so detection stays reusable and route logic stays readable.
 Cross-signal coordination and derived routing bands now live under `routing.projections`. `routing.projections.partitions` is the runtime home for exclusive domain or embedding partitions, while decisions can reference `routing.projections.mappings` outputs with `type: projection`. In DSL authoring, the same concepts show up as `PROJECTION partition ...` plus `PROJECTION score ...` / `PROJECTION mapping ...` blocks.
-For the full projection workflow, canonical YAML contract, dashboard path, and DSL examples, see [Projections](../projection/overview).
+For the full projection workflow, canonical YAML contract, dashboard path, and DSL examples, see [Projections](../projection/overview.md).
 
 This tutorial group maps directly to the fragment tree under `config/fragments/signal/`, but the docs are organized by extraction style:
 
@@ -85,13 +85,13 @@ These signals route from explicit rules, request form, or lightweight detectors 
 
 | Signal family | Fragment directory         | Purpose                                                                      | Doc                                |
 | ------------- | -------------------------- | ---------------------------------------------------------------------------- | ---------------------------------- |
-| `authz`       | `config/fragments/signal/authz/`     | route from identity, role, or tenant policy                                  | [Authz](./heuristic/authz)         |
-| `conversation` | `config/fragments/signal/conversation/` | route from chat/request structure such as tool loops and multi-turn shape | [Conversation](./heuristic/conversation) |
-| `context`     | `config/fragments/signal/context/`   | route by effective token-window needs                                        | [Context](./heuristic/context)     |
-| `event`       | `config/fragments/signal/event/`     | route from structured event metadata, severity, action codes, and urgency    | [Event](./heuristic/event)         |
-| `keyword`     | `config/fragments/signal/keyword/`   | route from lexical or BM25-style matches                                     | [Keyword](./heuristic/keyword)     |
-| `language`    | `config/fragments/signal/language/`  | route by detected request language                                           | [Language](./heuristic/language)   |
-| `structure`   | `config/fragments/signal/structure/` | route from request shape such as question counts or ordered workflow markers | [Structure](./heuristic/structure) |
+| `authz`       | `config/fragments/signal/authz/`     | route from identity, role, or tenant policy                                  | [Authz](./heuristic/authz.md)         |
+| `conversation` | `config/fragments/signal/conversation/` | route from chat/request structure such as tool loops and multi-turn shape | [Conversation](./heuristic/conversation.md) |
+| `context`     | `config/fragments/signal/context/`   | route by effective token-window needs                                        | [Context](./heuristic/context.md)     |
+| `event`       | `config/fragments/signal/event/`     | route from structured event metadata, severity, action codes, and urgency    | [Event](./heuristic/event.md)         |
+| `keyword`     | `config/fragments/signal/keyword/`   | route from lexical or BM25-style matches                                     | [Keyword](./heuristic/keyword.md)     |
+| `language`    | `config/fragments/signal/language/`  | route by detected request language                                           | [Language](./heuristic/language.md)   |
+| `structure`   | `config/fragments/signal/structure/` | route from request shape such as question counts or ordered workflow markers | [Structure](./heuristic/structure.md) |
 
 ### Learned Signals
 
@@ -99,17 +99,17 @@ These signals use embeddings or classifier models and typically rely on `global.
 
 | Signal family | Fragment directory | Purpose | Doc |
 |---------------|--------------------|---------|-----|
-| `complexity` | `config/fragments/signal/complexity/` | detect hard vs easy reasoning traffic | [Complexity](./learned/complexity) |
-| `domain` | `config/fragments/signal/domain/` | classify the request topic family | [Domain](./learned/domain) |
-| `embedding` | `config/fragments/signal/embedding/` | match by semantic similarity | [Embedding](./learned/embedding) |
-| `modality` | `config/fragments/signal/modality/` | classify text-only, image-generation, or hybrid output mode | [Modality](./learned/modality) |
-| `fact-check` | `config/fragments/signal/fact-check/` | detect prompts that need evidence verification | [Fact Check](./learned/fact-check) |
-| `jailbreak` | `config/fragments/signal/jailbreak/` | detect prompt-injection or jailbreak attempts | [Jailbreak](./learned/jailbreak) |
-| `pii` | `config/fragments/signal/pii/` | detect sensitive personal data | [PII](./learned/pii) |
-| `preference` | `config/fragments/signal/preference/` | infer response-style preferences | [Preference](./learned/preference) |
-| `reask` | `config/fragments/signal/reask/` | detect repeated user questions as implicit dissatisfaction | [Reask](./learned/reask) |
-| `kb` | `config/fragments/signal/kb/` | bind knowledge base labels or groups into named routing signals | [Knowledge Base](./learned/kb) |
-| `user-feedback` | `config/fragments/signal/user-feedback/` | detect correction or escalation feedback | [User Feedback](./learned/user-feedback) |
+| `complexity` | `config/fragments/signal/complexity/` | detect hard vs easy reasoning traffic | [Complexity](./learned/complexity.md) |
+| `domain` | `config/fragments/signal/domain/` | classify the request topic family | [Domain](./learned/domain.md) |
+| `embedding` | `config/fragments/signal/embedding/` | match by semantic similarity | [Embedding](./learned/embedding.md) |
+| `modality` | `config/fragments/signal/modality/` | classify text-only, image-generation, or hybrid output mode | [Modality](./learned/modality.md) |
+| `fact-check` | `config/fragments/signal/fact-check/` | detect prompts that need evidence verification | [Fact Check](./learned/fact-check.md) |
+| `jailbreak` | `config/fragments/signal/jailbreak/` | detect prompt-injection or jailbreak attempts | [Jailbreak](./learned/jailbreak.md) |
+| `pii` | `config/fragments/signal/pii/` | detect sensitive personal data | [PII](./learned/pii.md) |
+| `preference` | `config/fragments/signal/preference/` | infer response-style preferences | [Preference](./learned/preference.md) |
+| `reask` | `config/fragments/signal/reask/` | detect repeated user questions as implicit dissatisfaction | [Reask](./learned/reask.md) |
+| `kb` | `config/fragments/signal/kb/` | bind knowledge base labels or groups into named routing signals | [Knowledge Base](./learned/kb.md) |
+| `user-feedback` | `config/fragments/signal/user-feedback/` | detect correction or escalation feedback | [User Feedback](./learned/user-feedback.md) |
 
 Keep these rules in mind:
 
@@ -121,7 +121,7 @@ Keep these rules in mind:
 
 ## Next Steps
 
-- Read [Projections](../projection/overview) when you need `PROJECTION partition`, weighted score aggregation, or named routing bands.
+- Read [Projections](../projection/overview.md) when you need `PROJECTION partition`, weighted score aggregation, or named routing bands.
 - Start from [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml) for the exhaustive public contract.
 - Use the maintained `balance` assets when you want a realistic repo-native routing strategy:
   - [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)

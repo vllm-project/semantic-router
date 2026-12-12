@@ -42,7 +42,7 @@ switch between the two within a tier.
 ## Ordering at proposal time
 
 This section records the behavior that motivated the proposal. It is not the
-current configuration reference; see [decision ordering](../tutorials/decision/overview)
+current configuration reference; see [decision ordering](../tutorials/decision/overview.md)
 for the shipped rules and confidence semantics.
 
 Which branch runs depends on whether any matched decision sets a tier.
@@ -155,6 +155,6 @@ adopted. DR-02 carries the only observable ranking change in a shipped config.
 
 ## References
 
-- [Prompt Classification Routing](./prompt-classification-routing)
-- [Router Learning](./router-learning-memory-and-adaptations)
-- [Decision overview](../tutorials/decision/overview)
+- [Prompt Classification Routing](./prompt-classification-routing.md)
+- [Router Learning](./router-learning-memory-and-adaptations.md)
+- [Decision overview](../tutorials/decision/overview.md)

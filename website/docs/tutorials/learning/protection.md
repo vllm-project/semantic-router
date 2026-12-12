@@ -90,7 +90,7 @@ lineage: the response a `store: true` request creates, which every
 `previous_response_id` continuation of it reads back as the first response of
 its chain.
 See
-[Session identification](../../api/session-identification#choose-the-identity-you-need).
+[Session identification](../../api/session-identification.md#choose-the-identity-you-need).
 
 ### Agents that delegate to subagents
 
@@ -137,7 +137,7 @@ protection:
   `x-vsr-session-id`, the subagent is keyed as an agent of that session under
   its own child session id, while the main agent keeps the session key.
 
-[Session identification](../../api/session-identification#choose-the-identity-you-need)
+[Session identification](../../api/session-identification.md#choose-the-identity-you-need)
 lists the headers read by default. `identity.headers` replaces them: naming
 `agent` holds agents by that header alone, and an `agent` header your harness
 does not send holds every subagent on the model its parent was given, even
@@ -145,12 +145,12 @@ when a decision routes the subagent's request elsewhere.
 
 These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
 2.1.325 and OpenCode 1.18.10, configured as the
-[protocol compatibility guide](../../installation/protocol-compatibility)
+[protocol compatibility guide](../../installation/protocol-compatibility.md)
 requires.
 
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high
-effort, route on the [`agent`](../signal/heuristic/agent) signal. It reads the
+effort, route on the [`agent`](../signal/heuristic/agent.md) signal. It reads the
 same agent identity, so protection then holds each subagent on the model its
 first request got.
 
@@ -263,7 +263,7 @@ the last user message item.
   algorithm do not run. The decision's plugins and its response-stage guards
   run as on any request.
 - **Fallback on the held model's rung.** On a
-  [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
+  [`retention.move`](../decision/retention.md#move-along-a-ladder) ladder a held
   turn fails over to the other models of the held model's rung, as a `keep`
   does, or, for a model alone on its rung, to the nearest rungs, the one above
   first; a decision without a ladder fails over to its other models. The model that answers holds the rest of the
@@ -313,7 +313,7 @@ instruction:
 
 - `hold_decision_on_tool_turns: true` asks the routing question once per
   instruction and keeps the model through the instruction's tool loop.
-- [`retention.move`](../decision/retention#move-along-a-ladder) on the
+- [`retention.move`](../decision/retention.md#move-along-a-ladder) on the
   decisions a follow-up matches routes from the step, a model at a reasoning
   effort, the conversation holds, under either scope: `keep` for a
   continuation ("continue", "looks good") or a clarification, `up` when the
@@ -325,7 +325,7 @@ instruction:
   format ("at most 120 words", a Slack version, bullet points) is a
   continuation, not a move down. A new task is a fresh choice of the decision
   it matches, at that decision's effort.
-- [`input.history_turns: 1` and `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)
+- [`input.history_turns: 1` and `input.render: text`](../signal/systemone.md#send-the-conversation-as-one-text)
   on the `systemone`, `user_feedbacks` and `turn_relation` rules that judge an
   instruction let them read the previous instruction, a short previous answer
   and the current instruction as plain text, which a text-only decision
@@ -510,7 +510,7 @@ underpowered:
 - **Not failover.** Rescue needs another eligible proposal and enough
   evidence; it is not immediate backend failover.
 - **After a fallback.** When a decision's
-  [fallback](../../installation/model-configuration#fall-back-to-another-model)
+  [fallback](../../installation/model-configuration.md#fall-back-to-another-model)
   candidate answers in place of the failed model, the key passes to the
   candidate, so the next request is held on the model that answered and holds
   its cache, not sent to the failing model again.

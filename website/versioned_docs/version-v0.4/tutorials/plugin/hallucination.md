@@ -39,7 +39,7 @@ plugins:
 warning to the response body, while `none` records the result without changing
 the response.
 
-With a [hallucination signal](../signal/learned/hallucination) declared under
+With a [hallucination signal](../signal/learned/hallucination.md) declared under
 `routing.signals.hallucination`, detection runs as a response-stage signal and
 this plugin only enforces on it: it applies `hallucination_action` when the rule
 matched, `unverified_factual_action` when the answer had no grounding context

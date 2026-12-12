@@ -4,7 +4,7 @@
 
 `domains` routes on the request's subject area, one of 14 that the decision model chooses.
 Each rule names the subject areas it matches. It asks the `domain`
-[preset](../../../system-one/reference/presets#preset-catalog): "Which subject area
+[preset](../../../system-one/reference/presets.md#preset-catalog): "Which subject area
 is this request about?", over `biology`, `business`, `chemistry`,
 `computer science`, `economics`, `engineering`, `health`, `history`, `law`,
 `math`, `other`, `philosophy`, `physics` and `psychology`.
@@ -30,7 +30,7 @@ Use `domains` when:
 - lexical matching is too brittle for the topic boundary;
 - the same topic boundary should feed several decisions.
 
-For subjects outside the 14, write a [`systemone`](../systemone) `choice` of
+For subjects outside the 14, write a [`systemone`](../systemone.md) `choice` of
 your own.
 
 ## Configuration
@@ -65,7 +65,7 @@ recipes:
 | `name` | The rule's name, which `{type: domain, name: ...}` conditions use |
 | `labels` | The subject areas the rule matches; by default `[name]`, so a rule named after a subject area needs none |
 | `predicate` | The least probability of the chosen subject area; by default the model's calibrated threshold (0.41 on vela3-fast), else 0.5 |
-| `model_scores` | Per-candidate scores the [`static`](../../algorithm/selection/static) selector ranks by for requests in this domain |
+| `model_scores` | Per-candidate scores the [`static`](../../algorithm/selection/static.md) selector ranks by for requests in this domain |
 | `deployment`, `timeout_ms` | The deployment that answers, and the answer's deadline |
 
 A rule matches when the subject area the model chooses is one of its
@@ -79,7 +79,7 @@ the requests the model files under `other`.
 
 The decision model answers every domain rule, unless the `domain` binding or
 the rule's `deployment` names another; see
-[Choose a deployment](../../../system-one/deploy/deployments). vela3-fast, the Vela
+[Choose a deployment](../../../system-one/deploy/deployments.md). vela3-fast, the Vela
 3.0 d3 sizes and Vela 2.0 have trained forms of the question; every other
 System One model answers it zero-shot. The question reads the current user
 turn, truncated to the model's input.

@@ -137,7 +137,7 @@ spec:
       strategy: priority
 ```
 
-不要将任意 `providers` 或 `global` 键直接复制到 `spec.config` 下；它们不是 CRD 字段。参见 [Kubernetes Operator](k8s/operator) 和 [SemanticRouter CRD 参考](../api/semantic-router-crd)。
+不要将任意 `providers` 或 `global` 键直接复制到 `spec.config` 下；它们不是 CRD 字段。参见 [Kubernetes Operator](./k8s/operator.md) 和 [SemanticRouter CRD 参考](../api/semantic-router-crd.md)。
 
 ## 路由 DSL
 
@@ -153,4 +153,4 @@ DSL 是用于 model card、信号、投影、决策、算法、插件、入口�
 - 不要假设已评估的路由能证明后端就绪；请验证生成。
 - 在将完整变更应用到实时栈之前，先预览并校验。
 
-管理端点和并发契约见[管理 API 参考](../api/apiserver)。
+管理端点和并发契约见[管理 API 参考](../api/apiserver.md)。

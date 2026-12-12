@@ -248,5 +248,5 @@ Scores can be declared in any order. The runtime evaluates them in topological o
 
 ## Next Steps
 
-- Read [Mappings](./mappings) to turn a score into named routing bands for decisions.
-- Read [Overview](./overview) for the full projection workflow and signal/decision relationship.
+- Read [Mappings](./mappings.md) to turn a score into named routing bands for decisions.
+- Read [Overview](./overview.md) for the full projection workflow and signal/decision relationship.

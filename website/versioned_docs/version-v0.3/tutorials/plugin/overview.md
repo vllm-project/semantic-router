@@ -46,22 +46,22 @@ The plugin docs now mirror `config/fragments/plugin/` one page at a time.
 
 ### Response and Mutation
 
-- [Fast Response](./fast-response)
-- [Header Mutation](./header-mutation)
-- [Image Generation](./image-gen)
-- [Request Parameters](./request-params)
-- [System Prompt](./system-prompt)
-- [Tools](./tools)
+- [Fast Response](./fast-response.md)
+- [Header Mutation](./header-mutation.md)
+- [Image Generation](./image-gen.md)
+- [Request Parameters](./request-params.md)
+- [System Prompt](./system-prompt.md)
+- [Tools](./tools.md)
 
 ### Retrieval and Memory
 
-- [Memory](./memory)
-- [RAG](./rag)
-- [Router Replay](./router-replay)
-- [Semantic Cache](./semantic-cache)
+- [Memory](./memory.md)
+- [RAG](./rag.md)
+- [Router Replay](./router-replay.md)
+- [Semantic Cache](./semantic-cache.md)
 
 ### Safety and Generation
 
-- [Content Safety](./content-safety)
-- [Hallucination](./hallucination)
-- [Response Jailbreak](./response-jailbreak)
+- [Content Safety](./content-safety.md)
+- [Hallucination](./hallucination.md)
+- [Response Jailbreak](./response-jailbreak.md)

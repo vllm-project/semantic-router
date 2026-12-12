@@ -117,7 +117,7 @@ an image.
   it and leaves the call to the model.
 - A Responses API client receives an `image_generation_call` item with the
   image, and text in a message item when the model writes it.
-- An [Images API](../../api/router#images-api) client
+- An [Images API](../../api/router.md#images-api) client
   (`POST /v1/images/generations`) receives the image in that API's shape. Its
   request is routed on the prompt and must reach a decision whose output is an
   image; otherwise it gets `image_route_required` before any model is called.
@@ -131,5 +131,5 @@ an image.
 
 Routing on what a request's images show is a `systemone` question with
 `input.image: true`, answered by a decision model that reads images. See
-[System One](../signal/systemone) for the question fields and the
+[System One](../signal/systemone.md) for the question fields and the
 models that answer image questions.

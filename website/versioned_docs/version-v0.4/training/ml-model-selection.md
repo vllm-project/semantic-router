@@ -221,9 +221,9 @@ selectors do not compensate for unrepresentative benchmark data.
 
 ## References
 
-- [Model training overview](./training-overview)
-- [Current model catalog](./model-catalog)
-- [Model Performance Evaluation](./model-performance-eval)
+- [Model training overview](./training-overview.md)
+- [Current model catalog](./model-catalog.md)
+- [Model Performance Evaluation](./model-performance-eval.md)
 - [Training source and complete CLI options](https://github.com/vllm-project/semantic-router/tree/main/src/training/model_selection/ml_model_selection)
 - [FusionFactory (arXiv:2507.10540)](https://arxiv.org/abs/2507.10540)
 - [Avengers-Pro (arXiv:2508.12631)](https://arxiv.org/abs/2508.12631)

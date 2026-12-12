@@ -47,7 +47,7 @@ global:
 ```
 
 The store holds the cache backend. A
-[`response_cache` plugin](../plugin/response-cache) turns caching on: in
+[`response_cache` plugin](../plugin/response-cache.md) turns caching on: in
 `global.plugins` for every request, or in a decision's plugins for that
 decision's requests.
 
@@ -81,7 +81,7 @@ the router refuses `polarity_guard`; `vllm-sr config migrate` removes it.
 ### Memory
 
 The memory store supports three backends: `milvus` (default), `valkey`, and `qdrant`.
-A [`context` plugin](../plugin/context#memory-sources) with a `memory` source
+A [`context` plugin](../plugin/context.md#memory-sources) with a `memory` source
 reads and writes it, in `global.plugins` for every request or in a decision's
 plugins for that decision's requests:
 
@@ -157,8 +157,8 @@ before using it with your data.
 
 For full deployment instructions, see:
 
-- [Valkey Agentic Memory](../../installation/valkey-memory) — Docker, Kubernetes, config reference, tuning, and troubleshooting
-- [Qdrant](../../installation/qdrant) — Docker, Kubernetes, config reference, tuning, and troubleshooting
+- [Valkey Agentic Memory](../../installation/valkey-memory.md) — Docker, Kubernetes, config reference, tuning, and troubleshooting
+- [Qdrant](../../installation/qdrant.md) — Docker, Kubernetes, config reference, tuning, and troubleshooting
 - `config/runtime/memory/` for backend-specific configuration references
 
 `query_rewrite.deployment` names the `openai_chat` deployment that rewrites a
@@ -283,7 +283,7 @@ Supported backends: `memory`, `milvus`, `llama_stack`, `valkey`, `qdrant`.
 
 The uploaded files themselves stay on the Router's disk, in `file_storage_dir`
 (`/var/lib/vsr/data` by default).
-[Files on the Router's disk](../../installation/storage-overview#router-local-files)
+[Files on the Router's disk](../../installation/storage-overview.md#router-local-files)
 explains how each deployment keeps that directory writable and how to make it
 persistent.
 

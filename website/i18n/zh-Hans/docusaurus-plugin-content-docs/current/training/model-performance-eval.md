@@ -176,9 +176,9 @@ vllm-sr config validate --config config.yaml
 - 与默认模型和最佳单模型基线的比较
 - 数据集修订、模型修订、源提交、配置和命令
 
-MMLU-Pro 生成器为被评测答案排名；它不测试完整 Router 数据路径。集成脚手架后运行端到端基准。可用套件见[基准测试](../benchmarking/overview)。
+MMLU-Pro 生成器为被评测答案排名；它不测试完整 Router 数据路径。集成脚手架后运行端到端基准。可用套件见[基准测试](../benchmarking/overview.md)。
 
 ## 源 {#source}
 
 - [`src/training/model_eval`](https://github.com/vllm-project/semantic-router/tree/main/src/training/model_eval)
-- [模型训练概览](./training-overview)
+- [模型训练概览](./training-overview.md)

@@ -118,8 +118,8 @@ global:
 
 完整部署说明见：
 
-- [Valkey 智能体记忆](../../installation/valkey-memory) — Docker、Kubernetes、配置参考、调优和排障
-- [Qdrant](../../installation/qdrant) — Docker、Kubernetes、配置参考、调优和排障
+- [Valkey 智能体记忆](../../installation/valkey-memory.md) — Docker、Kubernetes、配置参考、调优和排障
+- [Qdrant](../../installation/qdrant.md) — Docker、Kubernetes、配置参考、调优和排障
 - `config/runtime/memory/` 提供后端专用配置参考
 
 当配置了带 `model_role: memory_rewrite` 的外部模型时，其 `max_response_bytes` 限制每次查询改写响应。省略或非正值使用 1 MiB 默认值。

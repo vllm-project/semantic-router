@@ -10,11 +10,11 @@ project maintains. It does not certify every platform, model server, model, or
 accelerator combination.
 
 If you are still choosing a topology, start with
-[Choose a Deployment](deployment-options). For the component
+[Choose a Deployment](./deployment-options.md). For the component
 responsibilities, configuration ownership, and versioning rules behind
-these classifications, see [Deployment Architecture](deployment-architecture). For wire formats and endpoint
-configuration, use [Protocol Compatibility](protocol-compatibility) and
-[Backend Target Compatibility](backend-target-compatibility).
+these classifications, see [Deployment Architecture](./deployment-architecture.md). For wire formats and endpoint
+configuration, use [Protocol Compatibility](./protocol-compatibility.md) and
+[Backend Target Compatibility](./backend-target-compatibility.md).
 
 ## What each status means
 
@@ -49,30 +49,30 @@ external project.
 
 | Option | Classification | Project coverage |
 | --- | --- | --- |
-| [Helm chart](configuration-workflows#helm) | Maintained reference stack | **PR CI + Contract.** The default standalone Router serves requests through its own Service; tests cover backend fallback and configuration rollout. Static contracts cover optional chart resources. Gateways and storage remain external. |
-| [Local deployment](docker) | Maintained reference stack | **PR CI.** The CLI manages the Router, the Dashboard, and support services, and Envoy with `--gateway extproc`. You provide custom model endpoints and harden local defaults. |
-| [Kubernetes Operator](k8s/operator) | Maintained reference stack | **PR CI + Contract.** One memory-backed deployment verifies reconciliation and an actual request through the reconciled Envoy and Router. Source contracts cover CRDs, configuration conversion, resources, and storage variants; this does not qualify every storage deployment. |
+| [Helm chart](./configuration-workflows.md#helm) | Maintained reference stack | **PR CI + Contract.** The default standalone Router serves requests through its own Service; tests cover backend fallback and configuration rollout. Static contracts cover optional chart resources. Gateways and storage remain external. |
+| [Local deployment](./docker.md) | Maintained reference stack | **PR CI.** The CLI manages the Router, the Dashboard, and support services, and Envoy with `--gateway extproc`. You provide custom model endpoints and harden local defaults. |
+| [Kubernetes Operator](./k8s/operator.md) | Maintained reference stack | **PR CI + Contract.** One memory-backed deployment verifies reconciliation and an actual request through the reconciled Envoy and Router. Source contracts cover CRDs, configuration conversion, resources, and storage variants; this does not qualify every storage deployment. |
 
 ## Supported integrations
 
 | Integration | Classification | Project coverage |
 | --- | --- | --- |
-| [Agent Router](k8s/ai-gateway) | Supported integration | **PR CI.** Formerly Envoy AI Gateway. Router supplies routing policy; the gateways own provider traffic. Verify your provider separately. |
-| [Streaming with Agent Router](k8s/streamed-extproc) | Supported integration | **PR CI.** The gateway streams transport; Router uses the configured ExtProc body mode. Test that mode explicitly. |
-| [Valkey agentic memory](valkey-memory) | Supported integration | **Contract + Manual.** Router owns memory behavior; Valkey owns persistence and Search. You own security, retention, and backup. |
-| [Responses API state with Redis](../tutorials/global/api-and-observability#response-api) | Supported integration | **Manual.** Router owns Responses behavior; Redis stores state. You own Redis security, persistence, and eviction. |
-| [Response cache](../tutorials/plugin/response-cache) | Supported integration | **Contract + Manual.** Router owns cache behavior; your backend owns storage and availability. Treat cached data as sensitive. |
-| [Valkey vector store](storage-overview) | Supported integration | **Manual.** Router owns store references; Valkey owns indexes and durability. Pin Valkey, Search, and the embedding model together. |
+| [Agent Router](./k8s/ai-gateway.md) | Supported integration | **PR CI.** Formerly Envoy AI Gateway. Router supplies routing policy; the gateways own provider traffic. Verify your provider separately. |
+| [Streaming with Agent Router](./k8s/streamed-extproc.md) | Supported integration | **PR CI.** The gateway streams transport; Router uses the configured ExtProc body mode. Test that mode explicitly. |
+| [Valkey agentic memory](./valkey-memory.md) | Supported integration | **Contract + Manual.** Router owns memory behavior; Valkey owns persistence and Search. You own security, retention, and backup. |
+| [Responses API state with Redis](../tutorials/global/api-and-observability.md#response-api) | Supported integration | **Manual.** Router owns Responses behavior; Redis stores state. You own Redis security, persistence, and eviction. |
+| [Response cache](../tutorials/plugin/response-cache.md) | Supported integration | **Contract + Manual.** Router owns cache behavior; your backend owns storage and availability. Treat cached data as sensitive. |
+| [Valkey vector store](./storage-overview.md) | Supported integration | **Manual.** Router owns store references; Valkey owns indexes and durability. Pin Valkey, Search, and the embedding model together. |
 
 ## Experimental examples
 
 | Example | Classification | Use it for / not for |
 | --- | --- | --- |
-| [agentgateway](k8s/agentgateway) | Experimental example | Adapting ExtProc to agentgateway; no maintained gateway-specific E2E qualification. |
-| [AIBrix](k8s/aibrix) | Experimental example | Connecting Router model-pool selection to AIBrix; qualify deployment and replica routing with the selected upstream release. |
-| [NVIDIA Dynamo](k8s/dynamo) | Experimental example | Connecting Router model selection to a Dynamo frontend; no maintained Dynamo deployment or GPU qualification. |
-| [Istio Gateway](k8s/istio) | Experimental example | Adapting ExtProc to Istio; qualify its control plane, body mode, transport security, and telemetry yourself. |
-| [llm-d](k8s/llm-d) | Experimental example | Connecting Router model-pool selection to llm-d; qualify discovery and replica routing with the selected upstream release. |
+| [agentgateway](./k8s/agentgateway.md) | Experimental example | Adapting ExtProc to agentgateway; no maintained gateway-specific E2E qualification. |
+| [AIBrix](./k8s/aibrix.md) | Experimental example | Connecting Router model-pool selection to AIBrix; qualify deployment and replica routing with the selected upstream release. |
+| [NVIDIA Dynamo](./k8s/dynamo.md) | Experimental example | Connecting Router model selection to a Dynamo frontend; no maintained Dynamo deployment or GPU qualification. |
+| [Istio Gateway](./k8s/istio.md) | Experimental example | Adapting ExtProc to Istio; qualify its control plane, body mode, transport security, and telemetry yourself. |
+| [llm-d](./k8s/llm-d.md) | Experimental example | Connecting Router model-pool selection to llm-d; qualify discovery and replica routing with the selected upstream release. |
 | KServe example | Experimental example | KServe integration smoke testing; not a qualified KServe or model-serving deployment. |
 | OpenShift example | Experimental example | Adapting resources to Routes and security constraints; not a hardened OpenShift profile. |
 | Hallucination policy demo | Experimental example | Fact-check policy behavior; not a qualified guardrail or model. |
@@ -88,7 +88,7 @@ external project.
 | Local tools database | Experimental example | Local tool definitions for examples and tests; use an authenticated, durable registry in production. |
 
 No shipped option is currently **Deprecated**. See
-[Upgrade and Rollback](upgrade-rollback) for migration guidance.
+[Upgrade and Rollback](./upgrade-rollback.md) for migration guidance.
 
 ## Hardware overlays
 
@@ -100,9 +100,9 @@ choices.
 | --- | --- | --- |
 | Linux x86-64 CPU | Maintained | The standard Router images, CLI, Helm chart, and Operator receive the broadest recurring coverage. Model-server requirements remain separate. |
 | Linux Arm64 CPU | Build-qualified | Release workflows publish multi-architecture images where declared. This does not qualify every integration or optional native dependency on Arm64. |
-| [Linux RISC-V64 CPU](riscv64) | Experimental | **Manual.** Native standalone Router with source-built GLIDE and external model-runtime endpoints. SpacemiT X60/openKylin testing covers keyword/default routing, buffered/SSE responses, and restart. Bundled inference, Envoy, and other components are outside this qualification. |
-| NVIDIA CUDA on Linux x86-64 | Supported integration | Follow [NVIDIA CUDA](nvidia-cuda) for supported Router-side models, or keep the Router on CPU and qualify a separate NVIDIA backend against vLLM's support matrix. |
-| AMD ROCm on Linux x86-64 | Supported integration | Follow [AMD ROCm](amd-rocm) for supported Router-side models and qualify the Router, vLLM, ROCm, and model revisions as one set. |
+| [Linux RISC-V64 CPU](./riscv64.md) | Experimental | **Manual.** Native standalone Router with source-built GLIDE and external model-runtime endpoints. SpacemiT X60/openKylin testing covers keyword/default routing, buffered/SSE responses, and restart. Bundled inference, Envoy, and other components are outside this qualification. |
+| NVIDIA CUDA on Linux x86-64 | Supported integration | Follow [NVIDIA CUDA](./nvidia-cuda.md) for supported Router-side models, or keep the Router on CPU and qualify a separate NVIDIA backend against vLLM's support matrix. |
+| AMD ROCm on Linux x86-64 | Supported integration | Follow [AMD ROCm](./amd-rocm.md) for supported Router-side models and qualify the Router, vLLM, ROCm, and model revisions as one set. |
 | AMD AI PC/NPU | Experimental, not qualified | No maintained deployment contract yet; tracked by [issue #2373](https://github.com/vllm-project/semantic-router/issues/2373). |
 | NVIDIA DGX Spark Arm64 | Experimental, not qualified | `vllm-sr-cuda` is published for Arm64, but that does not qualify CUDA or end-to-end inference on this platform; tracked by [issue #2374](https://github.com/vllm-project/semantic-router/issues/2374). |
 | Other accelerators and operating systems | Not qualified | No maintained profile. Open a qualification issue with reproducible hardware, software, image, and test evidence. |
@@ -111,5 +111,5 @@ choices.
 
 Test the model endpoint directly, then exercise buffered, streaming, failure,
 upgrade, and rollback paths through the real data plane. Review
-[Security Hardening](security-hardening), [Data and Storage](storage-overview),
-and [Upgrade and Rollback](upgrade-rollback) for controls outside this matrix.
+[Security Hardening](./security-hardening.md), [Data and Storage](./storage-overview.md),
+and [Upgrade and Rollback](./upgrade-rollback.md) for controls outside this matrix.

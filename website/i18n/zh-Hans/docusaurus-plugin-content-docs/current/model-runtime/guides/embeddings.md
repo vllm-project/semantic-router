@@ -20,7 +20,7 @@ is_mtpe: true
 
 ## 打开它 {#turn-it-on}
 
-启用一个做召回的功能就够了：Vela Embedding 由 router 跑在 CPU 上。`global.model_catalog.embeddings.default` 指定做嵌入的部署，写法和 `system.decision_model` 指定决策模型的部署一样；不改的话就是预先声明的 `vela-embedding`。只有响应缓存、记忆或向量库用它召回时它才启动；没有召回的配置从不启动它。没有任何决策读取嵌入：要按图片内容路由，向决策模型提出一个读取图片的问题（[媒体输入](../../system-one/get-started/concepts#media-inputs)）。
+启用一个做召回的功能就够了：Vela Embedding 由 router 跑在 CPU 上。`global.model_catalog.embeddings.default` 指定做嵌入的部署，写法和 `system.decision_model` 指定决策模型的部署一样；不改的话就是预先声明的 `vela-embedding`。只有响应缓存、记忆或向量库用它召回时它才启动；没有召回的配置从不启动它。没有任何决策读取嵌入：要按图片内容路由，向决策模型提出一个读取图片的问题（[媒体输入](../../system-one/get-started/concepts.md#media-inputs)）。
 
 ## 选它跑在哪 {#choose-where-it-runs}
 

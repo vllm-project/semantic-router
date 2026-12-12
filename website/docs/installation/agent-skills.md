@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # Agent skill workflows
 
-The [agent installation guide](agent) gives a prompt for the complete
+The [agent installation guide](installation/agent.md) gives a prompt for the complete
 operations lifecycle. These focused skills handle a narrower question. Each
 public `SKILL.md` is generated from one repository-authored source and can be
 loaded by a coding agent without a repository checkout.

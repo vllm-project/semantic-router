@@ -192,7 +192,7 @@ global:
 
 What reads your model's task can then name `ticket-topics` as its
 `deployment`: a systemone rule for a model that answers decision questions
-(see [Write custom questions](../../system-one/use/custom-questions)). A
+(see [Write custom questions](../../system-one/use/custom-questions.md)). A
 deployment names your accelerator in `device` the same way; the router
 checks only its form, and the runtime refuses a name it has no plugin for and
 lists the names it has.

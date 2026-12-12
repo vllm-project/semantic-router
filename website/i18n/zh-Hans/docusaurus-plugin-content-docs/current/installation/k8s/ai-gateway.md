@@ -12,7 +12,7 @@ translation:
 
 当 Agent Router（原 Envoy AI Gateway）已经负责南北向流量和提供商集成时，使用此拓扑。Semantic Router 可以根据请求含义选择模型，也可以仅作为 ExtProc 服务运行，用于 OpenAI Responses 状态和协议转换。Agent Router 仍负责 Gateway API 资源、提供商凭证、速率限制和流量策略。
 
-对于大型请求体或 Semantic Router 的流式立即响应，另见 [Streamed ExtProc 与立即响应](./streamed-extproc)。该指南说明如何将 ExtProc 过滤器的请求体从 `BUFFERED` 切换到 `STREAMED`，以及流式 Chat Completions 客户端如何接收 looper 或 `fast_response` 立即响应。
+对于大型请求体或 Semantic Router 的流式立即响应，另见 [Streamed ExtProc 与立即响应](./streamed-extproc.md)。该指南说明如何将 ExtProc 过滤器的请求体从 `BUFFERED` 切换到 `STREAMED`，以及流式 Chat Completions 客户端如何接收 looper 或 `fast_response` 立即响应。
 
 ## 职责划分
 

@@ -260,7 +260,7 @@ vllm-sr serve --config config.yaml
 - The local runtime adds a `host.docker.internal:host-gateway` mapping for
   Docker or Podman. This provides name resolution and routing, not a proxy for
   the host loopback interface. If connectivity still fails, see
-  [Container connectivity](../troubleshooting/container-connectivity).
+  [Container connectivity](../troubleshooting/container-connectivity.md).
 - Confirm Ollama responds on the host: `curl http://localhost:11434/v1/models`.
 
 ### Model not found or 404 from Ollama
@@ -279,5 +279,5 @@ vllm-sr serve --config config.yaml
 ## Next steps
 
 - Add more backends and turn on semantic routing presets in the dashboard
-- Read the [Configuration guide](configuration) for decisions, signals, and model cards
+- Read the [Configuration guide](./configuration.md) for decisions, signals, and model cards
 - See the [agentgateway homelab blog post](/blog/agentgateway-semantic-brain-homelab) for a multi-model setup that includes local Ollama

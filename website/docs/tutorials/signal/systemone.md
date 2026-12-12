@@ -6,8 +6,8 @@
 You write the question in plain language: pick one of a few options
 (`choice`), yes or no (`noul`), a level on a scale (`score`), which of these
 labels apply (`set`), or where in the text each label is (`span`). It is the
-primitive the [application signals](./overview#application-signals) compile
-into, and the [System One](../../system-one/overview) chapter explains the
+primitive the [application signals](./overview.md#application-signals) compile
+into, and the [System One](../../system-one/get-started/overview.md) chapter explains the
 model behind it.
 
 ## Key Advantages
@@ -28,9 +28,9 @@ about our product?" from the question text alone.
 ## When to Use
 
 Use it for a judgment about the request that no
-[application signal](./overview#application-signals) already makes. Prefer a
+[application signal](./overview.md#application-signals) already makes. Prefer a
 heuristic signal for structural facts: length, keywords, input media,
-identity. [Write custom questions](../../system-one/use/custom-questions) walks
+identity. [Write custom questions](../../system-one/use/custom-questions.md) walks
 from an idea to a tuned rule.
 
 ## Configuration
@@ -90,7 +90,7 @@ global:
 
 A rule without `deployment` asks the decision model,
 `global.model_catalog.system.decision_model` (vela3-fast unless you choose
-another); [Choose a deployment](../../system-one/deploy/deployments) covers local,
+another); [Choose a deployment](../../system-one/deploy/deployments.md) covers local,
 attached and remote models. The deployment must answer the rule's question
 type, or the configuration is refused when it loads. vela3-fast answers
 `choice`, `noul` and `span` questions, and `set` questions as one `noul` per
@@ -132,7 +132,7 @@ condition with a `label` matches when that option or label does:
 | `span` | a counted label matches | a span with the label has a probability that meets `predicate`; without one, the model found a span with the label |
 
 A `span` rule says where in the text each label is, so the
-[masking plugin](../plugin/masking#masking-your-own-rules) can hide what it
+[masking plugin](../plugin/masking.md#masking-your-own-rules) can hide what it
 finds: name it in the plugin's `rules` as `{type: systemone, name: <rule>}`.
 
 A `set` or `span` rule counts `labels`, or every label of the question
@@ -145,7 +145,7 @@ its `labels`), and when an unlabelled condition names a `choice` rule
 without `labels`.
 
 The rule publishes these values, which a condition's `predicate` and a
-[projection score](../projection/scores) read:
+[projection score](../projection/scores.md) read:
 
 | Question type | `systemone:<name>` | `systemone:<name>:<key>` |
 | --- | --- | --- |
@@ -326,8 +326,8 @@ Now write the tests.
 - `max_state_bytes` caps each section, and a long state is bounded section by
   section, so a long earlier turn never pushes the current instruction out.
 
-[`user_feedbacks`](application/user-feedback) and
-[`turn_relation`](application/turn-relation) rules take `input.history_turns`,
+[`user_feedbacks`](./application/user-feedback.md) and
+[`turn_relation`](./application/turn-relation.md) rules take `input.history_turns`,
 `input.render` and `input.max_state_bytes` too. Rules of one deployment that
 read the same input, a `systemone` rule's and theirs alike, read the same
 text: the stage asks all their questions about one state, in one call.
@@ -367,7 +367,7 @@ recipes:
 
 `stage: response` asks the question about the model's answer, with
 `input.answer` and `input.context` naming what it reads. A response plugin
-such as [`response_guard`](../plugin/response-guard) reads such a rule; a
+such as [`response_guard`](../plugin/response-guard.md) reads such a rule; a
 decision's rules cannot, because a decision routes the request before an
 answer exists, and the configuration is refused if one does.
 
@@ -481,7 +481,7 @@ task that mentions failures, such as "fix anything that fails", says nothing
 about the answer. A short question on another topic is a new task.
 
 When the decision model gives no answer, a decision can still read the
-conversation. The [`conversation`](heuristic/conversation#read-how-the-turn-is-going)
+conversation. The [`conversation`](./heuristic/conversation.md#read-how-the-turn-is-going)
 facts count failing tool results and test runs, an interrupt and a repeated
 instruction. The anchored cues of
 [`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml)

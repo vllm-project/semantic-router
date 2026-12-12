@@ -6,7 +6,7 @@ choose a different address or port under `listeners`.
 
 Use the data plane for inference. Use the management API, normally bound to
 `127.0.0.1:8080`, for health checks, configuration, diagnostics, and replay
-queries. See [Router management API](./apiserver).
+queries. See [Router management API](./apiserver.md).
 
 ## Supported inference paths
 
@@ -31,7 +31,7 @@ inference listener. Router-owned file and vector-store operations use
 listener. Other `/openai/*` operations, such as embeddings and stored-response
 reads, return `404`.
 
-See [Protocol Compatibility](../installation/protocol-compatibility) for the
+See [Protocol Compatibility](../installation/protocol-compatibility.md) for the
 client-to-backend translation matrix, backend `api_format` values, and
 field-level portability boundaries.
 
@@ -57,7 +57,7 @@ curl -sS http://localhost:8899/v1/chat/completions \
 
 The response keeps the client protocol's shape. Its model, content, token
 usage, and optional router headers depend on the selected backend and recipe.
-See [VSR routing headers](../troubleshooting/vsr-headers) for the stable
+See [VSR routing headers](../troubleshooting/vsr-headers.md) for the stable
 observability contract.
 
 The model names accepted by the Router come from canonical provider entries.

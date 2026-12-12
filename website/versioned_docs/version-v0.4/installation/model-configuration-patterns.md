@@ -101,5 +101,5 @@ are entries under `providers.models`.
   semantics inside one replica pool.
 
 Run `vllm-sr config validate --config config.yaml` after composing a pattern. See
-[Configure models](model-configuration) for the identity model and
-[Reasoning configuration](model-reasoning) for the complete reasoning fields.
+[Configure models](./model-configuration.md) for the identity model and
+[Reasoning configuration](./model-reasoning.md) for the complete reasoning fields.

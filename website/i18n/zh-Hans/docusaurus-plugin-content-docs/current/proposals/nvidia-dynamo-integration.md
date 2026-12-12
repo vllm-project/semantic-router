@@ -127,6 +127,6 @@ Semantic Router 不应从成功的语义决策推断 worker 健康。Dynamo 不�
 
 ## 参考资料 {#references}
 
-- [当前 Semantic Router 与 Dynamo 部署指南](../installation/k8s/dynamo)
+- [当前 Semantic Router 与 Dynamo 部署指南](../installation/k8s/dynamo.md)
 - [NVIDIA Dynamo 文档](https://docs.nvidia.com/dynamo/latest/)
-- [Semantic Router 系统概览](../overview/semantic-router-overview)
+- [Semantic Router 系统概览](../overview/semantic-router-overview.md)

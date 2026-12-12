@@ -84,7 +84,7 @@ recipes:
 
 信号与决策识别任务，候选条件再检查已分配模型的能力和上下文容量。部署位置与数据处理边界由运维人员负责。请求发往后端前，公开模型名会解析为选中的提供方模型。
 
-完整 schema 和隔离规则见[虚拟模型](../tutorials/global/entrypoints-and-recipes)。
+完整 schema 和隔离规则见[虚拟模型](../tutorials/global/entrypoints-and-recipes.md)。
 
 ## MoM V1
 
@@ -120,7 +120,7 @@ vllm-sr serve
 
 ## 下一步
 
-- [模型、入口与服务](../tutorials/global/models-entrypoints-serving)：完整的 CLI 与后端绑定工作流。
-- [使用场景](use-cases)：实用模式。
-- [路由流水线](signal-driven-decisions)：策略如何组合。
-- [算法](../tutorials/algorithm/overview)：选择与编排选项。
+- [模型、入口与服务](../tutorials/global/models-entrypoints-serving.md)：完整的 CLI 与后端绑定工作流。
+- [使用场景](./use-cases.md)：实用模式。
+- [路由流水线](./signal-driven-decisions.md)：策略如何组合。
+- [算法](../tutorials/algorithm/overview.md)：选择与编排选项。

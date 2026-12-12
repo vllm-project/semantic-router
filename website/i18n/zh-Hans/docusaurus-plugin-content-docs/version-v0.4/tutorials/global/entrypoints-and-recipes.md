@@ -89,6 +89,6 @@ recipes:
 
 继续阅读：
 
-- [入口](entrypoints)：命名、请求解析、发现和校验规则。
-- [配方](recipes)：策略隔离、共享基础设施、生命周期 API 和限制。
-- [模型、入口与服务](models-entrypoints-serving)：端到端目录、CLI、后端绑定、服务和运维工作流。
+- [入口](./entrypoints.md)：命名、请求解析、发现和校验规则。
+- [配方](./recipes.md)：策略隔离、共享基础设施、生命周期 API 和限制。
+- [模型、入口与服务](./models-entrypoints-serving.md)：端到端目录、CLI、后端绑定、服务和运维工作流。

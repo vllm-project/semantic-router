@@ -87,9 +87,9 @@ The current implementation supports:
 ## Workflow
 
 1. Define reusable detectors under `routing.signals`.
-2. Use [Partitions](./partitions) when one domain or embedding family should resolve to one winner before decisions read it.
-3. Use [Scores](./scores) to combine matched signals into a weighted score.
-4. Use [Mappings](./mappings) to turn that score into named routing bands.
+2. Use [Partitions](./partitions.md) when one domain or embedding family should resolve to one winner before decisions read it.
+3. Use [Scores](./scores.md) to combine matched signals into a weighted score.
+4. Use [Mappings](./mappings.md) to turn that score into named routing bands.
 5. Reference those bands from `routing.decisions[*].rules.conditions[*]` with `type: projection`.
 
 ## Balance Recipe Example
@@ -216,7 +216,7 @@ For raw import/export, the DSL page still decompiles the current router YAML int
 
 ## Next Steps
 
-- Read [Partitions](./partitions) for exclusive domain or embedding winner selection.
-- Read [Scores](./scores) for weighted aggregation over matched signals.
-- Read [Mappings](./mappings) for named routing bands and `type: projection` decision references.
-- Read [Traces](./traces) for replay and dashboard explainability of projection scores and mappings.
+- Read [Partitions](./partitions.md) for exclusive domain or embedding winner selection.
+- Read [Scores](./scores.md) for weighted aggregation over matched signals.
+- Read [Mappings](./mappings.md) for named routing bands and `type: projection` decision references.
+- Read [Traces](./traces.md) for replay and dashboard explainability of projection scores and mappings.

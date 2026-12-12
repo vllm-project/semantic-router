@@ -44,10 +44,10 @@ when multiple matches should remain independently visible.
 
 | Type | Goal | Decision-visible? | Guide |
 |---|---|---|---|
-| `partitions` | Keep one winner from competing domain signals | No; decisions still reference the winning raw signal | [Partitions](./partitions) |
-| `scores` | Combine signal values with `weighted_sum` | No; scores feed mappings or other scores | [Scores](./scores) |
-| `mappings` | Convert a score into named threshold outputs | Yes, through `type: projection` | [Mappings](./mappings) |
-| trace | Explain partition, score, and mapping results in Router Replay | Operational only | [Projection Traces](./traces) |
+| `partitions` | Keep one winner from competing domain signals | No; decisions still reference the winning raw signal | [Partitions](./partitions.md) |
+| `scores` | Combine signal values with `weighted_sum` | No; scores feed mappings or other scores | [Scores](./scores.md) |
+| `mappings` | Convert a score into named threshold outputs | Yes, through `type: projection` | [Mappings](./mappings.md) |
+| trace | Explain partition, score, and mapping results in Router Replay | Operational only | [Projection Traces](./traces.md) |
 
 Current methods are:
 

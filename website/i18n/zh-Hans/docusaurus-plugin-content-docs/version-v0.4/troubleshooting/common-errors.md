@@ -283,7 +283,7 @@ providers:
 
 该 API 根中的版本段对每个 Provider ID 都可接受。自身操作路径已带版本的提供方（例如 `anthropic` 和 `minimax`）不会重复它，因此 `https://provider.example/v1` 和 `https://provider.example` 解析到同一上游路径。
 
-端到端检查见[容器连通性](./container-connectivity)。
+端到端检查见[容器连通性](./container-connectivity.md)。
 
 ## 分类器或嵌入模型无法加载
 
@@ -356,4 +356,4 @@ curl -sS http://localhost:8080/health
 curl -sS http://localhost:9190/metrics | head
 ```
 
-若提供方在宿主机上成功、在 Router 中失败，继续看[容器连通性](./container-connectivity)。镜像和产物下载见[受限网络环境](./network-tips)。
+若提供方在宿主机上成功、在 Router 中失败，继续看[容器连通性](./container-connectivity.md)。镜像和产物下载见[受限网络环境](./network-tips.md)。

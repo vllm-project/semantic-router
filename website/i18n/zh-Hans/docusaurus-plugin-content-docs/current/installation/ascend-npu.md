@@ -47,7 +47,7 @@ readiness 会执行模型的 golden 自检：两次参考前向，各自与发�
 
 在昇腾主机上 `device: auto` 仍会选择 CPU：尚未转正的加速器只在显式指定时使用。
 完整配置里，用 `device: npu:0` 把 deployment 放到 NPU 上——放置规则与 GPU 相同
-（见[放置和扩展副本](../model-runtime/deploy/placement-and-scaling#place-and-scale-replicas)），
+（见[放置和扩展副本](../model-runtime/deploy/placement-and-scaling.md#place-and-scale-replicas)），
 前提是运行时旁装好了 torch_npu。
 
 ### 精度：bf16 作为 opt-in

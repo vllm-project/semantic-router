@@ -12,7 +12,7 @@ translation:
 
 ## 概览
 
-入口是映射到一个配方的公开虚拟模型名。客户端通过受支持的 Chat Completions、Responses 或 Messages API 中的 `model` 字段选择它，无需用 Router 专用 API 或请求头选择配方。客户端连接和会话配置见[接入 Agent Harness](../../installation/agent-harness)。
+入口是映射到一个配方的公开虚拟模型名。客户端通过受支持的 Chat Completions、Responses 或 Messages API 中的 `model` 字段选择它，无需用 Router 专用 API 或请求头选择配方。客户端连接和会话配置见[接入 Agent Harness](../../installation/agent-harness.md)。
 
 ## 解决什么问题？
 
@@ -104,4 +104,4 @@ entrypoints:
 
 入口是策略选择器，不是安全边界。各配方共享 Router 进程和已配置的基础设施；当租户需要更强隔离时，请使用网络、计算和存储隔离。
 
-端到端 CLI 工作流请从[模型、入口与服务](models-entrypoints-serving)开始，或继续阅读 [配方](recipes) 了解入口所拥有的策略。
+端到端 CLI 工作流请从[模型、入口与服务](./models-entrypoints-serving.md)开始，或继续阅读 [配方](./recipes.md) 了解入口所拥有的策略。

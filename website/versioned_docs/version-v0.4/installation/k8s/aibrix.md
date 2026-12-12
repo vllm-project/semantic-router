@@ -81,13 +81,13 @@ The upstream sample contains a complete integration for its current AIBrix
 release. If you adapt it instead of using the sample unchanged:
 
 - deploy the Router config with `configOverride` as described in
-  [Configuration Workflows](../configuration-workflows#helm);
+  [Configuration Workflows](../configuration-workflows.md#helm);
 - keep provider credentials in Kubernetes Secrets;
 - preserve the ExtProc processing mode expected by the gateway; and
 - update Router providers and Gateway backends together.
 
 For large request bodies or immediate streamed responses, review
-[Streamed ExtProc](streamed-extproc) before changing the processing mode.
+[Streamed ExtProc](./streamed-extproc.md) before changing the processing mode.
 
 ## 4. Verify the integration
 
@@ -96,7 +96,7 @@ For large request bodies or immediate streamed responses, review
 3. Inspect the Router selection headers.
 4. Confirm the selected AIBrix model and serving replica.
 
-Use [Test a Kubernetes Gateway Deployment](gateway-testing) for the common
+Use [Test a Kubernetes Gateway Deployment](./gateway-testing.md) for the common
 checks. A correct route decision and a successful generation are separate
 signals; test both.
 

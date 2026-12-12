@@ -74,7 +74,7 @@ vllm-sr config validate --config config.yaml
 
 ## 3. 部署 Semantic Router
 
-使用[配置工作流](../configuration-workflows#helm) 通过 `configOverride` 部署已校验的配置，然后接入受支持的 [Kubernetes 网关](ai-gateway) 之一。生产环境固定 chart 和镜像版本；开发用的 `0.0.0-latest` chart 用于测试当前 main。
+使用[配置工作流](../configuration-workflows.md#helm) 通过 `configOverride` 部署已校验的配置，然后接入受支持的 [Kubernetes 网关](./ai-gateway.md) 之一。生产环境固定 chart 和镜像版本；开发用的 `0.0.0-latest` chart 用于测试当前 main。
 
 上游 [Semantic Router 集成教程](https://github.com/vllm-project/production-stack/blob/main/tutorials/24-semantic-router-integration.md) 可以提供额外背景，但应用前请对照当前 Production Stack 发行版审阅其镜像标签和 values。
 
@@ -85,7 +85,7 @@ vllm-sr config validate --config config.yaml
 3. 检查 Semantic Router 选择头。
 4. 确认 Production Stack 将请求发送到所选模型池的副本。
 
-通用 Gateway 检查见[测试 Kubernetes Gateway 部署](gateway-testing)。成功的语义决策并不能证明所选模型已就绪，因此同时保留直接和已路由的生成测试。
+通用 Gateway 检查见[测试 Kubernetes Gateway 部署](./gateway-testing.md)。成功的语义决策并不能证明所选模型已就绪，因此同时保留直接和已路由的生成测试。
 
 ## 清理
 

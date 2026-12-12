@@ -20,8 +20,8 @@ It combines three parts:
 Chat backends run independently. TLS termination and cluster-wide Pod
 scheduling remain deployment responsibilities.
 
-See [Component Architecture](overview/component-architecture) for the architecture and
-[Mixture of Models](overview/mom-model-family) for multi-model execution.
+See [Component Architecture](./overview/component-architecture.md) for the architecture and
+[Mixture of Models](./overview/mom-model-family.md) for multi-model execution.
 
 ## When should I use Router or Engine mode?
 
@@ -51,8 +51,8 @@ Use a concrete model ID for direct inference in either mode. In Router mode,
 you can also publish an explicit `api: systemone` entrypoint and grant its
 `vllm-sr/auto` name on the listener to run a native escalation; the Chat
 default entrypoint doesn't enable native routing implicitly. See the
-[System One escalate guide](tutorials/algorithm/looper/escalate#on-system-one) and
-[Quickstart](./model-runtime/get-started/quickstart) for configuration and requests.
+[System One escalate guide](./tutorials/algorithm/looper/escalate.md#on-system-one) and
+[Quickstart](./model-runtime/get-started/quickstart.md) for configuration and requests.
 
 ## How does it work with an agent harness?
 
@@ -60,8 +60,8 @@ The harness owns the agent loop, tools, and task state. It calls a stable model
 entrypoint; the Router applies its recipe, and inference backends execute the
 selected model path.
 
-[Connect a harness](installation/agent-harness), or
-[use an agent to install the Router](installation/agent).
+[Connect a harness](./installation/agent-harness.md), or
+[use an agent to install the Router](./installation/agent.md).
 
 ## How do we measure routing accuracy and business value?
 
@@ -72,7 +72,7 @@ The repository's answer is **sr-bench**: freeze the cases, grader versions, requ
 - the baseline is the best observed single **on the same cases**, not a per-question oracle, and quality ties resolve to the lower total cost;
 - coverage is reported with the score — missing or ungraded results are not zeros, and a small dev win or a zero observed difference does not establish equivalence.
 
-[sr-bench 1.0](benchmarking/sr-bench) defines the full measurement protocol, from freezing cases to reading the outcome.
+[sr-bench 1.0](./benchmarking/sr-bench/index.md) defines the full measurement protocol, from freezing cases to reading the outcome.
 
 ## Why Semantic Router and not just llm-d?
 
@@ -86,7 +86,7 @@ Because the two systems answer different questions.
 
 llm-d should not decide business policy, and Semantic Router is not meant to choose a Pod. The project states the rule directly: *"Do not configure both systems to make the same decision."*
 
-The [llm-d integration guide](installation/k8s/llm-d) states this boundary in its deployment context.
+The [llm-d integration guide](./installation/k8s/llm-d.md) states this boundary in its deployment context.
 
 The Router's own Serving Engine also dispatches requests among replicas of the
 models it consults (the decision model and the embedding model). Those runtime pools are separate from an external Chat backend's
@@ -101,7 +101,7 @@ Two operational rules follow from that shape:
 - **Deploy and verify llm-d independently before adding Semantic Router**, and use one supported llm-d release rather than mixing copied manifests.
 - **Make the final decision visible.** The Router writes `x-vsr-selected-model` as its receipt and `x-vsr-route-model` as the value a gateway matches on; `vllm-sr route probe --expect-selected-model` asserts the receipt. Read the decision from those rather than inferring it after the fact.
 
-See [Integrate with llm-d](installation/k8s/llm-d) for the shared deployment and decision rules.
+See [Integrate with llm-d](./installation/k8s/llm-d.md) for the shared deployment and decision rules.
 
 ## How do we avoid hurting multi-turn / agentic workloads?
 
@@ -111,7 +111,7 @@ Switching models mid-conversation has a real cost — prefix-cache loss, tool dr
 - **Switch only on an explicit escalation policy.** "Cheaper" is not by itself a reason to move a conversation.
 - **Verify continuity, not just delivery.** Check the model actually used on continuation, tool completion, correction, model failure and conversation reset — an observed recommendation is not an applied hold.
 
-[Session identification](api/session-identification) defines the header contract, and [Recipes](tutorials/global/recipes) shows where protection and escalation are configured.
+[Session identification](./api/session-identification.md) defines the header contract, and [Recipes](./tutorials/global/recipes.md) shows where protection and escalation are configured.
 
 ## How do operators debug a bad outcome?
 
@@ -128,4 +128,4 @@ signal → policy / decision → algorithm / model → plugin → endpoint sched
 
 Delivery, route correctness and answer quality are three separate outcomes; qualify the ones you did not measure instead of inferring success.
 
-The [CLI reference](api/cli) documents every flag shown here, [VSR headers](api/headers) lists the receipt headers, and [API and Observability](tutorials/global/api-and-observability) covers the telemetry surfaces.
+The [CLI reference](./api/cli.md) documents every flag shown here, [VSR headers](./api/headers.md) lists the receipt headers, and [API and Observability](./tutorials/global/api-and-observability.md) covers the telemetry surfaces.

@@ -78,7 +78,7 @@ plugins:
   and the status the client got: `400`, or `200` for a stream.
 
 No model is called either way. A decision's conditions say what to block, for
-example an [`agent`](../signal/heuristic/agent#block-a-request) rule with a
+example an [`agent`](../signal/heuristic/agent.md#block-a-request) rule with a
 `pii` rule, or a `safety` rule.
 
 ### Later Requests Carry the Blocked Prompt
@@ -93,7 +93,7 @@ current user turn, and a `jailbreak` rule the user and tool messages after
 the last assistant message.
 
 - Content that must never reach a backend, such as personal data or an
-  internal identifier, needs the [`masking`](./masking) plugin on every
+  internal identifier, needs the [`masking`](./masking.md) plugin on every
   decision that sends requests out. It masks every message of the request,
   the history included, before the request leaves the Router, with a `pii`
   rule or a `keyword` rule as its detector.
@@ -105,7 +105,7 @@ the last assistant message.
   windows and, with `on_unscanned: best_effort`, the default, decides on the
   windows read before its deadline, so a history read only in part can pass.
   Set `on_unscanned: match` or a `min_coverage` where that must not happen (see
-  [When only part of the input was read](../signal/application/jailbreak#when-only-part-of-the-input-was-read)).
+  [When only part of the input was read](../signal/application/jailbreak.md#when-only-part-of-the-input-was-read)).
 
 The answer also ends the blocked turn for a `jailbreak` rule. A `400` left no
 answer between the blocked prompt and the next one: Codex 0.166.0 and Pi

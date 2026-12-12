@@ -147,4 +147,4 @@ curl -sS http://localhost:9190/metrics | head
 - Router 配置中的模型名与提供方服务的名称匹配。
 - 在调查 Grafana 查询之前，指标已经发出。
 
-仓库或产物下载失败见[受限网络环境](./network-tips)。
+仓库或产物下载失败见[受限网络环境](./network-tips.md)。

@@ -80,6 +80,6 @@ ordinary semantic selection.
 
 ## References
 
-- [Routing-scope decision](./batch-and-capacity-aware-routing)
-- [Router Learning](./router-learning-memory-and-adaptations)
-- [Canonical configuration guide](../installation/configuration)
+- [Routing-scope decision](./batch-and-capacity-aware-routing.md)
+- [Router Learning](./router-learning-memory-and-adaptations.md)
+- [Canonical configuration guide](../installation/configuration.md)

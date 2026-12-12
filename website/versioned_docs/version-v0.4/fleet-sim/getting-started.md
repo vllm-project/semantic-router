@@ -91,5 +91,5 @@ Use `--host 0.0.0.0` only when another host or container must connect, and put
 authentication and network controls in front of the service. Fleet Sim's
 FastAPI application does not add its own authentication layer.
 
-Continue with [capacity-planning workflows](./use-cases) before treating a
+Continue with [capacity-planning workflows](./use-cases.md) before treating a
 sample result as a deployment recommendation.

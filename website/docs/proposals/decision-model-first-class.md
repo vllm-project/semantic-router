@@ -12,11 +12,11 @@ of the Router, and how the parts of that design fit together. The user
 documentation says how to use it, and this page links to it rather than
 repeating it:
 
-- [System One](../system-one/overview) explains the decision model, its API,
+- [System One](system-one/get-started/overview.md) explains the decision model, its API,
   its deployments and how the Router asks it.
-- [Migrate to v0.5](../installation/migrate-to-v0-5) lists every removed form,
+- [Migrate to v0.5](installation/migrate-to-v0-5.md) lists every removed form,
   the error it loads with and what `vllm-sr config migrate` writes instead.
-- [The v0.5 release note](../release-notes/decision-model-first-class) lists
+- [The v0.5 release note](release-notes/decision-model-first-class.md) lists
   the breaking changes, the behavior to expect and the header mapping.
 
 ## Summary
@@ -107,7 +107,7 @@ The Router's learned judgments went through three generations of models.
      built-in questions and span heads.
 
 Two pieces of infrastructure came with them. The built-in
-[model runtime](../model-runtime/overview) serves the decision model and the
+[model runtime](model-runtime/get-started/overview.md) serves the decision model and the
 embedding model next to the Router, in place of in-process model bindings.
 [#5853](https://github.com/vllm-project/semantic-router/pull/5853) unified
 where models are named: deployments are declared once in
@@ -138,7 +138,7 @@ probabilities:
 | `span` | Where in the text is each label? | The most probable span of a label |
 
 A question is written in plain language, with a description for each option,
-so a model answers it without training. [System One concepts](../system-one/get-started/concepts)
+so a model answers it without training. [System One concepts](system-one/get-started/concepts.md)
 covers the state, the stages and the limits.
 
 ## 2. Motivation
@@ -282,7 +282,7 @@ replaced it, and the cost showed in ten places.
 
 The diagram follows one request through the Router. Solid arrows are the
 request path; dotted arrows are the System One questions each step asks. The
-path is the same in both [gateway modes](../installation/gateway-modes):
+path is the same in both [gateway modes](installation/gateway-modes.md):
 **standalone**, where clients reach the Router's own listener, and **behind
 Envoy** (`--gateway extproc`), where the Router is Envoy's external processor.
 
@@ -363,7 +363,7 @@ flowchart TB
 
 A decision's rules cannot read a response-stage rule, because a decision
 routes the request before an answer exists; a configuration that tries fails
-to load. [How the Router uses System One](../system-one/use/router) shows the call
+to load. [How the Router uses System One](system-one/use/router.md) shows the call
 each feature makes.
 
 ## 5. Module design
@@ -413,7 +413,7 @@ adds the last turns (`previous_turns`, four by default); and `jailbreak`,
 for. The response-stage presets read the answer, and `hallucination` its
 grounding context. The judges read the request and each candidate. These parts
 are what a question to a remote deployment sends
-([What leaves the host](../system-one/deploy/deployments#what-leaves-the-host)).
+([What leaves the host](system-one/deploy/deployments.md#what-leaves-the-host)).
 
 **Trained bindings.** Three model families have trained forms of some presets,
 and the Router asks a family in its trained form when one exists:
@@ -451,7 +451,7 @@ these are jailbreak 0.88, domain 0.41, PII 0.18, fact check 0.9999, feedback
 0.47, harm 0.52 and modality 0.63. Response-stage rules, and every other
 model, use 0.5, and the configuration load reports `uncalibrated_preset`,
 naming the rule. No model inherits another model's thresholds. The
-[support matrix](../system-one/reference/support-matrix#support-matrix) shows, for each preset
+[support matrix](system-one/reference/support-matrix.md#support-matrix) shows, for each preset
 and family, whether answers are trained and calibrated, trained, zero-shot or
 impossible.
 
@@ -685,7 +685,7 @@ its model card when the questions are prepared.
 ### 5.3 How the Router calls System One
 
 Every System One question the Router asks goes through one client, in one of
-two forms of [the API](../system-one/use/api). The forms never mix.
+two forms of [the API](system-one/use/api.md). The forms never mix.
 
 **A standard request** is one state and its questions:
 
@@ -1413,7 +1413,7 @@ flowchart LR
   vela3-lite on a GPU. Every built-in artifact is pinned to an exact Hugging
   Face revision, which the runtime downloads; an air-gapped cluster fetches
   the artifacts into the model volume first
-  ([Deploy the model runtime](../model-runtime/deploy/connect-the-router)).
+  ([Deploy the model runtime](model-runtime/deploy/connect-the-router.md)).
 - **Attached.** A `model_runtime` deployment with an `endpoint` attaches to a
   runtime the Router does not manage, such as a GPU server shared by several
   Routers. The Router reads the runtime's model card when it is up, and checks
@@ -1431,7 +1431,7 @@ flowchart LR
   the state its preset reads ([5.1](#51-presets-canonical-zero-shot-questions)).
   With a remote decision model, that includes the assistant answer a
   `user_feedbacks` rule reads and, at the response stage, the model's
-  answers. The [deployments page](../system-one/deploy/deployments#what-leaves-the-host)
+  answers. The [deployments page](system-one/deploy/deployments.md#what-leaves-the-host)
   lists the parts per preset. A remote model has no calibrated thresholds, so
   its presets use 0.5 with the `uncalibrated_preset` warning until a rule
   writes its own `predicate`.
@@ -1525,7 +1525,7 @@ route key, becomes the internal `x-vsr-route-model`; `x-disable-router-memory`
 becomes `x-vsr-memory: off`; the benchmark request headers become
 `x-vsr-bench-*`; the headers of Looper hops (the hops themselves remain) and
 the unused KV transfer status are removed. The
-[release note](../release-notes/decision-model-first-class#headers) has the
+[release note](release-notes/decision-model-first-class.md#headers) has the
 full mapping. Router-owned names follow `x-vsr-<group>-<field>`, lowercase,
 with units in the name; external contracts such as `x-request-id`,
 `x-ratelimit-*`, `x-envoy-*`, identity, bring-your-own-key and provider
@@ -1739,7 +1739,7 @@ flowchart TB
 
 An abridged configuration in schema v0.3, the schema of the v0.4 release, and
 what `vllm-sr config migrate` writes for it in v0.5, reformatted. The
-[migration guide](../installation/migrate-to-v0-5) shows each form with its
+[migration guide](installation/migrate-to-v0-5.md) shows each form with its
 exact load error.
 
 ```yaml title="Before: v0.3"
@@ -2003,7 +2003,7 @@ and refuses `modality`.
 
 ### 7.5 Docs
 
-- A new top-level [System One](../system-one/overview) chapter: an overview,
+- A new top-level [System One](system-one/get-started/overview.md) chapter: an overview,
   concepts, the API, choosing a deployment, how the Router uses System One,
   writing custom questions, performance and cost, and a reference.
 - The signal docs follow the three layers: the `systemone` primitive, the
@@ -2011,13 +2011,13 @@ and refuses `modality`.
   forms.
 - Pages of removed features are removed, and client redirects point their old
   URLs at the pages that replace them.
-- The [migration guide](../installation/migrate-to-v0-5) lists every removed
+- The [migration guide](installation/migrate-to-v0-5.md) lists every removed
   form with its load error and its rewrite. Its before-migration examples are
   marked as removed and must fail with exactly the message the page shows.
-- The [release note](../release-notes/decision-model-first-class) covers the
+- The [release note](release-notes/decision-model-first-class.md) covers the
   breaking changes, the behavior to expect, the header mapping and the deleted
   test profiles.
-- The [header reference](../api/headers) and its trace-member
+- The [header reference](../api/headers.md) and its trace-member
   table are generated from the registry.
 
 ### 7.6 The agent skill
@@ -2033,28 +2033,28 @@ validation request.
 
 v0.5 is one breaking release. A user runs `vllm-sr config migrate` once and
 reviews the notes it prints; [8.1](#81-upgrading-from-v04) walks through the
-upgrade. The [migration guide](../installation/migrate-to-v0-5) has every
+upgrade. The [migration guide](installation/migrate-to-v0-5.md) has every
 form; this table is the map.
 
 | Breaking change | Migration |
 | --- | --- |
-| Schema `v0.5` (a v0.4 file says `version: v0.3`); no top-level `routing`; flat recipes; model cards on `providers.models[]`; feature switches out of `global.stores` and `global.services` | Migrate writes the recipe `default`, moves card facts to the provider entry, moves switches to `global.plugins`, and marks a default entrypoint when several recipes would compete ([the structure](../installation/migrate-to-v0-5#the-configuration-structure)) |
-| Removed signal types and fields | Rewritten, or dropped with a restore note, as in [5.2](#removed-signal-types); thresholds become `predicate`s to re-fit ([signals](../installation/migrate-to-v0-5#signals)) |
+| Schema `v0.5` (a v0.4 file says `version: v0.3`); no top-level `routing`; flat recipes; model cards on `providers.models[]`; feature switches out of `global.stores` and `global.services` | Migrate writes the recipe `default`, moves card facts to the provider entry, moves switches to `global.plugins`, and marks a default entrypoint when several recipes would compete ([the structure](installation/migrate-to-v0-5.md#the-configuration-structure)) |
+| Removed signal types and fields | Rewritten, or dropped with a restore note, as in [5.2](#removed-signal-types); thresholds become `predicate`s to re-fit ([signals](installation/migrate-to-v0-5.md#signals)) |
 | A question its deployment cannot answer | Refused at load: `span_required`, `question_type_unsupported` (a `score` question on vela3-fast, or on any model without `score`) or `span_head_unsupported` (`head: broad` on a model without a broad head). Bind the rule, judge or selector to a deployment that answers it ([5.2](#what-each-model-answers)) |
 | `jailbreak` and `pii` unknown answers | The default is `no_match`; migrate writes `on_unknown: match` for the old `on_error: block` |
-| Removed algorithms | Rewritten to `systemone`, `multi_factor`, `static` or `escalate` ([algorithms](../installation/migrate-to-v0-5#algorithms)) |
-| Removed plugins | Rewritten to `tools.select`, `context`, `response_guard`, `router_replay.shadow` and `response_cache`; `image_gen` gets a hint ([plugins](../installation/migrate-to-v0-5#plugins)) |
-| `global.model_catalog.modules` | Migrate drops the classifier modules, whose thresholds become the `predicate`s of the rules that inherited them, and moves `prompt_compression` to `compress.signals` of a context plugin in `global.plugins` ([plugins](../installation/migrate-to-v0-5#plugins)) |
-| Embeddings: the API, `embeddings.multimodal`, model keywords, store fields, a bare `embeddings.default` | Migrate drops the API and `multimodal`, names deployments in `embeddings.default: {deployment}` and store `embedding` blocks ([embeddings](../installation/migrate-to-v0-5#embeddings)) |
-| v0.4's model-resource forms, which #5853 deprecated after v0.4.0: `external[]`, binding objects, one-rule bindings, a deployment's top-level `question_types` and its `operating_point`, `served_name`, the `candle`, `ort`, `openvino`, `classify`, `http` and `rerank` providers, and a backend's `base_url`, `api_key_env`, `auth_header`, `auth_prefix` and `extra_headers` | Migrate writes deployments, bindings, rule deployments and `endpoint`, `auth` and `headers` blocks, rewrites a `candle`, `ort` or `openvino` deployment as `model_runtime`, drops `operating_point` (the runtime applies the operating point its package declares), and drops `classify`, `http` and `rerank` deployments with what names them ([5.9](#59-the-model-runtime-and-decision-model-deployments)). A backend's inline `api_key` loads, but not together with `auth.api_key_env` ([model resources](../installation/migrate-to-v0-5#model-resources-and-connections)) |
+| Removed algorithms | Rewritten to `systemone`, `multi_factor`, `static` or `escalate` ([algorithms](installation/migrate-to-v0-5.md#algorithms)) |
+| Removed plugins | Rewritten to `tools.select`, `context`, `response_guard`, `router_replay.shadow` and `response_cache`; `image_gen` gets a hint ([plugins](installation/migrate-to-v0-5.md#plugins)) |
+| `global.model_catalog.modules` | Migrate drops the classifier modules, whose thresholds become the `predicate`s of the rules that inherited them, and moves `prompt_compression` to `compress.signals` of a context plugin in `global.plugins` ([plugins](installation/migrate-to-v0-5.md#plugins)) |
+| Embeddings: the API, `embeddings.multimodal`, model keywords, store fields, a bare `embeddings.default` | Migrate drops the API and `multimodal`, names deployments in `embeddings.default: {deployment}` and store `embedding` blocks ([embeddings](installation/migrate-to-v0-5.md#embeddings)) |
+| v0.4's model-resource forms, which #5853 deprecated after v0.4.0: `external[]`, binding objects, one-rule bindings, a deployment's top-level `question_types` and its `operating_point`, `served_name`, the `candle`, `ort`, `openvino`, `classify`, `http` and `rerank` providers, and a backend's `base_url`, `api_key_env`, `auth_header`, `auth_prefix` and `extra_headers` | Migrate writes deployments, bindings, rule deployments and `endpoint`, `auth` and `headers` blocks, rewrites a `candle`, `ort` or `openvino` deployment as `model_runtime`, drops `operating_point` (the runtime applies the operating point its package declares), and drops `classify`, `http` and `rerank` deployments with what names them ([5.9](#59-the-model-runtime-and-decision-model-deployments)). A backend's inline `api_key` loads, but not together with `auth.api_key_env` ([model resources](installation/migrate-to-v0-5.md#model-resources-and-connections)) |
 | `backend_refs[].trusted_gateway`, `global.services.authz.gateway_credential` and the `x-vsr-gateway-credential` header, which main carried after v0.4.0 and no release shipped | Write `auth: {credential: delegated}` on each upstream that acts for the requesting user, and enable `global.services.authz.delegated_credential`; migrate names the new form and has no mechanical rewrite ([6.7](#67-upstream-credentials)) |
 | `global.integrations.looper.*.model_names`, `global.router.auto_model_names` and `global.integrations.looper.endpoint` | Migrate serves a Looper algorithm's model names through an entrypoint of a `default-<algorithm>` recipe: the default recipe with only its decisions of that algorithm (`workflows` for `flow`). A request none of them matches goes to the default model, where v0.4 answered 400. The auto model names stay served by an entrypoint of the default recipe, and `endpoint` is dropped, because the Router makes a Looper's model calls in process ([8.1](#81-upgrading-from-v04)) |
-| Model `modality` keywords, `DIFFUSION` and `BOTH` routes, `image_gen`, audio embedding rules | Migrate writes `capabilities`, `modalities` and `output` where one model can serve, and moves an image route's model to `api_format: images`. A `BOTH` route over two models is dropped with a restore note; `image_gen` and audio embedding rules are refused with a hint ([output](../installation/migrate-to-v0-5#models-and-their-output)) |
+| Model `modality` keywords, `DIFFUSION` and `BOTH` routes, `image_gen`, audio embedding rules | Migrate writes `capabilities`, `modalities` and `output` where one model can serve, and moves an image route's model to `api_format: images`. A `BOTH` route over two models is dropped with a restore note; `image_gen` and audio embedding rules are refused with a hint ([output](installation/migrate-to-v0-5.md#models-and-their-output)) |
 | A recipe's `data_policy` | Rewritten as the recipe's `router_replay` plugin: `enabled: false` for `replay: false`, and `capture_personal_data: false` for `replay_personal_data: false` |
 | An enabled RAG source on the `mcp` backend | Dropped with a note, because the Router has no MCP tool invoker; serving the retrieval over HTTP as an `external_api` source restores it |
 | System One batch form and runtime contract 4.0.0 | A Router and its runtime come from one release and are upgraded together. A System One API that a Router calls remotely must accept a batch with an entry for every state a stage asks about |
-| Headers: the public set, `x-vsr-trace`, renames without aliases, `x-vsr-route-model` | Clients read trace members; custom gateway routes match `x-vsr-route-model` ([headers](../installation/migrate-to-v0-5#headers-and-gateways)) |
-| Client identity on a standalone Router (#5872) | Client-sent identity headers are dropped unless a listener sets `identity.trust_headers: true`, and policies that read the gateway's identity (authz signals, rate limits by user or group, per-user keys and `global.router.headers.debug: authenticated`) fail to load there without an identity source ([behavior to expect](../release-notes/decision-model-first-class#behavior-to-expect)) |
+| Headers: the public set, `x-vsr-trace`, renames without aliases, `x-vsr-route-model` | Clients read trace members; custom gateway routes match `x-vsr-route-model` ([headers](installation/migrate-to-v0-5.md#headers-and-gateways)) |
+| Client identity on a standalone Router (#5872) | Client-sent identity headers are dropped unless a listener sets `identity.trust_headers: true`, and policies that read the gateway's identity (authz signals, rate limits by user or group, per-user keys and `global.router.headers.debug: authenticated`) fail to load there without an identity source ([behavior to expect](release-notes/decision-model-first-class.md#behavior-to-expect)) |
 | Routing details for tools such as sr-bench (#5869) | They read `x-vsr-trace`, so `global.router.headers.debug` must allow their caller |
 | Metrics of removed features | Removed: the retired selectors' (`llm_model_elo_rating`, `llm_model_rl_*`, `llm_model_automix_*`, `llm_model_routerdc_*`, `llm_model_win_rate`, `llm_model_rating_change`, `llm_model_comparisons_total`, `llm_model_feedback_total`, `llm_model_selection_component_agreement`, `llm_offline_weight_update_*`, `llm_policy_version_activations_total`), the classifiers' (`llm_classification_confidence`, `llm_entropy_*`, `llm_probability_distribution_quality_total`, `llm_hallucination_detection_latency_seconds`), embedding tool retrieval's (`vsr_tool_embedding_*`, `vsr_tools_retrieval_duration_seconds`), `llm_topic_continuity_*`, `llm_shadow_comparison_*`, `vsr_rag_context` and `vsr_signal_span_verdict_fallbacks_total`. The `vsr_match_*` metrics ([5.4](#54-similarity-the-match-block)) and `llm_response_guard_buffered_total` ([5.7](#57-plugins)) are new |
 | `vllm-sr config migrate` runs the Router's own rewrite | Set `VLLM_SR_ROUTER_BINARY`, or have the image `vllm-sr serve` runs by default present. Any earlier version, the layout before config v0.3 included, migrates in one run |
@@ -2276,7 +2276,7 @@ vector store registry, dynamic configuration, standalone mode, the Dashboard,
 and the `image-routing` profile for image input, both output contracts and the
 Images API entry. The profiles of removed backends and of the Vela 1.0
 encoders, which cannot answer System One questions, are removed, as the
-[release note](../release-notes/decision-model-first-class#removed-test-profiles)
+[release note](release-notes/decision-model-first-class.md#removed-test-profiles)
 lists.
 
 **The batch form on the runtime.** `src/model-runtime/tests/test_decision_states.py`
@@ -2333,8 +2333,8 @@ running them is a [follow-up](#11-follow-ups).
   3.0 in the model runtime),
   [#3076](https://github.com/vllm-project/semantic-router/pull/3076) (protocol
   translation).
-- **Related proposals:** [Unified Config Contract v0.3](./unified-config-contract-v0-3),
-  which v0.5 restructures, and [Advanced Tool Filtering](./advanced-tool-filtering),
+- **Related proposals:** [Unified Config Contract v0.3](proposals/unified-config-contract-v0-3.md),
+  which v0.5 restructures, and [Advanced Tool Filtering](proposals/advanced-tool-filtering.md),
   which the `tools` plugin's `select` supersedes.
 - **Code** (under `src/semantic-router/pkg/` unless noted):
   - presets and signals: `presets/`, `config/application_signal.go`,
