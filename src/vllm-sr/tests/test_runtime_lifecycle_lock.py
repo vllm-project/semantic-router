@@ -237,8 +237,8 @@ with acquire_runtime_lifecycle_lock(
     heartbeat_path=heartbeat_file(config),
 ):
     with serve_heartbeat(config, interval=1) as set_state:
-        set_state(SERVE_WAITING)
         with config_lock.released():
+            set_state(SERVE_WAITING)
             while True:
                 time.sleep(1)
 """
@@ -339,6 +339,25 @@ def test_serve_names_stop_for_a_serve_waiting_for_setup(
     assert elapsed < 2
     start.assert_not_called()
     assert process.poll() is None
+
+
+def test_installer_publishes_waiting_only_after_releasing_config_lock(
+    installer_serve,
+):
+    """Regression guard for vllm-project/semantic-router#8750: the installer
+    subprocess must release the runtime config lock *before* publishing the
+    `waiting` heartbeat, matching the production serve path (cli/core.py).
+    Once the heartbeat reports `waiting`, a nonblocking parent acquisition of
+    the config lock must not contend with the installer.
+    """
+    _process, config, state_root = installer_serve
+    lock = acquire_runtime_config_lock(
+        runtime_config_path=config,
+        state_root_dir=state_root,
+        stack_name="audit-a",
+        timeout_seconds=0,
+    )
+    lock.close()
 
 
 @pytest.mark.skipif(
