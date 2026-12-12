@@ -113,6 +113,7 @@ def test_successful_rotation_stages_helm_verifies_then_cleans(monkeypatch, tmp_p
     backend.deploy("config.yaml", env_vars={"HF_TOKEN": "secret"})
 
     assert events == [
+        "validate",
         "ensure",
         "current",
         "list",
@@ -477,3 +478,29 @@ def test_cleanup_failure_is_reported_after_helm_success(monkeypatch):
             previous_secret_refs={old},
             previous_managed_secrets={old},
         )
+
+
+def test_preserved_config_credential_validation_failure_stops_deployment(
+    monkeypatch, tmp_path
+):
+    backend = _backend()
+    plan = _plan(backend)
+    events: list[str] = []
+
+    _patch_deploy_io(
+        monkeypatch,
+        backend,
+        tmp_path,
+        plan=plan,
+        current_refs=[set()],
+        previous_managed=set(),
+        events=events,
+        validation_error=RuntimeError(
+            "OLD_PROVIDER_KEY is still required by the preserved ConfigMap"
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="OLD_PROVIDER_KEY"):
+        backend.deploy("config.yaml", env_vars={"NEW_PROVIDER_KEY": "dummy-value"})
+
+    assert events == ["validate"]

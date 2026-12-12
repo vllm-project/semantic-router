@@ -40,8 +40,21 @@ def _patch_deploy_io(
     current_refs: list[set[str]],
     previous_managed: set[str],
     events: list[str],
+    validation_error: Exception | None = None,
 ) -> list[list[str]]:
     helm_commands: list[list[str]] = []
+
+    def validate_credentials(**_kwargs):
+        events.append("validate")
+        if validation_error is not None:
+            raise validation_error
+
+    monkeypatch.setattr(
+        backend,
+        "_validate_preserved_config_credentials",
+        validate_credentials,
+    )
+
     refs = iter(current_refs)
     monkeypatch.setattr(backend, "_require_tool", lambda _name: None)
     monkeypatch.setattr("cli.k8s_backend.print_vllm_logo", lambda: None)
