@@ -46,7 +46,9 @@ func rideFailover(ctx context.Context, idempotent bool, op func(context.Context)
 
 // transientRedisError reports an error a failover causes: a dial that failed
 // (the command never reached Redis), or a node that refused the command while
-// demoted or starting. For an idempotent op, any connection error.
+// demoted, starting, or waiting for replicas (min-replicas-to-write, as a new
+// primary does until its replicas attach). For an idempotent op, any
+// connection error.
 func transientRedisError(err error, idempotent bool) bool {
 	// A dial or socket timeout also matches context.DeadlineExceeded; the
 	// caller's own deadline and cancellation are rideFailover's ctx checks.
@@ -61,7 +63,8 @@ func transientRedisError(err error, idempotent bool) bool {
 	var redisErr redis.Error
 	if errors.As(err, &redisErr) {
 		msg := redisErr.Error()
-		return strings.HasPrefix(msg, "READONLY") || strings.HasPrefix(msg, "LOADING") || strings.HasPrefix(msg, "MASTERDOWN")
+		return strings.HasPrefix(msg, "READONLY") || strings.HasPrefix(msg, "LOADING") || strings.HasPrefix(msg, "MASTERDOWN") ||
+			strings.HasPrefix(msg, "NOREPLICAS")
 	}
 	if isNetOp && opErr.Op == "dial" {
 		return true
