@@ -276,10 +276,13 @@ def _prefix_weights(candidates):
     ]
     scale = max((abs(delta) for delta in deltas if delta is not None), default=0)
     weights = []
-    for item, delta in zip(evidence, deltas, strict=True):
-        count = item.get("changed_deliveries") or 0
+    for node, item, delta in zip(candidates, evidence, deltas, strict=True):
+        count = item.get("changed_deliveries")
         exceeds = (item.get("target_budget") or {}).get("exceeds", 0)
         weight = 1 - exceeds / count if count else 1.0
+        if count == 0 and not node.get("partial"):
+            # Changing a decision name alone leaves the delivered policy unchanged.
+            weight = 0.0
         if scale and delta is not None:
             weight *= 1 + delta / scale
         weights.append(weight)
@@ -462,7 +465,7 @@ def select(tree, state, mode):
         )
         return (
             -item["score"],
-            size if size is not None and not item["partial"] else math.inf,
+            size if size and not item["partial"] else math.inf,
             item["class_id"],
         )
 

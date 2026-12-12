@@ -252,3 +252,10 @@ def test_uncertain_risk_and_measured_prefix_savings_affect_prior_only():
     nodes[1]["partial"] = False
     nodes[1]["delivery"]["prefix_prior"]["net_prefix_seconds"] = -1
     assert rank()[-1]["class_id"] == "b-broad"
+    nodes.append(candidate("0-decision-rename", 0, 0, None, 0))
+    last = rank()[-1]
+    assert last["class_id"] == "0-decision-rename"
+    assert last["P_evidence"] == 0 and last["P_eff"] > 0
+    nodes[-1]["partial"] = True
+    incomplete = next(node for node in rank() if node["class_id"] == last["class_id"])
+    assert incomplete["P_evidence"] > 0
