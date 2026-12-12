@@ -349,6 +349,9 @@ func decodeChatMessages(messages []chatMessageWire, request *llmprotocol.Request
 			request.Messages = append(request.Messages, message)
 		}
 	}
+	// A tool message takes only text here, so a client moves a tool result's
+	// images and files to a user message after it.
+	llmprotocol.MarkToolResultMedia(request.Messages)
 	return nil
 }
 
