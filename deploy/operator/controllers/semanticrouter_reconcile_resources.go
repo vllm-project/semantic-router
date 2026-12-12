@@ -151,22 +151,6 @@ func podTemplateUsesLegacyArgs(template *corev1.PodTemplateSpec) bool {
 	return legacyRouterArgs(template.Spec.Containers[0].Args)
 }
 
-// podTemplateUsesGateway reports whether the Router container runs with
-// -gateway=<mode>.
-func podTemplateUsesGateway(template *corev1.PodTemplateSpec, mode string) bool {
-	if template == nil || len(template.Spec.Containers) == 0 {
-		return false
-	}
-	flag := "-gateway=" + mode
-	longFlag := "--gateway=" + mode
-	for _, arg := range template.Spec.Containers[0].Args {
-		if arg == flag || arg == longFlag {
-			return true
-		}
-	}
-	return false
-}
-
 // podTemplateUsesOtherGateway reports whether the Router container runs with a
 // -gateway=<other> flag. Only a current image understands -gateway at all, so
 // such a template records a deliberate mode switch rather than an old Operator.
@@ -184,30 +168,60 @@ func podTemplateUsesOtherGateway(template *corev1.PodTemplateSpec, mode string) 
 	return false
 }
 
-// readyLegacyReplicaSets lists the Deployment's owned ReplicaSets that still
-// have ready Pods running the pre-standalone Router args.
-func (r *SemanticRouterReconciler) readyLegacyReplicaSets(ctx context.Context, deployment *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
+// deploymentReplicaSets lists the ReplicaSets that belong to the Deployment.
+func (r *SemanticRouterReconciler) deploymentReplicaSets(ctx context.Context, deployment *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
 	replicaSets := &appsv1.ReplicaSetList{}
 	listOptions := []client.ListOption{client.InNamespace(deployment.Namespace)}
 	if deployment.Spec.Selector != nil && len(deployment.Spec.Selector.MatchLabels) > 0 {
 		listOptions = append(listOptions, client.MatchingLabels(deployment.Spec.Selector.MatchLabels))
 	}
 	if err := r.List(ctx, replicaSets, listOptions...); err != nil {
-		return nil, fmt.Errorf("list ReplicaSets for legacy Pod template: %w", err)
+		return nil, fmt.Errorf("list ReplicaSets for the Router Deployment: %w", err)
+	}
+
+	var owned []appsv1.ReplicaSet
+	for i := range replicaSets.Items {
+		if metav1.IsControlledBy(&replicaSets.Items[i], deployment) {
+			owned = append(owned, replicaSets.Items[i])
+		}
+	}
+	return owned, nil
+}
+
+// readyLegacyReplicaSets lists the Deployment's owned ReplicaSets that still
+// have ready Pods running the pre-standalone Router args.
+func (r *SemanticRouterReconciler) readyLegacyReplicaSets(ctx context.Context, deployment *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
+	owned, err := r.deploymentReplicaSets(ctx, deployment)
+	if err != nil {
+		return nil, err
 	}
 
 	var ready []appsv1.ReplicaSet
-	for i := range replicaSets.Items {
-		rs := &replicaSets.Items[i]
-		if rs.Status.ReadyReplicas == 0 || !metav1.IsControlledBy(rs, deployment) {
+	for i := range owned {
+		if owned[i].Status.ReadyReplicas == 0 || !podTemplateUsesLegacyArgs(&owned[i].Spec.Template) {
 			continue
 		}
-		if !podTemplateUsesLegacyArgs(&rs.Spec.Template) {
-			continue
-		}
-		ready = append(ready, *rs)
+		ready = append(ready, owned[i])
 	}
 	return ready, nil
+}
+
+// hasReadyGatewayReplicaSet reports whether an owned ReplicaSet running a
+// -gateway=<other> template still has ready Pods. A pinned legacy image cannot
+// start that template, so the failed rollout leaves no ready Pod and must not
+// count as a deliberate mode switch.
+func (r *SemanticRouterReconciler) hasReadyGatewayReplicaSet(ctx context.Context, deployment *appsv1.Deployment, mode string) (bool, error) {
+	owned, err := r.deploymentReplicaSets(ctx, deployment)
+	if err != nil {
+		return false, err
+	}
+	for i := range owned {
+		if owned[i].Status.ReadyReplicas > 0 &&
+			podTemplateUsesOtherGateway(&owned[i].Spec.Template, mode) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // legacyPodTemplate returns the Pod template to keep for a pinned legacy image,
@@ -227,12 +241,6 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 	if gatewayMode != GatewayModeStandalone || sr.Spec.Image.Repository == "" {
 		return nil, nil
 	}
-	// A current image that switched to standalone on purpose has no failed
-	// upgrade to recover from. Keep the standalone template even while the
-	// previous ReplicaSet's Pods are still ready.
-	if standaloneRequested {
-		return nil, nil
-	}
 	image := semanticRouterImage(sr)
 	if isLegacyPodTemplate(&found.Spec.Template, image) {
 		return &found.Spec.Template, nil
@@ -243,11 +251,9 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 		found.Spec.Template.Spec.Containers[0].Image != image {
 		return nil, nil
 	}
-	// Only fall back to the previous ReplicaSet when the Deployment was already
-	// written for standalone mode. A current template in gateway-integration
-	// mode is a deliberate mode switch: applying the standalone template is the
-	// goal, so an older legacy ReplicaSet must not win.
-	if !podTemplateUsesGateway(&found.Spec.Template, GatewayModeStandalone) {
+	// A confirmed deliberate switch has no failed upgrade to recover from.
+	// Keep the new template even while the previous Pods are still ready.
+	if standaloneRequested {
 		return nil, nil
 	}
 
@@ -302,12 +308,21 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 
 	// Removing gateway.existingRef from a current image switches the Deployment
 	// to standalone on purpose. Record it before the template changes, so the
-	// next reconcile does not restore the ready legacy ReplicaSet.
+	// next reconcile does not restore the ready legacy ReplicaSet. A template
+	// in integration mode only proves the switch when its Pods became ready: a
+	// pinned legacy image cannot start it, and that failed rollout must still
+	// fall back to the ready legacy ReplicaSet.
 	standaloneRequested := gatewayMode == GatewayModeStandalone &&
 		found.Annotations[standaloneRequestedAnnotation] == "true"
 	if gatewayMode == GatewayModeStandalone &&
 		podTemplateUsesOtherGateway(&found.Spec.Template, GatewayModeStandalone) {
-		standaloneRequested = true
+		readyGateway, readyErr := r.hasReadyGatewayReplicaSet(ctx, found, GatewayModeStandalone)
+		if readyErr != nil {
+			return readyErr
+		}
+		if readyGateway {
+			standaloneRequested = true
+		}
 	}
 
 	// A pinned image that predates -gateway=standalone cannot run the new Pod
