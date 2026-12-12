@@ -437,7 +437,9 @@ recipes:
 
 By default a record keeps each client tool result's call ID and whether it
 succeeded or failed, but not its output, and a captured request body has its
-tool results removed. This applies whether or not a PII signal reads tool
+tool results removed. That includes results of tools the provider runs itself,
+such as Anthropic `web_fetch`: the body keeps only each result's type and call
+ID. This applies whether or not a PII signal reads tool
 results. To debug an agent's tool loop, set `capture_tool_results: true` with
 `prompt_capture: raw` globally or on a decision's `router_replay` plugin:
 
