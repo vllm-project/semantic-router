@@ -67,6 +67,34 @@ def test_rows_off_the_gate_keep_the_base(linear) -> None:
     assert torch.equal(out[1], base(x)[1])
 
 
+def test_gated_rows_match_the_released_rows_on_a_wider_layer() -> None:
+    torch.manual_seed(1)
+    base = torch.nn.Linear(256, 384).to(torch.bfloat16)
+    gate = Gate()
+    layer = GatedLinear(base, gate)
+    a, b = torch.randn(8, 256) * 0.05, torch.randn(384, 8) * 0.05
+    layer.add("one", a, b, 2.0)
+    x = torch.randn(6, 33, 256).to(torch.bfloat16)
+    expected = reference(base, x, a, b, 2.0)
+    for rows in (
+        (True,) + (False,) * 5,
+        (False,) * 5 + (True,),
+        (True, False) * 3,
+        (True,) * 3 + (False,) * 3,
+    ):
+        with gate.on(AdapterGate("one", rows)):
+            out = layer(x)
+        mask = torch.tensor(rows).view(-1, 1, 1)
+        assert torch.equal(out, torch.where(mask, expected, base(x)))
+
+
+def test_no_gated_row_returns_the_base_output(linear) -> None:
+    _base, gate, layer, _a, _b, x = linear
+    y = layer.base(x)
+    with gate.on(AdapterGate("one", (False, False, False))):
+        assert layer.add_delta(x, y) is y
+
+
 def test_a_layer_without_that_adapter_is_the_base(linear) -> None:
     base, gate, layer, _a, _b, x = linear
     with gate.on(AdapterGate("absent")):
