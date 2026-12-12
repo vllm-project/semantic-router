@@ -52,34 +52,40 @@ export function describeSetupRouterReadiness(
   if (expectedHash) {
     // A Router that already answered /api/status is not proof that it serves
     // the document this activation saved. Wait for the exact saved hash.
-    // The activation status and its error describe whatever document the
-    // ConfigMap holds now, so a different generated hash means a later save
-    // replaced this one and this page must stop waiting: it would otherwise
-    // stay in sync forever when that save activates, or show that save's
-    // rejection as if this setup had failed.
-    if (
-      activation?.generated_runtime_hash &&
-      activation.generated_runtime_hash !== expectedHash
-    ) {
-      return { state: 'superseded', detail: SETUP_CONFIG_SUPERSEDED_DETAIL }
-    }
-    const active =
-      activation?.activation_status === 'active' &&
-      activation.generated_runtime_hash === expectedHash &&
-      activation.active_runtime_hash === expectedHash
-    if (!active) {
+    // active_runtime_hash is what the Router serves now, while
+    // generated_runtime_hash is only what the ConfigMap holds: a later save
+    // can be pending or rejected without replacing the serving document.
+    const servingSaved = activation?.active_runtime_hash === expectedHash
+    if (!servingSaved) {
+      // The activation status and its error describe whatever document the
+      // ConfigMap holds now, so a different generated hash means a later save
+      // replaced this one and this page must stop waiting: it would otherwise
+      // stay in sync forever when that save activates, or show that save's
+      // rejection as if this setup had failed.
       if (
-        activation?.activation_status === 'failed' ||
-        activation?.activation?.status === 'failed' ||
-        activation?.activation?.status === 'rejected'
+        activation?.generated_runtime_hash &&
+        activation.generated_runtime_hash !== expectedHash
       ) {
-        return {
-          state: 'stopped',
-          detail:
-            activation?.activation?.error || 'The Router rejected the saved configuration.',
-        }
+        return { state: 'superseded', detail: SETUP_CONFIG_SUPERSEDED_DETAIL }
       }
-      return { state: 'syncing', detail: SETUP_CONFIG_SYNC_DETAIL }
+      const active =
+        activation?.activation_status === 'active' &&
+        activation.generated_runtime_hash === expectedHash &&
+        activation.active_runtime_hash === expectedHash
+      if (!active) {
+        if (
+          activation?.activation_status === 'failed' ||
+          activation?.activation?.status === 'failed' ||
+          activation?.activation?.status === 'rejected'
+        ) {
+          return {
+            state: 'stopped',
+            detail:
+              activation?.activation?.error || 'The Router rejected the saved configuration.',
+          }
+        }
+        return { state: 'syncing', detail: SETUP_CONFIG_SYNC_DETAIL }
+      }
     }
   }
   if (!status) return { state: 'checking' }
@@ -105,8 +111,10 @@ export function describeSetupRouterReadiness(
  * stopped Router keeps being polled, so a fixed `vllm-sr serve` still turns
  * the page live. When an activation saved a live-reload document, its exact
  * hash must also become active: an already-healthy Router is still serving
- * the previous config until the kubelet sync lands. A later save that
- * replaces the document ends the wait as superseded, a terminal state.
+ * the previous config until the kubelet sync lands. Once this setup's hash is
+ * the active one it counts as ready even if a later save is pending or
+ * rejected; a later save that replaces the document before this setup ever
+ * activated ends the wait as superseded, a terminal state.
  */
 export function useSetupRouterReadiness(
   enabled: boolean,

@@ -205,6 +205,43 @@ describe('describeSetupRouterReadiness', () => {
     expect(result).toEqual({ state: 'superseded', detail: SETUP_CONFIG_SUPERSEDED_DETAIL })
     expect(result.detail).not.toContain('the later save was rejected')
   })
+
+  it('is ready when this setup is active and a later save is pending', () => {
+    const status = systemStatus([
+      service('Routing access', 'running', true, 'Ready', 'gateway'),
+      service('Router', 'running', true, 'Running'),
+    ])
+    expect(
+      describeSetupRouterReadiness(
+        status,
+        {
+          activation_status: 'pending',
+          generated_runtime_hash: 'later-save',
+          active_runtime_hash: 'this-setup',
+        },
+        'this-setup',
+      ),
+    ).toEqual({ state: 'ready' })
+  })
+
+  it('is ready when this setup is active and a later save was rejected', () => {
+    const status = systemStatus([
+      service('Routing access', 'running', true, 'Ready', 'gateway'),
+      service('Router', 'running', true, 'Running'),
+    ])
+    expect(
+      describeSetupRouterReadiness(
+        status,
+        {
+          activation_status: 'failed',
+          generated_runtime_hash: 'later-save',
+          active_runtime_hash: 'this-setup',
+          activation: { status: 'rejected', error: 'the later save was rejected' },
+        },
+        'this-setup',
+      ),
+    ).toEqual({ state: 'ready' })
+  })
 })
 
 const renderSuccess = (
