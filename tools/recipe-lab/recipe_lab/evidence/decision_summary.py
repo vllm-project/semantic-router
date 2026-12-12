@@ -4,7 +4,14 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from recipe_lab.core.loop_evidence import check, component, digest, sha
+from recipe_lab.core.loop_evidence import (
+    UNDELIVERED_STOPS,
+    check,
+    component,
+    digest,
+    sha,
+)
+from recipe_lab.evidence import execution_usage
 from recipe_lab.evidence.schedule import (
     canonical,
     decision,
@@ -36,9 +43,20 @@ def requests_and_terminal(row, task):
     check(dispatch and dispatch.keys() == response.keys(), "unpaired call receipt")
     result = parse(pinned_episode_file(row, task, "result.json"))
     outcome = row["cases"][task]
+    grade = result.get("grade")
+    if outcome.get("grade_status") in (
+        "not_run_no_submission",
+        "not_run_residual_patch",
+    ):
+        agrees = (
+            grade is None
+            and outcome["correct"] is False
+            and result["termination"] in UNDELIVERED_STOPS
+        )
+    else:
+        agrees = isinstance(grade, dict) and grade.get("correct") is outcome["correct"]
     check(
-        result["termination"] == outcome["termination"]
-        and result["grade"]["correct"] is outcome["correct"],
+        result["termination"] == outcome["termination"] and agrees,
         "development result disagrees with measurement",
     )
     call = next(reversed(dispatch))
@@ -79,7 +97,10 @@ def token_count(obj, key):
 
 
 def output_limit_symptom(strict, terminal):
-    return strict is False and terminal["termination"] == "native_output_limit"
+    return strict is False and terminal["termination"] in (
+        "native_output_limit",
+        "max_tokens",
+    )
 
 
 def route_receipt(ledger, item):
@@ -173,11 +194,33 @@ REOPEN = {
     "revise": "Use observed decisions and paired times to choose a new edit or an informative repeat.",
     "drop": "Reopen with a changed guard mechanism or a repeat that can discriminate the proposed explanation.",
     "no observed target predicate change": "Collect a relevant development prefix or test a different action.",
+    "insufficient target prefix coverage": "Supply verifiable target request evidence for the unknown predicate values.",
     "episode budget exhausted before complete pairs": "Register more budget for the missing pairs.",
     "the fresh guard baseline did not reproduce": "Reproduce guard baseline success before retesting the edit.",
     "opposite paired quality outcomes at equal pass counts": "Repeat the affected tasks before using latency to advance the candidate.",
     "paired strict regression within repeats": "Repeat the affected task pairs before using an aggregate pass or latency gain.",
 }
+
+
+def explanation_class(summary):
+    """Map one completed decision to the coarse explanation used by case cards."""
+    status, reason = summary.get("decision"), summary.get("reason") or ""
+    if status == "drop":
+        if "guard" in reason:
+            return "guard_regression"
+        if "target" in reason:
+            return "target_regression"
+    if status == "defer":
+        for prefix, name in (
+            ("no observed target predicate change", "no_observed_change"),
+            ("insufficient target prefix coverage", "missing_prefix_evidence"),
+            ("episode budget exhausted", "budget_exhausted"),
+            ("fresh guard baseline", "guard_not_reproduced"),
+            ("opposite paired quality outcomes", "unstable_pairs"),
+        ):
+            if reason.startswith(prefix):
+                return name
+    return "other" if status in ("drop", "defer") else None
 
 
 def summarize(ledger, card_path):
@@ -221,6 +264,27 @@ def summarize(ledger, card_path):
             for t in tasks
         },
     }
+    if card["schema"] == "recipe-lab-schedule-v3":
+        result["mode"] = card["mode"]
+        result["tree_node"] = card["tree_node"]
+        result["allocator_receipt"] = card["allocator_receipt"]
+        result["allocator_receipt_sha256"] = digest(
+            canonical(card["allocator_receipt"]).encode()
+        )
+        if "prediction_detail" in card:
+            result["prediction_detail_sha256"] = digest(
+                canonical(card["prediction_detail"]).encode()
+            )
+            result["prediction_detail"] = card["prediction_detail"]
+        else:
+            result["prediction_detail_absent"] = True
+        for key in ("rules_out", "reopen_if"):
+            if key in card:
+                result[key] = card[key]
+        if "measurement" in card:
+            result["measurement_sha256"] = digest(
+                canonical(card["measurement"]).encode()
+            )
     if state is None or "enrollment" not in state:
         check(
             not state or not state["attempts"],
@@ -234,9 +298,32 @@ def summarize(ledger, card_path):
     else:
         sha(state["enrollment"])
         history = replay_attempts(ledger, card, signature, parent, state)
-        plan = decision(card, signature, history)
+        from recipe_lab.search.baselines import schedule_context  # noqa: PLC0415
+
+        result.update(
+            schedule_context(
+                ledger, card, parent, history, signature["candidate_sha256"]
+            )
+        )
+        plan = decision(
+            card,
+            signature,
+            history,
+            legacy_prefix_reason="prefix_diagnostics_version" not in state,
+        )
+        if "target_prefix_coverage" in plan:
+            result["target_prefix_coverage"] = plan["target_prefix_coverage"]
         status = plan["status"]
         result.update(decision=status, complete=status != "run")
+        if status != "run" and "completed_after_record" in state:
+            result["completed_after_record"] = state["completed_after_record"]
+            result["completed_at_ns"] = state["completed_at_ns"]
+        result["execution_usage"] = {
+            role: execution_usage.summarize(
+                item for item in history if item["role"] == role
+            )
+            for role in ("baseline", "candidate")
+        }
         result["cost"] = {
             k: plan[k]
             for k in (
@@ -256,6 +343,9 @@ def summarize(ledger, card_path):
                 reason=plan["reason"],
                 next_action=plan.get("consequence", plan["reason"]),
             )
+            result["explanation_class"] = explanation_class(result)
+            if plan.get("within_noise"):
+                result["within_noise"] = True
             if "repeat_tasks" in plan:
                 result["repeat_tasks"] = plan["repeat_tasks"]
             result["by_task"] = actual_observations(ledger, history, tasks)

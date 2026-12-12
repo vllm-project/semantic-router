@@ -2,13 +2,16 @@
 
 import contextlib
 import io
+import json
 import shutil
 import unittest
 
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.core.loop_evidence import target as target_recipe
+from recipe_lab.eval import improver_eval
 from recipe_lab.eval.improver_eval import METHODS
 from recipe_lab.evidence.schedule import canonical, episode_ids
+from recipe_lab.search import search_protocol
 from tests import test_loop as fixtures
 from tests import test_schedule as scheduling
 from tests import test_signature as prefixes
@@ -253,15 +256,17 @@ class ImproverEvalTest(unittest.TestCase):
         )
 
     def matrix(self, freeze):
-        root = self.trial.root
-        policies = {m: freeze["methods"][m]["policy_sha256"] for m in METHODS}
-        policies.update(
-            baseline=self.trial.report["base_config_sha256"],
-            direct_strong=freeze["controls"]["direct_strong"],
-        )
+        return self.write_holdout_matrix(self.trial.root, freeze)
+
+    @staticmethod
+    def write_holdout_matrix(root, freeze):
+        policies = {
+            m: metadata["policy_sha256"] for m, metadata in freeze["methods"].items()
+        }
+        policies.update(freeze["controls"])
         rows = [
             {
-                "study": "three",
+                "study": freeze["study"],
                 "split": "holdout",
                 "assessment": "valid",
                 "repeat": 1,
@@ -300,10 +305,43 @@ class ImproverEvalTest(unittest.TestCase):
                 ),
             )
             native = root / f"native-{index}.json"
+            requests = root / f"usage-{index}.jsonl"
+            requests.write_text(
+                json.dumps(
+                    {
+                        "request_id": f"request-{index}",
+                        "input_tokens": 100,
+                        "output_tokens": 10,
+                        "response_headers": {
+                            "x-vsr-selected-model": "A",
+                            "x-vsr-replay-id": f"rp-{index}",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            refs = {"native": pin(requests)}
+            if (
+                freeze.get("baselines", {})
+                .get(row["arm"], {})
+                .get("effective_settings")
+            ):
+                replay = root / f"replay-{index}.jsonl"
+                replay.write_text(
+                    json.dumps(
+                        {
+                            "id": f"rp-{index}",
+                            "selected_model": "A",
+                            "reasoning_mode": "off",
+                        }
+                    )
+                )
+                refs["replay"] = pin(replay)
             fixtures.put(
                 native,
                 {
                     "assignment_id": assigned[row["arm"]],
+                    "usage_receipts": refs,
                     "episode_sha256": row["episode_sha256"],
                     "instruction_sha256": row["instruction_sha256"],
                     "policy_sha256": row["policy_sha256"],
@@ -342,7 +380,7 @@ class ImproverEvalTest(unittest.TestCase):
         fixtures.put(
             manifest,
             {
-                "study": "three",
+                "study": freeze["study"],
                 "split": "holdout",
                 "repeats": [1],
                 "arms": list(policies),
@@ -369,13 +407,390 @@ class ImproverEvalTest(unittest.TestCase):
         self.assertTrue(
             result["guided_versus_other_methods"]["existing_skill"]["same_policy"]
         )
+        self.assertEqual(result["unique_final_candidates"], 2)
+        self.assertEqual(result["conclusion"], "comparison_available")
+        self.assertEqual(
+            result["arm_divergence"],
+            dict.fromkeys(METHODS, 1),
+        )
         self.assertEqual(result["invalid_holdout"]["existing_skill"]["wall_seconds"], 3)
+        usage = result["execution_usage"]["existing_skill"]
+        self.assertEqual(usage["summary"]["attempts"], 2)
+        self.assertEqual(
+            usage["summary"]["by_model"]["A"]["input_tokens"]["total"], 200
+        )
+        self.assertEqual(usage["attempts"][-1]["termination"], "judge unavailable")
+        self.assertIsNone(usage["summary"]["amount"])
         self.assertEqual(self.cli(*args), result)
         fixtures.put(manifest, dict(fixtures.get(manifest), invalid_attempts=[]))
         self.invalid(*args)
         choices = fixtures.get(self.selections)
         fixtures.put(self.selections, dict(choices, holdout_repeats=2))
         self.invalid(*self.args)
+
+    def tree_protocol(self, schema="recipe-lab-search-preflight-v2", study="three"):
+        common = self.args[1 : self.args.index("--selections")]
+        protocol_path = common[common.index("--protocol") + 1]
+        protocol = fixtures.get(protocol_path)
+        space_path = protocol_path.parent / protocol.pop("space")
+        protocol.pop("space_sha256")
+        methods = ["random", "guided", "tree_guided"]
+        protocol["schema"] = schema
+        protocol["study"] = study
+        protocol["methods"] = methods
+        protocol["tree"] = None
+        space = fixtures.get(space_path)
+        record = protocol_path.parent / "qualification.json"
+        fixtures.put(
+            record,
+            {
+                "schema": "recipe-lab-action-space-qualification-v1",
+                "space_sha256": digest(space_path.read_bytes()),
+                "parent_config_sha256": space["base_config_sha256"],
+                "family": "trigger",
+                "exposure_requests": 8,
+                "classes": 2,
+                "headroom": {
+                    "status": "positive",
+                    "outcome_delta": 0.5,
+                    "method": "paired-pilot",
+                    "tasks": ["task"],
+                    "episodes": 2,
+                },
+                "capability": {"status": "pass", "reasons": []},
+            },
+        )
+        protocol["action_spaces"] = [
+            {
+                "file": space_path.name,
+                "sha256": digest(space_path.read_bytes()),
+                "qualification": pin(record),
+            }
+        ]
+        for split in ("dev", "holdout"):
+            ref = protocol["split_plans"][split]
+            path = protocol_path.parent / ref["file"]
+            plan = fixtures.get(path)
+            plan["schema"] = "recipe-lab-search-split-v2"
+            plan["study"] = study
+            plan["methods"] = methods
+            fixtures.put(path, plan)
+            ref["sha256"] = digest(path.read_bytes())
+        fixtures.put(protocol_path, protocol)
+        return common, protocol_path, protocol, methods
+
+    def test_v2_protocol_declares_tree_guided(self):
+        common, protocol_path, protocol, methods = self.tree_protocol()
+        report = self.cli("search-preflight", *common)
+        self.assertEqual(report["comparison"]["methods"], methods)
+        self.assertIsNone(report["comparison"]["tree_sha256"])
+        self.assertEqual(len(report["qualified_action_spaces"]), 1)
+        self.assertEqual(report["excluded_action_spaces"], [])
+        self.assertIsNone(report["allowed_upper"])
+        protocol["methods"] = ["random", "guided"]
+        fixtures.put(protocol_path, protocol)
+        self.invalid("search-preflight", *common)
+
+    def exercise_configured_study(self, variant):
+        root = self.trial.root
+        common, path, protocol, methods = self.tree_protocol(
+            "recipe-lab-search-preflight-v3", "configured"
+        )
+        parent = {
+            "id": "original",
+            "source": {"kind": "initial_parent"},
+            "objective": "preserve_guards_improve_delivery_or_time",
+        }
+        deployed = {
+            "id": "production",
+            "source": {"kind": "frozen_recipe", "measurement": self.trial.measured},
+            "objective": "preserve_guards_improve_delivery_or_time",
+        }
+        direct = root / "direct"
+        if variant in ("dual", "three"):
+            config = direct / "config.yaml"
+            doc = fixtures.get(config)
+            target_recipe(doc, "public")["decisions"][0]["rules"] = {
+                "operator": "AND",
+                "conditions": [],
+            }
+            fixtures.put(config, doc)
+            for binding in (direct / "dsh/bindings").glob("*/fixed.json"):
+                fixtures.put(
+                    binding,
+                    dict(fixtures.get(binding), source_sha256=pin(config)["sha256"]),
+                )
+            # Re-import native evidence from each actual direct task. The bridge
+            # copied its measured latency into the synthetic DSH transport log.
+            for case in ("task", "guard"):
+                log = direct / "dsh/runs" / case / "fixed/main/requests.jsonl"
+                rows = [json.loads(line) for line in log.read_bytes().splitlines()]
+                native, replay = [], []
+                for row in rows:
+                    if row["event"] == "response":
+                        key = f"{case}-{row['call']}"
+                        row["replay_id"] = key
+                        replay.append(
+                            {"id": key, "selected_model": "A", "reasoning_mode": "off"}
+                        )
+                        native.append(
+                            {
+                                "request_id": f"req-{key}",
+                                "response_headers": {
+                                    "x-vsr-replay-id": key,
+                                    "x-vsr-selected-model": "A",
+                                },
+                            }
+                        )
+                log.write_bytes(prefixes.encode_rows(rows))
+                (direct / case).mkdir(exist_ok=True)
+                (direct / case / "requests.jsonl").write_bytes(
+                    prefixes.encode_rows(native)
+                )
+                (direct / case / "router-replay.jsonl").write_bytes(
+                    prefixes.encode_rows(replay)
+                )
+            record = self.cli(
+                "record",
+                "--run",
+                direct,
+                "--arm",
+                "fixed",
+                "--config",
+                direct / "config.yaml",
+                "--public-model",
+                "public",
+                "--strong",
+                "A",
+                "--hypothesis",
+                "verify direct requests",
+            )["record_id"]
+            all_strong = {
+                "id": "all_strong",
+                "source": {
+                    "kind": "direct_model",
+                    "model": "A",
+                    "use_reasoning": False,
+                    "measurement": record,
+                },
+                "objective": "preserve_quality_reduce_strong_usage",
+            }
+            if variant == "dual":
+                parent["objective"], all_strong["objective"] = (
+                    "speed",
+                    "speed_and_usage",
+                )
+                protocol["objectives"] = {
+                    name: {
+                        "guards": [{"metric": "lost_passes"}],
+                        "improve_all": [{"metric": m} for m in metrics],
+                    }
+                    for name, metrics in (
+                        ("speed", ["seconds"]),
+                        ("speed_and_usage", ["seconds", "strong_requests"]),
+                    )
+                }
+            protocol["baselines"] = (
+                [parent, all_strong]
+                if variant == "dual"
+                else [deployed, all_strong, parent]
+            )
+        elif variant == "single":
+            protocol["baselines"] = [deployed]
+        expected = {b["id"] for b in protocol.get("baselines", [{"id": "parent"}])}
+        fixtures.put(path, protocol)
+        allocation = root / "config-allocation.json"
+        slots = {m: [f"cfg-{m}"] for m in methods}
+        fixtures.put(
+            allocation,
+            {
+                "schema": "recipe-lab-search-allocation-v1",
+                "study": "configured",
+                "protocol_sha256": pin(path)["sha256"],
+                "methods": slots,
+            },
+        )
+        enrollment = self.cli("search-enroll", *common, "--allocation", allocation)
+        self.assertEqual(set(enrollment["baselines"]), expected)
+        chosen = {}
+        for method in methods:
+            card_refs = []
+            policy = self.trial.report["base_config_sha256"]
+            if method == "tree_guided":
+                trial = self.trial
+                trial.card = root / "configured-card.json"
+                fixtures.put(trial.card, dict(trial.protocol, study=slots[method][0]))
+                result = trial.poll()
+                self.assertEqual(set(result["baseline_policies"]), expected)
+                while result["status"] == "run":
+                    result = trial.poll(trial.fresh_run(result["next"]))
+                self.assertEqual(result["status"], "advance")
+                self.assertEqual(set(result["baseline_feedback"]), expected)
+                summary = self.cli("decision-summary", "--card", trial.card)
+                self.assertEqual(
+                    summary["baseline_feedback"], result["baseline_feedback"]
+                )
+                card_refs = [pin(trial.card)]
+                policy = pin(trial.candidate)["sha256"]
+            usage = root / f"configured-{method}.json"
+            fixtures.put(
+                usage,
+                {
+                    "schema": "recipe-lab-search-usage-v1",
+                    "method": method,
+                    "enrollment": enrollment["enrollment"],
+                    "calls": [],
+                },
+            )
+            chosen[method] = {
+                "policy_sha256": policy,
+                "trial_cards": card_refs,
+                "usage": pin(usage),
+            }
+        comparison = self.cli(
+            "compare",
+            "--baseline",
+            self.trial.base,
+            "--candidate",
+            self.trial.measured,
+            "--search-study",
+            "configured",
+        )
+        self.assertEqual(set(comparison["baseline_feedback"]), expected)
+        choices = root / "configured-choices.json"
+        fixtures.put(
+            choices,
+            {
+                "schema": "recipe-lab-search-selections-v2",
+                "protocol_sha256": pin(path)["sha256"],
+                "methods": chosen,
+                "holdout_repeats": 1,
+            },
+        )
+        frozen = self.cli("search-freeze", *common, "--selections", choices)
+        self.assertEqual(set(frozen["controls"]), expected)
+        self.assertEqual(
+            {r["arm"] for r in frozen["holdout_assignments"]}, expected | set(methods)
+        )
+        self.assertEqual(
+            len(frozen["holdout_assignments"]), len(expected) + len(methods)
+        )
+        report = self.cli(
+            "improver-eval", "--study", "configured", "--manifest", self.matrix(frozen)
+        )
+        self.assertEqual(set(report["versus_controls"]["tree_guided"]), expected)
+        self.assertEqual(
+            set(report["acceptance"]["tree_guided"]["by_baseline"]), expected
+        )
+        if variant in ("single", "three"):
+            repeated = report["acceptance"]["tree_guided"]["by_baseline"]["production"]
+            self.assertEqual(
+                (repeated["status"], repeated["reason"]), ("not_met", "same_policy")
+            )
+            self.assertEqual(
+                comparison["baseline_feedback"]["production"]["reason"], "same_policy"
+            )
+        if variant in ("dual", "three"):
+            self.assertEqual(
+                report["acceptance"]["tree_guided"]["by_baseline"]["all_strong"][
+                    "status"
+                ],
+                "not_met",
+            )
+        if variant == "dual":
+            for feedback in (
+                summary["baseline_feedback"],
+                report["acceptance"]["tree_guided"]["by_baseline"],
+            ):
+                self.assertEqual(
+                    [r["metric"] for r in feedback["all_strong"]["improve_all"]],
+                    ["seconds", "strong_requests"],
+                )
+
+    def test_new_search_defaults_to_initial_parent(self):
+        self.exercise_configured_study("default")
+
+    def test_explicit_single_replaces_parent(self):
+        self.exercise_configured_study("single")
+
+    def test_two_declared_baselines(self):
+        self.exercise_configured_study("dual")
+
+    def test_three_declared_baselines(self):
+        self.exercise_configured_study("three")
+
+    def test_v2_split_checks_require_declared_methods(self):
+        folder = self.trial.root
+        methods = ["random", "guided", "tree_guided"]
+        plans = {}
+        for split, ids in (("dev", ["a" * 64]), ("holdout", ["9" * 64])):
+            path = folder / (split + "-v2.json")
+            fixtures.put(
+                path,
+                {
+                    "schema": "recipe-lab-search-split-v2",
+                    "study": "three",
+                    "split": split,
+                    "methods": methods,
+                    "instruction_sha256": ids,
+                },
+            )
+            plans[split] = pin(path)
+        protocol = {
+            "schema": "recipe-lab-search-preflight-v2",
+            "study": "three",
+            "split_plans": plans,
+        }
+        identities, allocated, blockers = search_protocol.split_checks(
+            protocol, folder, methods=methods
+        )
+        self.assertEqual(blockers, [])
+        self.assertEqual(identities["dev"]["tasks"], 1)
+        self.assertEqual(allocated["holdout"], {"9" * 64})
+        with self.assertRaises(ValueError):
+            search_protocol.split_checks(protocol, folder)
+
+    def test_v2_selection_keys_use_class_ids(self):
+        trial = self.trial
+        ledger = trial.ledger
+        candidate = digest(trial.candidate.read_bytes())
+        preflight = {
+            "comparison": {
+                "candidate_trials_per_method": 1,
+                "shared_class_representatives": ["window:1:8", "window:1:4"],
+                "random_class_order": ["window:1:8"],
+                "shared_budget_per_method": {
+                    "episodes": 4,
+                    "proposal_model_tokens": 16,
+                },
+            },
+            "target_development": {
+                "actions": [
+                    {"class_id": "window:1:8", "config_sha256": candidate},
+                    {"class_id": "window:1:4", "config_sha256": "e" * 64},
+                ],
+                "tasks_by_instruction": {
+                    "guard": {"task": "guard", "measurement": trial.base},
+                    "task": {"task": "task", "measurement": trial.base},
+                },
+            },
+        }
+        enrollment = fixtures.get(
+            trial.run.workspace / "search-enrollments" / "three" / "enrollment.json"
+        )
+        spec = fixtures.get(self.selections)["methods"]["guided"]
+        result = improver_eval.read_method(
+            ledger,
+            trial.root,
+            "guided",
+            spec,
+            preflight,
+            trial.ledger.measure(trial.base),
+            set(),
+            enrollment,
+        )
+        self.assertEqual(result["policy_sha256"], candidate)
+        self.assertEqual(result["tried"], [candidate])
 
     def test_reject_unbound_holdout_and_overbudget_or_reused_search(self):
         choices = fixtures.get(self.selections)

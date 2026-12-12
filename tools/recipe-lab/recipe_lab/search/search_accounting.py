@@ -6,7 +6,7 @@ from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, component, digest
 from recipe_lab.evidence.schedule import canonical, parse
-from recipe_lab.search import search_protocol
+from recipe_lab.search import baselines, search_protocol
 
 
 def io():
@@ -27,12 +27,45 @@ def enrollment_root(ledger):
     return ledger.path.parent / "search-enrollments"
 
 
+def _initial_assessment(ledger, enrollment, report):
+    refs = report["target_development"]["tasks_by_instruction"].values()
+    measurements = {r["task"]: r["measurement"] for r in refs}
+    check(len(measurements) == len(refs), "ambiguous initial development task names")
+    return baselines.initial_assessment(
+        ledger, enrollment, measurements, enrollment["development_controls"]
+    )
+
+
+def _cohort_assessment(ledger, enrollment, stage):
+    initial = enrollment.get("initial_assessment")
+    if not initial or (
+        stage["repeats"] == initial["repeats"]
+        and stage["controls_sha256"] == initial["controls_sha256"]
+    ):
+        return {}
+    return {
+        "initial_assessment": baselines.initial_assessment(
+            ledger,
+            enrollment,
+            initial["task_measurements"],
+            stage["controls_sha256"],
+            stage["repeats"],
+        )
+    }
+
+
 def enroll(ledger, args):
+    from recipe_lab.search import stages  # noqa: PLC0415
+
     report = search_protocol.preflight(ledger, args)
     meta = report["comparison"]
     check(
         report["status"] == "target_actions_distinguished"
-        and meta["target_selection_headroom"] == "non_exhaustive",
+        and (
+            report.get("stage_transitions")
+            or meta["target_selection_headroom"] == "non_exhaustive"
+        )
+        and meta["candidate_trials_per_method"],
         "a ready, non-exhaustive development preflight is required",
     )
     spec = parse(args.allocation.read_bytes())
@@ -45,9 +78,10 @@ def enroll(ledger, args):
         "allocation differs from search protocol",
     )
     methods = spec["methods"]
+    declared = meta.get("methods", search_protocol.METHODS)
     check(
-        isinstance(methods, dict) and set(methods) == set(search_protocol.METHODS),
-        "allocate all three search methods",
+        isinstance(methods, dict) and set(methods) == set(declared),
+        "allocate every declared search method",
     )
     slots = []
     for ids in methods.values():
@@ -60,10 +94,33 @@ def enroll(ledger, args):
         slots.extend(ids)
     check(len(set(slots)) == len(slots), "trial slot names must be unique")
     configs = {
-        a["upper"]: a["config_sha256"] for a in report["target_development"]["actions"]
+        a.get("class_id", a.get("upper")): a["config_sha256"]
+        for a in report["target_development"]["actions"]
     }
     identity = {
         "schema": "recipe-lab-search-enrollment-v1",
+        **(
+            {
+                "baselines": report["baselines"],
+                "initial_parent_sha256": ledger.measure(report["based_on"])[
+                    "config_sha256"
+                ],
+                "development_controls": {
+                    ref["task"]: digest(
+                        canonical(
+                            ledger.measure(ref["measurement"])["cases"][ref["task"]][
+                                "controls"
+                            ]
+                        ).encode()
+                    )
+                    for ref in report["target_development"][
+                        "tasks_by_instruction"
+                    ].values()
+                },
+            }
+            if "baselines" in report
+            else {}
+        ),
         "study": component(spec["study"]),
         "protocol_sha256": spec["protocol_sha256"],
         "preflight_sha256": digest(canonical(report).encode()),
@@ -76,6 +133,8 @@ def enroll(ledger, args):
         ],
         "random_candidates": [configs[u] for u in meta["random_class_order"]],
     }
+    if report.get("stage_transitions"):
+        identity["stage_transitions"] = stages.enrollment_fields(ledger, report)
     root = enrollment_root(ledger)
     root.mkdir(parents=True, exist_ok=True)
     api = io()
@@ -93,7 +152,12 @@ def enroll(ledger, args):
         if path.exists():
             existing = parse(path.read_bytes())
             check(
-                {k: v for k, v in existing.items() if k != "enrollment"} == identity,
+                {
+                    k: v
+                    for k, v in existing.items()
+                    if k not in {"enrollment", "stage_selection", "initial_assessment"}
+                }
+                == identity,
                 "search already enrolled",
             )
             return existing
@@ -112,6 +176,10 @@ def enroll(ledger, args):
         )
         folder.mkdir(exist_ok=True)
         result = dict(identity, enrollment=secrets.token_hex(32))
+        # Pin selection semantics at first enrollment so old closed trials can replay.
+        if "stage_transitions" in identity and "baselines" in identity:
+            result["stage_selection"] = "declared_baselines"
+            result["initial_assessment"] = _initial_assessment(ledger, result, report)
         api.publish_config(path, canonical(result) + "\n")
         return result
 
@@ -124,6 +192,22 @@ def load_enrollment(ledger, report):
         enrollment["preflight_sha256"] == digest(canonical(report).encode()),
         "enrolled search preflight changed",
     )
+    if "initial_assessment" in enrollment:
+        check(
+            enrollment["initial_assessment"]
+            == _initial_assessment(ledger, enrollment, report),
+            "starting policy assessment changed",
+        )
+        cohort = path.with_name("stage.json")
+        if cohort.exists():
+            stage = parse(cohort.read_bytes())
+            check(
+                stage.get("initial_assessment")
+                == _cohort_assessment(ledger, enrollment, stage).get(
+                    "initial_assessment"
+                ),
+                "starting policy trial-cohort assessment changed",
+            )
     return enrollment
 
 
@@ -164,25 +248,85 @@ def historical_card(ledger, card, card_hash):
     return card
 
 
-def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
+def before_trial(
+    ledger,
+    study,
+    card_hash,
+    candidate_hash,
+    *,
+    stage=None,
+    binding=None,
+    signature=None,
+):
+    from recipe_lab.search import stages  # noqa: PLC0415
+
     root = enrollment_root(ledger)
     if not root.is_dir():
+        check(binding is None, "stage trial requires a reserved search slot")
         return None
     api = io()
     with api.writer_lock(root / "registry.lock"):
         match = lookup_trial(root, study)
         if not match:
+            check(binding is None, "stage trial requires a reserved search slot")
             return None
         folder, enrollment, method, slots = match
+        registered = folder / (study + ".started.json")
+        prior = parse(registered.read_bytes()) if registered.exists() else None
+        adaptive = "stage_transitions" in enrollment
+        events = []
+        if adaptive:
+            selected, events, class_id, mode = stages.validate_trial(
+                folder, enrollment, stage, binding, prior
+            )
+            if prior is None and signature is not None:
+                stages.check_signature_scope(selected, signature)
+            check(
+                selected["candidates"].get(class_id) == candidate_hash,
+                "candidate outside frozen stage or different edit",
+            )
+            check(
+                prior
+                or not any(
+                    e["parent"]["config_sha256"] == candidate_hash for e in events
+                ),
+                "candidate revisits a stage parent",
+            )
+            stage = stages.trial_cohort(stage)
+        else:
+            check(binding is None, "stage binding not allowed in fixed-root enrollment")
         if stage is not None:
             stage_path = folder / "stage.json"
             if stage_path.exists():
+                locked = parse(stage_path.read_bytes())
                 check(
-                    parse(stage_path.read_bytes()) == stage,
+                    {k: v for k, v in locked.items() if k != "initial_assessment"}
+                    == stage,
                     "trial stage differs from the enrolled study",
                 )
-            else:
-                api.publish_config(stage_path, canonical(stage) + "\n")
+        identity = {
+            "card_sha256": card_hash,
+            "enrollment": enrollment["enrollment"],
+            "candidate_sha256": candidate_hash,
+        }
+        if adaptive:
+            identity["stage_sha256"] = selected["stage_sha256"]
+        if registered.exists():
+            receipt = parse(registered.read_bytes())
+            check(
+                all(receipt.get(key) == value for key, value in identity.items()),
+                "registered trial card changed",
+            )
+            return receipt
+        check(
+            not (
+                ledger.path.parent
+                / "search-studies"
+                / enrollment["study"]
+                / "freeze.json"
+            ).exists(),
+            "search selections are already frozen",
+        )
         position = slots.index(study)
         usage_path = folder / (method + "-usage.json")
         if position:
@@ -203,30 +347,7 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
                 <= enrollment["budget"]["proposal_model_tokens"],
                 "proposer budget already exceeded before this trial",
             )
-        registered = folder / (study + ".started.json")
-        identity = {
-            "card_sha256": card_hash,
-            "enrollment": enrollment["enrollment"],
-            "candidate_sha256": candidate_hash,
-        }
-        if registered.exists():
-            receipt = parse(registered.read_bytes())
-            check(
-                all(receipt.get(key) == value for key, value in identity.items()),
-                "registered trial card changed",
-            )
-            return receipt
-        check(
-            not (
-                ledger.path.parent
-                / "search-studies"
-                / enrollment["study"]
-                / "freeze.json"
-            ).exists(),
-            "search selections are already frozen",
-        )
-        position = slots.index(study)
-        remaining = enrollment["budget"]["episodes"]
+        remaining = enrollment["budget"]["episodes"] - stages.prefix_cost(events)
         for earlier in slots[:position]:
             closed = folder / (earlier + ".closed.json")
             check(
@@ -235,13 +356,31 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
             )
             past = parse(closed.read_bytes())
             check(
-                past["candidate_sha256"] != candidate_hash,
+                past["candidate_sha256"] != candidate_hash
+                or (
+                    adaptive
+                    and (
+                        past["stage_sha256"] != selected["stage_sha256"]
+                        or mode == "MEASURE"
+                    )
+                ),
                 "candidate already used by this method",
             )
             remaining -= past["spent_episodes"]
         check(remaining >= 0, "previous trials exceeded the enrolled episode budget")
+        if adaptive:
+            required = stages.minimum_trial_episodes(stage["repeats"])
+            check(
+                min(remaining, stage["episode_cap"]) >= required,
+                f"staged trial needs at least {required} episodes for its paired repeats",
+            )
+            decision = stages.decide(ledger, folder, enrollment, events)
+            check(
+                decision.get("receipt") == binding[3],
+                "card must dispatch the active stage allocator receipt",
+            )
         check(
-            candidate_hash in enrollment["eligible_candidates"],
+            adaptive or candidate_hash in enrollment["eligible_candidates"],
             "candidate outside enrolled search space",
         )
         if method == "random":
@@ -250,11 +389,18 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
                 "trial differs from frozen random order",
             )
         receipt = dict(identity, remaining_method_episodes=remaining)
+        if adaptive:
+            receipt["card_path"] = str(binding[4].resolve())
+        if stage is not None and not stage_path.exists():
+            stage = {**stage, **_cohort_assessment(ledger, enrollment, stage)}
+            api.publish_config(stage_path, canonical(stage) + "\n")
         api.publish_config(registered, canonical(receipt) + "\n")
         return receipt
 
 
-def after_trial(ledger, study, card_hash, status, spent):
+def after_trial(
+    ledger, study, card_hash, status, spent, *, history=(), baseline_acceptance=None
+):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
         return
@@ -273,6 +419,26 @@ def after_trial(ledger, study, card_hash, status, spent):
             )
             closed = folder / (study + ".closed.json")
             receipt = dict(start, status=status, spent_episodes=spent)
+            ranked = True
+            if enrollment.get("stage_selection") == "declared_baselines":
+                check(
+                    baseline_acceptance in ("met", "not_met", "insufficient_evidence"),
+                    "missing development baseline assessment",
+                )
+                receipt["baseline_acceptance"] = baseline_acceptance
+                ranked = baseline_acceptance == "met"
+            if "stage_sha256" in start and status == "advance" and ranked:
+                cases = [a for a in history if a["valid"] and a["role"] == "candidate"]
+                check(cases, "advancing stage trial lacks paired candidate evidence")
+                timed = (
+                    [a for a in history if a["role"] == "candidate"]
+                    if "baseline_acceptance" in receipt
+                    else cases
+                )
+                receipt["rank"] = [
+                    sum(a["strict"] for a in cases),
+                    -sum(a["seconds"] for a in timed),
+                ]
             if closed.exists():
                 check(parse(closed.read_bytes()) == receipt, "closed trial changed")
             else:

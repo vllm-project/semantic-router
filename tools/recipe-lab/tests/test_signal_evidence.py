@@ -8,6 +8,7 @@ from recipe_lab.evidence import signal_evidence
 
 def record(**overrides):
     base = {
+        "id": "replay-1",
         "request_id": "req-1",
         "decision": "code",
         "decision_priority": 450,
@@ -27,6 +28,31 @@ def record(**overrides):
     return base
 
 
+def test_empty_decision_matches_survive_packet_normalization():
+    packet = signal_evidence.normalize([record(signals={"decision": []})])
+    assert packet["requests"][0]["signals"] == {"decision": []}
+
+
+def test_choice_profile_separates_winners_matches_and_unresolved_rows():
+    question = {"type": "choice", "choices": [{"key": "code"}, {"key": "stem"}]}
+    recipe = {"signals": {"systemone": [{"name": "task", "question": question}]}}
+    rows = [
+        record(),
+        record(signal_values={"systemone:task:code": 0.5, "systemone:task:stem": 0.5}),
+        record(
+            signals={"decision": ["task:stem"]},
+            signal_values={"systemone:task:stem": 0.9},
+        ),
+    ]
+    profile = signal_evidence.choice_profile(recipe, rows)["task"]
+    assert profile["requests"] == 3
+    assert profile["ties"] == profile["incomplete"] == 1
+    assert profile["options"] == {
+        "code": {"wins": 1, "recorded_matches": 0, "min": 0.5, "max": 0.82},
+        "stem": {"wins": 0, "recorded_matches": 1, "min": 0.11, "max": 0.9},
+    }
+
+
 def test_packet_keeps_observed_signal_values():
     packet = signal_evidence.normalize([record()])
     (row,) = packet["requests"]
@@ -36,7 +62,10 @@ def test_packet_keeps_observed_signal_values():
     assert row["signal_values"]["systemone:task:code"] == 0.82
     assert row["signals"] == {"context": ["long_input"], "decision": ["code"]}
     assert row["projection_scores"] == {"effort": 0.91}
+    assert row["replay_id"] == "replay-1"
     assert packet["coverage"] == {"records": 1, "included": 1, "excluded": {}}
+    without = signal_evidence.normalize([record(request_id="req-2", id=None)])
+    assert without["requests"][0]["replay_id"] is None
 
 
 def test_records_without_routing_facts_are_reported_not_dropped():
@@ -56,6 +85,51 @@ def test_records_without_routing_facts_are_reported_not_dropped():
         "no_duration": 1,
         "no_selected_model": 1,
     }
+
+
+def test_demand_comes_from_the_provider_bound_stage():
+    snapshots = [
+        {"stage": stage, "total_demand_known": True, "total_demand_tokens": tokens}
+        for stage, tokens in [("original", 100), ("provider_bound", 54)]
+    ]
+    snapshots[1]["reserved_output_tokens"] = 24
+    (row,) = signal_evidence.normalize(
+        [record(route_diagnostics={"request_demand_snapshots": snapshots})]
+    )["requests"]
+    assert row["provider_bound_demand_tokens"] == 54
+    assert row["provider_bound_reserved_output_tokens"] == 24
+
+
+@pytest.mark.parametrize(
+    "snapshots",
+    [
+        [],
+        [{"stage": "original"}],
+        [{"total_demand_known": False}],
+        [{"total_demand_known": 1}],
+        [{"total_demand_tokens": -1}],
+        [{"total_demand_tokens": True}],
+        [{"reserved_output_tokens": 51}],
+        [{}, {}],
+    ],
+)
+def test_missing_or_ambiguous_demand_stays_unknown(snapshots):
+    base = {
+        "stage": "provider_bound",
+        "total_demand_known": True,
+        "total_demand_tokens": 50,
+    }
+    (row,) = signal_evidence.normalize(
+        [
+            record(
+                route_diagnostics={
+                    "request_demand_snapshots": [base | s for s in snapshots]
+                }
+            )
+        ]
+    )["requests"]
+    assert "provider_bound_demand_tokens" not in row
+    assert "provider_bound_reserved_output_tokens" not in row
 
 
 def test_duplicate_or_missing_request_id_is_rejected():

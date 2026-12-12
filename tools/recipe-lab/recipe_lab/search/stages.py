@@ -1,0 +1,656 @@
+"""Content-addressed development stages for an enrolled local search."""
+
+import json
+from pathlib import Path
+
+from recipe_lab.core.loop_evidence import check, component, digest, sha
+from recipe_lab.evidence import decision_summary, execution_usage
+from recipe_lab.evidence.schedule import canonical, episode_ids, parse
+from recipe_lab.search import (
+    allocator,
+    mode_control,
+    parameter_space,
+    search_accounting,
+    search_state,
+    search_tree,
+)
+
+
+def add_arguments(subs):
+    parser = subs.add_parser(
+        "search-stage",
+        help="inspect, initialize or transition an enrolled development search",
+    )
+    parser.add_argument("--study", required=True)
+    parser.add_argument(
+        "--parent",
+        help="development measurement containing the current policy's request prefixes",
+    )
+    parser.add_argument("--fast")
+    parser.add_argument("--signal-evidence", type=Path)
+    parser.add_argument("--edit-space", type=Path, action="append", default=[])
+    parser.add_argument("--schedule-card", type=Path, action="append", default=[])
+    parser.add_argument("--from-stage", help="expected active stage fingerprint")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument(
+        "--decide",
+        action="store_true",
+        help="select the next action using the active stage and remaining global budget",
+    )
+    action.add_argument(
+        "--promote", type=Path, help="closed, advancing development trial card"
+    )
+    action.add_argument(
+        "--rollback", metavar="STAGE_SHA256", help="restore an earlier ancestor"
+    )
+
+
+def fingerprint(row):
+    return digest(canonical(row).encode())
+
+
+def _pinned(path):
+    return {
+        "path": str(Path(path).resolve()),
+        "sha256": digest(Path(path).read_bytes()),
+    }
+
+
+def _read_pin(ref):
+    path = Path(ref["path"])
+    check(digest(path.read_bytes()) == ref["sha256"], "stage evidence changed")
+    return path
+
+
+def decide(ledger, folder, enrollment, events):
+    summary = status(folder, enrollment, events)
+    if (
+        summary["open_slots"]
+        or summary["remaining_trials"] <= 0
+        or summary["remaining_episodes"] < summary["minimum_trial_episodes"]
+    ):
+        return {
+            **summary,
+            "status": (
+                "resume_open_trial" if summary["open_slots"] else "budget_exhausted"
+            ),
+        }
+    check(events, "initialize the first search stage")
+    stage = events[-1]
+    inputs = stage["inputs"]
+    cards = [_read_pin(ref) for ref in inputs["release_cards"]]
+    closed, _ = trial_receipts(folder, enrollment)
+    for ref in closed.values():
+        if ref["stage_sha256"] == stage["stage_sha256"] or ref[
+            "stage_sha256"
+        ] == stage.get("restored_stage"):
+            cards.append(
+                _read_pin({"path": ref["card_path"], "sha256": ref["card_sha256"]})
+            )
+    tree = search_tree.build(
+        ledger,
+        stage["parent"]["measurement"],
+        fast=inputs["fast"],
+        cards=list(dict.fromkeys(cards)),
+        include_trial_prefixes=False,
+        signal_evidence=_read_pin(inputs["packet"]),
+        edit_spaces=[_read_pin(ref) for ref in inputs["spaces"]],
+    )
+    search_tree.require_sufficient_evidence(tree)
+    visited = {e["parent"]["config_sha256"] for e in events}
+    for family in tree["root"]["families"]:
+        for node in family["classes"]:
+            coords = [
+                c
+                for c in parameter_space.coordinates(node)
+                if c.get("config_sha256") not in visited
+                and c.get("config_sha256")
+                and stage["candidates"].get(c["class_id"]) == c["config_sha256"]
+            ]
+            if coords:
+                node["coordinates"] = coords
+            else:
+                node["stage_exclusion"] = "outside_active_stage_or_previously_accepted"
+    state = search_state.build(tree, headroom=None)
+    mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
+    receipt = allocator.select(tree, state, mode)
+    return {
+        "schema": "recipe-lab-decide-v1",
+        "search_stage_sha256": stage["stage_sha256"],
+        "mode": mode,
+        "receipt": receipt,
+        **(
+            {"status": "no_eligible_candidate"}
+            if mode["mode"] in ("EXPLORE", "EXPLOIT") and not receipt["selected"]
+            else {}
+        ),
+    }
+
+
+def enrollment_fields(ledger, report):
+    targets = report["target_development"]["tasks_by_instruction"].values()
+    dev, known = {}, set()
+    for ref in targets:
+        row = ledger.measure(ref["measurement"])
+        task = ref["task"]
+        dev[task] = fingerprint(row["cases"][task]["controls"])
+        known.update(episode_ids(row))
+    return {
+        "initial_parent": report["based_on"],
+        "initial_config_sha256": ledger.measure(report["based_on"])["config_sha256"],
+        "development_controls": dev,
+        "initial_episodes": sorted(known),
+        "declared_initial_space": bool(report.get("qualified_action_spaces")),
+    }
+
+
+def history(folder, enrollment):
+    events = []
+    for index, path in enumerate(sorted((folder / "stages").glob("*/stage.json"))):
+        raw = path.read_bytes()
+        row = parse(raw)
+        stage_id = fingerprint(row)
+        check(
+            raw == (canonical(row) + "\n").encode()
+            and path.parent.name == f"{index:06d}-{stage_id}"
+            and row["enrollment"] == enrollment["enrollment"]
+            and row["previous"] == (events[-1]["stage_sha256"] if events else None),
+            "stage history or enrollment fingerprint changed",
+        )
+        events.append({**row, "stage_sha256": stage_id})
+    return events
+
+
+def trial_receipts(folder, enrollment):
+    closed, active = {}, []
+    for slot in enrollment["methods"]["tree_guided"]:
+        start = folder / (slot + ".started.json")
+        end = folder / (slot + ".closed.json")
+        if end.exists():
+            row = parse(end.read_bytes())
+            check(
+                row["enrollment"] == enrollment["enrollment"],
+                "closed trial belongs to another search",
+            )
+            closed[slot] = row
+        elif start.exists():
+            active.append(slot)
+    return closed, active
+
+
+def prefix_cost(events):
+    return sum(len(e.get("new_prefix_attempts", [])) for e in events)
+
+
+def _selection(enrollment, stage, closed, cohort):
+    plan = enrollment["stage_transitions"]
+    initial = {
+        "measurement": plan["initial_parent"],
+        "config_sha256": plan["initial_config_sha256"],
+        "rank": None,
+    }
+    evidence = {}
+    assessed = enrollment.get("initial_assessment")
+    if assessed is not None:
+        paired = cohort.get("initial_assessment", assessed)
+        evidence["initial_assessment"] = paired
+        if (
+            paired["baseline_acceptance"] == "insufficient_evidence"
+            and assessed["rank"] is not None
+        ):
+            # Keep the measured incumbent until comparable evidence is available.
+            evidence["incumbent_comparison"] = (
+                "unpaired_starting_repeats"
+                if paired["repeats"] != assessed["repeats"]
+                else "insufficient_starting_cohort_evidence"
+            )
+            evidence["incumbent_assessment"] = assessed
+            return {
+                **initial,
+                "origin": "initial_parent",
+                "rank": assessed["rank"],
+            }, evidence
+        initial.update(origin="initial_parent", rank=paired["rank"])
+    best = stage.get("best") or initial
+    if assessed is not None and best["config_sha256"] == initial["config_sha256"]:
+        best = initial
+    for slot, record in closed.items():
+        rank = record.get("rank")
+        if rank is not None and (best["rank"] is None or rank > best["rank"]):
+            best = {
+                "config_sha256": record["candidate_sha256"],
+                "study": slot,
+                "rank": rank,
+                **({"origin": "trial"} if assessed is not None else {}),
+            }
+    return best, evidence
+
+
+def status(folder, enrollment, events):
+    closed, open_slots = trial_receipts(folder, enrollment)
+    spent = sum(r["spent_episodes"] for r in closed.values())
+    for slot in open_slots:
+        state = folder.parents[1] / "schedules" / slot / "state.json"
+        if state.is_file():
+            spent += len(parse(state.read_bytes())["attempts"])
+    stage = events[-1] if events else {}
+    path = folder / "stage.json"
+    cohort = parse(path.read_bytes()) if path.is_file() else {}
+    best, evidence = _selection(enrollment, stage, closed, cohort)
+    repeats = cohort.get("repeats", 1)
+    return {
+        "study": enrollment["study"],
+        "stage_sha256": stage.get("stage_sha256"),
+        "parent": stage.get("parent"),
+        "best": best,
+        **evidence,
+        **(
+            {
+                "selection_status": (
+                    "baseline_qualified"
+                    if best["rank"] is not None
+                    else "initial_parent_fallback"
+                )
+            }
+            if enrollment.get("stage_selection") == "declared_baselines"
+            else {}
+        ),
+        "stages": len(events),
+        "open_slots": open_slots,
+        "completed_trials": len(closed),
+        "remaining_trials": len(enrollment["methods"]["tree_guided"])
+        - len(closed)
+        - len(open_slots),
+        "minimum_trial_episodes": minimum_trial_episodes(repeats),
+        "trial_episodes": spent,
+        "prefix_episodes": prefix_cost(events),
+        "remaining_episodes": enrollment["budget"]["episodes"]
+        - spent
+        - prefix_cost(events),
+    }
+
+
+def _indices(tree):
+    candidates = {}
+    for family in tree["root"]["families"]:
+        for node in family["classes"]:
+            if not node["editable"] or node.get("parent"):
+                continue
+            for coordinate in parameter_space.coordinates(node):
+                candidate = coordinate.get("config_sha256")
+                if candidate:
+                    candidates[coordinate["class_id"]] = candidate
+    return candidates
+
+
+def _paid_prefixes(ledger, enrollment, folder, events, parent):
+    """Charge new physical episodes once; a merged view of paid trials costs no extra."""
+    known = set(enrollment["stage_transitions"]["initial_episodes"])
+    known.update(
+        a["episode_sha256"] for e in events for a in e.get("new_prefix_attempts", [])
+    )
+    closed, _ = trial_receipts(folder, enrollment)
+    for study in closed:
+        state = parse(
+            (ledger.path.parent / "schedules" / study / "state.json").read_bytes()
+        )
+        known.update(a["episode_sha256"] for a in state["attempts"])
+    attempts = []
+    for task, case in parent["cases"].items():
+        evidence = parent["evidence"]
+        paths = [
+            Path(n)
+            for n in evidence
+            if Path(n).parts[-5:]
+            == ("runs", task, parent["arm"], "main", "result.json")
+        ]
+        check(len(paths) == 1, "stage prefix needs one verified episode per task")
+        result = paths[0]
+        physical = fingerprint(
+            {
+                k: evidence[str(result.with_name(k))]
+                for k in ("result.json", "requests.jsonl")
+            }
+        )
+        if physical not in known:
+            attempts.append(
+                {
+                    "episode_sha256": physical,
+                    "task": task,
+                    "strict": case["correct"],
+                    "seconds": case["seconds"],
+                    "termination": case["termination"],
+                    "usage": case.get("usage"),
+                }
+            )
+            known.add(physical)
+    return attempts
+
+
+def _rank(outcome):
+    # Compare on the fixed guard/target/repeats only. Invalid attempts still consume budget.
+    observations = [
+        a
+        for g in outcome["by_task"].values()
+        for a in g["attempts"]
+        if a["valid"] and a["role"] == "candidate"
+    ]
+    return [
+        sum(a["strict"] for a in observations),
+        -sum(a["seconds"] for a in observations),
+    ]
+
+
+def _promote(ledger, card, previous, enrollment, folder):
+    summary = decision_summary.summarize(ledger, card)
+    trial = summary["study"]
+    closed, _ = trial_receipts(folder, enrollment)
+    receipt = closed.get(trial, {})
+    check(
+        receipt.get("stage_sha256") == previous
+        and receipt["card_sha256"] == summary["card_sha256"]
+        and receipt["status"] == summary["decision"] == "advance"
+        and summary["complete"],
+        "promotion requires a closed advancing trial from the active stage",
+    )
+    return {
+        "study": trial,
+        "card_sha256": summary["card_sha256"],
+        "state_sha256": summary["state_sha256"],
+        "action": summary["action"],
+        "candidate_sha256": summary["candidate_sha256"],
+        "rank": (
+            receipt.get("rank") if "baseline_acceptance" in receipt else _rank(summary)
+        ),
+    }
+
+
+def _args_identity(args, previous):
+    return {
+        "previous": previous,
+        "parent_measurement": args.parent,
+        "fast": args.fast,
+        "packet_sha256": (
+            digest(args.signal_evidence.read_bytes()) if args.signal_evidence else None
+        ),
+        "spaces": [digest(p.read_bytes()) for p in args.edit_space],
+        "release_cards": [digest(p.read_bytes()) for p in args.schedule_card],
+        "promotion_card": digest(args.promote.read_bytes()) if args.promote else None,
+        "rollback": args.rollback,
+    }
+
+
+def transition(ledger, args):
+    io = search_accounting.io()
+    root = search_accounting.enrollment_root(ledger)
+    folder = root / component(args.study)
+    check(
+        (folder / "enrollment.json").is_file(),
+        "search must be enrolled before opening its first stage",
+    )
+    with io.writer_lock(root / "registry.lock"):
+        enrollment = parse((folder / "enrollment.json").read_bytes())
+        plan = enrollment.get("stage_transitions")
+        check(plan, "fixed-root search does not allow stage transitions")
+        events = history(folder, enrollment)
+        summary = status(folder, enrollment, events)
+        if args.decide:
+            return decide(ledger, folder, enrollment, events)
+        if not (args.parent or args.promote or args.rollback):
+            return summary
+        prev = args.from_stage
+        request = _args_identity(args, prev)
+        if events and events[-1]["request"] == request:
+            return summary
+        check(
+            not (
+                ledger.path.parent
+                / "search-studies"
+                / enrollment["study"]
+                / "freeze.json"
+            ).exists(),
+            "search selections are already frozen",
+        )
+        check(
+            not summary["open_slots"],
+            "close the active trial before a stage transition",
+        )
+        check(prev == summary["stage_sha256"], "active stage changed")
+        if args.rollback:
+            earlier = _rollback(events, sha(args.rollback))
+            check(
+                not args.parent
+                and not args.promote
+                and not args.signal_evidence
+                and not args.edit_space,
+                "rollback restores the ancestor's frozen inputs",
+            )
+            stage = {
+                k: earlier[k]
+                for k in ("parent", "tree_sha256", "evidence", "candidates", "inputs")
+            }
+            stage.update(
+                kind="rollback",
+                ancestor=earlier.get("ancestor"),
+                best=summary["best"],
+                restored_stage=earlier.get("restored_stage", earlier["stage_sha256"]),
+            )
+        else:
+            check(
+                args.parent and args.fast and args.signal_evidence,
+                "supply parent, fast model and signal evidence",
+            )
+            if events:
+                check(
+                    args.fast == events[0]["inputs"]["fast"],
+                    "fast model differs from the initial stage",
+                )
+            check(
+                bool(prev) == bool(args.promote),
+                "a new parent requires a promotion card",
+            )
+            promotion = (
+                _promote(ledger, args.promote, prev, enrollment, folder)
+                if args.promote
+                else None
+            )
+            parent = ledger.measure(args.parent)
+            expected = (
+                promotion["candidate_sha256"]
+                if promotion
+                else plan["initial_config_sha256"]
+            )
+            check(
+                parent["split"] == "dev" and parent["config_sha256"] == expected,
+                "stage requires measured development prefixes from the approved policy",
+            )
+            check(
+                parent["cases"]
+                and all(
+                    plan["development_controls"].get(t) == fingerprint(c["controls"])
+                    for t, c in parent["cases"].items()
+                ),
+                "stage prefix tasks or controls outside frozen development split",
+            )
+            if prev and plan["declared_initial_space"]:
+                check(
+                    args.edit_space, "declare the allowed edits for the promoted parent"
+                )
+            check(
+                not any(e["parent"]["config_sha256"] == expected for e in events),
+                "configuration cycle in stage promotion",
+            )
+            cards = list(
+                dict.fromkeys(
+                    [*args.schedule_card, *([args.promote] if args.promote else [])]
+                )
+            )
+            tree = search_tree.build(
+                ledger,
+                args.parent,
+                fast=args.fast,
+                signal_evidence=args.signal_evidence,
+                edit_spaces=args.edit_space,
+                cards=cards,
+                include_trial_prefixes=False,
+            )
+            search_tree.require_sufficient_evidence(tree)
+            check(
+                (tree["evidence"].get("exposure") or {}).get("sufficient") is True,
+                "stage needs replayable prefixes for this parent",
+            )
+            candidates = _indices(tree)
+            if not prev and plan["declared_initial_space"]:
+                candidates = {
+                    k: v
+                    for k, v in candidates.items()
+                    if v in enrollment["eligible_candidates"]
+                }
+            profile = {"measurement": args.parent, "config_sha256": expected}
+            best = summary["best"]
+            if (
+                promotion
+                and promotion["rank"] is not None
+                and (
+                    best["rank"] is None
+                    or (
+                        best.get("origin") != "initial_parent"
+                        and promotion["rank"] >= best["rank"]
+                    )
+                )
+            ):
+                best = {**profile, "rank": promotion["rank"]}
+                if "initial_assessment" in enrollment:
+                    best.update(origin="trial", study=promotion["study"])
+            attempts = _paid_prefixes(ledger, enrollment, folder, events, parent)
+            check(
+                len(attempts) <= summary["remaining_episodes"],
+                "new prefix executions exceed the remaining search budget",
+            )
+            stage = {
+                "kind": "promotion" if promotion else "initial",
+                "parent": profile,
+                "ancestor": prev,
+                "best": best,
+                "promotion": promotion,
+                "tree_sha256": digest(
+                    json.dumps(tree, sort_keys=True, ensure_ascii=False).encode()
+                ),
+                "evidence": tree["evidence"],
+                "inputs": {
+                    "fast": args.fast,
+                    "packet": _pinned(args.signal_evidence),
+                    "spaces": [_pinned(p) for p in args.edit_space],
+                    "release_cards": [_pinned(p) for p in cards],
+                },
+                "candidates": candidates,
+                "new_prefix_attempts": attempts,
+            }
+        row = {
+            **stage,
+            "schema": "recipe-lab-search-stage-v1",
+            "enrollment": enrollment["enrollment"],
+            "previous": prev,
+            "request": request,
+        }
+        key = fingerprint(row)
+        path = folder / "stages" / f"{len(events):06d}-{key}" / "stage.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        io.publish_config(path, canonical(row) + "\n")
+        return status(folder, enrollment, [*events, {**row, "stage_sha256": key}])
+
+
+def _rollback(events, target):
+    by_id = {e["stage_sha256"]: e for e in events}
+    current = events[-1].get("ancestor") if events else None
+    while current:
+        stage = by_id[current]
+        if current == target:
+            return stage
+        current = stage.get("ancestor")
+    raise ValueError("rollback target must be an ancestor of the active stage")
+
+
+def validate_trial(folder, enrollment, stage, binding, prior):
+    events = history(folder, enrollment)
+    check(
+        events and binding,
+        "staged search requires a current search_stage_sha256 on a v3 schedule card",
+    )
+    key, class_id, mode = binding[:3]
+    selected = next((e for e in events if e["stage_sha256"] == key), None)
+    check(
+        selected
+        and key == (prior["stage_sha256"] if prior else events[-1]["stage_sha256"]),
+        "trial names a stale stage",
+    )
+    check(
+        stage["parent_measurement"] == selected["parent"]["measurement"]
+        and stage["parent_config_sha256"] == selected["parent"]["config_sha256"],
+        "trial uses a different stage parent",
+    )
+    check(
+        all(
+            enrollment["stage_transitions"]["development_controls"].get(t) == h
+            for t, h in stage["controls_sha256"].items()
+        ),
+        "trial tasks or controls outside frozen development split",
+    )
+    return selected, events, class_id, mode
+
+
+def trial_cohort(stage):
+    return {
+        k: v
+        for k, v in stage.items()
+        if k not in ("parent_measurement", "parent_config_sha256")
+    }
+
+
+def check_signature_scope(stage, report):
+    if report.get("schema") in {
+        "recipe-lab-window-signature-v1",
+        "recipe-lab-edit-signature-v1",
+    }:
+        check(
+            report["prefixes"] == stage["parent"]["measurement"],
+            "signature uses different stage prefixes",
+        )
+        if report["schema"] == "recipe-lab-edit-signature-v1":
+            check(
+                report["signal_evidence_sha256"] == stage["inputs"]["packet"]["sha256"],
+                "signature uses a different stage signal packet",
+            )
+
+
+def minimum_trial_episodes(repeats):
+    """Each repeat measures both policies on the guard and target."""
+    return 4 * repeats
+
+
+def freeze_method(folder, enrollment, policy):
+    events = history(folder, enrollment)
+    current = status(folder, enrollment, events)
+    best = current["best"]
+    check(
+        best["config_sha256"] == policy,
+        "freeze the best verified staged policy",
+    )
+    attempts = [a for e in events for a in e.get("new_prefix_attempts", [])]
+    return {
+        "stage_sha256": events[-1]["stage_sha256"] if events else None,
+        "stage_count": len(events),
+        "best": best,
+        **{
+            key: current[key]
+            for key in (
+                "selection_status",
+                "initial_assessment",
+                "incumbent_comparison",
+                "incumbent_assessment",
+            )
+            if key in current
+        },
+        "prefix_episodes": len(attempts),
+        "prefix_usage": execution_usage.summarize(attempts),
+    }

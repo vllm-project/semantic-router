@@ -899,16 +899,17 @@ recipes:
             max_state_bytes: 6144
           coverage: full
           on_unscanned: unknown
-        # A question about what an agent's tools brought back leaves the user
-        # turn out, and is not asked before the first tool result.
+        # Pair recent calls with their results. A passing rerun clears its
+        # own failure, while other outstanding tests remain in the input.
         - name: tool_output_failure
-          description: Whether the output of the agent's tools shows a failed command or a failing test.
+          description: Whether a tool or verification failure still needs attention.
           deployment: decision-kai
           question:
             type: noul
-            instructions: Does this tool output show a failed command or a failing test?
+            instructions: Does active_tool_failures contain a failure that still needs attention?
           input:
-            tool_results: true
+            recent_tool_calls: 2
+            active_tool_failures: true
             request: false
         # The previous instruction, a short previous answer and the current
         # instruction go as one labelled text, for a deployment whose gateway

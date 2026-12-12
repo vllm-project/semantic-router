@@ -3,8 +3,10 @@
 import json
 import math
 import os
+import re
 import secrets
 import tempfile
+import time
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ from recipe_lab.core.loop_evidence import (
     packet_split,
     sha,
 )
+from recipe_lab.evidence import execution_usage
 from recipe_lab.evidence.signature import signature
 from recipe_lab.planning.headroom import unique_fields
 
@@ -39,6 +42,153 @@ def canonical(doc):
 
 def meaningful(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+V3_MODES = ("EXPLORE", "EXPLOIT", "MEASURE")
+
+
+def _receipt_class_rows(receipt):
+    """Every class the allocator receipt names, with its declared family."""
+    rows = {}
+    target = (receipt.get("measurement") or {}).get("target")
+    if isinstance(target, dict) and meaningful(target.get("class_id")):
+        rows[target["class_id"]] = target.get("family")
+    selected = receipt.get("selected")
+    if isinstance(selected, dict) and meaningful(selected.get("class_id")):
+        rows[selected["class_id"]] = selected.get("family")
+    for key in ("candidates", "excluded", "pruning"):
+        for item in receipt.get(key) or []:
+            if isinstance(item, dict) and meaningful(item.get("class_id")):
+                rows.setdefault(item["class_id"], item.get("family"))
+    return rows
+
+
+def _v3_checks(card):
+    """Validate the PR14 additions without changing v2 semantics.
+
+    The card does not carry the tree inputs (parent, fast model, edit spaces),
+    so the allocator receipt is the verifiable snapshot of the tree: the node
+    must name the same tree digest, the receipt must know the class, and
+    EXPLORE / EXPLOIT must match the allocator's selected class.
+    """
+    check(
+        card.get("mode") in V3_MODES,
+        "schedule v3 mode must be EXPLORE, EXPLOIT or MEASURE",
+    )
+    node = card.get("tree_node")
+    check(isinstance(node, dict), "schedule v3 requires tree_node")
+    check(
+        all(meaningful(node.get(key)) for key in ("class_id", "family")),
+        "schedule v3 tree_node needs class_id and family",
+    )
+    check(
+        isinstance(node.get("tree_sha256"), str)
+        and re.fullmatch("[0-9a-f]{64}", node["tree_sha256"]) is not None,
+        "schedule v3 tree_node needs a tree_sha256 digest",
+    )
+    receipt = card.get("allocator_receipt")
+    check(
+        isinstance(receipt, dict)
+        and receipt.get("schema") == "recipe-lab-allocator-receipt-v1",
+        "schedule v3 requires an allocator receipt",
+    )
+    check(
+        isinstance(receipt.get("tree_sha256"), str)
+        and re.fullmatch("[0-9a-f]{64}", receipt["tree_sha256"]) is not None,
+        "schedule v3 allocator receipt needs a tree_sha256 digest",
+    )
+    check(
+        receipt["tree_sha256"] == node["tree_sha256"],
+        "schedule v3 tree_node and allocator receipt name different trees",
+    )
+    check(
+        card["mode"] == receipt.get("mode"),
+        "schedule v3 mode differs from the allocator receipt",
+    )
+    allowed = ("MEASURE",) if card["mode"] == "MEASURE" else ("EXPLORE", "EXPLOIT")
+    check(
+        receipt.get("effective_mode", card["mode"]) in allowed,
+        "schedule v3 allocator effective mode is incompatible with its diagnosis",
+    )
+    if "parent" in receipt:
+        check(
+            receipt["parent"] == card.get("based_on"),
+            "allocator receipt names a different parent",
+        )
+    classes = _receipt_class_rows(receipt)
+    check(
+        node["class_id"] in classes,
+        "schedule v3 tree_node class is absent from the allocator receipt",
+    )
+    declared_family = classes.get(node["class_id"])
+    check(
+        declared_family in (None, node["family"]),
+        "schedule v3 tree_node family differs from the allocator receipt",
+    )
+    node_sha = node.get("config_sha256")
+    if node_sha is not None:
+        check(
+            isinstance(node_sha, str)
+            and re.fullmatch("[0-9a-f]{64}", node_sha) is not None,
+            "schedule v3 tree_node config_sha256 must be a digest",
+        )
+    else:
+        check(
+            not node["class_id"].startswith("window:"),
+            "schedule v3 window class needs the candidate config_sha256",
+        )
+    if card["mode"] in ("EXPLORE", "EXPLOIT"):
+        selected = receipt.get("selected")
+        check(
+            isinstance(selected, dict)
+            and selected.get("class_id") == node["class_id"]
+            and selected.get("family") == node["family"],
+            "an EXPLORE/EXPLOIT card must select the allocator's class",
+        )
+    detail = card.get("prediction_detail")
+    if detail is not None:
+        check(
+            isinstance(detail, dict)
+            and all(
+                meaningful(detail.get(key))
+                for key in ("expected_change", "mechanism", "success")
+            ),
+            "schedule v3 prediction_detail needs expected_change, mechanism and success",
+        )
+    if card["mode"] == "MEASURE":
+        measurement = card.get("measurement")
+        check(
+            isinstance(measurement, dict)
+            and isinstance(measurement.get("cases"), list)
+            and measurement["cases"]
+            and all(map(meaningful, measurement["cases"])),
+            "schedule v3 MEASURE card needs measurement.cases",
+        )
+        if "measurement" in receipt:
+            target = (receipt.get("measurement") or {}).get("target")
+            check(
+                isinstance(target, dict)
+                and target.get("parent") == card.get("based_on")
+                and target.get("class_id") == node["class_id"]
+                and node_sha is not None
+                and target.get("candidate_sha256") == node_sha
+                and set(target.get("cases") or ())
+                == set(measurement["cases"])
+                == {card.get("guard_task"), card.get("target_task")},
+                "MEASURE card must repeat the requested candidate and paired cases",
+            )
+    fallback = card.get("fallback")
+    if fallback is not None:
+        check(
+            isinstance(fallback, dict) and fallback.get("action") == "keep_parent",
+            "schedule v3 fallback must keep_parent",
+        )
+    mde = card.get("mde_seconds")
+    if mde is not None:
+        check(
+            type(mde) in (int, float) and math.isfinite(mde) and mde > 0,
+            "schedule v3 mde_seconds must be positive",
+        )
 
 
 def validated_plan(ledger, card, plan, candidate_path):
@@ -65,6 +215,7 @@ def validated_plan(ledger, card, plan, candidate_path):
         digest(candidate_path.read_bytes()) == step["candidate_sha256"],
         "candidate bytes differ from the planned public probe",
     )
+    check_candidate_matches_node(card, candidate_path)
     sources = verified["prefix_evidence"][step["candidate"]]
     by_task, cases = {}, {}
     for task in (guard, target):
@@ -91,6 +242,20 @@ def validated_plan(ledger, card, plan, candidate_path):
         },
     }
     return report, {**ledger.measure(card["based_on"]), "cases": cases}
+
+
+def check_candidate_matches_node(card, candidate_path):
+    """A v3 tree_node that names its edit also pins the candidate bytes."""
+    node_sha = (card.get("tree_node") or {}).get("config_sha256")
+    selected = (card.get("allocator_receipt") or {}).get("selected") or {}
+    selected_sha = selected.get("config_sha256")
+    if node_sha is None and selected_sha is None:
+        return
+    actual = digest(candidate_path.read_bytes())
+    if selected_sha is not None:
+        check(actual == selected_sha, "candidate bytes differ from the allocated edit")
+    if node_sha is not None:
+        check(actual == node_sha, "candidate bytes differ from the tree_node edit")
 
 
 def same_receipt(actual, saved):
@@ -123,7 +288,12 @@ def _protocol(ledger, path):
     raw = path.read_bytes()
     card = parse(raw)
     check(
-        card["schema"] in ("recipe-lab-schedule-v1", "recipe-lab-schedule-v2"),
+        card["schema"]
+        in (
+            "recipe-lab-schedule-v1",
+            "recipe-lab-schedule-v2",
+            "recipe-lab-schedule-v3",
+        ),
         "unknown experiment card schema",
     )
     component(card["study"])
@@ -154,7 +324,61 @@ def _protocol(ledger, path):
         digest(report_raw) == sha(card["signature_sha256"]), "signature receipt changed"
     )
     report = parse(report_raw)
-    if card["schema"] == "recipe-lab-schedule-v2":
+    if card["schema"] == "recipe-lab-schedule-v3":
+        _v3_checks(card)
+        check_candidate_matches_node(card, path.parent / card["candidate"])
+    if report.get("schema") == "recipe-lab-edit-signature-v1":
+        check(meaningful(card.get("space")), "structural card needs space")
+        check(
+            meaningful(card.get("signal_evidence")),
+            "structural card needs signal_evidence",
+        )
+        releases = []
+        for ref in report.get("release_cards", []):
+            release = Path(ref["file"])
+            check(
+                digest(release.read_bytes()) == sha(ref["sha256"]),
+                "development release card changed",
+            )
+            releases.append(release)
+        actual = signature(
+            ledger,
+            SimpleNamespace(
+                base=card["based_on"],
+                prefixes=report["prefixes"],
+                candidate=path.parent / card["candidate"],
+                space=path.parent / card["space"],
+                upper=None,
+                value=str(report["value"]),
+                signal_evidence=path.parent / card["signal_evidence"],
+                fast=report["fast"],
+                schedule_card=releases,
+            ),
+        )
+        check(
+            same_receipt(actual, report),
+            "signature differs from verified development evidence",
+        )
+        parent = ledger.measure(card["based_on"])
+        target, guard = card["target_task"], card["guard_task"]
+        check(
+            target != guard and {target, guard} <= set(report["by_task"]),
+            "need distinct development target and guard",
+        )
+        check(
+            parent["cases"][guard]["correct"] is True,
+            "the guard needs a baseline strict success",
+        )
+        return card, digest(raw), report, parent
+    staged_window = (
+        card["schema"] == "recipe-lab-schedule-v3"
+        and card.get("search_stage_sha256") is not None
+        and report.get("schema") == "recipe-lab-window-signature-v1"
+    )
+    if not staged_window and card["schema"] in (
+        "recipe-lab-schedule-v2",
+        "recipe-lab-schedule-v3",
+    ):
         report, parent = validated_plan(
             ledger, card, report, path.parent / card["candidate"]
         )
@@ -192,6 +416,8 @@ def _protocol(ledger, path):
         parent["cases"][guard]["correct"] is True,
         "the guard needs a baseline strict success",
     )
+    if staged_window:
+        gateway_evidence(path, card, actual, parent)
     return card, digest(raw), report, parent
 
 
@@ -202,7 +428,7 @@ def gateway_evidence(path, card, report, parent):
     check(
         meaningful(card.get("gateway_receipt"))
         and meaningful(card.get("gateway_receipt_sha256")),
-        "v1 cards require a real paired gateway receipt before issuing assignments",
+        "window signatures require a real paired gateway receipt before issuing assignments",
     )
     raw = (path.parent / card["gateway_receipt"]).read_bytes()
     check(
@@ -214,7 +440,7 @@ def gateway_evidence(path, card, report, parent):
         receipt.get("kind") == "real"
         and receipt.get("backend_mode") == "real"
         and receipt.get("passed") is True,
-        "v1 cards require a passing real gateway receipt before issuing assignments",
+        "window signatures require a passing real gateway receipt before issuing assignments",
     )
     check(
         receipt.get("source_sha") == report["candidate_sha256"]
@@ -251,9 +477,9 @@ def gateway_evidence(path, card, report, parent):
             )
         count = actual_count(row.get("roles"), "tool_results")
         check(count is not None, "gateway probe needs a visible tool-result count")
-        if lower <= count <= before:
+        if lower <= count <= min(before, after):
             retained += int(row["selected"] == parent_row["selected"])
-        elif before < count <= after or after < count <= before:
+        elif min(before, after) < count <= max(before, after):
             changed += int(row["selected"] != parent_row["selected"])
     check(
         retained > 0 and changed > 0,
@@ -335,6 +561,12 @@ def measurements_for(ledger, attempt, parent, config_hash):
         "strict": case["correct"],
         "seconds": case["seconds"],
         "timing_source": "dsh_agent_seconds",
+        "termination": case["termination"],
+        "usage": case.get("usage")
+        or execution_usage.receipt(
+            dsh=result.with_name("requests.jsonl").read_bytes(),
+            roles={row["strong_model"]: "strong"},
+        ),
         "run_fingerprints": files,
         "evidence": {"measurement": row["record_id"]},
     }
@@ -356,8 +588,18 @@ def invalid_attempt(attempt, parent, config_hash):
     packet_split(frozen, "dev")
     binding = read(root / "bindings" / task / (arm + ".json"))
     controls = parent["cases"][task]["controls"]
+    stable = {
+        k: frozen["cases"][task][k]
+        for k in (
+            "expected_criteria",
+            "instruction_sha256",
+            "image",
+            "author_agent_timeout_s",
+            "author_verifier_timeout_s",
+        )
+    }
     check(
-        canonical(frozen["cases"][task]) == canonical(controls["case"]),
+        canonical(stable) == canonical(controls["case"]),
         "invalid-run task mismatch",
     )
     assignment = attempt["assignment_id"]
@@ -436,11 +678,14 @@ def invalid_attempt(attempt, parent, config_hash):
         check(reason == "runner_error", "native execution protocol missing")
     if (folder / "provider.json").is_file():
         check_client(folder, parent["public_model"], controls["client_window"])
-    files = {
-        n: digest((folder / n).read_bytes())
-        for n in ("result.json", "requests.jsonl")
-        if (folder / n).is_file()
-    }
+    files = {}
+    requests = None
+    for name in ("result.json", "requests.jsonl"):
+        if (folder / name).is_file():
+            raw = (folder / name).read_bytes()
+            files[name] = digest(raw)
+            if name == "requests.jsonl":
+                requests = raw
     if len(files) != 2:  # noqa: PLR2004
         files.update(
             {
@@ -453,6 +698,18 @@ def invalid_attempt(attempt, parent, config_hash):
         "reason": reason,
         "seconds": (end["monotonic_ns"] - start["monotonic_ns"]) / 1_000_000_000,
         "timing_source": "driver_attempt_wall_seconds",
+        "termination": reason,
+        "usage": execution_usage.receipt(
+            dsh=requests,
+            config=config_hash,
+            roles={
+                parent["strong_model"]: "strong",
+                **({parent["fast_model"]: "fast"} if parent.get("fast_model") else {}),
+            },
+            **execution_usage.native_sources(
+                root.parent, task, len(frozen["cases"]) == 1, Path.read_bytes
+            ),
+        ),
         "run_fingerprints": files,
         "evidence": {"invalid_run": str(root.parent), "arm": arm, "file_sha256": meta},
     }
@@ -495,7 +752,7 @@ def collect(ledger, attempt, parent, report):
     }
 
 
-def decision(card, report, history):
+def decision(card, report, history, *, legacy_prefix_reason=False):
     cases = {}
     for item in history:
         if item["valid"]:
@@ -511,7 +768,20 @@ def decision(card, report, history):
             x["seconds"] for x in history if not x["valid"]
         ),
     }
-    if not report["by_task"][target]["changed"]:
+    target_prefix = report["by_task"][target]
+    if not target_prefix["changed"]:
+        if not legacy_prefix_reason and (
+            target_prefix.get("unknown", 0) > 0 or target_prefix.get("observed") == 0
+        ):
+            return {
+                **result,
+                "status": "defer",
+                "reason": "insufficient target prefix coverage",
+                "target_prefix_coverage": {
+                    "observed": target_prefix.get("observed", 0),
+                    "unknown": target_prefix.get("unknown", 0),
+                },
+            }
         return {
             **result,
             "status": "defer",
@@ -607,17 +877,38 @@ def decision(card, report, history):
             "repeat_tasks": unstable,
         }
     saved = math.fsum(s["joint_seconds_saved"] for s in stats.values())
-    status = "advance" if gains > 0 or saved > 0 else "revise"
-    return {
+    mde = card.get("mde_seconds")
+    within_noise = bool(
+        gains == 0
+        and type(mde) in (int, float)
+        and math.isfinite(mde)
+        and abs(saved) < mde
+    )
+    if gains > 0:
+        status = "advance"
+    elif within_noise:
+        status = "revise"
+    elif saved > 0:
+        status = "advance"
+    else:
+        status = "revise"
+    result = {
         **result,
         "status": status,
-        "reason": "paired development comparison",
+        "reason": (
+            "paired difference within MDE"
+            if within_noise
+            else "paired development comparison"
+        ),
         "consequence": card["decisions"][status],
     }
+    if within_noise:
+        result["within_noise"] = True
+    return result
 
 
-def assigned_plan(card, report, history, enrollment):
-    plan = decision(card, report, history)
+def assigned_plan(card, report, history, enrollment, *, legacy_prefix_reason=False):
+    plan = decision(card, report, history, legacy_prefix_reason=legacy_prefix_reason)
     if plan["status"] == "run":
         slot = plan["next"]
         slot["assignment_id"] = digest(
@@ -680,6 +971,11 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
             "task outside development card",
         )
         item = collect(ledger, attempt, parent, report)
+        # Keep pre-accounting frozen attempts byte-for-byte replayable.
+        previous = old or physical.get(item["episode_sha256"])
+        if previous is not None and "usage" not in previous:
+            item.pop("usage", None)
+            item.pop("termination", None)
         identity = item["episode_sha256"]
         check(
             identity not in state["historical_episodes"],
@@ -720,6 +1016,7 @@ def trial_stage(card, report, parent, *, episode_cap):
 
 def schedule(ledger, args):
     from recipe_lab.loop import writer_lock  # noqa: PLC0415
+    from recipe_lab.search.baselines import schedule_context  # noqa: PLC0415
     from recipe_lab.search.search_accounting import (  # noqa: PLC0415
         after_trial,
         before_trial,
@@ -747,11 +1044,24 @@ def schedule(ledger, args):
             card["study"],
             card_hash,
             report["candidate_sha256"],
+            signature=report,
             stage=trial_stage(
                 card,
                 report,
                 parent,
                 episode_cap=parse(args.card.read_bytes())["budget_episodes"],
+            ),
+            binding=(
+                (
+                    sha(card["search_stage_sha256"]),
+                    card["tree_node"]["class_id"],
+                    card["mode"],
+                    card["allocator_receipt"],
+                    args.card,
+                )
+                if card["schema"] == "recipe-lab-schedule-v3"
+                and "search_stage_sha256" in card
+                else None
             ),
         )
         search_token = registration["enrollment"] if registration else None
@@ -762,6 +1072,7 @@ def schedule(ledger, args):
                 "legacy nonempty schedule lacks prospective assignments; retain as historical",
             )
             state["enrollment"] = secrets.token_hex(32)
+            state["prefix_diagnostics_version"] = 2
             state["historical_episodes"] = historical_episodes(ledger)
             if search_token is not None:
                 state["search_enrollment"] = search_token
@@ -771,8 +1082,18 @@ def schedule(ledger, args):
                 "search enrollment differs from scheduled study",
             )
         replay = replay_attempts(ledger, card, report, parent, state, args.attempt)
+        plan = assigned_plan(
+            card,
+            report,
+            replay,
+            state["enrollment"],
+            legacy_prefix_reason="prefix_diagnostics_version" not in state,
+        )
         if enroll or len(replay) != len(history):
             state["attempts"] = replay
+            if plan["status"] != "run":
+                state["completed_after_record"] = ledger.rows()[-1]["record_id"]
+                state["completed_at_ns"] = time.time_ns()
             with tempfile.NamedTemporaryFile(dir=workspace, delete=False) as f:
                 staging = Path(f.name)
             try:
@@ -780,13 +1101,22 @@ def schedule(ledger, args):
                 os.replace(staging, path)
             finally:
                 staging.unlink(missing_ok=True)
-        plan = assigned_plan(card, report, replay, state["enrollment"])
+        context = schedule_context(
+            ledger, card, parent, replay, report["candidate_sha256"]
+        )
         after_trial(
-            ledger, card["study"], card_hash, plan["status"], plan["spent_episodes"]
+            ledger,
+            card["study"],
+            card_hash,
+            plan["status"],
+            plan["spent_episodes"],
+            history=replay,
+            baseline_acceptance=context.get("baseline_acceptance"),
         )
         return {
             "study": card["study"],
             "card_sha256": card_hash,
             "state": str(path.resolve()),
+            **context,
             **plan,
         }

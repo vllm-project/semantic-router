@@ -150,6 +150,7 @@ func (req IntentRequest) resolveSignalInputWith(selector *routinginput.Selector)
 			input.requestFacts.InputModality.TextContentCount = 1
 		}
 		input.semanticRequest = req.neutralSelectionRequest(fallbackText(rawText, useTopLevelTextFallback))
+		input.requestFacts.ToolEvidence = classification.RequestToolEvidence(input.semanticRequest)
 		// invalid_tool_call is computed from the same neutral request the
 		// data plane reads, so a preview matches live routing.
 		input.conversationFacts.InvalidToolCalls = classification.InvalidRecentToolCalls(input.semanticRequest)

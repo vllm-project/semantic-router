@@ -7370,6 +7370,14 @@
         "tool_results": {
           "type": "boolean"
         },
+        "recent_tool_calls": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 0
+        },
+        "active_tool_failures": {
+          "type": "boolean"
+        },
         "max_state_bytes": {
           "type": "integer"
         },

@@ -82,6 +82,29 @@ def targets(recipe):
     return result
 
 
+def edit_space(target, recipe_name, base_sha, public):
+    return {
+        "schema": "recipe-lab-projection-space-v1",
+        "action": "projection_boundary",
+        "base_config_sha256": base_sha,
+        "public_model": public,
+        "recipe": recipe_name,
+        "mapping": target["mapping"],
+        "upper_band": target["upper_band"],
+        "lower_band": target["lower_band"],
+        "before": target["current"],
+        "allowed_values": target["classes"],
+    }
+
+
+def class_id(target, value, boundaries):
+    """Keep single-boundary IDs stable and distinguish edits to adjacent cuts."""
+    mapping = target["mapping"]
+    if sum(item["mapping"] == mapping for item in boundaries) > 1:
+        mapping = f"{mapping}:{target['upper_band']}:{target['lower_band']}"
+    return f"projection:{mapping}:{float(value)!r}"
+
+
 def apply_projection(doc, raw, *, public_model, config_sha256, value):
     space = space_mapping(raw)
     identity = ("public_model", "recipe", "mapping", "upper_band", "lower_band")

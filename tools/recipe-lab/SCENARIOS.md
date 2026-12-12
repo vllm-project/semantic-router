@@ -14,7 +14,7 @@ A team has one fast text model and one stronger model that can call tools. Its c
 Use the v0.5 provider configuration for the two connected models. Set `PROVIDERS` to that file, `FAST` and `STRONG` to its provider model names, `PUBLIC` to the name clients will request, and `ROUTER` to the Router executable paired with your `vllm-sr` CLI. The provider entries must declare actual capabilities and context and output limits. This example binds tools to the strong backend.
 
 ```bash
-python tools/recipe-lab/recipe_lab/speed_draft.py \
+recipe-lab draft \
   --providers "$PROVIDERS" --fast "$FAST" --strong "$STRONG" \
   --tool-model "$STRONG" --public-model "$PUBLIC" \
   --vllm-sr vllm-sr --router "$ROUTER" --out "$WORK/draft"
@@ -41,7 +41,7 @@ For a client that advertises tools, also let it execute a harmless function and 
 
 ## Tune Speed using an existing sr-bench development run
 
-Suppose your team already benchmarks a Speed deployment and its two direct models. Use the sr-bench service and store that own those results. The native CLI discovers the local stack, or accepts `SR_BENCH_URL` and `SR_BENCH_STORE`. Get the run ID and target IDs from `vllm-sr benchmark show "$DEV_RUN"`. The [sr-bench guide](../agent/skills/vllm-sr-agent-operations/references/sr-bench.md) covers creating a shared live baseline. Register the routed target with `capture_recipe: true`. Authorize the benchmark worker to read the Router's debug trace on this test instance. The worker checks the active configuration hash in that trace on each routed request. A successful chat response alone cannot provide that evidence. Keep the original recipe and the direct strong model in your comparison design if both matter for adoption.
+Suppose your team already benchmarks a Speed deployment and its two direct models. Use your team's sr-bench service and store. The native CLI discovers the local stack, or accepts `SR_BENCH_URL` and `SR_BENCH_STORE`. Get the run ID and target IDs from `vllm-sr benchmark show "$DEV_RUN"`. The [sr-bench guide](../agent/skills/vllm-sr-agent-operations/references/sr-bench.md) covers creating a shared live baseline. Register the routed target with `capture_recipe: true`. Authorize the benchmark worker to read the Router's debug trace on this test instance. The worker checks the active configuration hash in that trace on each routed request. A successful chat response alone cannot provide that evidence. Keep the original recipe and the direct strong model in your comparison design if both matter for adoption.
 
 Use the benchmark CLI and worker from the same release as the Router. When registering a target on the worker host, use `vllm-sr benchmark --store "$WORKER_STORE" target register --help` for that store. Verify the target is visible via `vllm-sr benchmark --url "$SR_BENCH_URL" target list`. A local registration in another store cannot be used by this worker.
 
@@ -61,6 +61,62 @@ Check `output_policy`, the requested output limit and both finish reasons in the
 If the result is `proposed`, the candidate is a development proposal, not an adoption claim. Freeze it like any other candidate configuration and let it earn a verdict in the recipe-lab loop: evaluate it in the replay tier against the parent's recorded routing (`recipe-lab run` with `--candidates "$WORK/candidate.yaml" --proposer agent:recipe-tuner`), then confirm it live with the sr-bench verifier (`recipe-lab verify`) or compare two recorded runs (`recipe-lab live-verdict`) with the contract's guard floors. The [recipe-lab skill](../agent/skills/recipe-lab-loop/SKILL.md) walks that loop end to end.
 
 Freeze the chosen candidate and the adoption criteria before revealing any holdout grades: only `recipe-lab verify --final` (or `live-verdict --final`) may touch `frozen_test`. Record both comparisons and deliver the package that satisfies the criteria. The development verdict alone cannot establish a holdout gain.
+
+## Bring graded runs from your own harness
+
+Suppose the parent recipe is already deployed and your harness produces one
+graded directory per task. The adapter only exports evidence; it must not
+rewrite the configuration or the grade.
+
+Freeze the bytes you actually deployed and import the baseline. Here `$RUN` is
+the adapter's frozen export (`RUN/dsh/...`), not the raw harness directory:
+
+```bash
+sha256sum "$PARENT"
+lab record --run "$RUN" --arm parent --config "$PARENT" --split dev \
+  --public-model "$PUBLIC" --strong "$STRONG" \
+  --hypothesis 'Freeze the parent baseline'
+```
+
+`record` accepts the DSH receipt layout only. If the runner cannot emit that
+layout, export the audited matrix instead. The manifest declares the complete
+grid and the sibling scores file carries one row per episode. Use the same
+task, grader, controls and policy bytes for every repeat.
+
+```json
+{"study":"parent-baseline","split":"dev","tasks":["task-1","task-2"],
+ "arms":["parent"],"repeats":[1,2],"scores":"scores.json","scores_sha256":"…"}
+```
+
+```json
+{"study":"parent-baseline","split":"dev","task":"task-1","arm":"parent","repeat":1,
+ "strict":true,"seconds":214.0,"assessment":"valid","controls_sha256":"…",
+ "policy_sha256":"…","episode_sha256":"…"}
+```
+
+Read it before planning:
+
+```bash
+lab screen-dev --manifest "$DEV_MANIFEST" --max-seconds 600
+lab plan-dev --base "$PARENT_RECORD" --fast "$FAST" --anchor "$HAND_TUNED"
+lab propose --base "$PARENT_RECORD" --recipe "$EDITED" --out "$WORK/candidate.yaml"
+```
+
+Then run the paired study. The card names the target and guard; the adapter
+writes `next.assignment_id` into the execution binding before launching, and
+imports the graded run:
+
+```bash
+lab schedule --card "$CARD"
+lab schedule --card "$CARD" --attempt "$ATTEMPT"
+lab decision-summary --card "$CARD"
+```
+
+For a tree-guided study, export the tree with `lab tree`/`lab state`, use a
+`recipe-lab-schedule-v3` card, and let `lab decide` select the allocator class
+before the adapter runs it. [Evidence formats](REFERENCE.md#runner-result-formats)
+and [custom parent requirements](REFERENCE.md#use-your-own-parent-configuration)
+explain what the Lab verifies.
 
 ## Adapt a hand-tuned rule to a new deployment
 
@@ -110,7 +166,7 @@ lab schedule --card "$CARD" --attempt "$ATTEMPT"
 lab decision-summary --card "$CARD"
 ```
 
-Start with the strict grades on the guard and target. If the guard loses a previously reproducible success, `drop` retains the parent. If the same task alternates between paired wins and losses, `defer` can request a repeat even when the other task completed faster. For an `advance` decision, confirm the frozen configuration on previously unused tasks against the original SR and the direct strong model. To evaluate how well the **search method** selects recipes, enroll the three methods before the first trial. [Search enrollment and independent evaluation](SEARCH.md#compare-three-search-methods)
+Start with the strict grades on the guard and target. If the guard loses a previously reproducible success, `drop` retains the parent. If the same task alternates between paired wins and losses, `defer` can request a repeat even when the other task completed faster. For an `advance` decision, confirm the frozen configuration on previously unused tasks against the original SR and the direct strong model. To evaluate how well the **search method** selects recipes, enroll the declared methods before the first trial. [Search enrollment and independent evaluation](SEARCH.md#compare-search-methods)
 
 ## Run the examples with synthetic receipts
 

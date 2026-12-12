@@ -7,7 +7,9 @@ from types import SimpleNamespace
 
 import yaml
 
+from recipe_lab.actions import edit_spaces, semantic_space
 from recipe_lab.actions.semantic_depth import add_candidate
+from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core.loop_evidence import (
     check,
     digest,
@@ -23,6 +25,7 @@ from recipe_lab.planning.planning_space import (
     extract_reference,
     render_handoff,
 )
+from recipe_lab.search import exposure, interactions, mode_control, parameter_space
 
 
 def add_arguments(subs):
@@ -35,7 +38,12 @@ def add_arguments(subs):
     inventory.add_argument(
         "--signal-evidence",
         type=Path,
-        help="signal-evidence packet used to count re-routed requests per edit class",
+        help="derive projection cuts and count re-routed requests from this packet",
+    )
+    inventory.add_argument(
+        "--prefixes",
+        metavar="ID",
+        help="development measurement scoping exposure to its tasks",
     )
     dev = subs.add_parser(
         "plan-dev", help="rank candidate probes using verified development requests"
@@ -131,7 +139,7 @@ def add_arguments(subs):
             type=Path,
             action="append",
             default=[],
-            help="enumerate allowed values of a pinned native edit space",
+            help="native edit declaration, directory of declarations or pinned manifest",
         )
 
 
@@ -239,13 +247,32 @@ def reference_candidate(
     }
 
 
-def inventory_for(doc, source_sha, public, strong, args):
+def inventory_for(doc, source_sha, public, strong, args, scope=None):
     fast = args.fast
+    files, declared = edit_spaces.resolve(args.edit_space)
+    joint_files = [
+        (path, space_mapping(raw))
+        for path, raw in files
+        if space_mapping(raw).get("action") == "joint_edit"
+    ]
+    single_files = [
+        (path, raw)
+        for path, raw in files
+        if space_mapping(raw).get("action") != "joint_edit"
+    ]
     rendered = {}
-    space = build_space(
-        doc, public_model=public, strong=strong, fast=fast, rendered=rendered
-    )
     packet = getattr(args, "signal_evidence", None)
+    scores = semantic_space.read_scores(packet, scope=scope) if packet else None
+    space = build_space(
+        doc,
+        public_model=public,
+        strong=strong,
+        fast=fast,
+        semantic_scores=scores,
+        rendered=rendered,
+    )
+    if files:
+        space["edit_spaces"] = declared
     if packet:
         from recipe_lab.search.exposure import annotate  # noqa: PLC0415
 
@@ -257,33 +284,106 @@ def inventory_for(doc, source_sha, public, strong, args):
             strong=strong,
             fast=fast,
             base_sha=source_sha,
+            scope=scope,
+            edit_spaces=[raw for _, raw in single_files],
+            frozen=declared["pinned"],
         )
     cards = model_cards(doc)
     recipe = require_isolated(doc, public)
     candidates = list(space["candidates"])
     configs = {key: value.encode("utf-8") for key, value in rendered.items()}
-    if args.edit_space:
-        from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
+    from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
+    from recipe_lab.search.exposure import automatic_spaces  # noqa: PLC0415
 
-        used = set()
-        for path in args.edit_space:
-            raw_space = path.read_bytes()
-            space_sha = digest(raw_space)
-            check(space_sha not in used, "duplicate edit space")
-            used.add(space_sha)
-            for item, draft in native_edits(
+    automatic = (
+        []
+        if declared["pinned"]
+        else automatic_spaces(space["inventory"], source_sha, public)
+    )
+    seen_configs = set()
+    proposals = {}
+    for path, raw_space in [*single_files, *((None, raw) for raw in automatic)]:
+        for item, draft in native_edits(
+            doc,
+            raw_space,
+            base_sha=source_sha,
+            public_model=public,
+            strong=strong,
+            fast=fast,
+        ):
+            payload = yaml.safe_dump(
+                draft, sort_keys=False, allow_unicode=True
+            ).encode()
+            fingerprint = digest(payload)
+            if fingerprint in seen_configs:
+                continue
+            seen_configs.add(fingerprint)
+            edit = item["edit"]
+            family = parameter_space.ACTION_FAMILY[edit["action"]]
+            class_id = parameter_space.edit_class(
+                family,
+                edit,
+                space["inventory"]["projection_boundaries"],
+                parameter_space.window_sites(space["inventory"]),
+            )
+            proposals[class_id] = (
+                fingerprint,
+                {"space": space_mapping(raw_space), "value": item["value"]},
+            )
+            if path is None:
+                item.update(
+                    source="discovered_edit_space", edit_space=space_mapping(raw_space)
+                )
+            else:
+                item["space_file"] = path.name
+            configs[item["id"]] = payload
+            candidates.append(item)
+    if packet and scope and (proposals or joint_files):
+        _, rows = exposure.load(packet, expected_config=source_sha)
+        pairs, report = interactions.discover(
+            doc,
+            proposals,
+            rows,
+            scope,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=source_sha,
+            declared=[joint for _, joint in joint_files],
+            pinned=declared["pinned"],
+        )
+        space["interactions"] = report
+        seen_behavior = set()
+        for _, pair in sorted(pairs.items()):
+            if pair["route_digest"] in seen_behavior:
+                continue
+            seen_behavior.add(pair["route_digest"])
+            declaration = pair["proposal"]["space"]
+            plan = json.dumps(declaration, sort_keys=True).encode()
+            [(item, draft)] = native_edits(
                 doc,
-                raw_space,
+                plan,
                 base_sha=source_sha,
                 public_model=public,
                 strong=strong,
                 fast=fast,
-            ):
-                item["space_file"] = path.name
-                configs[item["id"]] = yaml.safe_dump(
-                    draft, sort_keys=False, allow_unicode=True
-                ).encode("utf-8")
-                candidates.append(item)
+            )
+            source = next(
+                (path for path, raw in joint_files if raw == declaration), None
+            )
+            if source is not None:
+                item["space_file"] = source.name
+            else:
+                item.update(source="four_way_replay", edit_space=declaration)
+            configs[item["id"]] = yaml.safe_dump(
+                draft, sort_keys=False, allow_unicode=True
+            ).encode()
+            candidates.append(item)
+    elif joint_files:
+        space["interactions"] = {
+            "status": "insufficient_evidence",
+            "reason": "no scoped development prefix packet",
+        }
     refs = [(None, path) for path in args.reference]
     refs.extend((entry, Path(path)) for entry, path in args.reference_entry)
     if args.reference_library:
@@ -354,6 +454,17 @@ def inventory_for(doc, source_sha, public, strong, args):
             ):
                 configs[item["id"]] = raw
         candidates.append(item)
+    if declared["pinned"]:
+        candidates = [
+            item
+            for item in candidates
+            if item.get("source") == "config" or item.get("space_file")
+        ]
+        configs = {
+            item["id"]: configs[item["id"]]
+            for item in candidates
+            if item["id"] in configs
+        }
     for item in candidates:
         key = item["id"]
         predicate = item.get("predicate") or {}
@@ -818,18 +929,6 @@ def next_probe(choices, evidence, space, feedback):
                 "action": "inspect_backend_limits",
                 "reason": "matched requests exceed a declared limit",
             }
-        sites = [
-            site
-            for site in space["inventory"].get("semantic_thresholds", [])
-            if site.get("shape") == "ordered_fallback"
-        ]
-        if sites and not space.get("depth_evidence"):
-            return {
-                "action": "collect_depth_observations",
-                "signals": [site["signal"] for site in sites],
-                "reason": "need complete development scores, competing decisions and fast eligibility for a passing task",
-                "input": "--depth-evidence",
-            }
         opaque = next(
             (
                 c
@@ -840,6 +939,25 @@ def next_probe(choices, evidence, space, feedback):
             ),
             None,
         )
+        sites = [
+            site
+            for site in space["inventory"].get("semantic_thresholds", [])
+            if site.get("shape") == "ordered_fallback"
+        ]
+        if sites and (
+            not space.get("depth_evidence")
+            or opaque is None
+            or opaque.get("source") == "discovered_edit_space"
+        ):
+            return {
+                "action": "collect_depth_observations",
+                "signals": [site["signal"] for site in sites],
+                "reason": space.get("depth_evidence", {}).get(
+                    "reason",
+                    "need complete development scores, competing decisions and fast eligibility for a passing task",
+                ),
+                "input": "--depth-evidence",
+            }
         if opaque:
             parent = min(passing, key=lambda r: (r["parent_seconds"], r["task"]))
             return {
@@ -1163,9 +1281,19 @@ def run(ledger, args):
     )
 
     if args.cmd == "plan-space":
+        scope = None
+        if getattr(args, "prefixes", None):
+            from recipe_lab.search.exposure import request_scope  # noqa: PLC0415
+
+            scope = request_scope(ledger.measure(args.prefixes))
         raw = args.config.read_bytes()
         space, _ = inventory_for(
-            yaml.safe_load(raw), digest(raw), args.public_model, args.strong, args
+            yaml.safe_load(raw),
+            digest(raw),
+            args.public_model,
+            args.strong,
+            args,
+            scope=scope,
         )
         return space
     if not isinstance(ledger, DevelopmentSnapshot):
@@ -1198,6 +1326,7 @@ def run(ledger, args):
         space, tasks, cards, feedback, depth_observations
     )
     step = next_probe(choices, evidence, space, feedback)
+    step = {**step, "mode": mode_control.ACTION_MODES.get(step["action"], "EXPLOIT")}
     proposal = step
     if args.probe_receipt:
         check(
@@ -1213,6 +1342,10 @@ def run(ledger, args):
             configs[step["candidate"]],
             args.probe_config,
         )
+        step = {
+            **step,
+            "mode": mode_control.ACTION_MODES.get(step["action"], "EXPLOIT"),
+        }
     if args.out_candidate:
         check(
             proposal["action"] in ("probe_public_route", "compare_gateway_decisions")

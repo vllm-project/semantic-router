@@ -53,6 +53,13 @@ pip install -e '.[dev]'
 | `propose-session-policy` | AG6: cause-keyed one-variable session-protection candidates from a diagnosis or route-replay summary; drift releases and rejected selections come back as handoffs, not knobs |
 | `run-agentic` | AG2: drive a real agent client (headless Claude Code) over a task file through one target, one session per task |
 | `judge-agentic` | AG2: judge a run-agentic directory with the SWE-bench official harness -> sr-bench-shaped per-task results |
+| `draft` | create a dataset-free, fixed-binding derivative of the installed Speed recipe |
+| `loop` | drive the development ledger: `record`, `next`, `tree`, `state`, `plan-space`, `plan-dev`, `propose`, `schedule`, `decision-summary`, `headroom`, `screen-dev` and the search commands |
+| `next` | export development attribution, casebook references and the next check as JSON |
+| `report` | write a Markdown handoff from explicitly selected saved evidence |
+| `provenance` | emit the `recipe-lab-run-v1` provenance manifest from a ledger |
+| `record-draft` | draft a promotion package from the latest live PASS record |
+| `score-candidate` | score one deployed candidate against a saved sr-bench baseline run |
 
 Worked examples with a runnable spec and records live in
 [`examples/`](examples/):
@@ -238,6 +245,10 @@ recipe-lab loop --workspace "$WORK" record --run "$RUN" --arm speed \
   --config "$CONFIG" --public-model "$PUBLIC" --strong "$STRONG" \
   --hypothesis "Measure tool-result traffic on the strong model"
 recipe-lab loop --workspace "$WORK" next > "$WORK/next.json"
+recipe-lab loop --workspace "$WORK" tree --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/tree.json"
+recipe-lab loop --workspace "$WORK" state --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/state.json"
 recipe-lab loop --workspace "$WORK" plan-space --config "$CONFIG" \
   --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" --anchor "$HAND_TUNED"
 recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" \
@@ -248,8 +259,63 @@ recipe-lab loop --workspace "$WORK" schedule --card card.json
 recipe-lab loop --workspace "$WORK" decision-summary --card card.json
 ```
 
-`record` imports one independently graded arm behind its fingerprint; `next`
-exports development attribution with related casebook references;
+`record` imports one arm behind its fingerprint. Include the predeclared task
+IDs as `planned_tasks` in `dsh/frozen.json` to require exactly that denominator.
+Keep missing runs and infrastructure failures in the experiment's coverage
+report and retry them before recording a complete arm.
+
+For an AgentBench task that exhausted its step, time or output budget
+or stopped after repeated invalid tool arguments,
+the frozen case may include an `undelivered` map. Pin the
+SHA-256 of each native receipt copied into the episode's `main/` directory:
+`task-result.json` (the original task result), `dsh-run-status.json` and
+`model.patch`. Keep the usual prompt, image, expected criteria, declared
+timeouts, binding and request evidence. Set the normalized result's
+`termination` to the matching `agent_step_limit`, `timeout`, `max_tokens` or
+`validation_error_loop` and retain the measured duration. Omit judge fields
+and the independent grade file.
+The importer requires a failed task, matching native stop evidence,
+matching patch presence, byte count and export status, successful request
+receipts and, for timeout, elapsed time at least the declared agent deadline.
+
+For `validation_error_loop`, also copy and pin `dsh.stdout.log`. Recipe Lab
+supports the single-lead DSH invalid-argument failure. The session, bridge
+failure and final turn error must agree. The log must link tool calls to
+results by ID and show the same tool and argument error at least four times
+in the last eight results. Keep other validation failures in the coverage
+report until their evidence can be verified.
+
+Each stop counts as a strict delivery failure with null test counts. An empty
+patch has `grade_status: not_run_no_submission`. An exported patch has
+`grade_status: not_run_residual_patch` and a `patch_sha256`.
+
+To attach an independent diagnostic grade for an exported patch, pin two
+additional files in the same map. Save the original verifier report as
+`posthoc-report.json`. In `posthoc.json` supply `instance_id`, `patch_sha256`,
+`judge_exit` (zero), `report_sha256` and `score` (the usual `correct` and
+`criteria` against the planned tests). The adapter verifies the native
+verdict and converts its report to that score. Recipe Lab checks the hashes,
+task identity, exit status and complete criteria. Both files are optional
+as a pair. A later grade requires a new frozen packet.
+
+`record` stores that result under `posthoc_grade`. For comparisons with
+undelivered tasks, `compare` reports strict passes, budget stops, residual patches,
+reviewed patches and diagnostic passes for each arm under `delivery`.
+An arm with verified validation stops also has an `agent_stops` count.
+Only strict delivery counts toward wins, losses, paired timings and advancement.
+Graded submissions still require the complete independent grade.
+
+`next` exports development attribution with related casebook references and, with
+`--memory selective`, the three-part agent context (ancestor path, Pareto
+front and recent reflections); `tree`
+derives the read-only search tree (root, edit family, equivalence class,
+completed study, cross-root ancestry) from the same ledger and cards;
+`--signal-evidence` adds each class's changed-request signature and exposure
+seconds, prunes zero-behavior classes, and lets `recipe_lab/search/control_map.yaml`
+declare and verify every family's ordered flag and direction; `state` turns
+that tree into the F1–F7 posture features and a rule-based
+`STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT` diagnosis (missing evidence stays `null`;
+F1 needs a headroom matrix with `mde.independent_tasks >= 8`);
 `plan-space` inventories the deployed recipe and its supported edits;
 `plan-dev` ranks candidate probes on verified request prefixes; `propose`
 materializes a bounded edit (typed `--space` values or a recipe replacement);
@@ -260,11 +326,75 @@ measurements without a completed schedule card, and keep report delivery on
 stderr. The workflow and its receipts are documented in
 [SCENARIOS.md](SCENARIOS.md) and [REFERENCE.md](REFERENCE.md#optimize-a-deployed-v05-recipe).
 
+With a signal packet, `tree.evidence.parent_diagnostics` describes the current
+development parent. It groups SystemOne scores, label counts, explicit errors
+and timeouts by task and observed stage. Sample request and replay IDs locate
+the source record. Inspect its retained request body, the named question in the
+parent recipe and any scan-coverage receipt to investigate a concentrated
+label. Prompt capture truncation describes the archived text. The exact input
+seen by the classifier requires model-side evidence when absent from replay.
+
+Each condition has its own rule path. The report forces that occurrence false
+and replays priority selection, recording covering rules, branch transitions,
+model switches and same-model execution settings. `impact` is null when any
+scoped request lacks the evidence needed for that counterfactual.
+`observed_impact` and `evaluated` describe the decidable subset.
+
+## Bring your own recipe and benchmark
+
+Recipe Lab does not run your benchmark. Three roles stay separate:
+
+- **You** deploy the exact recipe and run your own harness, keeping each
+  task's selection, transcript and independent grade.
+- **The benchmark adapter** launches the stock agent, invokes the grader and
+  exports evidence in one of the supported formats. For a scheduled study it
+  also writes the assignment ID into the execution binding before launch.
+- **Recipe Lab** chooses tasks, verifies receipts, compares results and
+  records the decision.
+
+1. **Freeze the parent.** Pick one canonical v0.5 file, record
+   `sha256sum "$PARENT"`, and do not edit those bytes during the study. Any
+   recipe works, not only Speed; see [custom parent
+   requirements](REFERENCE.md#use-your-own-parent-configuration).
+2. **Measure in your environment.** Deploy that file and run the stock agent
+   with your harness. Keep the frozen task packet, per-task logs and the
+   independent grader output.
+3. **Export evidence.** If your runner can emit DSH receipts (`frozen.json`,
+   per-task `protocol/provider/result/grade/requests` and `bindings`), import
+   them with `record`. Otherwise export the audited matrix and read it with
+   `headroom` or `screen-dev`. The Lab validates the files; it does not
+   convert arbitrary traces. See [runner result
+   formats](REFERENCE.md#runner-result-formats).
+4. **Import the baseline.** `record` returns one measurement ID; a matrix
+   manifest is read in place. `tree` and `state` then derive the read-only
+   search tree and posture from the same ledger.
+5. **Plan and propose.** `plan-space` inventories the recipe, `plan-dev`
+   ranks probes, and `propose --base ... --recipe` submits a hand-edited
+   candidate. `capture` and `decide` add live evidence and an allocator choice
+   for a tree-guided study.
+6. **Run a paired study.** `schedule --card` issues `next.assignment_id`; the
+   adapter writes it into the binding, runs the baseline or candidate task,
+   and imports the graded result. Then call `schedule --card --attempt` and
+   `decision-summary`.
+
+## Custom parent configuration
+
+The parent does not have to be the built-in Speed recipe. Any canonical v0.5
+document works if one entrypoint serves the public model you call, the target
+recipe is not shared with another public name, the provider cards declare
+their capabilities and limits, and the measured bytes stay unchanged. Freeze
+and import it with `record` (or the matrix) before planning, then use
+`plan-space --config "$PARENT"`, `plan-dev --base "$PARENT_ID"` and
+`propose --base "$PARENT_ID" --recipe "$EDITED"`. A comparison requires the
+same deployment outside the target recipe; [the parent
+section](REFERENCE.md#use-your-own-parent-configuration) lists the exact
+requirements and commands.
+
 ## Matched-budget search evaluation
 
 To evaluate the optimizer itself, `search-preflight` checks the common search
-space and allocations. `search-enroll` reserves the three methods' trial
-slots. `search-freeze` fixes each selected configuration and the controls
+space and allocations. `search-enroll` reserves each declared method's trial
+slots (a v2 protocol adds `tree_guided`). `search-freeze` fixes each selected configuration and the controls
 before `improver-eval` scores the held-out tasks. To evaluate a change to the
 agent's skill, `skill-replay` compares two versions on the same historical
 development evidence. [Search and evaluation guide](SEARCH.md)
@@ -488,7 +618,7 @@ not the chosen key, so the condition is reported as unknown rather than guessed.
 
 ## Agent-driven loop
 
-The [recipe-lab-loop skill](../../agent/skills/recipe-lab-loop/SKILL.md)
+The [recipe-lab-loop skill](../agent/skills/recipe-lab-loop/SKILL.md)
 packages this workflow for coding agents: read the evidence (`next`), propose
 one candidate, evaluate, record the verdict. A candidate the agent authored
 itself is submitted like any proposer output - pass the config through
@@ -499,12 +629,13 @@ the tag is recorded verbatim in the ledger provenance and is filterable in
 
 ## Scope of this slice
 
-This slice owns the replay tier and the live tier: contracts
-(spec/candidate/gates/budget/constraints), splits, the answer bank, the
-deterministic proposers, replay evaluation through the real router, the
-ledger, sr-bench integration and the three-state live verdict. Reports,
-context export and provenance manifests arrive with
-[sub-issue 4](https://github.com/vllm-project/semantic-router/issues/5492).
+This checkout owns the replay tier, the live tier and the development loop:
+contracts (spec/candidate/gates/budget/constraints), splits, the answer bank,
+the deterministic proposers, replay evaluation through the real router, the
+ledger, sr-bench integration, the three-state live verdict, and the
+development loop (record, planning, paired scheduling, search tree, casebook,
+headroom/screening and matched-budget search evaluation). Reports, context
+export and provenance manifests are included and described above.
 
 ## Tests
 

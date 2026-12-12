@@ -69,7 +69,8 @@ def _signal_lists(record):
     kept = {}
     for key in SIGNAL_LISTS:
         value = signals.get(key)
-        if isinstance(value, list) and value:
+        # An explicit empty match list is different from a missing capture.
+        if isinstance(value, list):
             kept[key] = [item for item in value if isinstance(item, str)]
     return {key: kept[key] for key in sorted(kept)}
 
@@ -103,6 +104,86 @@ def _exclusion(record):
     return None
 
 
+def _provider_bound_demand(diagnostics):
+    """Keep one unambiguous router estimate for the dispatched request."""
+    snapshots = diagnostics.get("request_demand_snapshots")
+    if not isinstance(snapshots, list):
+        return {}
+    bound = [
+        row
+        for row in snapshots
+        if isinstance(row, dict) and row.get("stage") == "provider_bound"
+    ]
+    if len(bound) != 1 or bound[0].get("total_demand_known") is not True:
+        return {}
+    total = bound[0].get("total_demand_tokens")
+    reserve = bound[0].get("reserved_output_tokens")
+    if type(total) is not int or total < 0:
+        return {}
+    fields = {"provider_bound_demand_tokens": total}
+    if reserve is not None:
+        if type(reserve) is not int or not 0 <= reserve <= total:
+            return {}
+        fields["provider_bound_reserved_output_tokens"] = reserve
+    return fields
+
+
+def _diagnostic_fields(record):
+    """Keep trace references and observed input stage without copying prompt text."""
+    diagnostics = record.get("route_diagnostics") or {}
+    extra = _provider_bound_demand(diagnostics)
+    errors = diagnostics.get("signal_errors") or {}
+    if errors:
+        extra["signal_errors"] = {
+            name: (
+                "timeout"
+                if any(
+                    term in str(reason).lower()
+                    for term in ("timeout", "timed out", "deadline")
+                )
+                else "error"
+            )
+            for name, reason in errors.items()
+        }
+    phase = diagnostics.get("session_phase")
+    body = record.get("request_body")
+    if phase:
+        extra["stage"] = f"session:{phase}"
+    elif body and not record.get("request_body_truncated"):
+        try:
+            wire = json.loads(body) if isinstance(body, str) else body
+        except ValueError:
+            wire = None
+        messages = wire.get("messages") if isinstance(wire, dict) else None
+        if isinstance(messages, list) and messages and isinstance(messages[-1], dict):
+            role = messages[-1].get("role")
+            if role in ("system", "developer", "user", "assistant", "tool", "function"):
+                extra["stage"] = f"last_message:{role}"
+    for key in (
+        "request_body_truncated",
+        "prompt_truncated",
+        "prompt_original_bytes",
+        "prompt_tokens",
+        "completion_tokens",
+    ):
+        if key in record:
+            extra[key] = record[key]
+    for key in ("reasoning_mode", "reasoning_effort"):
+        value = record.get(key)
+        if isinstance(value, str) and value:
+            extra[key] = value
+    if isinstance(record.get("projections"), list):
+        extra["projection_matches_recorded"] = True
+    if isinstance(record.get("scan_coverage"), dict):
+        extra["scan_coverage"] = dict(record["scan_coverage"])
+    ranking = diagnostics.get("decision_ranking") or {}
+    if ranking.get("strategy"):
+        extra["decision_strategy"] = ranking["strategy"]
+    if ranking.get("tiered"):
+        extra["tiered_ranking"] = True
+    return extra
+
+
 def normalize(records):
     """Return one packet with the observed routing facts per request."""
     rows, excluded, seen = [], {}, set()
@@ -122,6 +203,11 @@ def normalize(records):
         rows.append(
             {
                 "request_id": request_id,
+                "replay_id": (
+                    record["id"]
+                    if isinstance(record.get("id"), str) and record["id"]
+                    else None
+                ),
                 "decision": record["decision"],
                 "decision_priority": record.get("decision_priority"),
                 "selected_model": record["selected_model"],
@@ -134,6 +220,7 @@ def normalize(records):
                     if isinstance(item, str)
                 ),
                 "projection_scores": _float_map(record, "projection_scores"),
+                **_diagnostic_fields(record),
             }
         )
     rows.sort(key=lambda row: row["request_id"])
@@ -145,6 +232,64 @@ def normalize(records):
             "included": len(rows),
             "excluded": {key: excluded[key] for key in sorted(excluded)},
         },
+    }
+
+
+def request_key(row):
+    """Join normalized packets to harness logs by replay ID when available."""
+    replay_id = row.get("replay_id")
+    return replay_id if isinstance(replay_id, str) and replay_id else row["request_id"]
+
+
+def choice_profile(recipe, rows):
+    """Compare raw option winners with recorded matches on the parent requests."""
+    report = {}
+    for rule in (recipe.get("signals") or {}).get("systemone") or []:
+        question = rule.get("question") or {}
+        if question.get("type") != "choice":
+            continue
+        keys = [item["key"] for item in question.get("choices") or []]
+        if not keys:
+            continue
+        report[rule["name"]] = _choice_counts(rule["name"], keys, rows)
+    return report
+
+
+def _choice_counts(name, keys, rows):
+    options = {
+        key: {"wins": 0, "recorded_matches": 0, "min": None, "max": None}
+        for key in keys
+    }
+    incomplete = ties = 0
+    for row in rows:
+        matches = (row.get("signals") or {}).get("decision") or []
+        values = row.get("signal_values") or {}
+        scores = {}
+        for key, stats in options.items():
+            if f"{name}:{key}" in matches:
+                stats["recorded_matches"] += 1
+            value = values.get(f"systemone:{name}:{key}")
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                continue
+            scores[key] = value
+            if stats["min"] is None or value < stats["min"]:
+                stats["min"] = value
+            if stats["max"] is None or value > stats["max"]:
+                stats["max"] = value
+        if len(scores) != len(keys):
+            incomplete += 1
+            continue
+        best = max(scores.values())
+        winners = [key for key, value in scores.items() if value == best]
+        if len(winners) == 1:
+            options[winners[0]]["wins"] += 1
+        else:
+            ties += 1
+    return {
+        "requests": len(rows),
+        "incomplete": incomplete,
+        "ties": ties,
+        "options": options,
     }
 
 

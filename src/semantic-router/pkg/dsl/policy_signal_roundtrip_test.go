@@ -51,6 +51,28 @@ ROUTE "policy-route" (on_unknown = "fail_request") {
 	)
 }
 
+func TestSystemOnePairedToolInputRoundTrip(t *testing.T) {
+	const input = `SIGNAL systemone "work" {
+  input: { request: false, recent_tool_calls: 2, active_tool_failures: true }
+  question: { type: "choice", instructions: "What work remains?", choices: [{ key: "run" }, { key: "decide" }] }
+}
+ROUTE work { PRIORITY 10 WHEN systemone("work", label: "run") MODEL "model-a" }`
+	cfg := mustCompilePolicyDSL(t, input)
+	source, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := mustCompilePolicyDSL(t, source)
+	if got := again.SystemOneRules[0].Input; got.ReadsRequest() || got.RecentToolCalls != 2 || !got.ActiveToolFailures {
+		t.Fatalf("round-trip input: %+v", got)
+	}
+	for _, bad := range []string{"-1", "33"} {
+		if _, errs := Compile(strings.Replace(input, "recent_tool_calls: 2", "recent_tool_calls: "+bad, 1)); len(errs) == 0 {
+			t.Fatalf("accepted count %s", bad)
+		}
+	}
+}
+
 func TestPolicySignalsRoundTripInsideIsolatedRecipes(t *testing.T) {
 	input := `
 MODEL "model-a" {}

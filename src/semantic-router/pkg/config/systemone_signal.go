@@ -57,16 +57,17 @@ const (
 	SystemOneRenderText  = "text"
 
 	// DefaultSystemOneTimeoutMs bounds one call when a rule sets none.
-	DefaultSystemOneTimeoutMs = 1000
-	MaxSystemOneTimeoutMs     = 60000
-	MinSystemOneChoices       = 2
-	MaxSystemOneChoices       = 255
-	MinSystemOneLevels        = 2
-	MaxSystemOneLevels        = 10
-	MinSystemOneLabels        = 1
-	MaxSystemOneLabels        = 255
-	MaxSystemOnePreviousTurns = 32
-	MaxSystemOneHistoryTurns  = 32
+	DefaultSystemOneTimeoutMs   = 1000
+	MaxSystemOneTimeoutMs       = 60000
+	MinSystemOneChoices         = 2
+	MaxSystemOneChoices         = 255
+	MinSystemOneLevels          = 2
+	MaxSystemOneLevels          = 10
+	MinSystemOneLabels          = 1
+	MaxSystemOneLabels          = 255
+	MaxSystemOnePreviousTurns   = 32
+	MaxSystemOneHistoryTurns    = 32
+	MaxSystemOneRecentToolCalls = 32
 	// DefaultSystemOneNoulThreshold is the P(yes) a Noul answer needs to
 	// match when its rule declares no predicate.
 	DefaultSystemOneNoulThreshold = 0.5
@@ -125,6 +126,10 @@ type SystemOneInput struct {
 	Context bool `yaml:"context,omitempty"`
 	// ToolResults adds the request's tool results.
 	ToolResults bool `yaml:"tool_results,omitempty"`
+	// RecentToolCalls adds the last N completed calls with their targets and results.
+	RecentToolCalls int `yaml:"recent_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
+	// ActiveToolFailures reads recent operation errors and still-failing test runs.
+	ActiveToolFailures bool `yaml:"active_tool_failures,omitempty"`
 	// MaxStateBytes caps, tail-first, each conversation-sized part the rule
 	// reads - tool results, previous turns, the current turn - so the state
 	// stays within the answering deployment's question budget. 0, the
@@ -180,6 +185,11 @@ func (i SystemOneInput) ReadsRequest() bool {
 // (History) or the last HistoryTurns instructions.
 func (i SystemOneInput) ReadsHistory() bool {
 	return i.History || i.HistoryTurns > 0
+}
+
+// ReadsToolEvidence reports whether the rule reads ID-paired tool calls.
+func (i SystemOneInput) ReadsToolEvidence() bool {
+	return i.RecentToolCalls > 0 || i.ActiveToolFailures
 }
 
 // RendersText reports whether a rule's multi-part state goes as one text.

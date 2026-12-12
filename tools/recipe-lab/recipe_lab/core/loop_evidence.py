@@ -4,10 +4,12 @@ import hashlib
 import json
 import math
 import re
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 import yaml
+
+from recipe_lab.evidence import execution_usage
 
 # The replay receipts' HTTP convention and the near-stream-cutoff timing
 # window (seconds) the evidence reader reports as incomplete-at-cutoff.
@@ -25,6 +27,21 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def pinned_file(parent, name, fingerprint):
+    """Read one sibling file and verify the exact bytes named by a manifest."""
+    check(
+        isinstance(name, str)
+        and Path(name).name == name
+        and name not in {"", ".", ".."},
+        "use a sibling metadata file",
+    )
+    path = (parent / name).resolve(strict=True)
+    check(path.parent == parent.resolve(), "metadata file outside protocol directory")
+    raw = path.read_bytes()
+    check(digest(raw) == sha(fingerprint), "metadata fingerprint mismatch")
+    return raw
+
+
 def is_number(value):
     """A finite int or float - the shared bounded-numeric predicate."""
     return type(value) in (int, float) and math.isfinite(value)
@@ -33,6 +50,12 @@ def is_number(value):
 OUTPUT_LIMIT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 TRUNCATED_FINISH = {"length"}
 FILTERED_FINISH = {"content_filter"}
+AGENT_BUDGET_STOPS = {"agent_step_limit", "timeout", "max_tokens"}
+VALIDATION_STOP = "validation_error_loop"
+UNDELIVERED_STOPS = AGENT_BUDGET_STOPS | {VALIDATION_STOP}
+# Match AgentBench's DSH bridge tool-result window and repeat limit.
+VALIDATION_WINDOW = 8
+VALIDATION_REPEAT_LIMIT = 4
 
 
 def call_evidence(request, reply):
@@ -214,7 +237,11 @@ class Files:
     def read(self, path):
         path = path.resolve(strict=True)
         data = path.read_bytes()
-        self.refs[str(path)] = digest(data)
+        fingerprint = digest(data)
+        check(
+            self.refs.setdefault(str(path), fingerprint) == fingerprint,
+            "source receipt changed while recording",
+        )
         return data
 
     def json(self, path):
@@ -242,7 +269,7 @@ def grade(score, expected):
     return actual
 
 
-def traffic(raw, result, public, cards, strong):
+def traffic(raw, result, public, cards, strong, *, require_complete=False):
     dispatch, responses = {}, {}
     for line in raw.splitlines():
         row = json.loads(line)
@@ -266,6 +293,11 @@ def traffic(raw, result, public, cards, strong):
         reply = responses[call]
         check(request["model"] == public, "public request model mismatch")
         model, upstream = reply.get("selected_model"), reply.get("returned_model")
+        if require_complete:
+            check(
+                reply.get("http") == HTTP_OK and reply.get("done") is True,
+                "unsubmitted task needs successful request receipts",
+            )
         if reply.get("http") == HTTP_OK and reply.get("done") is True:
             check(
                 model in cards and upstream,
@@ -354,21 +386,226 @@ def check_client(folder, public, window):
     )
 
 
-def episode(files, root, case, spec, arm, public, config_hash, info, cards, strong):
-    name = component(case)
-    folder = root / "runs" / name / arm / "main"
-    result = files.json(folder / "result.json")
-    check_runtime_result(result, name)
+def _grade_summary(score, expected):
+    checks = grade(score, expected)
+    return {
+        "correct": score["correct"],
+        "passed": sum(checks.values()),
+        "total": len(checks),
+        "failed": [k for k, ok in checks.items() if not ok],
+    }
+
+
+def _posthoc_grade(evidence, case, criteria):
+    receipt = json.loads(evidence["posthoc.json"])
+    report = evidence["posthoc-report.json"]
+    check(
+        isinstance(receipt, dict)
+        and receipt.get("instance_id") == case
+        and receipt.get("patch_sha256") == digest(evidence["model.patch"])
+        and type(receipt.get("judge_exit")) is int
+        and receipt["judge_exit"] == 0
+        and report.strip()
+        and receipt.get("report_sha256") == digest(report)
+        and isinstance(receipt.get("score"), dict),
+        f"{case}: invalid posthoc grade evidence",
+    )
+    return _grade_summary(receipt["score"], criteria)
+
+
+def _validation_events(raw, session, expected_tool, error):
+    """Match the DSH bridge's four identical errors within eight tool results."""
+    pending = {}
+    seen = set()
+    recent = deque(maxlen=VALIDATION_WINDOW)
+    started = False
+    terminal = None
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        check(isinstance(event, dict), "invalid DSH event")
+        kind = event["type"]
+        if not started:
+            check(
+                kind == "session" and event.get("sessionId") == session,
+                "wrong DSH session",
+            )
+            started = True
+            continue
+        check(kind != "session", "multiple DSH sessions")
+        if kind == "tool_call":
+            key = event.get("callId")
+            check(
+                isinstance(key, str) and key and key not in seen,
+                "missing or duplicate tool call ID",
+            )
+            seen.add(key)
+            pending[key] = event["tool"]
+            terminal = None
+        elif kind == "tool_result":
+            tool = pending.pop(event.get("callId"), None)
+            check(tool, "unpaired tool result")
+            matches = (
+                tool == expected_tool
+                and event.get("status") == "error"
+                and event.get("result") == "Error: " + error
+            )
+            recent.append(matches)
+            terminal = None
+        elif kind == "status" and event.get("phase") == "turn_end":
+            terminal = event.get("reason")
+    check(
+        not pending and sum(recent) >= VALIDATION_REPEAT_LIMIT,
+        "validation stop lacks repeated matching DSH errors",
+    )
+    return terminal
+
+
+def _validation_loop(task, status, raw):
+    """Require a single lead agent and matching native and terminal failures."""
+    failure = status.get("failure")
+    topology = task.get("topology")
+    check(
+        isinstance(failure, dict) and isinstance(topology, dict),
+        "missing DSH failure or topology",
+    )
+    session = failure.get("session_id")
+    check(
+        type(status.get("exit_code")) is int
+        and status["exit_code"] == 1
+        and failure.get("reason") == VALIDATION_STOP
+        and isinstance(session, str)
+        and session
+        and topology.get("agent_ids") == [session]
+        and topology.get("agent_roles") == {session: "lead"}
+        and isinstance(task.get("session_id"), str)
+        and task["session_id"]
+        and topology.get("session_id") == task["session_id"],
+        "validation stop lacks a matching DSH failure",
+    )
+    message = failure.get("message")
+    check(isinstance(message, str), "missing validation failure message")
+    match = re.fullmatch(
+        r"Repeated invalid tool call ([^:]+): (invalid arguments: .+)", message
+    )
+    check(match, "unsupported validation failure")
+    terminal = _validation_events(raw, session, *match.groups())
+    check(
+        isinstance(terminal, dict)
+        and terminal.get("kind") == "error"
+        and isinstance(terminal.get("error"), dict)
+        and terminal["error"].get("message") == message,
+        "validation stop lacks matching terminal event",
+    )
+
+
+def _undelivered(files, folder, case, spec, result):
+    """Count an evidenced AgentBench stop without inventing a grade."""
+    reason = result["termination"]
+    check(reason in UNDELIVERED_STOPS, "unsupported delivery failure")
+    criteria = spec["expected_criteria"]
+    check(
+        isinstance(criteria, list)
+        and criteria
+        and all(isinstance(key, str) and key for key in criteria)
+        and len(set(criteria)) == len(criteria),
+        "unsubmitted task requires the planned grading criteria",
+    )
+    check(
+        all(result.get(key) is None for key in ("grade", "judge_exit", "judge_sha256"))
+        and not (folder / "grade/score.json").exists(),
+        "conflicting grade on unsubmitted task",
+    )
+    pins = spec["undelivered"]
+    required = {"task-result.json", "dsh-run-status.json", "model.patch"}
+    if reason == VALIDATION_STOP:
+        required.add("dsh.stdout.log")
+    diagnostic = {"posthoc.json", "posthoc-report.json"}
+    present = {name for name in diagnostic if (folder / name).exists()}
+    check(
+        (not present or present == diagnostic) and set(pins) == required | present,
+        f"{case}: incomplete or unpinned stop evidence",
+    )
+    evidence = {}
+    for name in sorted(pins):
+        raw = files.read(folder / name)
+        check(
+            digest(raw) == pins[name],
+            f"{case}: unsubmitted task evidence mismatch for {name}",
+        )
+        evidence[name] = raw
+    task = json.loads(evidence["task-result.json"])
+    status = json.loads(evidence["dsh-run-status.json"])
+    patch = evidence["model.patch"]
+    check(
+        task.get("instance_id") == case
+        and task.get("outcome") == "failed"
+        and task.get("termination_reason") == status.get("termination_reason") == reason
+        and is_number(task.get("duration_seconds"))
+        and task["duration_seconds"] == result["agent_seconds"]
+        and not task.get("error")
+        and not status.get("error")
+        and status.get("timed_out") is (reason == "timeout")
+        and status.get("patch") == ("exported" if patch else "no_changes")
+        and task.get("has_patch") is bool(patch)
+        and type(task.get("patch_bytes")) is int
+        and task["patch_bytes"] == len(patch)
+        and (patch or not present),
+        f"{case}: missing or conflicting stop evidence",
+    )
+    if reason == VALIDATION_STOP:
+        _validation_loop(task, status, evidence["dsh.stdout.log"])
+    if reason == "timeout":
+        check(
+            result["agent_seconds"] >= spec["author_agent_timeout_s"] > 0,
+            f"{case}: timeout before the declared agent deadline",
+        )
+    outcome = {
+        "correct": False,
+        "grade_status": "not_run_no_submission",
+        "passed": None,
+        "total": None,
+        "failed": [],
+    }
+    if patch:
+        outcome.update(
+            grade_status="not_run_residual_patch", patch_sha256=digest(patch)
+        )
+    if present:
+        outcome["posthoc_grade"] = _posthoc_grade(evidence, case, criteria)
+    return outcome
+
+
+def _episode_grade(files, folder, case, spec, result, protocol):
+    if "undelivered" in spec:
+        check(
+            protocol["framework"] == "agentbench"
+            and isinstance(spec["undelivered"], dict),
+            f"{case}: unsubmitted task needs AgentBench evidence",
+        )
+        return _undelivered(files, folder, case, spec, result)
     score = files.json(folder / "grade/score.json")
-    protocol = files.json(folder / "protocol.json")
-    binding = files.json(root / "bindings" / name / (arm + ".json"))
     check(
         type(result["judge_exit"]) is int
         and result["judge_exit"] == 0
         and result["grade"] == score,
         "missing or conflicting independent grade",
     )
-    checks = grade(score, spec["expected_criteria"])
+    check(
+        sha(result["judge_sha256"]) == spec["pinned_files"][spec["judge"][-1]],
+        "task or judge fingerprint mismatch",
+    )
+    return _grade_summary(score, spec["expected_criteria"])
+
+
+def episode(files, root, case, spec, arm, public, config_hash, info, cards, strong):
+    name = component(case)
+    folder = root / "runs" / name / arm / "main"
+    result = files.json(folder / "result.json")
+    check_runtime_result(result, name)
+    protocol = files.json(folder / "protocol.json")
+    binding = files.json(root / "bindings" / name / (arm + ".json"))
     check(
         binding["model"] == result["model"] == protocol["model"] == public
         and arm == result["arm"] == protocol["arm"],
@@ -390,8 +627,7 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
     check(
         sha(result["prompt_sha256"])
         == spec["instruction_sha256"]
-        == protocol["prompt_sha256"]
-        and sha(result["judge_sha256"]) == spec["pinned_files"][spec["judge"][-1]],
+        == protocol["prompt_sha256"],
         "task or judge fingerprint mismatch",
     )
     check(protocol["image"] == spec["image"], "task image mismatch")
@@ -428,22 +664,36 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
             "storage",
         )
     }
-    controls.update(client_window=window, case=spec)
-    for name in ("execution-start.json", "execution-end.json"):
-        if (folder / name).is_file():
-            files.read(folder / name)
+    controls.update(
+        client_window=window,
+        case={
+            k: spec[k]
+            for k in (
+                "expected_criteria",
+                "instruction_sha256",
+                "image",
+                "author_agent_timeout_s",
+                "author_verifier_timeout_s",
+            )
+        },
+    )
+    for receipt in ("execution-start.json", "execution-end.json"):
+        if (folder / receipt).is_file():
+            files.read(folder / receipt)
     analysis = traffic(
-        files.read(folder / "requests.jsonl"), result, public, cards, strong
+        files.read(folder / "requests.jsonl"),
+        result,
+        public,
+        cards,
+        strong,
+        require_complete="undelivered" in spec,
     )
     return dict(
         active_sha256=active,
         controls=controls,
-        correct=score["correct"],
-        passed=sum(checks.values()),
-        total=len(checks),
-        failed=[k for k, ok in checks.items() if not ok],
         seconds=result["agent_seconds"],
         termination=result["termination"],
+        **_episode_grade(files, folder, name, spec, result, protocol),
         **analysis,
     )
 
@@ -466,6 +716,14 @@ def read_run(args):
         info["replicates"] == 1 and info["cases"],
         "expected a frozen single replicate with tasks",
     )
+    if "planned_tasks" in info:
+        planned = info["planned_tasks"]
+        check(
+            isinstance(planned, list)
+            and all(isinstance(task, str) for task in planned)
+            and sorted(planned) == sorted(info["cases"]),
+            "frozen cases must cover each planned task exactly once",
+        )
     config_hash = files.refs[str(config)]
     cases = {
         case: episode(
@@ -486,6 +744,47 @@ def read_run(args):
         len({x["active_sha256"] for x in cases.values()}) == 1,
         "active configuration changed between tasks",
     )
+    run_root = root.parent
+    roles = {args.strong: "strong"}
+    pricing = {
+        m["name"]: m["pricing"] for m in doc["providers"]["models"] if "pricing" in m
+    }
+    fast = getattr(args, "fast", None)
+    if fast is not None:
+        check(
+            fast in cards and fast != args.strong,
+            "fast model must be a distinct declared provider",
+        )
+        roles[fast] = "fast"
+    if len(cases) == 1:
+        for root_log in (
+            run_root / "requests.jsonl",
+            run_root.parent / "requests.jsonl",
+        ):
+            if root_log.is_file():
+                files.read(root_log)
+                break
+    for case, observation in cases.items():
+        for per_task in (
+            run_root / case / "requests.jsonl",
+            run_root.parent / case / "requests.jsonl",
+        ):
+            if per_task.is_file():
+                files.read(per_task)
+        folder = root / "runs" / case / arm / "main"
+        observation["usage"] = execution_usage.receipt(
+            dsh=files.read(folder / "requests.jsonl"),
+            **execution_usage.native_sources(
+                run_root, case, len(cases) == 1, files.read
+            ),
+            roles=roles,
+            config=config_hash,
+            pricing=pricing,
+        )
+    usage = execution_usage.summarize(
+        {"usage": case["usage"], "seconds": case["seconds"], "strict": case["correct"]}
+        for case in cases.values()
+    )
     return {
         "kind": "measurement",
         "arm": arm,
@@ -494,9 +793,11 @@ def read_run(args):
         "based_on": args.based_on,
         "public_model": args.public_model,
         "strong_model": args.strong,
+        **({"fast_model": fast} if fast else {}),
         "recipe": recipe["name"],
         "config": str(config),
         "config_sha256": config_hash,
         "cases": cases,
+        "execution_usage": usage,
         "evidence": files.refs,
     }

@@ -1,0 +1,483 @@
+"""Exercise the PUCT allocator, mode gating, pruning and the cap."""
+
+import json
+import unittest
+
+from recipe_lab.search import allocator
+
+
+def cls(
+    family,
+    class_id,
+    representative,
+    *,
+    ordered,
+    n=0,
+    reward=None,
+    exposure=None,
+    untried=True,
+    trials=(),
+    direction="toward_fast",
+):
+    return {
+        "class_id": class_id,
+        "family": family,
+        "representative": representative,
+        "ordered": ordered,
+        "direction": direction,
+        "n": n,
+        "reward_mean": reward,
+        "exposure_seconds": exposure,
+        "magnitude": exposure,
+        "untried": untried,
+        "changed_requests": 1 if exposure is not None else None,
+        "signature": ["request-1"] if exposure is not None else None,
+        "trials": list(trials),
+    }
+
+
+def tree(classes):
+    families = []
+    for name, ordered in (("trigger", True), ("condition", False)):
+        items = [item for item in classes if item["family"] == name]
+        families.append({"family": name, "ordered": ordered, "classes": items})
+    return {
+        "root": {"record_id": "rec-parent", "families": families},
+        "evidence": {"signal_evidence_sha256": None},
+    }
+
+
+def state():
+    return {"features": {}}
+
+
+def mode(name):
+    return {"mode": name}
+
+
+class AllocatorTest(unittest.TestCase):
+    def setUp(self):
+        self.classes = [
+            cls(
+                "trigger",
+                "window:1:3",
+                3,
+                ordered=True,
+                n=1,
+                reward=1.0,
+                exposure=0.05,
+                untried=False,
+            ),
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.1),
+            cls("trigger", "window:1:12", 12, ordered=True, exposure=0.2),
+            cls(
+                "condition",
+                "condition:fast:assistant_messages:negated",
+                "present",
+                ordered=False,
+                exposure=0.03,
+            ),
+        ]
+
+    def test_exploit_only_offers_adjacent_classes(self):
+        receipt = allocator.select(tree(self.classes), state(), mode("EXPLOIT"))
+        self.assertEqual(receipt["effective_mode"], "EXPLOIT")
+        self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
+        self.assertEqual(
+            [item["class_id"] for item in receipt["candidates"]], ["window:1:8"]
+        )
+        self.assertIn(
+            {"class_id": "window:1:12", "reason": "not_adjacent"},
+            receipt["excluded"],
+        )
+
+    def test_explore_excludes_adjacent_and_keeps_untried_unordered(self):
+        receipt = allocator.select(tree(self.classes), state(), mode("EXPLORE"))
+        ids = {item["class_id"] for item in receipt["candidates"]}
+        self.assertNotIn("window:1:8", ids)
+        self.assertIn("window:1:12", ids)
+        self.assertIn("condition:fast:assistant_messages:negated", ids)
+
+    def test_explore_refines_an_adjacent_class_when_nothing_untried_remains(self):
+        classes = [
+            cls(
+                "trigger",
+                "window:1:3",
+                3,
+                ordered=True,
+                n=1,
+                reward=0.0,
+                exposure=0.05,
+                untried=False,
+                trials=[
+                    {"decision": "revise", "counted": True, "reward": 0.0, "order": 1}
+                ],
+            ),
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.1),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertEqual(receipt["effective_mode"], "EXPLOIT")
+        self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
+
+    def test_finished_classes_are_not_allocated_again(self):
+        classes = [
+            cls(
+                "trigger",
+                "window:1:6",
+                6,
+                ordered=True,
+                n=1,
+                reward=0.0,
+                exposure=0.05,
+                untried=False,
+                trials=[
+                    {"decision": "revise", "counted": True, "reward": 0.0, "order": 1}
+                ],
+            ),
+            cls(
+                "trigger",
+                "window:1:8",
+                8,
+                ordered=True,
+                n=1,
+                reward=0.0,
+                exposure=0.1,
+                untried=False,
+                trials=[
+                    {"decision": "revise", "counted": True, "reward": 0.0, "order": 2}
+                ],
+            ),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertIsNone(receipt["selected"])
+        self.assertEqual(
+            {item["reason"] for item in receipt["excluded"]}, {"already_studied"}
+        )
+        self.assertEqual(receipt["search_scope"]["status"], "unconfirmed_edit_space")
+        frozen = tree(classes)
+        frozen["evidence"]["edit_spaces"] = {"pinned": True}
+        receipt = allocator.select(frozen, state(), mode("EXPLORE"))
+        self.assertEqual(
+            receipt["search_scope"]["status"], "exhausted_on_declared_space"
+        )
+        classes[0]["partial"] = True
+        receipt = allocator.select(frozen, state(), mode("EXPLORE"))
+        self.assertEqual(receipt["search_scope"]["status"], "missing_replay_evidence")
+
+    def test_insufficient_evidence_blocks_allocation(self):
+        inert = cls("trigger", "window:1:12", 12, ordered=True, exposure=0.0)
+        inert["changed_requests"] = 0
+        classes = [cls("trigger", "window:1:8", 8, ordered=True, exposure=0.1), inert]
+        incomplete = tree(classes)
+        incomplete["evidence"] = {
+            "signal_evidence_sha256": "a" * 64,
+            "exposure": {
+                "sufficient": False,
+                "insufficient_reason": "parent measurement contributes no request scope",
+            },
+        }
+        receipt = allocator.select(incomplete, state(), mode("EXPLORE"))
+        self.assertIsNone(receipt["selected"])
+        self.assertEqual(receipt["blocked"], "insufficient_evidence")
+        self.assertIn(
+            {"class_id": "window:1:12", "reason": "insufficient_evidence"},
+            receipt["excluded"],
+        )
+
+    def test_unrecorded_exposure_is_not_a_candidate(self):
+        unrecorded = [
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=None),
+            cls(
+                "condition",
+                "condition:fast:assistant_messages:negated",
+                "present",
+                ordered=False,
+                exposure=None,
+            ),
+        ]
+        evidence = tree(unrecorded)
+        evidence["evidence"]["signal_evidence_sha256"] = "a" * 64
+        receipt = allocator.select(evidence, state(), mode("EXPLORE"))
+        self.assertIsNone(receipt["selected"])
+        self.assertIn(
+            {"class_id": "window:1:8", "reason": "behavior_not_recorded"},
+            receipt["excluded"],
+        )
+        self.assertIn(
+            {
+                "class_id": "condition:fast:assistant_messages:negated",
+                "reason": "condition_signal_not_recorded",
+            },
+            receipt["excluded"],
+        )
+
+    def test_mechanism_pruning_downweights_instead_of_hiding(self):
+        classes = [
+            cls(
+                "trigger",
+                "window:1:3",
+                3,
+                ordered=True,
+                n=1,
+                reward=-1.0,
+                exposure=0.05,
+                untried=False,
+                trials=[
+                    {
+                        "decision": "drop",
+                        "guard_regressed": True,
+                        "mechanism": "post_compaction_count_drop",
+                        "counted": True,
+                        "reward": -1.0,
+                        "order": 1,
+                    }
+                ],
+            ),
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.1),
+            cls("trigger", "window:1:12", 12, ordered=True, exposure=0.2),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLOIT"))
+        self.assertEqual(
+            [item["class_id"] for item in receipt["candidates"]], ["window:1:8"]
+        )
+        self.assertEqual(
+            {item["class_id"] for item in receipt["pruning"]},
+            {"window:1:8", "window:1:12"},
+        )
+        candidate = receipt["candidates"][0]
+        self.assertAlmostEqual(candidate["P_evidence"], 0.2)
+        self.assertAlmostEqual(
+            candidate["P_eff"], round(0.5 * candidate["P_evidence"] + 0.5, 6)
+        )
+
+    def test_a_proven_aggressive_class_lifts_the_pruning(self):
+        classes = [
+            cls(
+                "trigger",
+                "window:1:8",
+                8,
+                ordered=True,
+                n=1,
+                reward=-1.0,
+                exposure=0.1,
+                untried=False,
+                trials=[
+                    {
+                        "decision": "drop",
+                        "guard_regressed": True,
+                        "mechanism": "trajectory_lengthened",
+                        "counted": True,
+                        "reward": -1.0,
+                        "order": 1,
+                    }
+                ],
+            ),
+            cls(
+                "trigger",
+                "window:1:12",
+                12,
+                ordered=True,
+                n=1,
+                reward=1.0,
+                exposure=0.2,
+                untried=False,
+            ),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertEqual(receipt["pruning"], [])
+
+    def test_non_numeric_classes_are_never_adjacent(self):
+        classes = [
+            cls(
+                "trigger", "window:1:8", 8, ordered=True, n=1, reward=-1.0, exposure=0.1
+            ),
+            cls("trigger", "handoff:late_tool_results", "declared", ordered=True),
+            cls("trigger", "window:1:12", 12, ordered=True, exposure=0.2),
+        ]
+        exploit = allocator.select(tree(classes), state(), mode("EXPLOIT"))
+        self.assertEqual(
+            [item["class_id"] for item in exploit["candidates"]], ["window:1:12"]
+        )
+        explore = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        ids = {item["class_id"] for item in explore["candidates"]}
+        self.assertIn("handoff:late_tool_results", ids)
+        self.assertNotIn("window:1:12", ids)
+
+    def test_zero_behavior_classes_are_not_allocated(self):
+        classes = [
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.0),
+            cls("trigger", "window:1:12", 12, ordered=True, exposure=0.0),
+        ]
+        for node in classes:
+            node["changed_requests"] = 0
+        data = tree(classes)
+        data["evidence"].update(
+            signal_evidence_sha256="a" * 64,
+            exposure={
+                "rows": 2,
+                "evaluated_requests": 2,
+                "parent_mismatches": 0,
+                "unknown_conditions": {},
+            },
+        )
+        receipt = allocator.select(data, state(), mode("EXPLORE"))
+        self.assertEqual(receipt["candidates"], [])
+        self.assertEqual(
+            {item["reason"] for item in receipt["excluded"]},
+            {"zero_behavior_on_packet"},
+        )
+
+    def test_zero_behavior_candidates_survive_incomplete_replay(self):
+        classes = [
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.0),
+            cls("trigger", "window:1:12", 12, ordered=True, exposure=0.0),
+        ]
+        for node in classes:
+            node["changed_requests"] = 0
+        data = tree(classes)
+        data["evidence"].update(
+            signal_evidence_sha256="a" * 64,
+            exposure={
+                "rows": 2,
+                "evaluated_requests": 0,
+                "parent_mismatches": 1,
+                "unknown_conditions": {},
+            },
+        )
+        receipt = allocator.select(data, state(), mode("EXPLORE"))
+        self.assertEqual(
+            {item["class_id"] for item in receipt["candidates"]},
+            {"window:1:8", "window:1:12"},
+        )
+        self.assertNotIn(
+            "zero_behavior_on_packet",
+            {item["reason"] for item in receipt["excluded"]},
+        )
+
+    def test_cap_falls_back_to_explore_when_exploit_has_no_alternative(self):
+        classes = [
+            cls(
+                "trigger",
+                "window:1:3",
+                3,
+                ordered=True,
+                n=1,
+                reward=0.0,
+                exposure=0.05,
+                untried=False,
+                trials=[
+                    {"decision": "revise", "counted": True, "reward": 0.0, "order": 1}
+                ],
+            ),
+            cls(
+                "trigger",
+                "window:1:8",
+                8,
+                ordered=True,
+                exposure=0.1,
+                untried=False,
+                trials=[
+                    {"decision": "drop", "counted": True, "reward": -1.0, "order": 2}
+                ],
+            ),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLOIT"))
+        self.assertEqual(receipt["mode"], "EXPLOIT")
+        self.assertEqual(receipt["effective_mode"], "EXPLORE")
+        self.assertIn("trigger", receipt["cap"])
+
+    def test_stop_and_measure_do_not_allocate(self):
+        for name in ("STOP", "MEASURE"):
+            with self.subTest(name=name):
+                receipt = allocator.select(tree(self.classes), state(), mode(name))
+                self.assertIsNone(receipt["selected"])
+                self.assertEqual(receipt["candidates"], [])
+
+    def test_no_correctness_headroom_downweights_toward_strong(self):
+        classes = [
+            cls(
+                "condition",
+                "condition:strong:difficulty:deep:negated",
+                "present",
+                ordered=False,
+                exposure=0.4,
+                direction="toward_strong",
+            ),
+            cls(
+                "condition",
+                "condition:strong:failure:negated",
+                "present",
+                ordered=False,
+                exposure=0.1,
+                direction="toward_fast",
+            ),
+        ]
+        plain = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertEqual(
+            plain["selected"]["class_id"], "condition:strong:difficulty:deep:negated"
+        )
+        self.assertIsNone(plain["direction_bias"])
+        saturated = tree(classes)
+        saturated["evidence"]["correctness_headroom"] = {
+            "no_correctness_headroom": True
+        }
+        receipt = allocator.select(saturated, state(), mode("EXPLORE"))
+        self.assertEqual(
+            receipt["selected"]["class_id"], "condition:strong:failure:negated"
+        )
+        self.assertEqual(
+            receipt["direction_bias"],
+            {
+                "no_correctness_headroom": True,
+                "excluded": [],
+                "factor": allocator.DIRECTION_FACTOR,
+                "fallback": False,
+            },
+        )
+        self.assertEqual(receipt["excluded"], [])
+        self.assertEqual(len(receipt["candidates"]), 2)
+        # Historic call duration alone cannot justify exploring the strong direction.
+        classes[0]["exposure_seconds"] = 1.0
+        receipt = allocator.select(saturated, state(), mode("EXPLORE"))
+        self.assertEqual(receipt["selected"]["class_id"], classes[1]["class_id"])
+
+    def test_only_strong_candidates_remain_a_downweighted_fallback(self):
+        classes = [
+            cls(
+                "condition",
+                "condition:strong:difficulty:deep:negated",
+                "present",
+                ordered=False,
+                exposure=0.4,
+                direction="toward_strong",
+            )
+        ]
+        saturated = tree(classes)
+        saturated["evidence"]["correctness_headroom"] = {
+            "no_correctness_headroom": True
+        }
+        receipt = allocator.select(saturated, state(), mode("EXPLORE"))
+        self.assertEqual(
+            receipt["selected"]["class_id"],
+            "condition:strong:difficulty:deep:negated",
+        )
+        self.assertEqual(
+            (
+                receipt["direction_bias"]["fallback"],
+                receipt["direction_bias"]["factor"],
+            ),
+            (True, allocator.DIRECTION_FACTOR),
+        )
+        self.assertEqual(receipt["excluded"], [])
+
+    def test_receipt_is_deterministic(self):
+        first = allocator.select(tree(self.classes), state(), mode("EXPLORE"))
+        second = allocator.select(tree(self.classes), state(), mode("EXPLORE"))
+        self.assertEqual(
+            json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True)
+        )
+        self.assertEqual(first["prior_trust"], "insufficient_samples")
+
+
+if __name__ == "__main__":
+    unittest.main()

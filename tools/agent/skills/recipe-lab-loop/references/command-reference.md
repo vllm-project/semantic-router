@@ -409,6 +409,12 @@ independently graded v0.5 gateway runs (same surface as
 `python tools/recipe-lab/recipe_lab/loop.py`). All commands print one JSON
 document; report delivery goes to stderr.
 
+The Lab consumes evidence; it does not launch the benchmark. `record` accepts
+the DSH receipt layout (`RUN/dsh/...`); other runners export the audited matrix
+for `headroom`/`screen-dev`. There is no universal trace converter. Any
+canonical v0.5 recipe can be the parent: freeze its bytes and pass the same
+file to `record --config` and `plan-space --config`.
+
 - `recipe-lab loop record --run RUN --arm A --config C --public-model M
   --strong S --hypothesis H [--split dev|holdout] [--based-on ID]
   [--schedule-card CARD]`
@@ -417,22 +423,63 @@ document; report delivery goes to stderr.
   packet's split allocation binds; `--split holdout` seals evaluation data
   away from proposals. `--based-on` checks the parent deployment and, on
   dev, comparability of the frozen task/judge/window controls.
-- `recipe-lab loop next [--symptom S] [--schedule-card CARD]`
+- `recipe-lab loop next [--symptom S] [--schedule-card CARD]
+  [--memory selective --parent REC --fast F [--signal-evidence PACKET]
+  [--headroom REPORT]]`
   Export development attribution: measurements (with per-case terminal
   details), comparisons, symptoms, excluded measurements and casebook
   references. Assignment-bound dev measurements stay withheld until their
-  completed `--schedule-card` releases them.
+  completed `--schedule-card` releases them. `--memory selective` adds the
+  ancestor path (including older roots reached through `based_on`), the global
+  Pareto front over same-family signature Jaccard and reward, recent
+  reflections, and casebook cards tagged with each reflection's
+  `explanation_class`; the export carries the untrusted-material
+  `source_handling` notice. The default export is unchanged.
+- `recipe-lab loop tree --parent REC --fast F [--schedule-card CARD]
+  [--signal-evidence PACKET] [--headroom MANIFEST]`
+  Derive the read-only search tree from the verified development parent and
+  its completed schedule cards: root, edit families, declared equivalence
+  classes and the studies attached to them, with the design reward mapping
+  (`advance` / `revise` / `drop`; `defer` and invalid attempts are not
+  counted), the cross-root `ancestry` chain, and the `control_map` report that
+  verifies each family's ordered flag and direction. `--signal-evidence` fills
+  `changed_requests`, `signature`, `exposure_seconds` and `directions` for the
+  classes it can replay (including projection boundaries when the packet
+  records the mapping source score; partial projection evidence is marked and
+  never proves a class inert). Studies with no action predicate are attached
+  through the card's pinned edit space and candidate ID. An untried class that
+  re-routes nothing is moved to `excluded_classes` with `pruned: true`; this
+  requires a complete edit signature on a sufficient packet. Inspect
+  `evidence.exposure.parent_choice_profile` for option wins, recorded matches,
+  ties and incomplete answers on the parent. An already studied class stays and is marked
+  `zero_behavior_on_current_packet`. Window direction is per class, so a wider
+  bound points `toward_fast` and a narrower one `toward_strong`. `--headroom` only
+  pins the manifest hash for the later state layer. The command never writes
+  to the ledger and never dispatches.
+- `recipe-lab loop state --parent REC --fast F [--schedule-card CARD]
+  [--signal-evidence PACKET] [--headroom REPORT]`
+  Turn the same evidence bundle into the F1–F7 posture features and a
+  rule-based mode diagnosis (`STOP` > `MEASURE` > `EXPLORE` > `EXPLOIT`).
+  Missing evidence is reported as `null` with a reason; F1 only uses an
+  activity-start headroom report whose `mde.independent_tasks` is at least 8,
+  and the conservative brake turns consecutive non-positive
+  exploration/exploitation rounds into `MEASURE`. The command does not
+  allocate a candidate or dispatch work.
 - `recipe-lab loop plan-space --config C --public-model M --strong S
   --fast F [--anchor A] [--reference R] [--edit-space FILE]
-  [--signal-evidence PACKET]`
+  [--signal-evidence PACKET] [--prefixes ID]`
   Inventory the deployed recipe, provider limits, active routing and the
   supported bounded edits (tool-result window, first-tool model, direct or
   ordered SystemOne depth, decision rank, choice label, projection boundary),
   with candidate/reproducible-reference handoffs. The top level reports
   `supported` and `unsupported_reasons`, so a template with no editable target
-  is not read as "nothing to change". `--signal-evidence` replays each editable
-  rank, choice and first-tool class over the recorded requests and reports
-  `changed_requests` with `parent_mismatches`.
+  is not read as "nothing to change". A direct SystemOne predicate becomes
+  editable only when `--signal-evidence` observed at least two distinct scores
+  for that signal; its classes are cutoffs between adjacent scores. The flag
+  replays each editable rank, choice, first-tool, projection-boundary and
+  direct-cutoff class over the recorded requests and reports
+  `changed_requests` with `parent_mismatches`. `--prefixes ID` restricts the
+  replay to that development measurement's tasks.
 - `recipe-lab loop plan-dev --base ID --fast F [--anchor A] [--prefixes ID]
   [--comparison ID] [--depth-evidence FILE] [--out-candidate C]
   [--probe-receipt R] [--probe-config C]`
@@ -441,27 +488,122 @@ document; report delivery goes to stderr.
   prefixes, probe the public gateway, verify a guard, plan the paired run).
   `--probe-receipt` verifies fixture/real gateway evidence for the emitted
   candidate; the passing report can enter a `recipe-lab-schedule-v2` card.
+  `next.mode` exposes the same `STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT` mapping
+  used by `loop state` without changing the chosen action.
 - `recipe-lab loop propose --base ID (--recipe R | --space S
   [--upper N | --first-tool-model M | --decision-priority N |
-  --choice-label KEY | --projection-band VALUE]) --out C`
+  --choice-label KEY | --projection-band VALUE |
+  --semantic-cutoff VALUE]) --out C`
   Materialize one scoped edit: replace only the target recipe, or apply a
   pinned edit-space action (tool-result window, first-tool destination,
-  decision rank, choice label or projection boundary).
+  decision rank, choice label or projection boundary). A
+  `recipe-lab-rule-branch-space-v1` space already names its one SystemOne
+  disjunct, so it takes no value flag.
   Sibling recipes, providers and entrypoints are preserved.
-- `recipe-lab loop signature --base ID --prefixes ID --space S --upper N
-  --candidate C`
-  Measure a window edit on the observed request prefixes of exactly one dev
-  measurement: old/new predicate hits and changed calls per task, with both
-  config identities pinned.
+- `recipe-lab loop signature --base ID --prefixes ID --space S
+  (--upper N | --value V --signal-evidence PACKET --fast F) --candidate C`
+  Measure a declared edit on the observed request prefixes of exactly one dev
+  measurement: old/new hits and changed calls per task, with both config
+  identities pinned. `--upper` produces the window signature; `--value`
+  produces a structural signature for decision rank, choice label, projection,
+  semantic cutoff, conversation condition, rule branch and first-tool edits. A structural
+  v1 card also sets `signal_evidence`, and its `by_task` counts only requests
+  that belong to the prefix measurement's tasks.
 - `recipe-lab loop schedule --card CARD [--attempt ATTEMPT]`
   Run and resume the paired whole-task study: verify the card's signature
   report, enroll with a prospective `assignment_id`, import each graded
   attempt (idempotent re-delivery; invalid runs consume a slot) and return
-  the next slot or the terminal decision.
+  the next slot or the terminal decision. A v1 card for a structural edit
+  also names its `signal_evidence` packet; `schedule` re-runs the scoped replay
+  before enrolling.
 - `recipe-lab loop decision-summary --card CARD`
   Read the verified decision without dispatching work: per-task strict
   passes, joint-success seconds, invalid-attempt cost and the parent/candidate
-  evidence hashes.
+  evidence hashes. For a `recipe-lab-schedule-v3` card it also reports the
+  tree node, the allocator receipt (content plus SHA-256) and the optional
+  `prediction_detail`; a v3 card without that detail is marked
+  `prediction_detail_absent`. A completed decision writes one reflection card
+  to the workspace `casebook.jsonl`, deduplicated by `study + card_sha256`.
+- `recipe-lab loop compare --baseline ID --candidate ID
+  [--disposition keep-baseline|advance-to-holdout] [--reason R]
+  [--schedule-card CARD]`
+  Record paired strict wins, losses and joint-success seconds for two
+  comparable measurements; the disposition is a recorded conclusion, not a
+  dispatch.
+- `recipe-lab loop headroom --manifest M --scope dev|retired-holdout
+  [--mde-pair BASE OTHER]`
+  Read-only task-level analysis of an audited matrix: complementary strengths,
+  the fixed-arm paired MDE and the work that would remain mandatory. It does
+  not write the proposal ledger.
+- `recipe-lab loop screen-dev --manifest M [--max-seconds N]`
+  Classify matrix tasks into routing opportunities, quick controls and
+  investigate-slow cases; `--max-seconds` is the reference time for a complete
+  task, not a solver limit.
+- `recipe-lab loop capture --management-url URL --output FILE
+  --expect-config-sha256 HEX [--expect-decision-model M] [--config C]
+  [--measurement REC] [--min-replay-coverage F]`
+  Capture live route evidence from the management API under the pinned
+  configuration; use it to supply `--signal-evidence` to `tree`/`state`.
+  `--measurement` also requires the packet to cover that record's harness
+  replay IDs (95% by default); a record without harness logs is refused.
+- `recipe-lab loop decide --parent REC --fast F [--schedule-card CARD]
+  [--signal-evidence PACKET] [--headroom MANIFEST] [--edit-space FILE]`
+  Return the allocator receipt for a tree-guided study: the selected class,
+  `EXPLORE`/`EXPLOIT` mode and the tree identity that a v3 card must repeat.
+  `EXPLORE` falls back to an adjacent untried class (`effective_mode:
+  EXPLOIT`) when nothing untried remains, instead of repeating a finished
+  study; a class that already has a counted study is never allocated again.
+  With `--signal-evidence`, the command exits with `signal evidence is
+  insufficient: ...` unless the parent contributes request scope, the packet
+  covers at least 80% of both the parent and the combined scope, the recorded
+  routing agrees with the parent and at least 20 requests survive. When every
+  parent case passes and no counted study regresses a guard, strong-lane edits
+  remain eligible with a reduced exploration prior. They can shorten a tool loop.
+
+### PR14: multi-family search protocol (v2), card v3 and the casebook
+
+- `search-preflight --protocol P [--schedule-card CARD] [--target-prefixes RX]
+  [--candidate-trials-per-method N] [--target-dev-manifest FILE
+  --target-dev-manifest-sha256 HEX]`
+  v2 protocols declare `schema: recipe-lab-search-preflight-v2`, a
+  `methods` list that contains `tree_guided` plus at least one control,
+  `tree` (file/sha256 or null) and `action_spaces`. Each space entry is
+  exactly `{file, sha256, qualification: {file, sha256}}`; the qualification
+  record (`recipe-lab-action-space-qualification-v1`) pins the space, the
+  parent config, exposure, class count, headroom and capability. An excluded
+  space adds the `excluded_action_space` blocker and prevents enrollment.
+  The report carries `qualified_action_spaces`, `excluded_action_spaces`,
+  the declared-set `space_sha256` and the qualified-only
+  `qualified_space_sha256`, plus `distinct_new_classes` over `class_id`s.
+- `search-enroll --protocol P --allocation A`
+  Reserves ordered trial slots for every declared method. The allocation
+  schema is `recipe-lab-search-allocation-v1`; its `methods` must equal the
+  protocol's method list.
+- `search-freeze --protocol P --selections S`
+  Freezes each method's final candidate and every control before holdout
+  grading. The split plans must declare the same method list as the protocol.
+- `improver-eval --study NAME --manifest M`
+  Scores the frozen study on the independent holdout and reports
+  `arm_divergence` (distinct candidates tried per arm),
+  `tried_candidates_per_method` (the same counts under an explicit name),
+  `unique_final_candidates`, and `conclusion: INCONCLUSIVE` when every arm
+  froze the same policy.
+- `recipe-lab loop casebook-export --output FILE`
+  Validate and export the workspace `casebook.jsonl`; duplicate ids are
+  rejected. Cards may carry `predicted_change`, `observed_change`,
+  `allocator_receipt`, `tree_node`, `rules_out` and `reopen_if`.
+- `recipe-lab loop casebook-merge --input FILE [--cases CASES.json]
+  [--apply --expect-sha256 HEX]`
+  Dry-run by default. `--apply` requires the expected repository digest,
+  rejects duplicate ids inside the input, and never rewrites a reviewed
+  repository file without the digest check.
+- Card v3 (`recipe-lab-schedule-v3`) keeps every v2 field and adds required
+  `mode` (`EXPLORE` / `EXPLOIT` / `MEASURE`), `tree_node` and
+  `allocator_receipt`, plus optional `prediction_detail`, `measurement`,
+  `fallback: keep_parent` and `mde_seconds`. Validation cross-checks the
+  node and the receipt: same `tree_sha256`, same mode, the class must appear
+  in the receipt, and `EXPLORE` / `EXPLOIT` must match the allocator's
+  `selected` class and family.
 - `recipe-lab loop headroom --scope dev|retired-holdout --manifest M
   [--mde-pair BASE OTHER]`
   Offline fixed-policy comparison over a frozen development matrix: oracle

@@ -2,7 +2,7 @@
 
 Goodhart's law is the failure mode of every self-improvement loop: once a
 metric becomes the target it stops measuring. These rules are the agent-side
-mirror of the contract checks in `recipe-lab/contract.py`.
+mirror of the contract checks in `recipe_lab/core/contract.py`.
 
 1. Dataset trisection. `calib` is visible to proposers, `dev` is for their
    own pre-checks, `frozen-test` is touched exactly once by the final gate.

@@ -128,6 +128,7 @@ func tailCap(s string, limit int) string {
 }
 
 type systemOneReading struct {
+	toolEvidence          func() *ToolEvidence
 	request               string
 	requestIncomplete     bool
 	history               []string
@@ -262,7 +263,7 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 	if input.RendersText() {
 		return r.withMedia(input, modelservice.Request{State: renderTextState(r.textSections(input))})
 	}
-	if !input.ReadsRequest() {
+	if !input.ReadsRequest() && !input.ReadsToolEvidence() {
 		return modelservice.Request{State: tailCap(strings.Join(r.besidesRequest(input), "\n\n"), input.MaxStateBytes)}
 	}
 	if request, ok := r.spanScan(rule); ok {
@@ -289,6 +290,13 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 		}
 		add("previous_turns", strings.Join(lines, "\n"))
 	}
+	if input.ReadsToolEvidence() && r.toolEvidence != nil {
+		evidence := r.toolEvidence()
+		add("recent_tool_calls", evidence.recent(input.RecentToolCalls))
+		if input.ActiveToolFailures {
+			add("active_tool_failures", evidence.failures())
+		}
+	}
 	if input.PreviousAnswer {
 		add("previous_answer", r.previousAnswer())
 	}
@@ -301,9 +309,14 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 	if input.Answer {
 		add("answer", r.answer)
 	}
-	request := modelservice.Request{State: tailCap(r.request, input.MaxStateBytes)}
+	var request modelservice.Request
+	if input.ReadsRequest() {
+		request.State = tailCap(r.request, input.MaxStateBytes)
+	}
 	if len(parts) > 0 {
-		add("request", r.request)
+		if input.ReadsRequest() {
+			add("request", r.request)
+		}
 		request = modelservice.Request{Parts: parts}
 	}
 	return r.withMedia(input, request)
@@ -355,6 +368,9 @@ func (r systemOneReading) besidesRequest(input config.SystemOneInput) []string {
 // that also reads the answer, the context, earlier turns or media is asked.
 func (r systemOneReading) hasInput(rule config.SystemOneRule) bool {
 	input := rule.Input
+	if input.ReadsToolEvidence() && r.toolEvidence != nil && r.toolEvidence().has(input) {
+		return true
+	}
 	if len(r.besidesRequest(input)) > 0 {
 		return true
 	}
@@ -376,6 +392,8 @@ func (r systemOneReading) unread(rule config.SystemOneRule) string {
 		return ""
 	case r.requestIncomplete && rule.Input.ReadsRequest(), r.historyIncomplete && rule.Input.ReadsHistory():
 		return unreadUserContent
+	case rule.Input.ReadsToolEvidence() && r.toolEvidence != nil && r.toolEvidence().incomplete(rule.Input):
+		return unreadToolResult
 	case r.toolResultsIncomplete && rule.Input.ToolResults:
 		return unreadToolResult
 	case r.contextIncomplete && rule.Input.Context:
