@@ -1,6 +1,7 @@
 """Join successful, same-input development probes to their recorded parent prefix."""
 
 import json
+from http import HTTPStatus
 
 from recipe_lab.core.loop_evidence import check, digest, sha
 from recipe_lab.evidence.signal_evidence import request_key
@@ -9,7 +10,7 @@ from recipe_lab.evidence.signal_evidence import request_key
 def _body(record):
     check(
         record.get("lifecycle_state") == "completed"
-        and record.get("response_status") == 200
+        and record.get("response_status") == HTTPStatus.OK
         and not record.get("from_cache")
         and not record.get("request_body_truncated")
         and record.get("selected_model")
