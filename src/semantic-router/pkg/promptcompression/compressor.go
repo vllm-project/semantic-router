@@ -243,6 +243,17 @@ func Compress(text string, cfg Config) Result {
 
 	// --- Sentence selection ---
 	kept := selectSentences(scored, sentTokenCounts, cfg)
+	// When every sentence is over the budget, keep the text whole, as for a
+	// single long sentence, rather than give the signals an empty string.
+	if len(kept) == 0 {
+		return Result{
+			Compressed:       text,
+			OriginalTokens:   originalTokens,
+			CompressedTokens: originalTokens,
+			Ratio:            1.0,
+			SentenceScores:   scored,
+		}
+	}
 
 	sort.Ints(kept)
 
