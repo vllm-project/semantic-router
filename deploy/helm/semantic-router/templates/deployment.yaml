@@ -224,6 +224,16 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          {{- $userReadyTimeout := false }}
+          {{- range concat (.Values.env | default list) (.Values.extraEnv | default list) }}
+          {{- if eq (toString .name) "VLLM_SRUN_READY_TIMEOUT" }}
+          {{- $userReadyTimeout = true }}
+          {{- end }}
+          {{- end }}
+          {{- if and .Values.startupProbe.enabled (not $userReadyTimeout) }}
+          - name: VLLM_SRUN_READY_TIMEOUT
+            value: {{ printf "%ds" (mul .Values.startupProbe.periodSeconds .Values.startupProbe.failureThreshold) | quote }}
+          {{- end }}
         {{- with .Values.env }}
           {{- toYaml . | nindent 10 }}
         {{- end }}
