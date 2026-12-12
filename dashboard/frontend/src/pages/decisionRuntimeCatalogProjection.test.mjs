@@ -33,6 +33,7 @@ const sources = [
   'families/decision2/family.py',
   'families/decision3/family.py',
   'families/vela3/family.py',
+  'families/vela3/vision_model.py',
   'families/vela3_d3/family.py',
   'families/vela3_pico/family.py',
 ].map((path) => runtime + path)
@@ -91,6 +92,13 @@ describe('Decision catalog generation boundary', () => {
           'SPAN_HEADS = ("router",)',
           'SPAN_HEADS = ("broad",)',
         ],
+        [
+          runtime + 'families/vela3/vision_model.py',
+          'MODALITIES = ("text", "image")',
+          'MODALITIES = ("text", "image", "video")',
+        ],
+        // A vela3 backbone the projection does not know fails instead of being left out.
+        [runtime + 'registry/tables/vela3.py', '"ultravbert"', '"ultravbert2"'],
         [editorial, 'The default decision model.', 'The decision model.'],
       ]) {
         const path = join(fixture, file)
@@ -138,7 +146,10 @@ describe('Decision catalog generation boundary', () => {
         expect(model(id).questionTypes.length).toBeGreaterThan(0)
       expect(model('vllm-sr/vela3-fast-vision')).toMatchObject({
         family: 'vela3',
-        questionTypes: [],
+        backbone: 'ultravbert',
+        questionTypes: ['choice', 'noul'],
+        modalities: ['text', 'image'],
+        spanHeads: [],
       })
     } finally {
       rmSync(fixture, { recursive: true, force: true })

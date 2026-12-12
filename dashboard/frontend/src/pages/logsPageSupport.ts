@@ -220,11 +220,19 @@ export function describeEmptyLogs({
   if (!response) return null
   const source = logSourceOf(response.deployment_type)
   if (!response.supported) {
-    return {
-      kind: 'unavailable',
-      title: source === 'kubernetes' ? 'The Dashboard cannot read pod logs' : 'No log source',
-      description: response.message || 'This deployment offers no runtime logs.',
-    }
+    // Without a source the server's setup advice (a log spool, Kubernetes, the CLI) rarely fits the deployment
+    // at hand, so the page says what is true instead.
+    return source === 'kubernetes'
+      ? {
+          kind: 'unavailable',
+          title: 'The Dashboard cannot read pod logs',
+          description: response.message || 'This deployment offers no runtime logs.',
+        }
+      : {
+          kind: 'unavailable',
+          title: 'No logs to show',
+          description: 'This deployment does not share the Router’s logs with the Dashboard.',
+        }
   }
   if (response.error) {
     return { kind: 'error', title: 'Logs could not be read', description: response.error + retry }

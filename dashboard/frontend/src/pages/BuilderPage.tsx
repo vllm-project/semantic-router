@@ -10,6 +10,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { canDeployConfig } from '@/utils/accessControl'
 import {
   Alert,
+  Badge,
   Button,
   IconTile,
   PageContainer,
@@ -146,20 +147,30 @@ const BuilderPage: React.FC = () => {
   // The source differs from the last load, import, reset, or successful deploy snapshot.
   const unsaved = useDSLStore(selectHasUnsavedChanges)
 
-  const { serverReadonly, runtimeConfigWritable, isLoading: readonlyLoading } = useReadonly()
+  const {
+    serverReadonly: settingReadonly,
+    runtimeConfigWritable,
+    isLoading: readonlyLoading,
+  } = useReadonly()
+  // A newer Router's config loads without the fields this Dashboard does not
+  // know, so the editor stays read-only and no save drops them.
+  const unknownFields = useDSLStore((state) => state.activeUnknownFields)
+  const serverReadonly = settingReadonly || unknownFields.length > 0
   const { user } = useAuth()
   const hasDeployPermission = canDeployConfig(user)
   const deployDisabled =
     readonlyLoading || serverReadonly || !runtimeConfigWritable || !hasDeployPermission
   const deployDisabledReason = readonlyLoading
     ? 'Checking deploy permissions…'
-    : serverReadonly
+    : settingReadonly
       ? 'Deploy is disabled by the server-wide read-only policy'
-      : !runtimeConfigWritable
-        ? 'Deploy requires a writable runtime configuration mount'
-        : !hasDeployPermission
-          ? 'Deploy requires the config.deploy permission'
-          : undefined
+      : unknownFields.length > 0
+        ? 'Deploy is off: this configuration has fields this Dashboard does not know'
+        : !runtimeConfigWritable
+          ? 'Deploy requires a writable runtime configuration mount'
+          : !hasDeployPermission
+            ? 'Deploy requires the config.deploy permission'
+            : undefined
 
   const [params, setParams] = useSearchParams()
   const setParam = React.useCallback(
@@ -271,10 +282,7 @@ const BuilderPage: React.FC = () => {
       setConfigLoadError(null)
       try {
         await loadFromRouter()
-        if (!cancelled) {
-          await compile()
-          autoLoaded.current = true
-        }
+        if (!cancelled) autoLoaded.current = true
       } catch (error) {
         if (!cancelled) setConfigLoadError(`Failed to load router config: ${errorMessage(error)}`)
       } finally {
@@ -286,19 +294,22 @@ const BuilderPage: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [compilerReady, readonlyLoading, dslSource, loadFromRouter, compile])
+  }, [compilerReady, readonlyLoading, dslSource, loadFromRouter])
 
   React.useEffect(() => {
     setCheckedAt(Date.now())
   }, [diagnostics])
 
-  // The compiled YAML view is always current when it opens.
+  // The compiled YAML view is always current when it opens, including a view
+  // opened before the configuration finished loading.
+  const hasDslSource = Boolean(dslSource.trim())
   React.useEffect(() => {
-    if (view !== 'yaml' || !compilerReady || !dslSource.trim()) return
+    if (view !== 'yaml' || !compilerReady || !hasDslSource) return
     if (dirty || !yamlOutput) void compile()
-    // Opening the view compiles once; later edits happen in the other views.
+    // Opening the view, or the source arriving, compiles once; later edits
+    // happen in the other views.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, compilerReady])
+  }, [view, compilerReady, hasDslSource])
 
   // A pending reveal runs once the DSL editor has mounted.
   const revealPending = React.useCallback(() => {
@@ -540,6 +551,9 @@ const BuilderPage: React.FC = () => {
   }
 
   const runFormat = async () => {
+    // The read-only viewer hides Format; its keyboard shortcut must not
+    // rewrite the source either.
+    if (serverReadonly) return
     setFormatting(true)
     try {
       await format()
@@ -680,6 +694,7 @@ const BuilderPage: React.FC = () => {
         onDelete={deleteEntity}
         onShowSource={showSource}
         onBack={showOverview}
+        readOnly={serverReadonly}
       />
     ) : busyLoading && !ast ? (
       <OverviewSkeleton />
@@ -690,7 +705,7 @@ const BuilderPage: React.FC = () => {
         entities={entities}
         errors={errorCount}
         warnings={warningCount}
-        readOnly={false}
+        readOnly={serverReadonly}
         onSelect={openEntity}
         onAdd={startAdd}
         onShowProblems={() => setShowProblems(true)}
@@ -704,8 +719,23 @@ const BuilderPage: React.FC = () => {
         <PageHeader
           className="mb-5"
           icon={<IconTile icon={Braces} tone="violet" size="lg" />}
-          title="Config editor"
-          description="Edit routing as code or with forms, validate it with the compiler and deploy it as a new version."
+          title={
+            <span className="inline-flex items-center gap-2">
+              Config editor
+              {serverReadonly ? (
+                <Badge tone="warning" dot>
+                  Read-only
+                </Badge>
+              ) : null}
+            </span>
+          }
+          description={
+            settingReadonly
+              ? 'This Router configuration is managed elsewhere. Browse, search and validate it here; editing and deploying are off.'
+              : serverReadonly
+                ? 'This configuration was written for a newer Router. Browse and validate it here; editing and deploying are off.'
+                : 'Edit routing as code or with forms, validate it with the compiler and deploy it as a new version.'
+          }
           actions={
             <>
               <Button
@@ -744,6 +774,22 @@ const BuilderPage: React.FC = () => {
           }
         />
 
+        {unknownFields.length > 0 ? (
+          <Alert tone="warning" title="Fields this Dashboard does not know" className="mb-4">
+            {unknownFields.length === 1
+              ? 'One field of this configuration is'
+              : `${unknownFields.length} fields of this configuration are`}{' '}
+            unknown to this Dashboard, likely written for a newer Router. The editor shows the rest
+            and stays read-only, so no save drops them:{' '}
+            <span className="font-mono text-xs">
+              {unknownFields
+                .slice(0, 3)
+                .map((field) => field.replace(/^unknown field /, ''))
+                .join('; ')}
+              {unknownFields.length > 3 ? `; and ${unknownFields.length - 3} more` : ''}
+            </span>
+          </Alert>
+        ) : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs">
           <EditorToolbar
             scopes={routingScopes}
@@ -765,6 +811,7 @@ const BuilderPage: React.FC = () => {
             onToggleProblems={() => setShowProblems((current) => !current)}
             onToggleGuide={() => setGuideOpen((current) => !current)}
             onReloadFromRouter={() => void reloadFromRouter()}
+            readOnly={serverReadonly}
             onCopyDsl={() => {
               void navigator.clipboard?.writeText(dslSource)
               toast.success('DSL copied')
@@ -819,7 +866,7 @@ const BuilderPage: React.FC = () => {
                 }}
                 onGlobal={showGlobal}
                 onSelect={openEntity}
-                onAdd={startAdd}
+                onAdd={serverReadonly ? undefined : startAdd}
               />
             </aside>
 
@@ -856,6 +903,7 @@ const BuilderPage: React.FC = () => {
                     ref={codePane}
                     value={dslSource}
                     diagnostics={diagnostics}
+                    readOnly={serverReadonly}
                     onChange={setDslSource}
                     onCursor={setCursor}
                     onCompile={() => void runCompile()}

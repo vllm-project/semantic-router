@@ -95,6 +95,10 @@ type ResponseObjectState struct {
 	HasTopLevelInstructions bool
 	Metadata                map[string]string
 	ShouldStore             bool
+	// StoreSet records that the request set store itself. A request that
+	// leaves it unset is stored, as OpenAI's default, yet still carries its
+	// whole conversation.
+	StoreSet bool
 
 	// AutoStore preserves the client's memory-write opt-out after provider
 	// materialization removes Router-owned controls from the neutral request.
@@ -108,6 +112,15 @@ type ResponseObjectState struct {
 	// across retries and multi-step execution. Object identifiers and store
 	// controls belong to this Router edge, not to the selected model protocol.
 	ProviderContextApplied bool
+}
+
+// CarriesWholeConversation reports whether the request carries its whole
+// conversation: no previous_response_id, and store false, as Codex sends it,
+// or left unset. Its turns are then tied together as a Chat request's are,
+// from the request itself, not by retained lineage. A request that asks for
+// store: true keeps lineage for its continuations.
+func (s *ResponseObjectState) CarriesWholeConversation() bool {
+	return s != nil && s.PreviousResponseID == "" && (!s.ShouldStore || !s.StoreSet)
 }
 
 // prepareResponseObjectState derives object identity and optional retained history from
@@ -133,6 +146,7 @@ func (r *OpenAIRouter) prepareResponseObjectState(
 		PreviousResponseID:  request.PreviousResponseID,
 		Metadata:            cloneResponseMetadata(request.Metadata),
 		ShouldStore:         request.Store == nil || *request.Store,
+		StoreSet:            request.Store != nil,
 	}
 	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request)
 	if request.AutoStore != nil {
@@ -183,7 +197,11 @@ func (r *OpenAIRouter) readStoredResponse(ctx *RequestContext, id string) (*resp
 	if err != nil {
 		return nil, r.storedResponseError(ctx, id, err)
 	}
-	if !r.responseReader(ctx).allows(record.Origin) {
+	reader := r.responseReader(ctx)
+	if !reader.owns(record.Origin) {
+		return nil, responseObjectNotFound(id)
+	}
+	if !reader.allows(record.Origin) {
 		return nil, r.responseObjectProtocolError(ctx, responseAccessDenied())
 	}
 	return record, nil
@@ -213,8 +231,12 @@ func (r *OpenAIRouter) deleteStoredResponse(ctx *RequestContext, responseID stri
 	if f == nil || !f.enabled {
 		return responseObjectNotFound(responseID), nil
 	}
+	reader := r.responseReader(ctx)
 	err := f.store.DeleteResponseIf(ctx.TraceContext, responseID, func(origin responseapi.ResponseOrigin) error {
-		if !r.responseReader(ctx).allows(origin) {
+		if !reader.owns(origin) {
+			return responsestore.ErrNotFound
+		}
+		if !reader.allows(origin) {
 			return responseAccessDenied()
 		}
 		return nil

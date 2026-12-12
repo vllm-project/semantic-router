@@ -689,3 +689,36 @@ func TestPerUserRefusalsLeaveTheSharedBreakerClosed(t *testing.T) {
 		t.Fatalf("a 503 left the per-user breaker %s", state)
 	}
 }
+
+// A failed answer to a request that moved up its ladder falls back though the
+// policy does not list its status, and a client's cancellation still ends the
+// request.
+func TestAnEscalationFailureFallsBackWhateverThePolicyLists(t *testing.T) {
+	policy := DefaultEnabledPolicy()
+	orch := NewOrchestrator(policy, NewBackendCircuitBreaker(policy.CircuitBreaker))
+	commit := CommitState{BodyReplayable: true}
+
+	for _, test := range []struct {
+		name       string
+		attempt    AttemptOutcome
+		ctx        context.Context
+		fallsBack  bool
+		wantReason string
+	}{
+		{"a 500 the policy does not list", AttemptOutcome{Model: "top", Backend: "b1", StatusCode: 500, Error: errors.New("upstream returned status 500")}, context.Background(), false, ""},
+		{"the same 500 on an escalation", AttemptOutcome{Model: "top", Backend: "b2", StatusCode: 500, Error: errors.New("upstream returned status 500"), EscalationFailure: true}, context.Background(), true, "escalation_internal_server_error"},
+		{"an escalation the client canceled", AttemptOutcome{Model: "top", Backend: "b3", StatusCode: 500, Error: context.Canceled, EscalationFailure: true}, context.Background(), false, ""},
+	} {
+		exec := orch.NewExecutionRecord("req", "decision", "top")
+		result := orch.EvaluateAttempt(test.ctx, exec, test.attempt, commit)
+		if result.CanFallback != test.fallsBack {
+			t.Errorf("%s: can fall back %v (%s), want %v", test.name, result.CanFallback, result.Reason, test.fallsBack)
+		}
+		if test.wantReason != "" && exec.Attempts[0].TriggerClass != TriggerClass5xx {
+			t.Errorf("%s: trigger %q", test.name, exec.Attempts[0].TriggerClass)
+		}
+		if test.wantReason != "" && !exec.Attempts[0].Retryable {
+			t.Errorf("%s: attempt not retryable", test.name)
+		}
+	}
+}

@@ -84,10 +84,14 @@ func buildMultiFactorSelectionConfig(decisionCfg *config.MultiFactorSelectionCon
 	result.ExpectedOutputTokens = decisionCfg.ExpectedOutputTokens
 	if decisionCfg.Weights != nil {
 		result.Weights = selection.MultiFactorWeights{
-			Quality: decisionCfg.Weights.Quality,
-			Latency: decisionCfg.Weights.Latency,
-			Cost:    decisionCfg.Weights.Cost,
-			Load:    decisionCfg.Weights.Load,
+			Quality:       decisionCfg.Weights.Quality,
+			Latency:       decisionCfg.Weights.Latency,
+			Cost:          decisionCfg.Weights.Cost,
+			Load:          decisionCfg.Weights.Load,
+			KVPressure:    decisionCfg.Weights.KVPressure,
+			Headroom:      decisionCfg.Weights.Headroom,
+			Queue:         decisionCfg.Weights.Queue,
+			CacheAffinity: decisionCfg.Weights.CacheAffinity,
 		}
 	}
 	if decisionCfg.Objective != nil {

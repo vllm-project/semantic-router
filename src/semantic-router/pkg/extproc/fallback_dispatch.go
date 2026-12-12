@@ -80,7 +80,7 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 		primaryModel = ctx.RequestModel
 	}
 	backendName := r.primaryBackendForAccounting(ctx, primaryModel)
-	orch.CircuitBreaker().RecordSuccess(backendName)
+	orch.CircuitBreaker().RecordSessionSuccess(backendName, ctx.SessionID)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
@@ -128,7 +128,9 @@ func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, mode
 
 // maybeExecuteFallback evaluates the upstream failure and, if eligible, coordinates
 // bounded fallback across candidate models from the decision's hard-eligible list.
-func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *ext_proc.ProcessingResponse {
+// bodyRead reports that body is the failed reply's whole body: false at the
+// response-header phase while the body is still to come.
+func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *RequestContext) *ext_proc.ProcessingResponse {
 	orch := r.fallbackOrchestratorForContext(ctx)
 	if !r.shouldAttemptFallback(ctx) || orch == nil {
 		return nil
@@ -160,6 +162,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 	primaryOutcome := fallback.AttemptOutcome{
 		Model:        primaryModel,
 		Backend:      backendName,
+		Publisher:    r.primaryPublisher(ctx, primaryModel),
 		StatusCode:   ctx.UpstreamStatusCode,
 		Error:        primaryError,
 		ErrorMessage: primaryErrorMsg,
@@ -174,7 +177,9 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 
 	source, _ := responseWireFormats(ctx)
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
+	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
+	r.noteFailedVendor(ctx, ctx.FallbackRecord)
 	if !evalResult.CanFallback {
 		logging.ComponentDebugEvent("extproc", "fallback_not_allowed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -213,10 +218,10 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 	})
 
 	for {
-		candIdx, err := orch.SelectNextCandidateIndex(
+		candIdx, err := r.nextFallbackCandidate(
+			orch,
+			ctx,
 			ctx.FallbackRecord,
-			len(ctx.VSREligibleModelRefs),
-			func(i int) string { return candidateModelIdentity(ctx.VSREligibleModelRefs[i]) },
 			func(model string) (string, error) {
 				useReasoning := r.candidateReasoningChoice(ctx, model)
 				dispatch, err := r.resolveProviderDispatch(model, ctx.VSRSelectedDecisionName, useReasoning)
@@ -246,6 +251,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 		if attemptErr == nil && resp != nil {
 			return resp
 		}
+		r.noteFailedVendor(ctx, ctx.FallbackRecord)
 
 		if !candidateEval.CanFallback {
 			if ctx.FallbackRecord.FinalStatus == "" {
@@ -355,6 +361,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	attemptOutcome := fallback.AttemptOutcome{
 		Model:            candidateModel,
 		Backend:          dispatch.backendName,
+		Publisher:        r.dispatchPublisher(dispatch),
 		StatusCode:       statusCode,
 		Error:            callErr,
 		Duration:         attemptDuration,
@@ -366,6 +373,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		attemptOutcome.ErrorMessage = string(resBody)
 		if callErr == nil {
 			r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
+			noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
 		}
 		ctx.fallbackLastFailure = failedCandidateAttempt(dispatch, statusCode, resBody, callErr)
 		evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, attemptOutcome, commit)
@@ -417,7 +425,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, engineErr
 	}
 
-	mutation := clientResponseMutation(ctx, dispatch.targetFormat)
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return candidateModel }))
 	translated, translateErr := responseEngine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, resBody, mutation)
 	if translateErr != nil {
 		attemptOutcome.Error = translateErr
@@ -514,6 +522,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.TargetFormat = dispatch.targetFormat
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	ctx.SemanticResponse = &candidateResponse
+	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
 	// The call was buffered, but the client still reads its own stream, which
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions
@@ -651,16 +660,36 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 }
 
 // logSkippedFallbackCandidate says why a candidate was dropped before its
-// call. The chain's record lists such a candidate as visited, with no attempt.
+// call. The chain's record lists such a candidate as visited, with no attempt,
+// and keeps the reason in Skipped, so Replay has it after the log rotates.
 func logSkippedFallbackCandidate(
 	ctx *RequestContext, candidateRef *config.ModelRef, prepared fallback.EvaluationResult, err error,
 ) {
+	model := candidateModelIdentity(*candidateRef)
+	reason := fallbackSkipReason(err)
 	logging.ComponentWarnEvent("extproc", "fallback_candidate_skipped", map[string]interface{}{
 		"request_id":      ctx.RequestID,
-		"candidate_model": candidateModelIdentity(*candidateRef),
+		"candidate_model": model,
+		"reason":          reason,
 		"error":           err.Error(),
 		"can_fallback":    prepared.CanFallback,
 	})
+	if ctx.FallbackRecord != nil {
+		ctx.FallbackRecord.Skipped = append(ctx.FallbackRecord.Skipped, fallback.SkippedCandidate{
+			Model: model, Reason: reason, ErrorMessage: err.Error(),
+		})
+	}
+}
+
+func fallbackSkipReason(err error) string {
+	var protocolErr *llmprotocol.ProtocolError
+	if errors.As(err, &protocolErr) && protocolErr.Code != "" {
+		return protocolErr.Code
+	}
+	if status := fallbackHaltStatus(err); status != "fallback_halted" {
+		return status
+	}
+	return "preparation_failed"
 }
 
 // fallbackCandidate is a fallback candidate's request, prepared the way the
@@ -725,7 +754,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	r.applyCandidateReasoning(ctx, reqCopy, candidateRef, dispatch, useReasoning)
 
 	if requestAlreadyPrepared {
-		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 {
+		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !r.keepsClientEffort(ctx) && !r.passesReasoningThrough(ctx) {
 			r.applySemanticReasoningMode(
 				reqCopy, dispatch.logicalModel, dispatch.targetFormat, dispatch.useReasoning,
 				ctx.decisionForCandidate(dispatch.logicalModel),
@@ -1078,6 +1107,14 @@ func (r *OpenAIRouter) buildFallbackImmediateResponse(
 					},
 				})
 			}
+			if ctx.RequestCostSource != "" {
+				setHeaders = append(setHeaders, &core.HeaderValueOption{
+					Header: &core.HeaderValue{
+						Key:      headers.VSRCostSource,
+						RawValue: []byte(ctx.RequestCostSource),
+					},
+				})
+			}
 		}
 	}
 
@@ -1228,6 +1265,7 @@ func (r *OpenAIRouter) rollbackFallbackContext(
 	ctx.RequestCostPriced = false
 	ctx.RequestCost = 0
 	ctx.RequestCostCurrency = ""
+	ctx.RequestCostSource = ""
 	ctx.ResponseGuard = nil
 	ctx.PrimaryOutputDigest = ""
 	ctx.PrimaryOutputChars = 0

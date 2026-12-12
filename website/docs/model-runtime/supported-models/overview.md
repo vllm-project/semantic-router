@@ -77,6 +77,7 @@ rest. A model without spans can still be the decision model: bind `pii` and
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
+| [vela3-fast-vision](./vela-3/vela3-fast-vision) | 0.255B | choice, noul | — | text, image | 6 GiB |
 | [vela3-fast](./vela-3/vela3-fast) | 1.52B | choice, noul, span | router | text | 12 GiB |
 | [vela3.1-fast](./vela-3/vela3-1-fast) | 1.93B | choice, noul, span | router | text | 15 GiB |
 | [vela3-lite](./vela-3/vela3-lite) | 0.903B | choice, noul, score, span | router | text, image, video | 4 GiB |

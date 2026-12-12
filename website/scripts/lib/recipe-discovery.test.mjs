@@ -46,6 +46,20 @@ test('projects model evidence and explicit AMD requirements without inferring su
   assert.equal(amd.servePlatform, 'rocm')
 })
 
+test('links the Accuracy provider alias to its canonical Model Hub entry', () => {
+  const accuracy = catalog.recipes.find(recipe => recipe.id === 'accuracy')
+  const gemini = accuracy.providers.find(provider => provider.name === 'gemini31-worker')
+  assert.equal(gemini.model, 'google/gemini-3.1-pro-preview')
+  assert.equal(gemini.catalogId, 'google/gemini-3.1-pro')
+  assert.equal(gemini.lifecycle, 'experimental')
+
+  const opus = accuracy.providers.find(provider => provider.name === 'opus48-worker')
+  assert.equal(opus.catalogId, opus.model)
+  const coordinator = accuracy.providers.find(provider => provider.name === 'qwen-coordinator')
+  assert.equal(coordinator.catalogId, undefined)
+  assert.equal(coordinator.lifecycle, undefined)
+})
+
 test('registers the localized route and keeps recipe YAML in route data', async () => {
   const plugin = recipeDiscoveryPlugin({ siteDir, baseUrl: '/zh-Hans/' })
   const routes = []

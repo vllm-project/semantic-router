@@ -182,12 +182,13 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	request.Trusted.CorrelationID = ctx.RequestID
 	ctx.IngressBodyBytes = len(body)
 	attachSemanticRequest(ctx, &request)
-	observeAgentTurn(ctx, body)
+	observeAgentTurn(ctx, body, r.Config != nil && r.Config.RouterLearning.Protection.Identity.IgnoresBody())
 	r.observeApprovalReview(ctx, body, &request)
 	observeSessionTitleRequest(ctx, &request)
 	ctx.RequestAutoStore = cloneBoolPtr(request.AutoStore)
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
+	ctx.clientReasoningEffort = clientReasoningEffort(request)
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
@@ -355,14 +356,16 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	source, target := responseWireFormats(ctx)
-	mutation := clientResponseMutation(ctx, source)
+	mutation := clientResponseMutationWithIDs(ctx, source, r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }))
 	decoded, err := engine.TranslateResponse(source, target, body, mutation)
 	if err != nil {
 		return nil, err
 	}
 	ctx.SemanticResponse = &decoded.Response
+	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
 	ctx.ResponseEnvelope = decoded.Envelope
-	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body)
+	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
+		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(decoded.Diagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, decoded.Diagnostics...)
 	return ctx.SemanticResponse, nil
@@ -442,6 +445,12 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 	if ctx != nil {
 		ctx.SemanticResponse = &encoded.Response
 		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
+		// Encoding replayed the envelope's upstream bytes rather than
+		// rendering them fresh from the neutral response when the body
+		// matches what went in: a pristine forward, or an in-place patch such
+		// as the answer separator trim, either of which can still carry
+		// members the wire contract does not declare.
+		ctx.ResponseClientBodyReplayed = replay && len(envelope.Response) > 0 && bytes.Equal(encoded.Body, envelope.Response)
 	}
 	return encoded.Body, nil
 }

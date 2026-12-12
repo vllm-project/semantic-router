@@ -48,7 +48,7 @@ func TestNativeFallbackTakesTheResponsePhaseFallbackOff(t *testing.T) {
 	session.Fallback()
 	require.False(t, session.router.shouldAttemptFallback(ctx))
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
-	require.Nil(t, session.router.maybeExecuteFallback([]byte("unavailable"), ctx))
+	require.Nil(t, session.router.maybeExecuteFallback([]byte("unavailable"), true, ctx))
 	require.Nil(t, ctx.FallbackRecord, "the response phase must not start a second chain")
 }
 

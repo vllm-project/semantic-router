@@ -31,6 +31,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
@@ -42,6 +43,7 @@ import (
 
 // OpenAIRouter is an Envoy ExtProc server that routes OpenAI API requests.
 type OpenAIRouter struct {
+	runtimeMetrics runtimemetrics.Registry
 	// KVHandoff is an optional trusted deployment adapter; nil disables transfer.
 	KVHandoff KVHandoffPlanner
 
@@ -203,8 +205,7 @@ const routerReplayAPIBasePath = "/api/v1/observability/replays"
 // createJSONResponseWithBody creates a direct response with pre-marshaled JSON
 // body. When responsePath is non-empty, the v0.4 keystone headers
 // (x-vsr-schema-version + x-vsr-response-path) are emitted for that path; pass
-// "" for router-management responses (e.g. /v1/models) that are not routed LLM
-// responses and therefore carry no response-path. See issue #2203.
+// "" for unrouted replies such as model discovery. See issue #2203.
 func (r *OpenAIRouter) createJSONResponseWithBody(statusCode int, jsonBody []byte, responsePath string) *ext_proc.ProcessingResponse {
 	setHeaders := []*core.HeaderValueOption{
 		{
@@ -241,8 +242,7 @@ func (r *OpenAIRouter) createJSONResponse(statusCode int, data interface{}) *ext
 		return r.createErrorResponse(500, "Internal server error")
 	}
 
-	// Router-management JSON responses (model lists, classify/route APIs, etc.)
-	// are not routed LLM responses, so they carry no response-path.
+	// Local JSON replies such as model discovery carry no response-path.
 	return r.createJSONResponseWithBody(statusCode, jsonData, "")
 }
 

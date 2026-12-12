@@ -308,13 +308,34 @@ describe('buildStartChecklist', () => {
     }
     const ready = buildStartChecklist({
       ...base,
-      decisionModel: { model: 'vela3-turbo', label: 'Ready' },
+      decisionModel: { model: 'vela3-turbo', label: 'Ready', ready: true },
     })
     expect(ready[2]).toMatchObject({ state: 'done', detail: 'vela3-turbo is ready' })
     const degraded = buildStartChecklist({
       ...base,
-      decisionModel: { model: 'vela3-turbo', label: 'Degraded capacity' },
+      decisionModel: { model: 'vela3-turbo', label: 'Degraded capacity', ready: false },
     })
     expect(degraded[2]).toMatchObject({ state: 'todo', detail: 'vela3-turbo · Degraded capacity' })
+  })
+})
+
+describe('the decision model step', () => {
+  it('counts a decision model as deployed by its readiness, not its label', () => {
+    const step = (label: string, ready: boolean) =>
+      buildStartChecklist({
+        status: null,
+        statusFailed: false,
+        config: null,
+        replay: { state: 'loading', count: 0 },
+        decisionModel: { model: 'synthetic-decider', label, ready },
+      }).find((item) => item.id === 'decision-model')
+    expect(step('Answering', true)).toMatchObject({
+      state: 'done',
+      detail: 'synthetic-decider answers as an external API',
+    })
+    expect(step('External API', false)).toMatchObject({ state: 'todo' })
+    expect(step('Ready', true)).toMatchObject({ state: 'done' })
+    // A label the checklist does not know still counts when the model is ready.
+    expect(step('Serving', true)).toMatchObject({ state: 'done' })
   })
 })

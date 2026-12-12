@@ -373,3 +373,26 @@ func documentedRow(doc, code string) string {
 	}
 	return ""
 }
+
+// A refusal that does not depend on the route opens no routed replay record,
+// even when the decision finished before it: the context-window count runs
+// beside the signals, so either may finish first.
+func TestARefusalBeforeRoutingOpensNoReplayRecordWhicheverFinishedFirst(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(workflowEntrypointConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := newParityRouter(t, cfg)
+	decision := router.Config.Decisions[0]
+	for _, refusedBeforeRouting := range []bool{true, false} {
+		ctx := &RequestContext{
+			RequestID: "refusal-before-routing", TraceContext: context.Background(), Headers: map[string]string{},
+			VSRSelectedDecision: &decision, VSRSelectedDecisionName: decision.Name, VSRSelectedModel: "model-a",
+			refusedBeforeRouting: refusedBeforeRouting,
+		}
+		router.openRoutedRouterReplay(ctx)
+		if opened := ctx.RouterReplayID != ""; opened == refusedBeforeRouting {
+			t.Fatalf("refused before routing %v: replay record opened %v", refusedBeforeRouting, opened)
+		}
+	}
+}

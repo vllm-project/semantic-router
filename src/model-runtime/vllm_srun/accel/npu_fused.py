@@ -25,9 +25,10 @@ WRAPPERS: dict[str, tuple[str, ...]] = {
 }
 
 # SoCs the exactness of these wrappers was measured on (the rocm.py precedent:
-# exact only where measured). Keyed by the SoC name parsed from
-# ``torch.npu.get_device_properties(...).name`` ("Ascend950DT_9572" -> "Ascend950DT").
-MEASURED_EXACT = frozenset({"Ascend950DT"})
+# exact only where measured). Keyed by the CANN soc_version
+# (``accel/npu_soc.py``), the identifier the compiled ops are built for;
+# ``soc_name`` is the label/reference key, not a gate.
+MEASURED_EXACT = frozenset({"ascend950dt"})
 
 # npu_rotary_mul's documented operating limits (its doc: B*N < 1000 rows*heads,
 # D < 896 and even); beyond them the wrapper falls back to the reference.
@@ -36,7 +37,11 @@ MAX_ROTARY_HEAD_DIM = 896
 
 
 def soc_name(name: str | None) -> str | None:
-    """The SoC part of a device properties name ("Ascend950DT_9572" -> "Ascend950DT")."""
+    """The family part of a device name, for labels and recorded keys ("Ascend950DT_9572" -> "Ascend950DT").
+
+    Not a kernel gate: two names of one family can need different soc_versions
+    (``accel/npu_soc.py``).
+    """
     if not name:
         return None
     return name.split("_", 1)[0]

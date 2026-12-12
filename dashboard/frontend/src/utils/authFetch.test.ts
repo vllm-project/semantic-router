@@ -23,8 +23,8 @@ describe('csrf header', () => {
   let originalFetch: ReturnType<typeof vi.fn>
   let dispatchEvent: ReturnType<typeof vi.fn>
 
-  function install(cookie: string, status = 200) {
-    originalFetch = vi.fn().mockResolvedValue({ status })
+  function install(cookie: string, status = 200, headers = new Headers()) {
+    originalFetch = vi.fn().mockResolvedValue({ status, headers })
     dispatchEvent = vi.fn()
     vi.stubGlobal('window', {
       location: { origin: ORIGIN, protocol: 'https:' },
@@ -158,12 +158,59 @@ describe('csrf header', () => {
     expect(dispatchEvent.mock.calls[0][0]).toMatchObject({ type: UNAUTHORIZED_EVENT })
   })
 
+  it('shares concurrent config reads and still reports an expired session', async () => {
+    install('')
+    originalFetch.mockResolvedValueOnce(new Response('session expired', { status: 401 }))
+
+    const responses = await Promise.all([
+      window.fetch('/api/router/config/all'),
+      window.fetch('/api/router/config/all'),
+    ])
+
+    expect(originalFetch).toHaveBeenCalledTimes(1)
+    expect(responses.map((response) => response.status)).toEqual([401, 401])
+    expect(await Promise.all(responses.map((response) => response.text()))).toEqual([
+      'session expired',
+      'session expired',
+    ])
+    expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: UNAUTHORIZED_EVENT }))
+  })
+
   it('ignores a 401 from an unprotected path', async () => {
     install('vsr_csrf=csrf-token-value', 401)
 
     await window.fetch('/login')
 
     expect(dispatchEvent).not.toHaveBeenCalled()
+  })
+
+  it('keeps the Dashboard session on a Playground upstream 401', async () => {
+    install(
+      'vsr_csrf=csrf-token-value',
+      401,
+      new Headers({ 'X-VSR-Playground-Error': 'upstream-unauthorized' }),
+    )
+
+    const response = await window.fetch('/api/router/v1/chat/completions', { method: 'POST' })
+
+    expect(response.status).toBe(401)
+    expect(dispatchEvent).not.toHaveBeenCalled()
+  })
+
+  it('reports an expired Dashboard session on the Playground route', async () => {
+    install('', 401)
+
+    await window.fetch('/api/router/v1/chat/completions', { method: 'POST' })
+
+    expect(dispatchEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not honor the Playground marker on other routes', async () => {
+    install('', 401, new Headers({ 'X-VSR-Playground-Error': 'upstream-unauthorized' }))
+
+    await window.fetch('/api/router/v1/models')
+
+    expect(dispatchEvent).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -216,7 +263,8 @@ describe('base path', () => {
     })
     vi.stubGlobal('document', {
       cookie: '',
-      querySelector: (selector: string) => (selector === 'base' ? { getAttribute: () => '/vllm-sr/' } : null),
+      querySelector: (selector: string) =>
+        selector === 'base' ? { getAttribute: () => '/vllm-sr/' } : null,
     })
     installAuthenticatedFetch()
 

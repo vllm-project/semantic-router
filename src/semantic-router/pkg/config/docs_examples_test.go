@@ -26,6 +26,7 @@ var routerCheckedDocPages = slices.Concat([]string{
 	repoRel("system-one", "use", "custom-questions.md"),
 	repoRel("tutorials", "signal", "overview.md"),
 	repoRel("tutorials", "signal", "systemone.md"),
+	repoRel("tutorials", "learning", "session-memory.md"),
 	repoRel("tutorials", "signal", "application", "complexity.md"),
 	repoRel("tutorials", "signal", "application", "domain.md"),
 	repoRel("tutorials", "signal", "application", "fact-check.md"),

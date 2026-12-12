@@ -183,6 +183,7 @@ export interface ASTEntrypointDecl {
   reviewModel?: string
   memoryModel?: string
   allowLossyTranslation?: string[]
+  reasoningEffortPolicy?: 'always' | 'when_client_unset' | 'never'
   modelNames: string[]
   recipe: string
   pos: ASTPosition
@@ -234,6 +235,26 @@ export interface ParseASTResult {
   symbols?: SymbolTable
   errorCount: number
   error?: string
+}
+
+/** The configuration a server-side editor view was built from. */
+export interface ActiveDSLSource {
+  hash: string
+  bytes: number
+}
+
+/** The active configuration as the editor opens it, built on the server. */
+export interface ActiveDSLView extends ParseASTResult {
+  dsl: string
+  source: ActiveDSLSource
+  readonly: boolean
+  /** Fields of a newer Router's config this Dashboard does not know; the view leaves them out and is read-only. */
+  unknown_fields?: string[]
+}
+
+/** The compile of the active configuration's DSL. */
+export interface ActiveDSLCompiled extends CompileResult {
+  source: ActiveDSLSource
 }
 
 export interface DecompileResult {

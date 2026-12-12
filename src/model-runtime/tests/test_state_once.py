@@ -34,10 +34,13 @@ from vllm_srun.engines.native.models.branch import (
 from vllm_srun.errors import PackageError, RequestError
 from vllm_srun.families.decision3 import package as pkg
 from vllm_srun.families.decision3 import prompt
-from vllm_srun.families.decision3.family import COALESCED_FORWARD_SECONDS
+from vllm_srun.families.decision3.family import (
+    COALESCED_FORWARD_SECONDS,
+    COST_SMOOTHING,
+)
 from vllm_srun.families.decision3.state_once import StateOnceModel
 from vllm_srun.plugins.base import Batch, BranchBatch, Job
-from vllm_srun.scheduler import calibration
+from vllm_srun.scheduler import calibration, yielding
 from vllm_srun.scheduler.batching import Batcher, SharedContext, shared_batches
 
 from .conftest import start_runtime
@@ -1153,6 +1156,41 @@ def test_a_forward_that_captured_a_graph_leaves_the_cost_estimate(
     monkeypatch.setattr(model.engine_model, "graph_captures", lambda: 3, raising=False)
     model.run(items)
     assert model._token_seconds != before
+
+
+def test_a_forward_that_paused_samples_its_own_time(runtimes, monkeypatch):
+    model = model_of(runtimes, "prefix_bidir")
+    items = list(model.plan(f"{STATE} paused", QUESTIONS).items)
+    monkeypatch.setattr(model.engine_model, "graph_captures", lambda: 3, raising=False)
+    now = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: now[0])
+
+    def pausing(forward):
+        def run(rows):
+            now[0] += 2.0  # its own layers before the pause
+            yielding.between_layers(lambda: now.__setitem__(0, now[0] + 1.0))
+            return forward(rows)
+
+        return run
+
+    def other_work(settle):
+        settle()  # the launched layer: still the forward's own time
+        now[0] += 100.0
+        return True
+
+    for name in ("_branch_forwards", "_single_rows"):
+        monkeypatch.setattr(model, name, pausing(getattr(model, name)))
+    tokens = sum(i.cost if i.cost is not None else len(i.ids) for i in items)
+    saved = dict(model._token_seconds)
+    try:
+        before = model._token_seconds["text"]
+        with yielding.yielding(other_work):
+            model.run(items)
+        assert model._token_seconds["text"] == pytest.approx(
+            before + COST_SMOOTHING * (3.0 / tokens - before)
+        )
+    finally:
+        model._token_seconds = saved
 
 
 def test_narrow_backbones_replay_branched_forwards_to_longer_rows():

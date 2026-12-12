@@ -500,20 +500,29 @@ def save_results(
     with open(output_dir / VSR_CANONICAL_PATCH_JSON, "w") as handle:
         json.dump(vsr_config, handle, indent=2, cls=NumpyEncoder)
 
-    with open(output_dir / VSR_CANONICAL_PATCH_YAML, "w") as handle:
-        yaml.dump(
-            vsr_config["suggested_vsr_patch"],
-            handle,
-            default_flow_style=False,
-            sort_keys=False,
-        )
+    yaml_path = output_dir / VSR_CANONICAL_PATCH_YAML
 
-    print("\n📝 vSR canonical patch generated:")
-    print(f"   - JSON: {output_dir / VSR_CANONICAL_PATCH_JSON}")
-    print(f"   - YAML: {output_dir / VSR_CANONICAL_PATCH_YAML}")
-    print(f"\n{vsr_config['recommendation']}")
-    if "manual_follow_up" in vsr_config:
-        print(f"\nFollow-up required: {vsr_config['manual_follow_up']}")
+    if vsr_config.get("status") == "no_data":
+        yaml_path.unlink(missing_ok=True)
+        print("\n⚠️ No comparisons available.")
+        print("   - Recommendation generation skipped.")
+        print("   - YAML patch generation skipped.")
+    else:
+        with open(yaml_path, "w") as handle:
+            yaml.dump(
+                vsr_config["suggested_vsr_patch"],
+                handle,
+                default_flow_style=False,
+                sort_keys=False,
+            )
+
+        print("\n📝 vSR canonical patch generated:")
+        print(f"   - JSON: {output_dir / VSR_CANONICAL_PATCH_JSON}")
+        print(f"   - YAML: {yaml_path}")
+        print(f"\n{vsr_config['recommendation']}")
+
+        if "manual_follow_up" in vsr_config:
+            print(f"\nFollow-up required: {vsr_config['manual_follow_up']}")
 
     summary = {
         "generated_at": datetime.now().isoformat(),

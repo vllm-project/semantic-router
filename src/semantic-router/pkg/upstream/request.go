@@ -42,6 +42,10 @@ type Request struct {
 	Policy *Policy
 	// ResponseStartDeadline limits the whole retry loop until a response is ready to commit.
 	ResponseStartDeadline time.Time
+	// Started, when set, reports whether the first bytes of a successful
+	// event stream carry the start of the answer; the first-byte timeout runs
+	// until they do. Without it the first byte counts.
+	Started func(head []byte) bool
 	// Set by Execute only on the primary hop.
 	primaryFallback routing.PrimaryStatusFallback
 }

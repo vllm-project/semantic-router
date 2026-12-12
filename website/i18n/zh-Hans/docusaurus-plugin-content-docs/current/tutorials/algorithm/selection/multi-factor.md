@@ -236,6 +236,47 @@ multi_factor:
 
 **Utility** 选择 `value_per_success * success_probability - estimated_cost` 最高的候选，这是 CONCUR 在准确率和成本之间权衡的规则。它比较原始值，因此一个候选的 utility 与池中还有哪些候选无关。没有应用估计时，utility 目标像 `weighted` 一样按 `weights` 比较。缓存亲和性不作用于它。
 
+### 与 Admit（runtime_metrics）组合
+
+`runtime_metrics` 与 `estimates` 可在同一 `multi_factor` 决策中组合：先 Validity→Admit 去掉不健康或已判定不可行的池（KV/headroom 证据缺失时 Admit 为 Unknown，除非队列过热，否则保留该候选），再对幸存者做 `estimates.apply` + `utility` 排序。候选估计由决策模型部署回答（`estimates.deployment`，默认即路由决策模型）。`weights.kv_pressure` / `headroom` / `queue` / `cache_affinity` 仅为兼容保留，不再参与打分。
+
+```yaml
+multi_factor:
+  runtime_metrics:
+    type: vllm_router
+    endpoint: http://fleet-observer:8000
+    timeout_millis: 500
+    refresh_millis: 1500
+    on_error: fail
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
+
+有机队压力、仍希望在 Admit 幸存者上使用决策模型估计时，可采用该可选组合。片段默认仍是 `weighted`，见
+[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml)。
+短请求（Demand &lt; 512）跳过 KV/headroom 的 Admit 检查；`QueueHot` 仍可能排除过热池。
+
+### 仅用 utility（决策模型估计）
+
+不配置 `runtime_metrics` 时，不做 Admit，只让决策模型按质量–成本做排序。`estimates.apply` 仍调用决策模型部署得到 `success_probability` / `estimated_cost`；延迟与负载继续用实时信号。
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    # deployment 默认使用决策模型
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
+
 **估计成本上限**在目标运行前移除 `estimated_cost` 超过上限的候选。配合第一优先级为质量的字典序目标，它会在预算内选出最可能答对的候选。没有候选满足上限时按 `on_no_candidates` 处理：`cheapest` 选估计成本最低的候选，它仍可能超过上限，所以绝不能超出上限的决策应设置 `fail`。
 
 **回退。** 估计值和目录值绝不会在同一个池中混用。只要 SLO 上限内有任何候选缺少可用估计，或者在 utility 或上限场景下缺少估计成本（没有费率的模型），决策就完全按不用估计时的方式选择。此时估计成本上限不生效，`max_cost_per_1m` 仍然生效。

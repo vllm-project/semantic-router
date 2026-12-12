@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from http import HTTPStatus
 
 import click
@@ -60,6 +61,11 @@ log = get_logger(__name__)
     ),
 )
 @click.option(
+    "--api-key-env",
+    metavar="NAME",
+    help="Environment variable containing the routed listener's bearer API key.",
+)
+@click.option(
     "--json",
     "json_output",
     is_flag=True,
@@ -87,13 +93,14 @@ def chat(
     system_prompt: str | None,
     config: str,
     base_url: str | None,
+    api_key_env: str | None,
     json_output: bool,
     timeout: float,
     temperature: float | None,
     target: str | None,
 ) -> None:
     """
-    Send a one-shot chat completion through the Envoy-routed HTTP API.
+    Send a one-shot chat completion through the routed HTTP API.
 
     Uses the first listener port in config.yaml plus the stack port offset,
     over https when that listener has tls.
@@ -106,10 +113,26 @@ def chat(
         vllm-sr request chat --model vllm-sr/auto --prompt "Explain mixture of models"
 
         vllm-sr request chat --json "hello"
+
+        vllm-sr request chat --api-key-env VSR_GATEWAY_KEY "hello"
     """
     user_text = (prompt or "").strip() or " ".join(message).strip()
     if not user_text:
         raise click.UsageError("Provide a prompt as arguments or use --prompt.")
+
+    api_key = None
+    if api_key_env is not None:
+        api_key = os.getenv(api_key_env, "").strip()
+        if not api_key:
+            raise click.BadParameter(
+                f"Environment variable {api_key_env!r} must contain a listener API key.",
+                param_hint="--api-key-env",
+            )
+        if "\n" in api_key or "\r" in api_key:
+            raise click.BadParameter(
+                f"Environment variable {api_key_env!r} must contain a single-line API key.",
+                param_hint="--api-key-env",
+            )
 
     try:
         base = resolve_chat_base_url(
@@ -139,7 +162,9 @@ def chat(
     )
 
     try:
-        resp = post_chat_completions(url=url, payload=payload, timeout=timeout)
+        resp = post_chat_completions(
+            url=url, payload=payload, timeout=timeout, api_key=api_key
+        )
     except requests.exceptions.ConnectionError as exc:
         raise click.ClickException(
             f"Could not reach {url}. Is Envoy listening and port-forwarded if needed? ({exc})"

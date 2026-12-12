@@ -79,6 +79,7 @@ func (c *Compiler) appendModelRef(decision *config.Decision, m *ModelRef) {
 		Model:    m.Model,
 		LoRAName: m.LoRA,
 		Weight:   m.Weight,
+		Rung:     m.Rung,
 	}
 	if m.Reasoning != nil {
 		ref.UseReasoning = m.Reasoning

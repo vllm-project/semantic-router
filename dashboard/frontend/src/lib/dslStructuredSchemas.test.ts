@@ -179,6 +179,9 @@ describe('DSL structured field schemas', () => {
       'flow_tool_state',
       'failed_tool_result',
       'invalid_tool_call',
+      'failed_test_result',
+      'interrupted_turn',
+      'repeated_instruction',
     ])
     expect(role.options).toContain('non_user')
   })

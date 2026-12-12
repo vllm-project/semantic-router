@@ -40,9 +40,21 @@ func (r *OpenAIRouter) sessionTurnPricing(model string) sessiontelemetry.TurnPri
 	}
 }
 
+// routerPromptCacheModels keeps the model that last served each
+// prompt_cache_key, so cache affinity holds on whichever Router serves the
+// key's next request.
+var routerPromptCacheModels = newSessionMemo("prompt-cache-models", sessionMemoLimit, sessionMemoBytes)
+
+// promptCacheModelTTL outlives the longest provider prompt cache.
+const promptCacheModelTTL = time.Hour
+
 func recordSessionLastModel(ctx *RequestContext) {
 	sessiontelemetry.RecordLastModel(routingSessionStateKey(ctx), ctx.RequestModel)
-	sessiontelemetry.RecordLastModel(promptCacheKeyStateKey(ctx), ctx.RequestModel)
+	key := promptCacheKeyStateKey(ctx)
+	sessiontelemetry.RecordLastModel(key, ctx.RequestModel)
+	if key != "" && ctx.RequestModel != "" {
+		routerPromptCacheModels.put(sessionMemoKey{id: key}, ctx.RequestModel, "", promptCacheModelTTL, time.Now())
+	}
 }
 
 func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) {
@@ -64,6 +76,7 @@ func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing 
 	// Routing ownership follows the dispatch identity; protocol telemetry keeps
 	// its own Chat fingerprint or Responses lineage without creating an owner.
 	recordRouterSessionUsageFromContext(ctx, usage, pricing, accounting)
+	recordRoutingMemoryUsage(ctx, usage, sessionTurnCost(usage, pricing))
 
 	domain := consts.UnknownLabel
 	if ctx.VSRSelectedCategory != "" {
@@ -83,6 +96,7 @@ func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing 
 		CacheAccountingSource:       accounting.source,
 		CacheAccountingConfidence:   accounting.confidence,
 		Pricing:                     pricing,
+		BilledCost:                  usage.billedCost,
 		RoutingScope:                ctx.Routing.RecipeName(),
 		SkipRoutingState:            true,
 	}
@@ -118,7 +132,7 @@ func promptCacheKeyStateKey(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil || requestBypassesRouting(ctx) {
 		return ""
 	}
-	return sessiontelemetry.RoutingSessionKey(ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
+	return sessionKey(ctx, ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
 }
 
 // promptCacheKeyModel returns the model that last served this request's
@@ -131,8 +145,11 @@ func promptCacheKeyModel(ctx *RequestContext) string {
 	if ctx.learningPreview != nil {
 		return ctx.learningPreview.lastModel(key).Model
 	}
-	model, _ := sessiontelemetry.GetLastModel(key)
-	return model
+	if model, _ := sessiontelemetry.GetLastModel(key); model != "" {
+		return model
+	}
+	entry, _ := routerPromptCacheModels.get(sessionMemoKey{id: key}, promptCacheModelTTL, time.Now())
+	return entry.value
 }
 
 func recordRouterSessionUsageFromContext(
@@ -275,7 +292,12 @@ func minInt(a, b int) int {
 	return b
 }
 
+// sessionTurnCost is the turn's cost: the provider's charge when its usage
+// reported one, else the usage at pricing.
 func sessionTurnCost(usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) float64 {
+	if usage.billedCost != nil {
+		return *usage.billedCost
+	}
 	if !pricing.IsConfigured() {
 		return 0
 	}

@@ -47,6 +47,7 @@ shows how each resolves; the task guides list the answer each signal reads.
 | `VLLM_SRUN_READY_TIMEOUT` | `10m` | How long the router waits for a deployment to become ready when it starts or reloads, as a duration such as `30m`. A first start may download and verify large models. |
 | `VLLM_SRUN_RESULT_CACHE` | `4096` | Recent classify and decision results for a single-worker deployment; `0` disables it. Multi-worker pools bypass this frontend cache; worker caches remain independent. |
 | `VLLM_SRUN_AUTOTUNE_CACHE` | | The `--autotune-cache` directory of a runtime. |
+| `VLLM_SRUN_DIGEST_CACHE` | | The `--digest-cache` directory of a runtime; managed runtimes inherit it from the router. |
 | `HF_TOKEN` | | Token for gated or private repositories. |
 
 The CPU budget is the router's `GOMAXPROCS`, normally derived from CPU affinity

@@ -94,7 +94,8 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 		Model: request.Model, Stream: request.Stream, Metadata: request.Metadata,
 		Store: request.Store, AutoStore: request.AutoStore, PreviousResponseID: request.PreviousResponseID,
 		Truncation: request.Truncation, User: request.EndUserID, PromptCacheKey: request.PromptCacheKey,
-		ParallelToolCalls: request.ParallelToolCalls, Temperature: request.Sampling.Temperature,
+		PromptCacheRetention: encodePromptCacheRetention(request.PromptCacheRetention),
+		ParallelToolCalls:    request.ParallelToolCalls, Temperature: request.Sampling.Temperature,
 		TopP: request.Sampling.TopP, MaxOutputTokens: request.Sampling.MaxOutputTokens,
 	}
 	if request.IncludeEncryptedReasoning {

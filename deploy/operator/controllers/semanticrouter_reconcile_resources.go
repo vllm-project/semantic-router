@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -295,6 +297,11 @@ func (r *SemanticRouterReconciler) reconcileService(ctx context.Context, sr *vll
 	return nil
 }
 
+// errForeignHPA signals that an HPA with the Router's name is managed by
+// someone else. The caller requeues so the Router can create its own HPA as
+// soon as the name is free; the foreign object is never modified or deleted.
+var errForeignHPA = stderrors.New("HPA name is occupied by an externally managed object")
+
 func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
 	if sr.Spec.Autoscaling.Enabled == nil || !*sr.Spec.Autoscaling.Enabled {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{}
@@ -328,10 +335,26 @@ func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1a
 		return err
 	}
 
+	// An HPA with this name may be managed by someone else. The disabled
+	// branch already leaves foreign HPAs alone; do the same here so enabling
+	// autoscaling cannot repoint an externally managed HPA at our Deployment
+	// (issue #7889).
+	if !metav1.IsControlledBy(found, sr) {
+		// Do not touch the foreign object, but ask the caller to retry: the
+		// Owns() watch only enqueues HPAs we control, so a late deletion of
+		// this name would otherwise leave autoscaling off indefinitely.
+		return errForeignHPA
+	}
+
 	if !reflect.DeepEqual(found.Spec, hpa.Spec) {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			if err := r.Get(ctx, types.NamespacedName{Name: hpa.Name, Namespace: hpa.Namespace}, found); err != nil {
 				return err
+			}
+			// The object may have been replaced between the Get above and this
+			// fresh read. Check ownership again before replacing its spec.
+			if !metav1.IsControlledBy(found, sr) {
+				return errForeignHPA
 			}
 			found.Spec = hpa.Spec
 			return r.Update(ctx, found)
@@ -438,14 +461,12 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "Progressing",
 				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
 			})
+			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 		} else {
-			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-				ObservedGeneration: sr.Generation,
-				Type:               typeAvailableSemanticRouter,
-				Status:             metav1.ConditionTrue,
-				Reason:             "AllReplicasReady",
-				Message:            "All replicas are ready",
-			})
+			// Every remaining Pod is ready, but there may be fewer of them
+			// than spec.replicas asks for (for example 3 desired, 1 left), so
+			// Available is still checked against the minimum.
+			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 			// Ready replicas can all belong to the previous revision, for
 			// example when a quota blocks the new Pod. Availability stays
 			// true, but the current generation has not rolled out yet.
@@ -518,6 +539,73 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 		}
 	}
 	return nil
+}
+
+// availableCondition reports Available for a Deployment with at least one ready
+// Pod, whether or not every Pod that exists is ready. It follows the Deployment
+// controller's own availability rule: the router stays Available as long as
+// ready replicas cover spec.replicas minus the rolling update's maxUnavailable.
+// The count is taken against spec.replicas, not status.replicas, so a Deployment
+// that lost Pods (3 desired, 1 left and ready) is not Available, while surge
+// Pods created during a rollout raise status.replicas only and do not flip the
+// condition.
+func availableCondition(deployment *appsv1.Deployment, generation int64) metav1.Condition {
+	desired := int32(1)
+	if deployment.Spec.Replicas != nil {
+		desired = *deployment.Spec.Replicas
+	}
+	ready := deployment.Status.ReadyReplicas
+	minimum := int(desired) - deploymentMaxUnavailable(deployment, desired)
+
+	condition := metav1.Condition{ObservedGeneration: generation, Type: typeAvailableSemanticRouter}
+	switch {
+	case ready >= desired:
+		condition.Status = metav1.ConditionTrue
+		condition.Reason = "AllReplicasReady"
+		condition.Message = "All replicas are ready"
+	case int(ready) >= minimum:
+		condition.Status = metav1.ConditionTrue
+		condition.Reason = "MinimumReplicasAvailable"
+		condition.Message = fmt.Sprintf("%d/%d replicas ready, minimum %d", ready, desired, minimum)
+	default:
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = "MinimumReplicasUnavailable"
+		condition.Message = fmt.Sprintf("%d/%d replicas ready, minimum %d", ready, desired, minimum)
+	}
+	return condition
+}
+
+// deploymentMaxUnavailable resolves maxUnavailable the way the Deployment
+// controller does: rounded down, zero for Recreate, and the API defaults
+// (RollingUpdate, 25%) when the strategy is left unset. maxSurge uses the
+// same defaults and is rounded up. If both resolve to 0, unavailable is
+// set to 1, matching ResolveFenceposts.
+func deploymentMaxUnavailable(deployment *appsv1.Deployment, desired int32) int {
+	if desired <= 0 || deployment.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
+		return 0
+	}
+	maxUnavailable := intstr.FromString("25%")
+	maxSurge := intstr.FromString("25%")
+	if rolling := deployment.Spec.Strategy.RollingUpdate; rolling != nil {
+		if rolling.MaxUnavailable != nil {
+			maxUnavailable = *rolling.MaxUnavailable
+		}
+		if rolling.MaxSurge != nil {
+			maxSurge = *rolling.MaxSurge
+		}
+	}
+	unavailable, err := intstr.GetScaledValueFromIntOrPercent(&maxUnavailable, int(desired), false)
+	if err != nil || unavailable < 0 {
+		return 0
+	}
+	surge, err := intstr.GetScaledValueFromIntOrPercent(&maxSurge, int(desired), true)
+	if err != nil || surge < 0 {
+		surge = 0
+	}
+	if unavailable == 0 && surge == 0 {
+		unavailable = 1
+	}
+	return min(unavailable, int(desired))
 }
 
 func (r *SemanticRouterReconciler) finalizeSemanticRouter(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {

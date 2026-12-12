@@ -15,10 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/serving"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice/runtimetest"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 )
 
 const decisionFailoverRouteConfig = `version: v0.5
@@ -322,6 +325,92 @@ func TestSystemOneSignalFailoverSharesCallerDeadline(t *testing.T) {
 				}
 			} else if err != nil || answer.response.Model != "backup-model" || answer.answeredBy != "backup" || !slices.Equal(calls, []string{"primary", "backup"}) {
 				t.Fatalf("attempt timeout should try backup: tried %v, answer %+v, err %v", calls, answer, err)
+			}
+		})
+	}
+}
+
+// localFailoverConfig is a chain of two workers the Router starts, each
+// with its own attempt timeout, under a rule's chain timeout.
+const localFailoverConfig = `version: v0.5
+providers:
+  defaults: {model: general}
+  models:
+    - name: general
+      backend_refs: [{name: general, endpoint: "127.0.0.1:8000", protocol: http}]
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: needs_tools
+          deployment: local
+          timeout_ms: 2000
+          question: {type: noul, instructions: "Does this request need tools?"}
+    decisions:
+      - name: tools
+        rules: {type: systemone, name: needs_tools}
+        modelRefs: [{model: general}]
+global:
+  model_catalog:
+    deployments:
+      local: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, fallbacks: [backup]%s}
+      backup: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, timeout_ms: 5000}
+`
+
+func TestSystemOneSignalFailoverOnLocalWorkersUsesTheirTimeouts(t *testing.T) {
+	for _, test := range []struct {
+		name, timeout string
+		stage         string
+		// within is the time the local attempt has.
+		within      time.Duration
+		hangs       bool
+		calls       []string
+		answeredBy  string
+		localResult string
+	}{
+		{name: "own timeout", timeout: ", timeout_ms: 1500", stage: config.SystemOneStageRequest, within: 1500 * time.Millisecond, calls: []string{"local"}, answeredBy: "local", localResult: "ok"},
+		{name: "default timeout", stage: config.SystemOneStageRequest, within: time.Duration(config.DefaultSystemOneTimeoutMs) * time.Millisecond, calls: []string{"local"}, answeredBy: "local", localResult: "ok"},
+		{name: "fails over", timeout: ", timeout_ms: 50", stage: config.SystemOneStageResponse, within: 50 * time.Millisecond, hangs: true, calls: []string{"local", "backup"}, answeredBy: "backup", localResult: "timeout"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(localFailoverConfig, test.timeout)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rule := cfg.SystemOneRules[0]
+			rule.Stage = test.stage
+			c := &Classifier{Config: cfg}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			var calls []string
+			c.SetDecisionDecider(failoverTestDecider(func(attempt context.Context, deployment string, _ modelservice.Request) (modelservice.Response, error) {
+				calls = append(calls, deployment)
+				cutoff, _ := attempt.Deadline()
+				if deployment == "backup" {
+					// The rule's 2 s bounds the chain before the backup's 5 s.
+					if left := time.Until(cutoff); left > 2*time.Second {
+						t.Fatalf("backup has %v, past the chain's 2s", left)
+					}
+					return modelservice.Response{Model: "backup-model"}, nil
+				}
+				if left := time.Until(cutoff); left > test.within || left < test.within/2 {
+					t.Fatalf("local attempt deadline = %v after start, want about %v", left, test.within)
+				}
+				if test.hangs {
+					<-attempt.Done()
+					return modelservice.Response{}, attempt.Err()
+				}
+				return modelservice.Response{Model: "local-model"}, nil
+			}))
+			localAttempts := metrics.SystemOneSignalFailoverAttempts.WithLabelValues("local", test.stage, "primary", test.localResult)
+			before := testutil.ToFloat64(localAttempts)
+			call := &systemOneCall{fallbackChain: cfg.DecisionDeploymentChain("local"), rules: []askedRule{systemOneAsked(rule)}}
+			answer, err := c.sendSystemOneFailover(ctx, call, modelservice.Request{State: "x"})
+			if err != nil || answer.answeredBy != test.answeredBy || !slices.Equal(calls, test.calls) {
+				t.Fatalf("tried %v, answered by %q, err %v", calls, answer.answeredBy, err)
+			}
+			if got := testutil.ToFloat64(localAttempts) - before; got != 1 {
+				t.Fatalf("local %s attempts = %v, want 1", test.localResult, got)
 			}
 		})
 	}

@@ -46,6 +46,9 @@ reference = [
 onnx = [
   "onnxruntime>=1.26",
 ]
+vllm = [
+  "vllm>=0.35",
+]
 multimodal = [
   "pillow>=10.4",
   # Videos decode with OpenCV's FFmpeg, as the Decision 3.0 runtime decodes them.
@@ -69,6 +72,7 @@ vela3_pico = "vllm_srun.families.vela3_pico.family:Vela3PicoFamily"
 [project.entry-points."vllm_srun.engines"]
 native = "vllm_srun.engines.native.engine:NativeEngine"
 onnxruntime = "vllm_srun.engines.onnxruntime.engine:OnnxRuntimeEngine"
+vllm = "vllm_srun.engines.vllm.engine:VllmEngine"
 
 [project.entry-points."vllm_srun.accelerators"]
 cpu = "vllm_srun.accel.cpu:CPUAccelerator"

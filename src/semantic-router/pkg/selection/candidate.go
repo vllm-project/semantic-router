@@ -27,6 +27,9 @@ func CandidateIdentity(ref config.ModelRef) CandidateID {
 		}
 	}
 	id.ref.UseReasoning = nil
+	// A rung is where a decision's ladder places the candidate, not the
+	// candidate: a model held from one decision is the same on another's.
+	id.ref.Rung = 0
 	return id
 }
 

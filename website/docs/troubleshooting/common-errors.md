@@ -30,6 +30,7 @@ when you need the exhaustive field context.
 | A backend has no address | [Provider backend has no address](#provider-backend-has-no-address) |
 | The decision or embedding model doesn't load | [A decision or embedding model cannot load](#a-decision-or-embedding-model-cannot-load) |
 | Requests fall back after the domain signal | [Domain confidence is too low](#domain-confidence-is-too-low) |
+| Hosted System Two rejects a prompt that contains images | [A prompt has too many images](#a-prompt-has-too-many-images) |
 
 ## Router cannot load the configuration
 
@@ -455,6 +456,24 @@ recipes:
 
 Lowering the predicate may increase wrong-domain routes. Report per-domain
 precision and recall at the chosen operating point.
+
+## A prompt has too many images
+
+### `At most 8 image(s) may be provided in one prompt`
+
+Hosted System Two (`vllm-sr/auto`) rejects a prompt that contains more than 8
+images. Images from earlier turns count: an agent that keeps every viewed
+image in its history reaches the limit for the whole session, not only for
+the newest message.
+
+The message comes from the hosted backend. A self-hosted Router does not
+impose this cap, and changing the Router configuration does not raise it.
+
+Work around it without adding images to the history:
+
+- view fewer images, and do not reattach images that are already in the
+  conversation; or
+- tile the frames into one contact sheet, then send that single image.
 
 ## Diagnostic commands
 

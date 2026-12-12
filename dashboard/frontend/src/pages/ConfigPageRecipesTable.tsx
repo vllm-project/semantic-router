@@ -438,6 +438,7 @@ export default function ConfigPageRecipesTable(props: Props) {
           data={visible}
           columns={columns}
           getRowId={(row) => row.id}
+          pagination={{ itemLabel: 'recipes', resetKey: `${search}|${visible.length}` }}
           activeRowId={activeId ?? undefined}
           onRowClick={onOpen}
           empty={

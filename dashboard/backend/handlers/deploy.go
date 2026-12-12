@@ -359,7 +359,7 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 		_ = json.NewEncoder(w).Encode(deployedResponse{DeployResponse: DeployResponse{
 			Status:  "persisted",
 			Version: version,
-			Message: "Configuration saved to the Kubernetes ConfigMap. Roll out Router and Envoy to activate it.",
+			Message: "Configuration saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
 		}, Warnings: warnings})
 		return
 	}
@@ -379,7 +379,7 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 	_ = json.NewEncoder(w).Encode(deployedResponse{DeployResponse: DeployResponse{
 		Status:  "success",
 		Version: version,
-		Message: "Config deployed successfully. Router and Envoy have been updated.",
+		Message: fmt.Sprintf("Config deployed successfully. %s updated.", hasBeenUpdated()),
 	}, Warnings: warnings})
 }
 
@@ -689,7 +689,7 @@ func rollbackDirectWrite(w http.ResponseWriter, r *http.Request, configPath stri
 		_ = json.NewEncoder(w).Encode(DeployResponse{
 			Status:  "persisted",
 			Version: version,
-			Message: "Rollback saved to the Kubernetes ConfigMap. Roll out Router and Envoy to activate it.",
+			Message: "Rollback saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
 		})
 		return
 	}
@@ -709,7 +709,7 @@ func rollbackDirectWrite(w http.ResponseWriter, r *http.Request, configPath stri
 	_ = json.NewEncoder(w).Encode(DeployResponse{
 		Status:  "success",
 		Version: version,
-		Message: fmt.Sprintf("Rolled back to version %s. Router and Envoy have been updated.", version),
+		Message: fmt.Sprintf("Rolled back to version %s. %s updated.", version, hasBeenUpdated()),
 	})
 }
 

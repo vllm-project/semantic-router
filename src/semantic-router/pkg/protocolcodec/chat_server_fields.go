@@ -5,11 +5,12 @@ import "encoding/json"
 // chatServerFields are the members a model server adds about itself: its build
 // (vLLM's system_fingerprint names its version, commit and parallel layout),
 // the rendered prompt and its token ids, expert routing, KV and encoder-cache
-// transfer, and per-request metrics. A Chat client never receives them,
-// whatever their value, though the neutral decode accepts and reports them.
+// transfer, and per-request metrics (LM Studio's are its stats). A Chat client
+// never receives them, whatever their value, though the neutral decode
+// accepts and reports them.
 var chatServerFields = []string{
 	"system_fingerprint", "prompt_logprobs", "prompt_token_ids", "prompt_text", "prompt_routed_experts",
-	"kv_transfer_params", "ec_transfer_params", "metrics",
+	"kv_transfer_params", "ec_transfer_params", "metrics", "stats",
 	"do_remote_decode", "do_remote_prefill", "remote_block_ids", "remote_engine_id", "remote_host", "remote_port",
 }
 

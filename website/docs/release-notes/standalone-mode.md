@@ -231,6 +231,13 @@ These apply with `--gateway extproc` and behind a gateway integration:
   accepts the flags, and an unknown flag stops the Dashboard at startup.
   `vllm-sr serve` no longer mounts the container runtime socket into the
   Dashboard.
+- **HTTP/1.1 `Upgrade: h2c` on standalone listeners:** `Upgrade: h2c` (`101
+  Switching Protocols`, deprecated by RFC 9113 and not served in Envoy mode)
+  is retired. Standalone listeners continue to serve HTTP/1.1, prior-knowledge
+  cleartext HTTP/2 (`h2c`), and HTTP/2 over TLS ALPN; requests carrying
+  `Upgrade: h2c` fall back to HTTP/1.1. Clients that previously required a `101`
+  upgrade response should switch to prior-knowledge HTTP/2, HTTP/1.1, or TLS
+  with ALPN.
 
 ## Renamed
 

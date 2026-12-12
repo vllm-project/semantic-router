@@ -8,6 +8,7 @@ import shutil
 import pytest
 from starlette.testclient import TestClient
 from vllm_srun import dtypes
+from vllm_srun import runtime as runtime_module
 from vllm_srun.accel import onednn
 from vllm_srun.api.app import create_app
 from vllm_srun.config import (
@@ -245,7 +246,11 @@ def test_float16_needs_a_gpu(qwen3_package):
     runtime.stop()
 
 
-def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_package):
+def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(
+    qwen3_package, monkeypatch
+):
+    # Layer yields run on CUDA only; the CPU stands in to carry the setting through.
+    monkeypatch.setattr(runtime_module, "LAYER_YIELD_ACCELERATORS", {"cpu"})
     runtime = Runtime(
         ServeConfig(
             models=(
@@ -255,6 +260,7 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
                     device="cpu",
                     max_num_seqs=3,
                     batch_window_ms=0.0,
+                    layer_yield_tokens=2048,
                 ),
                 ModelConfig(model=str(qwen3_package), name="process", device="cpu"),
             ),
@@ -267,6 +273,8 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
         assert own.scheduler.batcher.max_num_seqs == 3
         assert own.scheduler.batcher.max_num_batched_tokens == 1024
         assert own.scheduler.limits.batch_window_ms == 0.0
+        assert own.scheduler.limits.layer_yield_tokens == 2048
+        assert process.scheduler.limits.layer_yield_tokens == 0
         assert process.scheduler.batcher.max_num_seqs == DEFAULT_MAX_NUM_SEQS
         assert process.scheduler.limits.batch_window_ms == 5.0
         assert own.card([])["engine_args"] == {
@@ -276,6 +284,7 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
             "dtype": "auto",
             "enable_shared_context": True,
             "max_model_len": None,
+            "layer_yield_tokens": 2048,
         }
     finally:
         runtime.stop()
@@ -397,6 +406,73 @@ def test_max_model_len_may_equal_but_not_exceed_the_package_limit(qwen3_package)
     assert refused(qwen3_package, 2049) == (
         "max_model_len 2049 is above Decision-2.0-Tiny-Qwen3's limit of 2048 tokens"
     )
+
+
+def load_in_background(package, monkeypatch, fail_first=None, **args):
+    """A runtime loading ``package`` in the background, its client, and the ``/health`` body each load attempt began with.
+
+    ``fail_first`` is raised by the first attempt in place of the load.
+    """
+    import vllm_srun.runtime as runtime_module
+
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu", **args),),
+            load_retry_seconds=0.01,
+        )
+    )
+    client = TestClient(create_app(runtime))
+    load = runtime_module.ServedModel.load
+    attempts = []
+
+    def attempt(self):
+        attempts.append(client.get("/health").json())
+        if fail_first is not None and len(attempts) == 1:
+            raise fail_first
+        return load(self)
+
+    monkeypatch.setattr(runtime_module.ServedModel, "load", attempt)
+    runtime.start(background=True)
+    return runtime, client, attempts
+
+
+def test_a_max_model_len_above_the_package_limit_fails_after_one_attempt(
+    qwen3_package, monkeypatch
+):
+    runtime, client, attempts = load_in_background(
+        qwen3_package, monkeypatch, max_model_len=2049
+    )
+    try:
+        assert not runtime.wait(timeout=60)
+        assert len(attempts) == 1
+        health = client.get("/health")
+        assert health.status_code == 503
+        assert (health.json()["status"], health.json()["reason"]) == (
+            "failed",
+            "UnsupportedArgumentError: max_model_len 2049 is above "
+            "Decision-2.0-Tiny-Qwen3's limit of 2048 tokens",
+        )
+    finally:
+        runtime.stop()
+
+
+def test_a_transient_load_failure_is_still_retried(qwen3_package, monkeypatch):
+    runtime, client, attempts = load_in_background(
+        qwen3_package,
+        monkeypatch,
+        fail_first=RuntimeError("the download was interrupted"),
+    )
+    try:
+        assert runtime.wait(timeout=60)
+        assert len(attempts) == 2
+        assert (attempts[1]["status"], attempts[1]["reason"]) == (
+            "loading",
+            "retrying after RuntimeError: the download was interrupted "
+            "(attempt 1 of 5)",
+        )
+        assert client.get("/health").status_code == 200
+    finally:
+        runtime.stop()
 
 
 def test_a_failed_golden_check_names_a_max_model_len_below_its_questions(

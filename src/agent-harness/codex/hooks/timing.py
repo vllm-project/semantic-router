@@ -9,8 +9,11 @@ a PermissionRequest is about, since Codex 0.166 gives that event no call id.
 
 Codex runs PostToolUse only for a tool that returned, so a call that was refused or failed to run
 sends nothing, and Router Replay keeps the gateway's timing for it. Codex's hooks do not say when
-a person answered an approval, so a call that asked for one sends when it asked and when it
-ended, and no start.
+a person answered an approval. For a command that asked for one, the hook reads when it started
+and ended from the transcript instead: Codex writes a `CommandExecution` item under the call's id
+as the command ends, with when it ended and how long it ran, which leaves out the wait for the
+person. Without that item, such as for a tool that is no command, the call sends when it asked and
+when it ended, and no start, and Router Replay shows the two together.
 
 A call is failed when its command exited with a code other than 0, else succeeded. Codex 0.166
 gives PostToolUse the command's output alone; the output it gives the model, which it writes to
@@ -166,6 +169,34 @@ def _exit_code(event: dict, deadline: float) -> int | None:
         time.sleep(0.1)
 
 
+def _execution(event: dict, deadline: float) -> tuple[float, float] | None:
+    """When the call's command started and ended, read from the transcript until deadline: the
+    `CommandExecution` item Codex writes under the call's id as the command ends, its end and
+    its end less how long it ran. None for a call without that item, or without a transcript.
+    """
+    path, call_id = event.get("transcript_path"), event.get("tool_use_id")
+    if not isinstance(path, str) or not path:
+        return None
+    while True:
+        for line in reversed(_tail(path)):
+            if call_id not in line:
+                continue
+            with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+                payload = json.loads(line)["payload"]
+                item = payload["item"]
+                if (
+                    payload["type"] == "item_completed"
+                    and item["type"] == "CommandExecution"
+                    and item["id"] == call_id
+                ):
+                    ended = payload["completed_at_ms"] / 1000
+                    ran = item["duration"]["secs"] + item["duration"]["nanos"] / 1e9
+                    return ended - ran, ended
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)
+
+
 def _send(timing: dict, session: str, opts: dict, opener) -> None:
     body = json.dumps(
         {"harness": "codex", "session_id": session, "events": [timing]}
@@ -205,14 +236,24 @@ def record(event: dict, opts: dict, opener, now: float | None = None) -> None:
         _sweep(folder, now)
     elif name == "PostToolUse":
         deadline = time.monotonic() + FIND_SECONDS
-        while (timing := _timing(call_id, _lines(path), now)) is None:
+        # Once the call's PreToolUse line is there, read the file once for both the timing and
+        # the approval ask: PermissionRequest may append its line while this waits, and a second
+        # read could see an ask the timing was built without.
+        while (timing := _timing(call_id, lines := _lines(path), now)) is None:
             if time.monotonic() >= deadline:
                 return
             time.sleep(0.05)
+        asked = next((line["asked"] for line in lines if "asked" in line), None)
         with contextlib.suppress(OSError):
             path.unlink()
         if _exit_code(event, time.monotonic() + FIND_SECONDS) not in (None, 0):
             timing["status"] = "failed"
+        if asked is not None:
+            execution = _execution(event, time.monotonic() + FIND_SECONDS)
+            # a start before the ask, or an end before its start, is no run this call had
+            if execution is not None and asked <= execution[0] <= execution[1]:
+                timing["started_at"] = iso(execution[0])
+                timing["ended_at"] = iso(execution[1])
         session = os.environ.get("VSR_SESSION_ID") or event["session_id"]
         _send(timing, session, opts, opener)
 

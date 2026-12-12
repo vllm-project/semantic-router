@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
@@ -9,8 +10,10 @@ import torch
 
 from ..engines.native.encoder import graph_module
 from ..plugins.base import Accelerator, DeviceInfo
-from . import npu_fla, npu_fused
+from . import npu_fla, npu_fused, npu_soc
 from .kernels import Kernel, KernelSet, reference_kernels
+
+log = logging.getLogger(__name__)
 
 # Errors after which the process's NPU context stays unusable (the gpu.py precedent).
 NPU_FAULT_MARKERS = (
@@ -70,9 +73,12 @@ class NPUAccelerator(Accelerator):
 
     def kernels(self, device: DeviceInfo) -> KernelSet:
         kernels = reference_kernels(device.label)
+        # The gates below key on the CANN soc_version: that, not the device
+        # name's family, is what CANN compiles and loads kernels for.
+        soc = npu_soc.of(device.name)
         # Exact only where the fused ops were measured (the rocm.py precedent);
         # other SoCs run the reference kernels until measured.
-        if device.arch in npu_fused.MEASURED_EXACT:
+        if soc is not None and soc in npu_fused.MEASURED_EXACT:
             for name, fn in npu_fused.available_wrappers().items():
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=True))
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
@@ -82,9 +88,13 @@ class NPUAccelerator(Accelerator):
         # pending -- registration needs the FLA_NPU_APPROXIMATE opt-in on top
         # of the measured SoC and the family's approximate consent scoped to
         # the npu (the record's consent verdict).
-        if device.arch in npu_fla.MEASURED and npu_fla.opted_in():
-            wrapper = npu_fla.available_wrapper()
-            if wrapper is not None:
+        if soc is not None and npu_fla.measured(soc) and npu_fla.opted_in():
+            problem = (
+                "no fla-npu wrapper"
+                if npu_fla.available_wrapper() is None
+                else npu_fla.self_test(device.index)
+            )
+            if problem is None:
                 kernels.register(
                     Kernel(
                         "chunk_gated_delta_rule",
@@ -92,6 +102,14 @@ class NPUAccelerator(Accelerator):
                         "fla-npu-ascendc",
                         exact=False,
                     )
+                )
+            else:
+                # A registered slot that cannot launch would fail the first
+                # request that reaches it; keep the reference and say why.
+                log.info(
+                    "fla-npu: the chunk slot stays on the reference on %s: %s",
+                    device.label,
+                    problem,
                 )
         return kernels
 

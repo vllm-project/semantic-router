@@ -136,6 +136,37 @@ func (d ModelDeployment) DeclaredDimensions() int {
 	return d.Capabilities.Dimensions
 }
 
+// DeploymentBreaker opens after Failures consecutive failed calls (timeouts,
+// transport errors, 5xx or 429 answers), refuses calls with reason
+// breaker_open for OpenMs (default 5000), then lets one probe call through:
+// it closes on the probe's success and opens again on its failure.
+type DeploymentBreaker struct {
+	Failures int `yaml:"failures" json:"failures" jsonschema:"minimum=1"`
+	OpenMs   int `yaml:"open_ms,omitempty" json:"open_ms,omitempty" jsonschema:"minimum=0"`
+}
+
+// maxBreakerOpenMs bounds how long a breaker stays open before it probes.
+const maxBreakerOpenMs = 600000
+
+func (d ModelDeployment) validateCallResilience() error {
+	if d.HedgeAfterMs == 0 && d.MaxInFlight == 0 && d.Breaker == nil {
+		return nil
+	}
+	if !d.IsSystemOne() {
+		return fmt.Errorf("hedge_after_ms, max_in_flight and breaker apply to systemone deployments")
+	}
+	if d.HedgeAfterMs < 0 || d.MaxInFlight < 0 {
+		return fmt.Errorf("hedge_after_ms and max_in_flight must not be negative")
+	}
+	if timeout := d.TimeoutOr(time.Duration(DefaultSystemOneTimeoutMs) * time.Millisecond); d.HedgeAfterMs > 0 && time.Duration(d.HedgeAfterMs)*time.Millisecond >= timeout {
+		return fmt.Errorf("hedge_after_ms (%d) must be below the call's timeout (%s): a hedge sent after it never answers in time", d.HedgeAfterMs, timeout)
+	}
+	if b := d.Breaker; b != nil && (b.Failures < 1 || b.OpenMs < 0 || b.OpenMs > maxBreakerOpenMs) {
+		return fmt.Errorf("breaker.failures must be at least 1, and breaker.open_ms between 0 and %d", maxBreakerOpenMs)
+	}
+	return nil
+}
+
 // RetryCount is the number of transport retries after a first attempt.
 func (d ModelDeployment) RetryCount(fallback int) int {
 	if d.MaxRetries == nil {
