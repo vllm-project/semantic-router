@@ -216,7 +216,6 @@ func (tr *TextRankScorer) scoreSentencesFromTF(n int, tfVecs []map[string]float6
 	base := (1.0 - d) / float64(n)
 
 	newScores := getFloat64Slice(n)
-	defer putFloat64Slice(newScores)
 
 	for iter := 0; iter < tr.maxIterations; iter++ {
 		maxDelta := 0.0
@@ -242,6 +241,8 @@ func (tr *TextRankScorer) scoreSentencesFromTF(n int, tfVecs []map[string]float6
 			newScores[i] = 0
 		}
 	}
+	// After the final swap, only newScores is scratch space. The caller owns scores.
+	putFloat64Slice(newScores)
 
 	// Normalize to [0, 1]
 	maxScore := 0.0
