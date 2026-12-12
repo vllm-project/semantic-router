@@ -28,7 +28,7 @@ DIRECTIONAL = {
     "trajectory_lengthened",
 }
 CAP_STUDIES = 2
-# Discount strong-lane exposure when every measured case already passes.
+# Discount the strong-lane exploration prior when every measured case already passes.
 # The uniform exploration term still gives each eligible class a chance.
 DIRECTION_FACTOR = 0.2
 
@@ -250,37 +250,62 @@ def _partition(
                 "direction": chosen["direction"],
                 "config_sha256": chosen["config_sha256"],
                 "proposal": chosen.get("proposal"),
+                "delivery": chosen.get(
+                    "delivery",
+                    (
+                        node.get("delivery")
+                        if chosen["class_id"] == node["class_id"]
+                        else None
+                    ),
+                ),
             }
         )
     return candidates, excluded
 
 
-def _exposure(node):
-    return (node.get("delivery") or {}).get(
-        "exposure_seconds", node.get("exposure_seconds")
-    )
+def _prefix_weights(candidates):
+    """Normalize evidence across eligible edits, keeping unknown outcomes neutral."""
+    evidence = [
+        (node.get("delivery") or {}).get("prefix_prior") or {} for node in candidates
+    ]
+    # A signed delta is comparable only over the whole observed intervention.
+    # A partially replayed class can contain additional, unobserved changes.
+    deltas = [
+        None if node.get("partial") else item.get("net_prefix_seconds")
+        for node, item in zip(candidates, evidence, strict=True)
+    ]
+    scale = max((abs(delta) for delta in deltas if delta is not None), default=0)
+    weights = []
+    for item, delta in zip(evidence, deltas, strict=True):
+        count = item.get("changed_deliveries") or 0
+        exceeds = (item.get("target_budget") or {}).get("exceeds", 0)
+        weight = 1 - exceeds / count if count else 1.0
+        if scale and delta is not None:
+            weight *= 1 + delta / scale
+        weights.append(weight)
+    total = sum(weights)
+    return [weight / total if total else 1 / len(weights) for weight in weights]
 
 
-def _score(node, parent_n, mode_size, total_exposure, prior, factor=1.0):
-    exposure = _exposure(node)
-    p_exp = (
-        factor * exposure / total_exposure
-        if isinstance(exposure, (int, float)) and total_exposure > 0
-        else None
-    )
-    p_eff = (
-        prior * p_exp + (1 - prior) / mode_size if p_exp is not None else 1 / mode_size
-    )
+def _score(node, parent_n, mode_size, weight, prior, factor=1.0):
+    evidence_prior = factor * weight
+    p_eff = prior * evidence_prior + (1 - prior) / mode_size
     explore = (
         math.sqrt(2) * p_eff * math.sqrt(max(1, parent_n)) / (1 + node.get("n", 0))
     )
     return round((node.get("reward_mean") or 0.0) + explore, 6), {
         "Q": node.get("reward_mean") or 0.0,
         "N": node.get("n", 0),
-        "P_exp": None if p_exp is None else round(p_exp, 6),
+        "P_evidence": round(evidence_prior, 6),
         "P_eff": round(p_eff, 6),
         "explore": round(explore, 6),
     }
+
+
+def _exposure(node):
+    return (node.get("delivery") or {}).get(
+        "exposure_seconds", node.get("exposure_seconds")
+    )
 
 
 def _scope(tree, classes, status):
@@ -338,7 +363,6 @@ def select(tree, state, mode):
     pruned = _pruning(tree, classes)
     capped = _cap(classes)
     parent_n = sum(node.get("n", 0) for node in classes)
-    total_exposure = sum(_exposure(node) or 0 for node in classes)
     prior = 0.5
     if current in ("STOP", "MEASURE"):
         return {
@@ -380,6 +404,7 @@ def select(tree, state, mode):
             current = "EXPLOIT"
             candidates, excluded = refined, refined_excluded
     scored = []
+    total_exposure = sum(_exposure(node) or 0 for node in classes)
     bias = None
     headroom = (tree.get("evidence") or {}).get("correctness_headroom") or {}
     if headroom.get("no_correctness_headroom") is True:
@@ -393,12 +418,17 @@ def select(tree, state, mode):
                 "factor": DIRECTION_FACTOR,
                 "fallback": len(strong) == len(candidates),
             }
-    for node in candidates:
+    for node, weight in zip(candidates, _prefix_weights(candidates), strict=True):
         factor = (pruned.get(node["class_id"]) or {}).get("factor", 1.0)
         if bias is not None and node.get("direction") == "toward_strong":
             factor = min(factor, bias["factor"])
-        score, parts = _score(
-            node, parent_n, max(1, len(candidates)), total_exposure, prior, factor
+        score, parts = _score(node, parent_n, len(candidates), weight, prior, factor)
+        # Preserve the old receipt's exposure statistic for historical comparisons.
+        exposure = _exposure(node)
+        parts["P_exp"] = (
+            round(factor * exposure / total_exposure, 6)
+            if exposure is not None and total_exposure
+            else None
         )
         scored.append(
             {
@@ -415,12 +445,28 @@ def select(tree, state, mode):
                 "behavior_class_id": node["behavior_class_id"],
                 "score": score,
                 "delivery": node.get("delivery"),
+                "changed_requests": node.get("changed_requests"),
+                "partial": node.get("partial", False),
                 "eligible": True,
                 "reason": None,
                 **parts,
             }
         )
-    scored.sort(key=lambda item: (-item["score"], item["class_id"]))
+
+    def rank(item):
+        # At equal evidence and reward, study the smaller complete intervention first.
+        size = (
+            (item.get("delivery") or {})
+            .get("prefix_prior", {})
+            .get("changed_deliveries", item["changed_requests"])
+        )
+        return (
+            -item["score"],
+            size if size is not None and not item["partial"] else math.inf,
+            item["class_id"],
+        )
+
+    scored.sort(key=rank)
     selected = scored[0] if scored else None
     if insufficient:
         # A packet that does not cover the measured traffic cannot rank

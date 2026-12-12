@@ -18,7 +18,11 @@ import itertools
 import json
 from pathlib import Path
 
-from recipe_lab.actions import condition_action, native_action, rule_branch_action
+from recipe_lab.actions import (
+    condition_action,
+    native_action,
+    rule_branch_action,
+)
 from recipe_lab.actions.projection_action import edit_space as projection_space
 from recipe_lab.actions.projection_action import targets as projection_targets
 from recipe_lab.actions.window_action import (
@@ -31,8 +35,15 @@ from recipe_lab.core.loop_evidence import target as route_target
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.signal_evidence import request_key as _row_key
 from recipe_lab.planning.planning_space import native_edits
-from recipe_lab.search import parent_diagnostics, projection_candidates, rule_replay
-from recipe_lab.search.projection_candidates import projection_row as _projection_row
+from recipe_lab.search import (
+    parent_diagnostics,
+    prefix_prior,
+    projection_candidates,
+    rule_replay,
+)
+from recipe_lab.search.projection_candidates import (
+    projection_row as _projection_row,
+)
 
 SCHEMA = "recipe-lab-exposure-v1"
 PACKET_SCHEMA = "recipe-lab-signal-evidence-v1"
@@ -619,7 +630,7 @@ def _directions(changed, strong, fast):
     return counts
 
 
-def _delivery(parent, child, changes):
+def _delivery(parent, child, changes, limits, parent_sha, candidate_sha):
     """Separate a decision rename from a model or delivery-policy change."""
 
     def policies(recipe):
@@ -630,6 +641,7 @@ def _delivery(parent, child, changes):
 
     old, new = policies(parent), policies(child)
     model = policy = decision_only = milliseconds = 0
+    delivered = []
     for row, before, after in changes:
         if before[1] != after[1]:
             model += 1
@@ -639,11 +651,15 @@ def _delivery(parent, child, changes):
             decision_only += 1
             continue
         milliseconds += row.get("duration_ms") or 0
+        delivered.append((row, before, after))
     return {
         "model_changes": model,
         "same_model_policy_changes": policy,
         "decision_only": decision_only,
         "exposure_seconds": round(milliseconds / 1000, 3),
+        "prefix_prior": prefix_prior.summarize(
+            delivered, limits, parent_sha, candidate_sha
+        ),
     }
 
 
@@ -696,6 +712,8 @@ def annotate(
         )
         rows = [row for row in rows if _row_key(row) in scope]
     parent = route_target(doc, public)
+    limits = prefix_prior.model_limits(doc)
+    has_timings = any(row.get("paired_prefix_timings") for row in rows)
     unknown = {}
     parent_routes = []
     mismatches = 0
@@ -787,7 +805,14 @@ def annotate(
                 3,
             ),
             "directions": _directions(changed_rows, strong, fast),
-            "delivery": _delivery(parent, child, changed_rows),
+            "delivery": _delivery(
+                parent,
+                child,
+                changed_rows,
+                limits,
+                base_sha,
+                native_action.config_hash(changed) if has_timings else None,
+            ),
             "route_digest": digest(
                 json.dumps(
                     sorted((_row_key(row), after) for row, _, after in changed_rows)
@@ -998,7 +1023,18 @@ def changed_requests(
             3,
         ),
         "directions": _directions(changed_rows, strong, fast),
-        "delivery": _delivery(parent, child, changed_rows),
+        "delivery": _delivery(
+            parent,
+            child,
+            changed_rows,
+            prefix_prior.model_limits(doc),
+            base_sha,
+            (
+                native_action.config_hash(changed_doc)
+                if any(row.get("paired_prefix_timings") for row in rows)
+                else None
+            ),
+        ),
         "dispatches": len(rows),
         "observed": observed,
         "unknown": len(rows) - observed,

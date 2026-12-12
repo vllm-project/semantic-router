@@ -54,10 +54,12 @@ def test_semantic_neighbors_ignore_closer_values_from_other_signals():
     ]
     exploit = select(nodes, "EXPLOIT")
     assert [row["class_id"] for row in exploit["candidates"]] == [
-        nodes[2]["class_id"],
         nodes[0]["class_id"],
+        nodes[2]["class_id"],
     ]
-    assert exploit["selected"]["class_id"] == nodes[2]["class_id"]
+    # Equal evidence and change size break ties by class ID, independent of
+    # how long the original requests in either intervention happened to take.
+    assert exploit["selected"]["class_id"] == nodes[0]["class_id"]
     assert {"class_id": nodes[3]["class_id"], "reason": "not_adjacent"} in exploit[
         "excluded"
     ]

@@ -87,6 +87,13 @@ def test_unmasking_one_joint_from_two_paths(tmp_path):
         "same_model_policy_changes": 0,
         "decision_only": 0,
         "exposure_seconds": 5,
+        "prefix_prior": {
+            "changed_deliveries": 1,
+            "target_budget": {"exceeds": 0, "within_checked_limits": 0, "unknown": 1},
+            "paired_deliveries": 0,
+            "paired_delta_seconds": None,
+            "net_prefix_seconds": None,
+        },
     }
     assert [joint["witnesses"][0][arm]["model"] for arm in ("C", "A", "B", "AB")] == [
         "B",

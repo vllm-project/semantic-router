@@ -7,7 +7,12 @@ from itertools import combinations
 from recipe_lab.actions import native_action, projection_action
 from recipe_lab.core.loop_evidence import check, digest, target
 from recipe_lab.evidence.signal_evidence import request_key
-from recipe_lab.search import parent_diagnostics, projection_candidates, rule_replay
+from recipe_lab.search import (
+    parent_diagnostics,
+    prefix_prior,
+    projection_candidates,
+    rule_replay,
+)
 
 
 def _lanes(recipe, proposal):
@@ -146,11 +151,12 @@ def _signature(vector):
     return tuple(route[2] for route in vector) if all(vector) else None
 
 
-def _four_way(rows, scope, vectors, strong, fast):
+def _four_way(rows, scope, vectors, strong, fast, limits, parent_sha, candidate_sha):
     parent, left, right, child = vectors
     by_task = defaultdict(Counter)
     directions, evidence, changes, behavior = Counter(), [], [], []
     milliseconds = 0
+    delivered = []
     for row, c, a, b, ab in zip(rows, parent, left, right, child, strict=True):
         key = request_key(row)
         task = scope[key]
@@ -177,6 +183,7 @@ def _four_way(rows, scope, vectors, strong, fast):
         if c[2] == ab[2]:
             continue
         behavior.append((key, ab[2]))
+        delivered.append((row, c, ab))
         duration = row.get("duration_ms") or 0
         milliseconds += duration
         stats["changed"] += 1
@@ -213,6 +220,9 @@ def _four_way(rows, scope, vectors, strong, fast):
             "same_model_policy_changes": len(changes) - model_changes,
             "decision_only": 0,
             "exposure_seconds": seconds,
+            "prefix_prior": prefix_prior.summarize(
+                delivered, limits, parent_sha, candidate_sha
+            ),
         },
         "directions": dict(directions),
         "by_task": {task: dict(stats) for task, stats in sorted(by_task.items())},
@@ -284,7 +294,16 @@ def replay(
         signature not in [_signature(parent), *map(_signature, singles)],
         "joint repeats parent or single edit behavior",
     )
-    stats = _four_way(rows, scope, [parent, *singles, vector], strong, fast)
+    stats = _four_way(
+        rows,
+        scope,
+        [parent, *singles, vector],
+        strong,
+        fast,
+        prefix_prior.model_limits(doc),
+        base_sha,
+        action["config_sha256"],
+    )
     check(stats["witness_count"], "no observed unmasking on development requests")
     return action["config_sha256"], signature, stats
 

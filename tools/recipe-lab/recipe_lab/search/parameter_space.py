@@ -132,6 +132,7 @@ def coordinate(node):
         "value": node.get("representative"),
         "config_sha256": node.get("config_sha256"),
         **({"proposal": node["proposal"]} if node.get("proposal") else {}),
+        **({"delivery": node["delivery"]} if node.get("delivery") else {}),
         "partial": node.get("partial", False),
         "direction": node.get("direction"),
         "magnitude": node.get("magnitude"),

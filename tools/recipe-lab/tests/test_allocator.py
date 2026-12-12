@@ -245,9 +245,9 @@ class AllocatorTest(unittest.TestCase):
             {"window:1:8", "window:1:12"},
         )
         candidate = receipt["candidates"][0]
-        self.assertAlmostEqual(candidate["P_exp"], round(0.1 / 0.35 * 0.2, 6))
+        self.assertAlmostEqual(candidate["P_evidence"], 0.2)
         self.assertAlmostEqual(
-            candidate["P_eff"], round(0.5 * candidate["P_exp"] + 0.5, 6)
+            candidate["P_eff"], round(0.5 * candidate["P_evidence"] + 0.5, 6)
         )
 
     def test_a_proven_aggressive_class_lifts_the_pruning(self):
@@ -436,10 +436,10 @@ class AllocatorTest(unittest.TestCase):
         )
         self.assertEqual(receipt["excluded"], [])
         self.assertEqual(len(receipt["candidates"]), 2)
-        # Enough exposure can still justify exploring the strong direction.
+        # Historic call duration alone cannot justify exploring the strong direction.
         classes[0]["exposure_seconds"] = 1.0
         receipt = allocator.select(saturated, state(), mode("EXPLORE"))
-        self.assertEqual(receipt["selected"]["class_id"], classes[0]["class_id"])
+        self.assertEqual(receipt["selected"]["class_id"], classes[1]["class_id"])
 
     def test_only_strong_candidates_remain_a_downweighted_fallback(self):
         classes = [

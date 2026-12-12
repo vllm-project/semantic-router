@@ -33,11 +33,18 @@ def test_delivery_separates_model_policy_and_decision_changes():
             (1000, ("fast", "b")),
         ]
     ]
-    assert exposure._delivery(recipe, recipe, changes) == {
+    assert exposure._delivery(recipe, recipe, changes, {}, SHA, None) == {
         "model_changes": 1,
         "same_model_policy_changes": 1,
         "decision_only": 1,
         "exposure_seconds": 1.5,
+        "prefix_prior": {
+            "changed_deliveries": 2,
+            "target_budget": {"exceeds": 0, "within_checked_limits": 0, "unknown": 2},
+            "paired_deliveries": 0,
+            "paired_delta_seconds": None,
+            "net_prefix_seconds": None,
+        },
     }
 
 

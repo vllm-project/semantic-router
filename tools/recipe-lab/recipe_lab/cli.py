@@ -2774,6 +2774,15 @@ def cmd_signal_evidence(args: argparse.Namespace) -> int:
 
         records = fetch_replays(args.management_url)
     packet = signal_evidence.normalize(records)
+    if args.paired_timings:
+        from recipe_lab.evidence import prefix_timings  # noqa: PLC0415
+
+        try:
+            prefix_timings.attach(
+                packet, records, Path(args.paired_timings).read_bytes()
+            )
+        except ValueError as error:
+            _fail(str(error))
     signal_evidence.write(packet, args.output)
     _print_json(
         {
@@ -4538,6 +4547,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="router management base URL to fetch replay records from",
     )
     p_sig.add_argument("--output", required=True, help="output packet JSON path")
+    p_sig.add_argument(
+        "--paired-timings",
+        help="optional same-input development probes (recipe-lab-paired-prefix-timings-v1)",
+    )
     p_sig.set_defaults(func=cmd_signal_evidence)
 
     p_bundle = sub.add_parser(
