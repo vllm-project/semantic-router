@@ -8,7 +8,14 @@ export interface ModelProviderPreset {
   description: string
   category: 'Start here' | 'Model APIs' | 'Private runtimes'
   baseUrl: string
-  apiFormat: 'chat_completions' | 'responses' | 'messages' | 'images' | 'speech' | 'systemone'
+  apiFormat:
+    | 'chat_completions'
+    | 'responses'
+    | 'messages'
+    | 'images'
+    | 'speech'
+    | 'embeddings'
+    | 'systemone'
   authStrategy: CatalogProvider['auth']['strategy']
   icon: string
   monogram: string
@@ -31,6 +38,7 @@ const apiFormat = (protocol: string): ModelProviderPreset['apiFormat'] => {
   if (protocol === 'openai/responses@1') return 'responses'
   if (protocol === 'openai/images@1') return 'images'
   if (protocol === 'openai/audio-speech@1') return 'speech'
+  if (protocol === 'openai/embeddings@1') return 'embeddings'
   if (protocol === 'vllm-sr/systemone@1') return 'systemone'
   throw new Error(`unsupported default provider protocol: ${protocol}`)
 }

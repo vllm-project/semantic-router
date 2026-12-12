@@ -34,3 +34,15 @@ func TestModelCapabilitiesNormalizesInputAliases(t *testing.T) {
 		t.Fatalf("model capabilities = %v, want %v", set.Names(), want.Names())
 	}
 }
+
+// "embeddings" was a free-form label before the Embeddings API existed. A
+// chat model tagged with it keeps the meaning it had: no declaration.
+func TestModelCapabilitiesKeepsTheEmbeddingsLabelDescriptive(t *testing.T) {
+	if set, annotated := ModelCapabilities([]string{"embeddings", "long_context"}); annotated || !set.Empty() {
+		t.Fatalf("embeddings label = %v, annotated=%v", set.Names(), annotated)
+	}
+	set, annotated := ModelCapabilities([]string{"embeddings", "vision"})
+	if !annotated || set.Supports(CapabilityEmbeddings) || !set.Supports(CapabilityImageInput) {
+		t.Fatalf("embeddings label beside vision = %v, annotated=%v", set.Names(), annotated)
+	}
+}

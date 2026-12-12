@@ -66,6 +66,19 @@ func TestTheVendorNamesLoadAsTheirAPIs(t *testing.T) {
 	}
 }
 
+// The embeddings API is upstream-only until its request routing lands, so
+// /v1/embeddings is still a path of no API: a listener without apis passes
+// it on as before, and one with apis refuses it as any unknown path.
+func TestAnUpstreamOnlyAPIPathIsAPathOfNoAPI(t *testing.T) {
+	if _, _, served := (Listener{Name: "public"}).PathGrant("/v1/embeddings"); !served {
+		t.Fatal("a listener without apis must pass /v1/embeddings on as before")
+	}
+	_, detail, served := Listener{Name: "public", APIs: ListenerAPIs{"chat_completions": {}}}.PathGrant("/v1/embeddings")
+	if served || detail != `listener "public" does not serve /v1/embeddings; it serves chat_completions` {
+		t.Fatalf("a listener with apis: served=%v detail=%q", served, detail)
+	}
+}
+
 func TestAnAPINamedTwiceIsRefused(t *testing.T) {
 	_, err := loadListenerAPIs(t, "      openai: {}\n      chat_completions: {models: [m]}", "chat_completions")
 	if err == nil || !strings.Contains(err.Error(), "listeners[public].apis: duplicate_api: openai and chat_completions name the same API, chat_completions") {
@@ -76,6 +89,7 @@ func TestAnAPINamedTwiceIsRefused(t *testing.T) {
 func TestListenerAPIEntriesAreCheckedByTheRegistry(t *testing.T) {
 	for apis, want := range map[string]string{
 		"      realtime: {}":                                `api "realtime" is not supported; the apis are chat_completions, responses, messages, images, speech, systemone`,
+		"      embeddings: {}":                              "apis.embeddings: invalid_value: the embeddings API is upstream-only",
 		"      chat_completions: {schema: openai/v1}":       "apis.chat_completions.schema: invalid_value: api chat_completions has one schema, openai/v1, so a listener names none",
 		"      chat_completions: {max_deadline_ms: 5}":      "apis.chat_completions.max_deadline_ms: invalid_value: the chat_completions API takes no max_deadline_ms setting",
 		"      systemone: {schema: systemone/0.2}":          "a listener serves api systemone in vllm-sr/5.0 or vllm-sr/4.0",
@@ -294,6 +308,9 @@ func TestEveryAPIMountsUnderItsPrefix(t *testing.T) {
 	}
 	covered := map[string]bool{}
 	for _, api := range apiregistry.All() {
+		if api.UpstreamOnly {
+			continue
+		}
 		prefix, ok := mounts[string(api.Name)]
 		if !ok {
 			t.Fatalf("api %s is not covered by this test; add it to mounts", api.Name)

@@ -71,6 +71,11 @@ const (
 	// operation (POST /v1/audio/speech). It is not interchangeable with
 	// audio input or audio output.
 	CapabilitySpeechGeneration
+	// CapabilityEmbeddings covers the Embeddings API operation
+	// (POST /v1/embeddings). A model that has it returns vectors, not text.
+	// It is a wire capability only: a model serves embeddings by its
+	// api_format, so it is not a task capability models declare.
+	CapabilityEmbeddings
 )
 
 // CapabilitySet is an immutable value bitset.
@@ -163,6 +168,7 @@ func (set CapabilitySet) Names() []string {
 		{CapabilityDeveloperRole, "developer_role"},
 		{CapabilityServerTools, "server_tools"},
 		{CapabilitySpeechGeneration, "speech_generation"},
+		{CapabilityEmbeddings, "embeddings"},
 	}
 	names := make([]string, 0, len(known))
 	for _, item := range known {
@@ -184,6 +190,9 @@ func RequiredCapabilities(request Request) CapabilitySet {
 	}
 	if request.SpeechGeneration != nil {
 		required.bits |= CapabilitySpeechGeneration
+	}
+	if request.Embeddings != nil {
+		required.bits |= CapabilityEmbeddings
 	}
 	required.bits |= toolCapabilities(request.Tools)
 	required.bits |= instructionCapabilities(request.Instructions)
@@ -552,6 +561,7 @@ func ParseCapabilities(names []string) (CapabilitySet, error) {
 		"matched_stop_sequence": CapabilityMatchedStopSequence,
 		"image_generation":      CapabilityImageGeneration,
 		"speech_generation":     CapabilitySpeechGeneration,
+		"embeddings":            CapabilityEmbeddings,
 		"custom_tools":          CapabilityCustomTools,
 		"text_verbosity":        CapabilityTextVerbosity,
 		"reasoning_continuity":  CapabilityReasoningContinuity,

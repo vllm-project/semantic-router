@@ -51,6 +51,7 @@ export const modelAPIFormats = [
   'messages',
   'images',
   'speech',
+  'embeddings',
   'systemone',
 ] as const satisfies readonly NonNullable<ProviderModel['api_format']>[]
 
@@ -72,6 +73,7 @@ export const protocolForModelAPIFormat = (format?: string): string | undefined =
   if (api === 'messages') return 'anthropic/messages@1'
   if (api === 'images') return 'openai/images@1'
   if (api === 'speech') return 'openai/audio-speech@1'
+  if (api === 'embeddings') return 'openai/embeddings@1'
   if (api === 'systemone') return 'vllm-sr/systemone@1'
   return undefined
 }
