@@ -18,6 +18,9 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 	if ctx == nil || candidate == nil || candidate.dispatch == nil {
 		return
 	}
+	if ctx.routingMemory != nil {
+		ctx.routingMemory.failedOver = true
+	}
 	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil &&
 		sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, owner.SelectedModel, candidate.ref.Model, candidate.ref) {
 		if hold := ctx.toolTurnHold; hold != nil {

@@ -31,9 +31,39 @@ func (c *Classifier) getUsedSignalsForDecisions(decisions []config.Decision) map
 		c.analyzeRuleCombination(condition, usedSignals)
 	}
 	// Replay's privacy check reads the PII rules after routing (ReplayPromptEvidence), never here.
+	c.markSessionPolicyQuestions(usedSignals)
 	c.expandTransitiveSignalDependencies(usedSignals)
 
 	return usedSignals
+}
+
+// markSessionPolicyQuestions marks the systemone and keyword rules the
+// session policy reads, whether or not a decision does.
+func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
+	policy := c.Config.RouterLearning.Protection.EffectiveSessionPolicy()
+	if !policy.Enabled {
+		return
+	}
+	for _, name := range []string{policy.Continuity, policy.Feedback, policy.Role, policy.Pace, policy.Complexity} {
+		if name == "" {
+			continue
+		}
+		for _, rule := range c.Config.SystemOneRules {
+			if rule.Name == name {
+				usedSignals[strings.ToLower(signalConfidenceKey(config.SignalTypeSystemOne, name))] = true
+			}
+		}
+	}
+	for _, name := range []string{policy.AnotherApproach, policy.SatisfiedCue, policy.SideCue, policy.BackCue, policy.WrongCue, policy.FasterCue, policy.DeeperCue} {
+		if name == "" {
+			continue
+		}
+		for _, rule := range c.Config.KeywordRules {
+			if rule.Name == name {
+				usedSignals[strings.ToLower(signalConfidenceKey(config.SignalTypeKeyword, name))] = true
+			}
+		}
+	}
 }
 
 // ReadsToolResults reports whether a request-stage rule this profile's

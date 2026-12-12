@@ -69,7 +69,7 @@ export async function readDecisionModelApplyResult(
         result.message ||
         (result.status === 'restart_required'
           ? 'Configuration saved. Run vllm-sr serve to activate the selected model.'
-          : 'Configuration saved. Roll out Router and Envoy to activate the selected model.'),
+          : 'Configuration saved. Roll out the routing deployments to activate the selected model.'),
       warnings,
     }
   }

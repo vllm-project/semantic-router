@@ -35,6 +35,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	observePromptCompression(ctx, signalInput.compression.outcome, signalInput.compression.elapsed)
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
 	signalInput.requestFacts.Agent = agentFacts(ctx, r.Config.RouterLearning.Protection)
+	r.openRoutingMemory(ctx, history, &signalInput.requestFacts)
 	ctx.VSRConversationFacts = signalInput.conversationFacts
 	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
 		signalInput.requestFacts.ContextHasNonText
@@ -58,6 +59,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
 	}
+	defer func() {
+		r.recordRoutingMemoryInstruction(ctx, decisionName, selectedModel, signals, signalInput.conversationFacts)
+	}()
 
 	result, defaultModel, err := r.runDecisionEngine(originalModel, ctx, signals, candidates)
 	if err != nil {

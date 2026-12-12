@@ -1,0 +1,37 @@
+recipes:
+  - name: default
+    signals:
+      conversation:
+        # How the work of an agent session is going, read from the
+        # conversation the client resends: no session state, the same on
+        # every replica. Tool and test failures count within the current user
+        # turn; an interrupt and a repeated instruction describe the turn that
+        # just started.
+        - name: failing_tools
+          description: Two or more tool results of the current turn failed, since the last two that succeeded.
+          feature:
+            type: count
+            source:
+              type: failed_tool_result
+          predicate:
+            gte: 2
+        - name: failing_tests
+          description: A test run of the current turn failed, since the last run that passed.
+          feature:
+            type: count
+            source:
+              type: failed_test_result
+          predicate:
+            gte: 1
+        - name: interrupted
+          description: The user stopped the assistant since it last spoke.
+          feature:
+            type: exists
+            source:
+              type: interrupted_turn
+        - name: repeated_instruction
+          description: The current instruction repeats the previous one.
+          feature:
+            type: exists
+            source:
+              type: repeated_instruction

@@ -1,0 +1,248 @@
+package extproc
+
+import (
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
+)
+
+// A request that one vendor's upstream answers with a server error tends to
+// fail alike on that vendor's other models, as an empty 500 from one model
+// behind a gateway route does on the others behind it. Under the session
+// policy's failover, the request's fallback tries the candidates on other
+// vendors first, nearest in rung to the step that failed, and the session
+// keeps off the vendor for a cool-down: a later selection that lands on it
+// moves to the nearest-rung candidate elsewhere on the decision's ladder, and
+// the model an instruction was held on is not put back while it cools down.
+// A model's vendor is its primary backend, the one its circuit breaker
+// counts.
+
+// sessionFailoverTrace is what the session's failover did in one request,
+// for Replay: the vendors it started keeping off, whether it reordered the
+// fallback, and the selection it moved.
+type sessionFailoverTrace struct {
+	Avoided   []sessionpolicy.Avoid `json:"avoided,omitempty"`
+	Reordered bool                  `json:"reordered,omitempty"`
+	Moved     *failoverMove         `json:"moved,omitempty"`
+}
+
+// failoverMove is a selection moved off a vendor the session keeps off.
+type failoverMove struct {
+	Vendor string `json:"vendor"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+}
+
+func (r *OpenAIRouter) failoverPolicy() (config.SessionPolicy, bool) {
+	policy := r.Config.RouterLearning.Protection.EffectiveSessionPolicy()
+	return policy, policy.Enabled && policy.Failover
+}
+
+func serverError(status int) bool {
+	return status >= 500 && status <= 599
+}
+
+func (request *routingMemoryRequest) failoverTrace() *sessionFailoverTrace {
+	if request.failover == nil {
+		request.failover = &sessionFailoverTrace{}
+	}
+	return request.failover
+}
+
+// sessionAvoids reports whether the request's session keeps off vendor.
+func sessionAvoids(ctx *RequestContext, vendor string, now time.Time) bool {
+	return ctx.routingMemory != nil && ctx.routingMemory.memory.Avoiding(vendor, now)
+}
+
+// failoverOrder is the order the request's fallback walks its eligible
+// candidates in. After a server error, the candidates on a vendor that
+// neither failed the request nor is kept off by the session come first,
+// nearest in rung to the step that failed; the rest keep the decision's
+// order, as does every chain without a server error.
+func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.ExecutionRecord) []int {
+	refs := ctx.VSREligibleModelRefs
+	order := make([]int, len(refs))
+	for index := range order {
+		order[index] = index
+	}
+	if _, on := r.failoverPolicy(); !on || record == nil || len(record.Attempts) == 0 {
+		return order
+	}
+	last := record.Attempts[len(record.Attempts)-1]
+	if !serverError(last.StatusCode) {
+		return order
+	}
+	failed := map[string]bool{}
+	for _, attempt := range record.Attempts {
+		if serverError(attempt.StatusCode) && attempt.Backend != "" {
+			failed[attempt.Backend] = true
+		}
+	}
+	failedRung := 0
+	for _, ref := range refs {
+		if candidateModelIdentity(ref) == last.Model {
+			failedRung = ref.Rung
+			break
+		}
+	}
+	now := time.Now()
+	elsewhere, distance := make([]bool, len(refs)), make([]int, len(refs))
+	for index, ref := range refs {
+		vendor := r.fallbackBackendName(ctx, candidateModelIdentity(ref))
+		elsewhere[index] = !failed[vendor] && !sessionAvoids(ctx, vendor, now)
+		distance[index] = abs(ref.Rung - failedRung)
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		switch {
+		case elsewhere[a] && !elsewhere[b]:
+			return -1
+		case elsewhere[b] && !elsewhere[a]:
+			return 1
+		case elsewhere[a]:
+			return distance[a] - distance[b]
+		}
+		return 0
+	})
+	if !slices.IsSorted(order) && ctx.routingMemory != nil {
+		ctx.routingMemory.failoverTrace().Reordered = true
+	}
+	return order
+}
+
+// nextFallbackCandidate is the index in ctx.VSREligibleModelRefs of the next
+// candidate the fallback tries, in failoverOrder.
+func (r *OpenAIRouter) nextFallbackCandidate(
+	orch *fallback.Orchestrator, ctx *RequestContext, record *fallback.ExecutionRecord, backend func(string) (string, error),
+) (int, error) {
+	order := r.failoverOrder(ctx, record)
+	index, err := orch.SelectNextCandidateIndex(record, len(order),
+		func(i int) string { return candidateModelIdentity(ctx.VSREligibleModelRefs[order[i]]) }, backend)
+	if err != nil || index < 0 || index >= len(order) {
+		return index, err
+	}
+	return order[index], nil
+}
+
+// noteFailedVendor keeps the session off the vendor of each attempt of the
+// chain that answered a server error the fallback policy retries, for the
+// failover's cool-down. Each attempt is noted once.
+func (r *OpenAIRouter) noteFailedVendor(ctx *RequestContext, record *fallback.ExecutionRecord) {
+	policy, on := r.failoverPolicy()
+	if !on || ctx.routingMemory == nil || policy.FailoverCooldown <= 0 || record == nil {
+		return
+	}
+	request := ctx.routingMemory
+	now := time.Now()
+	noted := false
+	for _, attempt := range record.Attempts[min(request.failoverNoted, len(record.Attempts)):] {
+		if !serverError(attempt.StatusCode) || !attempt.Retryable || attempt.Backend == "" {
+			continue
+		}
+		until := now.Add(policy.FailoverCooldown)
+		request.memory.AvoidVendor(attempt.Backend, attempt.StatusCode, now, until)
+		trace := request.failoverTrace()
+		trace.Avoided = append(trace.Avoided, sessionpolicy.Avoid{Vendor: attempt.Backend, Until: until.Unix(), Status: attempt.StatusCode})
+		noted = true
+	}
+	request.failoverNoted = len(record.Attempts)
+	if noted {
+		request.store()
+	}
+}
+
+// avoidFailedVendor moves a selection off a vendor the session keeps off, to
+// the candidate on another vendor nearest in rung to the selected step. With
+// no such candidate the selection stands.
+func (r *OpenAIRouter) avoidFailedVendor(ctx *RequestContext, selected *config.ModelRef, candidates []config.ModelRef) *config.ModelRef {
+	if selected == nil || ctx.routingMemory == nil {
+		return selected
+	}
+	if _, on := r.failoverPolicy(); !on {
+		return selected
+	}
+	now := time.Now()
+	vendor := r.fallbackBackendName(ctx, candidateModelIdentity(*selected))
+	if !sessionAvoids(ctx, vendor, now) {
+		return selected
+	}
+	var moved *config.ModelRef
+	for index := range candidates {
+		candidate := &candidates[index]
+		if sessionAvoids(ctx, r.fallbackBackendName(ctx, candidateModelIdentity(*candidate)), now) {
+			continue
+		}
+		if moved == nil || abs(candidate.Rung-selected.Rung) < abs(moved.Rung-selected.Rung) {
+			moved = candidate
+		}
+	}
+	if moved == nil {
+		return selected
+	}
+	ctx.routingMemory.failoverTrace().Moved = &failoverMove{Vendor: vendor, From: selected.Model, To: moved.Model}
+	return moved
+}
+
+// moveOffFailedVendor applies avoidFailedVendor to the request's selection
+// as final admission moves one: the selected candidate and the session's
+// pending decision follow it. A hard-locked selection does not move.
+func (r *OpenAIRouter) moveOffFailedVendor(ctx *RequestContext, selected *config.ModelRef, candidates []config.ModelRef) *config.ModelRef {
+	if selected == nil || failoverHardLocked(ctx) {
+		return selected
+	}
+	moved := r.avoidFailedVendor(ctx, selected, candidates)
+	if moved == selected {
+		return selected
+	}
+	ctx.VSRSelectedCandidate = (&selection.SelectionResult{}).WithCandidate(*moved).SelectedCandidate
+	if pending := ctx.pendingSessionDecision; pending != nil {
+		pending.SelectedModel, pending.SelectedCandidate = moved.Model, ctx.VSRSelectedCandidate
+	}
+	return moved
+}
+
+func failoverHardLocked(ctx *RequestContext) bool {
+	if policy, ok := protectionLearningPolicyForContext(ctx); ok && policy.Mode == config.DecisionAdaptationModeApply && policy.HardLocked() {
+		return true
+	}
+	pending := ctx.pendingSessionDecision
+	return pending != nil && pending.Policy["hard_locked"] == true
+}
+
+// heldModelCoolsDown reports whether the session keeps off the vendor of the
+// model an instruction was held on, which then stays with the model that
+// answered in its place.
+func (r *OpenAIRouter) heldModelCoolsDown(ctx *RequestContext, held string) bool {
+	if _, on := r.failoverPolicy(); !on {
+		return false
+	}
+	return sessionAvoids(ctx, r.fallbackBackendName(ctx, held), time.Now())
+}
+
+func abs(value int) int {
+	if value < 0 {
+		return -value
+	}
+	return value
+}
+
+// sessionFailoverForReplay is what the session's failover did in the
+// request, as Replay records it under session_policy.failover.
+func sessionFailoverForReplay(ctx *RequestContext) map[string]interface{} {
+	if ctx == nil || ctx.routingMemory == nil || ctx.routingMemory.failover == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(ctx.routingMemory.failover)
+	if err != nil {
+		return nil
+	}
+	var trace map[string]interface{}
+	if json.Unmarshal(encoded, &trace) != nil {
+		return nil
+	}
+	return trace
+}
