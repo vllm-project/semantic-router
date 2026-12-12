@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -129,7 +130,12 @@ func TestServicePortDefaultsPreserveExplicitConfiguration(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			sr := &vllmv1alpha1.SemanticRouter{Spec: vllmv1alpha1.SemanticRouterSpec{Service: test.service}}
 			ports := r.generateService(sr, GatewayModeIntegration).Spec.Ports
-			got := [4]int32{ports[0].Port, ports[0].TargetPort.IntVal, ports[1].Port, ports[1].TargetPort.IntVal}
+			// The grpc port targets the named container port the Router serves.
+			if ports[0].TargetPort != intstr.FromString("grpc") {
+				t.Fatalf("grpc Service target = %+v, want the named grpc container port", ports[0].TargetPort)
+			}
+			grpc := r.generateContainers(sr, GatewayModeIntegration)[0].Ports[0]
+			got := [4]int32{ports[0].Port, grpc.ContainerPort, ports[1].Port, ports[1].TargetPort.IntVal}
 			if got != test.want {
 				t.Fatalf("service ports = %v, want %v", got, test.want)
 			}
