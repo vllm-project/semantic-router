@@ -92,7 +92,7 @@ and
 | `questions.complexity` | none | A choice of `easy`, `medium` or `hard` the policy scores with; without it every instruction is `medium`. |
 | `questions.task_type` | the rule of that name | A choice of `code`, `knowledge`, `writing` or `other`, the kind of work the instruction asks for; the policy's record carries its probabilities as `task_type`. |
 | `cues.another_approach` | `approach_cue` | A keyword rule whose match is an explicit ask for another approach. |
-| `cues.satisfied`, `side`, `back`, `wrong`, `faster`, `deeper` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue`, `faster_cue`, `deeper_cue` | Keyword rules that stand in for a continuity, feedback or pace answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
+| `cues.satisfied`, `side`, `back`, `wrong`, `reask`, `faster`, `deeper` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue`, `reask_cue`, `faster_cue`, `deeper_cue` | Keyword rules that stand in for a continuity, feedback or pace answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
 | `calibration_id`, `priors_file` | placeholder rates | The base success rates the policy scores each step with, and the calibration the file must name. |
 | `priors` | none | The same rates inline instead of a file, named by `calibration_id`. |
 | `value_usd` | `1` | What an instruction solved first time is worth, the weight that trades quality against spend. |
@@ -262,11 +262,15 @@ pace itself:
 | `side` | `related` | | |
 | `satisfied` | `continues` | `positive` | |
 | `wrong` | | `negative-explicit` | |
+| `reask` | | `negative-implicit` | |
 | `faster` | | | `faster` |
 | `deeper` | | | `deeper` |
 
 A back or side cue outranks the satisfied cue it often opens with, so "OK,
-back to the cache module" returns. A pace cue is the user's explicit ask, so
+back to the cache module" returns. A re-ask cue, an instruction that opens by
+asking for the last answer again, such as "Can you go through that once more,
+carefully?", also counts as a repeat whatever the decision model answers, so
+a re-ask it reads as neutral still counts against the held step. A pace cue is the user's explicit ask, so
 the choice keeps to the moves that satisfy it; an instruction that matches
 both the faster and the deeper cue asks for neither. With no cue the answer
 stays empty: the

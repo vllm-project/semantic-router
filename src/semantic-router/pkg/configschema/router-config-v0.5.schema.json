@@ -7140,6 +7140,9 @@
         "wrong": {
           "type": "string"
         },
+        "reask": {
+          "type": "string"
+        },
         "faster": {
           "type": "string"
         },

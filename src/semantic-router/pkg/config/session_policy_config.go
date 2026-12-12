@@ -149,6 +149,11 @@ type SessionPolicyCues struct {
 	Side      *string `yaml:"side,omitempty"`
 	Back      *string `yaml:"back,omitempty"`
 	Wrong     *string `yaml:"wrong,omitempty"`
+	// Reask is an instruction that only asks for the last answer again: it
+	// stands in for a missing feedback answer as negative-implicit and
+	// counts as a repeated instruction whatever the answer (default
+	// reask_cue).
+	Reask *string `yaml:"reask,omitempty"`
 	// Faster and Deeper stand in for a pace answer the decision model did
 	// not give: an ask for speed or for more careful reasoning (defaults
 	// faster_cue and deeper_cue).
@@ -181,6 +186,7 @@ type SessionPolicy struct {
 	SideCue         string
 	BackCue         string
 	WrongCue        string
+	ReaskCue        string
 	FasterCue       string
 	DeeperCue       string
 	CalibrationID   string
@@ -203,7 +209,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace", TaskType: "task_type",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
-		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
+		ReaskCue: "reask_cue", FasterCue: "faster_cue", DeeperCue: "deeper_cue",
 		ValueUSD: 1, MarginUSD: 0.02, FreshGate: SessionFreshGate{TypeThreshold: 0.5},
 	}
 	cfg := c.SessionPolicy
@@ -259,6 +265,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		{cfg.Cues.Side, &policy.SideCue},
 		{cfg.Cues.Back, &policy.BackCue},
 		{cfg.Cues.Wrong, &policy.WrongCue},
+		{cfg.Cues.Reask, &policy.ReaskCue},
 		{cfg.Cues.Faster, &policy.FasterCue},
 		{cfg.Cues.Deeper, &policy.DeeperCue},
 	} {

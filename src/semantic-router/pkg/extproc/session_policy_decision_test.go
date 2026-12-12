@@ -171,6 +171,45 @@ func TestTheCuesStandInWhenTheDecisionModelGivesNoAnswer(t *testing.T) {
 	require.Equal(t, 2, memory.Fallbacks)
 }
 
+// A bare re-ask is a repeat whatever the decision model answers: read as
+// neutral it still retries the last answer, and with no answer it stands in
+// as negative-implicit.
+func TestABareReaskIsARepeat(t *testing.T) {
+	for name, decider := range map[string]modelservice.Decider{
+		"neutral": &scriptedSessionAnswers{script: [][2]string{{"new", "neutral"}, {"continues", "neutral"}}},
+		"silent":  silentDecisionModel{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sessiontelemetry.ResetRouterSessionMemoryForTesting()
+			t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+			cfg, err := config.ParseYAMLBytes([]byte(strings.Replace(observedPolicyConfig(t), "    decisions:\n", sessionCues(t)+"    decisions:\n", 1)))
+			require.NoError(t, err)
+			classifier, err := classification.NewClassifier(cfg)
+			require.NoError(t, err)
+			classifier.SetDecisionDecider(decider)
+			router := &OpenAIRouter{Config: cfg, Classifier: classifier}
+
+			session := t.Name()
+			messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+			answered(t, router, session, messages, 30000, 0)
+			messages = append(messages, agentAssistantText("Here is the module."),
+				agentUserText("Can you go through that once more, carefully, and end with the same final lines as before?"))
+			second := answered(t, router, session, messages, 32000, 29000)
+
+			trace := second.ctx.routingMemory.trace
+			require.NotNil(t, trace)
+			require.True(t, trace.Evidence.Retried, "evidence %+v", trace.Evidence)
+			if name == "silent" {
+				require.Equal(t, map[string]float64{sessionpolicy.FeedbackNegativeImplicit: sessionpolicy.CueConfidence}, trace.Feedback)
+			} else {
+				require.Equal(t, 0.9, trace.Feedback["neutral"])
+			}
+			memory := storedRoutingMemory(t, second)
+			require.True(t, memory.Records[0].Outcome.Retried, "the re-ask retries the first answer")
+		})
+	}
+}
+
 // A question the policy does not read has no answer to leave out: a recipe
 // that asks continuity alone records its instructions as answered.
 func TestAQuestionThePolicyDoesNotReadIsNoFallback(t *testing.T) {

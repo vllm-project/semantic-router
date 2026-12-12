@@ -73,7 +73,7 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		Pace:            answers.pace,
 		TaskType:        answers.taskType,
 		AnotherApproach: matchedKeywordRule(signals, request.policy.AnotherApproach),
-		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
+		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked,
 		StaticPrefix: staticPrefixTokens[request.harness],
 	}
 	if situation.Complexity == "" {
@@ -167,11 +167,13 @@ func topRung(refs []config.ModelRef) int {
 // sessionAnswers are an instruction's continuity and feedback answers over
 // their options, and its pace: the decision model's, or the session cues'
 // that stand in for one it left out. taskType is the decision model's answer
-// over the kinds of work, which no cue stands in for.
+// over the kinds of work, which no cue stands in for. reasked is whether the
+// instruction is a bare re-ask, which counts as a repeat whatever the
+// decision model answered.
 type sessionAnswers struct {
 	continuity, feedback, taskType map[string]float64
 	pace                           string
-	fallback                       bool
+	fallback, reasked              bool
 	// fallbackCause is why the answers fell back, empty when they did not.
 	fallbackCause string
 }
@@ -203,8 +205,10 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	cues := sessionpolicy.Cues{
 		Satisfied: matchedKeywordRule(signals, policy.SatisfiedCue), Side: matchedKeywordRule(signals, policy.SideCue),
 		Back: matchedKeywordRule(signals, policy.BackCue), Wrong: matchedKeywordRule(signals, policy.WrongCue),
-		Faster: matchedKeywordRule(signals, policy.FasterCue), Deeper: matchedKeywordRule(signals, policy.DeeperCue),
+		Reask: matchedKeywordRule(signals, policy.ReaskCue), Faster: matchedKeywordRule(signals, policy.FasterCue),
+		Deeper: matchedKeywordRule(signals, policy.DeeperCue),
 	}
+	answers.reasked = cues.Reask
 	answers.continuity, answers.feedback = sessionpolicy.WithCues(continuity, feedback, cues)
 	answers.pace = sessionpolicy.PaceWithCues(pace, cues)
 	// A cue that stands in for an answer is a fallback even where the recipe
