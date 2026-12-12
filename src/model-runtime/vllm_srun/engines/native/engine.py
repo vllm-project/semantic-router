@@ -308,10 +308,7 @@ class NativeEngineModel(EngineModel):
         forwards replay their own graphs (``branch_graphs``).
         """
         options, backbone = self.options, self.backbone
-        if options.fused_kernels and self.gated:
-            # Fused layers bypass the wrapped Linears.
-            self.fast["fused_skipped"] = "gated adapters run eager"
-        elif options.fused_kernels:
+        if options.fused_kernels:
             reason = fast.fused_unavailable(backbone, self.kernels)
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:

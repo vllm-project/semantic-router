@@ -4,7 +4,8 @@ The fused element-wise Triton kernels of `accel/triton_gfx942.py` run on
 NVIDIA GPUs but do not reproduce the eager ops there, so the CUDA accelerator
 registers them as approximate kernels. They run only at `--dtype auto`, and
 only for a family that consents (`DtypePolicy.approximate_kernels`): Decision
-2.0 does, so its CUDA deployments run them by default; Vela 2.0 does not.
+2.0 does, so its CUDA deployments run them by default; Vela 2.0 and the
+Vela 3.0 d3 sizes do not.
 
 - **Date:** 2026-10-09.
 - **Device:** one NVIDIA GeForce RTX 4070 Ti SUPER (sm_89, 16 GB), driver
@@ -71,3 +72,35 @@ the same GPU, with approximate kernels allowed:
 
 Without approximate kernels the same 300 requests are identical on both sizes,
 as before this change.
+
+## Vela 3.0 d3 sizes: span answers and a decision change
+
+`tools/vela3_d3_parity.py generate --count 40 --seed 0` (ordinary questions
+with every adapter off, every trained router question, `hazard:` Nouls and
+span questions of every route), each request answered alone by the runtime
+twice on the same GPU, once with the family's consent on CUDA. Fused layers
+ran on every decoder layer with the consent and on none without it; graphs
+stay off for gated adapters. Every gated adapter of each size ran. Decisions
+as `tools/vela2_parity.py`'s `question_decision` reads them; the time is the
+p50 of three passes over the 40 requests after one untimed pass.
+
+- **Date:** 2026-12-12.
+- **Device:** one NVIDIA H200 (sm_90).
+- **Stack:** PyTorch 2.10.0+cu128, Triton 3.6.0, FLA 0.5.2.
+- **Code:** main with the change that adds this section (fused layers keep
+  gated adapters).
+
+| Size | Questions | Choice, Noul and Score unchanged | Span sets unchanged | Largest difference | Exact kernels (s) | Approximate kernels (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| vela3-lite (d3-lite) | 310 | 224 / 224 | 82 / 86 (95.3%) | 0.046 | 8.14 | 6.95 |
+| vela3-mini (d3-mini) | 290 | 210 / 211 | 78 / 79 (98.7%) | 0.037 | 12.25 | 10.11 |
+
+- **vela3-lite:** one span set gained a location, two spans moved their
+  start and one span was dropped.
+- **vela3-mini:** the router question `domain` changed from
+  `computer science` to `other` on one request, and one span moved its end.
+
+Both sizes are below the 99% per question type a family needs to consent,
+and vela3-mini changes a decision, so `vela3_d3` keeps its consent on the npu
+only and its CUDA deployments run the exact kernels. vela3-flash and
+vela3-turbo are not measured.

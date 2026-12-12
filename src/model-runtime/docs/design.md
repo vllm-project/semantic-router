@@ -1162,8 +1162,9 @@ identity. Over the base's text model sit gated LoRA adapters
 on per forward, on the rows `ForwardBatch.adapter` names. A gated Linear
 returns `base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(dtype)` on its
 rows and `base(x)` itself on the others, so a forward with every adapter off
-is the base's. Fused layers and graphs would bypass the gate, so a model with
-gated adapters runs eager on GPUs.
+is the base's. Fused layers call each gated Linear, so they keep the gate;
+graphs would bypass it, so a model with gated adapters runs without graphs on
+GPUs.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
