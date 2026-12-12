@@ -6,8 +6,8 @@ everywhere else. ``GatedLinear`` computes, in eval mode:
 
     y = base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(y.dtype)
 
-on the gated rows, and ``torch.where`` keeps ``base(x)`` bit for bit on the
-others; with no adapter on (or one this layer does not hold) it returns
+on the gated rows only, and keeps ``base(x)`` bit for bit on the others;
+with no adapter on, no row gated or an adapter this layer does not hold, it returns
 ``base(x)`` itself. Factors stay FP32 whatever the backbone holds, and are
 plain tensors, not parameters: the backbone's parameter count, dtype casts
 and checkpoint layout are the base's.
@@ -77,16 +77,29 @@ class GatedLinear(nn.Module):
         self.factors[name] = (a.float(), b.float(), float(scaling))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y: torch.Tensor = self.base(x)
+        return self.add_delta(x, self.base(x))
+
+    def add_delta(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """``y``, the base output for ``x``, plus the gated adapter's update on its rows."""
         name = self.gate.name
         if name is None or name not in self.factors:
             return y
         a, b, scaling = self.factors[name]
-        delta = ((x.float() @ a.T) @ b.T * scaling).to(y.dtype)
         rows = self.gate.mask(y.shape[0], y.device)
         if rows is None:
-            return y + delta
-        return torch.where(rows.view(-1, *([1] * (y.dim() - 1))), y + delta, y)
+            return y + ((x.float() @ a.T) @ b.T * scaling).to(y.dtype)
+        if rows is not self.gate._mask:
+            # A held buffer (graph replay) hides which rows are gated.
+            delta = ((x.float() @ a.T) @ b.T * scaling).to(y.dtype)
+            return torch.where(rows.view(-1, *([1] * (y.dim() - 1))), y + delta, y)
+        gated = sum(self.gate.rows or ())
+        if not gated:
+            return y
+        index = torch.nonzero_static(rows, size=gated).squeeze(1)
+        # x @ A.T runs on every row: GEMM blocking can tie a row to its neighbours.
+        down = (x.float() @ a.T).index_select(0, index)
+        update = (down @ b.T * scaling).to(y.dtype)
+        return y.index_copy(0, index, y.index_select(0, index) + update)
 
 
 def attach_gated(
