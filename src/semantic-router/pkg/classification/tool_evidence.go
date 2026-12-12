@@ -155,6 +155,7 @@ func (e *ToolEvidence) failures() string    { return renderToolObservations(e.ac
 func (e *ToolEvidence) has(input config.SystemOneInput) bool {
 	return (input.RecentToolCalls > 0 && len(e.calls) > 0) || (input.ActiveToolFailures && len(e.active) > 0)
 }
+
 func (e *ToolEvidence) incomplete(input config.SystemOneInput) bool {
 	if e.unpaired {
 		return true

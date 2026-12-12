@@ -91,6 +91,19 @@ func TestToolEvidenceConcurrentRetryCannotClearFailure(t *testing.T) {
 	}
 }
 
+func TestToolEvidencePairsListTargets(t *testing.T) {
+	r := &llmprotocol.Request{Messages: []llmprotocol.Message{
+		evidenceCall("search", "web_search", `{"queries":["integral","limit"],"token":"excluded"}`),
+		evidenceCall("todo", "todo_write", `{"todos":[{"content":"verify integral","status":"pending"}]}`),
+		evidenceResult("todo", "saved"), evidenceResult("search", "results"),
+	}}
+	got := RequestToolEvidence(r)().last(2)
+	if len(got) != 2 || got[0].Target != `["integral","limit"]` || got[0].Result != "results" ||
+		got[1].Target != `[{"content":"verify integral","status":"pending"}]` || got[1].Result != "saved" {
+		t.Fatalf("paired list targets: %+v", got)
+	}
+}
+
 func TestToolEvidencePreservesTheMeaningOfArguments(t *testing.T) {
 	call := func(name, args string) toolAction {
 		return describeToolCall(&llmprotocol.ToolCall{Name: name, Arguments: args})

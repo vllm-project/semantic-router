@@ -33,12 +33,7 @@ func describeToolCall(call *llmprotocol.ToolCall) toolAction {
 	raw := call.Arguments
 	if call.Kind != llmprotocol.ToolKindCustom && json.Valid([]byte(raw)) && decoder.Decode(&args) == nil && args != nil {
 		a.description, _ = args["description"].(string)
-		for _, k := range []string{"command", "cmd", "file_path", "filePath", "path", "pattern", "query", "target"} {
-			if v, ok := args[k].(string); ok && v != "" {
-				a.target = v
-				break
-			}
-		}
+		a.target = toolTarget(args)
 		for _, k := range []string{"command", "cmd"} {
 			if v, ok := args[k].(string); ok && v != "" {
 				a.command = v
@@ -72,6 +67,28 @@ func describeToolCall(call *llmprotocol.ToolCall) toolAction {
 		a.test = toolIdentity(call, string(encoded))
 	}
 	return a
+}
+
+func toolTarget(args map[string]any) string {
+	for _, key := range []string{"command", "cmd", "file_path", "filePath", "path", "pattern", "query", "target", "url", "uri", "directory", "session_id"} {
+		switch v := args[key].(type) {
+		case string:
+			if v != "" {
+				return v
+			}
+		case json.Number:
+			return v.String()
+		}
+	}
+	// Search batches, file batches and task lists express their target as a
+	// list. Only expose the named operands, not the entire argument object.
+	for _, key := range []string{"queries", "paths", "todos"} {
+		if v, ok := args[key].([]any); ok && len(v) > 0 {
+			b, _ := json.Marshal(v)
+			return string(b)
+		}
+	}
+	return ""
 }
 
 func toolIdentity(c *llmprotocol.ToolCall, args string) [sha256.Size]byte {
@@ -122,22 +139,26 @@ func simplePytestScope(command string) (string, bool) {
 	return strings.Join(scope, " "), true
 }
 
-var silentDoctest = regexp.MustCompile(`^\s*(?:cd\s+[\w./-]+\s*&&\s*)?(?:[\w./-]+/)?python[0-9.]*\s+-m\s+doctest\s+[\w./ -]+$`)
-var partialVerification = regexp.MustCompile(`(?mi)(?:\b[1-9][0-9]* (?:skipped|deselected|xfailed)\b|\bskipped=[1-9][0-9]*)`)
-var verificationCommand = regexp.MustCompile(`(?m)(?:^|&&|\|\||;)\s*(?:timeout\s+\S+\s+)?(?:[^\s;&|]*/)?(?:pytest\b|(?:go|cargo|npm)\s+test\b|(?:npx\s+)?(?:jest|vitest)\b|(?:bin/(?:doctest|test))\b|python(?:[0-9.]*)?\s+(?:-m\s+(?:unittest|pytest|doctest)\b|(?:\S*/)?manage\.py\s+test\b|(?:\S*/)?(?:doctest|runtests\.py)\b))`)
-var pythonCommand = regexp.MustCompile(`(?:^|&&|;)\s*(?:timeout\s+\S+\s+)?(?:[^\s;&|]*/)?python(?:[0-9.]*)?\s+-c\s`)
+var (
+	silentDoctest       = regexp.MustCompile(`^\s*(?:cd\s+[\w./-]+\s*&&\s*)?(?:[\w./-]+/)?python[0-9.]*\s+-m\s+doctest\s+[\w./ -]+$`)
+	partialVerification = regexp.MustCompile(`(?mi)(?:\b[1-9][0-9]* (?:skipped|deselected|xfailed)\b|\bskipped=[1-9][0-9]*)`)
+	verificationCommand = regexp.MustCompile(`(?m)(?:^|&&|\|\||;)\s*(?:timeout\s+\S+\s+)?(?:[^\s;&|]*/)?(?:pytest\b|(?:go|cargo|npm)\s+test\b|(?:npx\s+)?(?:jest|vitest)\b|(?:bin/(?:doctest|test))\b|python(?:[0-9.]*)?\s+(?:-m\s+(?:unittest|pytest|doctest)\b|(?:\S*/)?manage\.py\s+test\b|(?:\S*/)?(?:doctest|runtests\.py)\b))`)
+	pythonCommand       = regexp.MustCompile(`(?:^|&&|;)\s*(?:timeout\s+\S+\s+)?(?:[^\s;&|]*/)?python(?:[0-9.]*)?\s+-c\s`)
+)
 
 func isVerification(command string) bool {
 	return verificationCommand.MatchString(command) || (pythonCommand.MatchString(command) &&
 		(strings.Contains(command, "import doctest") || strings.Contains(command, "import unittest") || strings.Contains(command, "import pytest")))
 }
 
-var dshExitFailure = regexp.MustCompile(`(?m)^\[exit code: [1-9][0-9]*\]$`)
-var doctestFailure = regexp.MustCompile(`(?m)^\*{3}Test Failed\*{3}\s+[1-9][0-9]* failures?\.\s*$`)
-var doctestExample = regexp.MustCompile("(?m)^Failed example:\\s*\\n(?:[ \\t]+[^\\n]*\\n)+Expected:\\s*\\n(?:[^\\n]*\\n)+?Got:\\s*\\n")
-var moduleUnavailable = regexp.MustCompile("(?m)^(?:[^\\s:]+/)?python[0-9.]*: No module named [^\\s]+\\s*$")
-var terminatedShell = regexp.MustCompile("(?m)^\\[(?:timed out after [^\\]]+|killed by signal: [^\\]]+)\\]$")
-var doctestPassed = regexp.MustCompile(`(?m)^[1-9][0-9]* passed and 0 failed\.\s*$`)
+var (
+	dshExitFailure    = regexp.MustCompile(`(?m)^\[exit code: [1-9][0-9]*\]$`)
+	doctestFailure    = regexp.MustCompile(`(?m)^\*{3}Test Failed\*{3}\s+[1-9][0-9]* failures?\.\s*$`)
+	doctestExample    = regexp.MustCompile(`(?m)^Failed example:\s*\n(?:[ \t]+[^\n]*\n)+Expected:\s*\n(?:[^\n]*\n)+?Got:\s*\n`)
+	moduleUnavailable = regexp.MustCompile(`(?m)^(?:[^\s:]+/)?python[0-9.]*: No module named [^\s]+\s*$`)
+	terminatedShell   = regexp.MustCompile(`(?m)^\[(?:timed out after [^\]]+|killed by signal: [^\]]+)\]$`)
+	doctestPassed     = regexp.MustCompile(`(?m)^[1-9][0-9]* passed and 0 failed\.\s*$`)
+)
 
 func testEvidence(text string) TestRunStatus {
 	if doctestFailure.MatchString(text) || (strings.Contains(text, "Failed example:") && doctestExample.MatchString(text)) {
