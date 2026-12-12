@@ -32,10 +32,12 @@ vllm-sr serve vllm-sr/d3-edge -e --platform rocm
 
 <!-- END GENERATED MODEL TABLE -->
 
-- **d3-edge to d3** are the plain sizes. Their answers match the packages' own
-  runtime bit for bit
+- **d3-edge to d3**, d3.1-nano aside, are the plain sizes. Their answers match
+  the packages' own runtime bit for bit
   ([parity record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md)).
 - **d3-turbo and d3-ultra** are 27B state-once models, below.
+- **d3.1-nano** is a newer release at d3-nano's size, and a 2B state-once
+  model, below.
 - d3-edge is a pruned d3-lite. d3-lite, d3-mini, d3-flash and d3-turbo are also
   the bases of the larger [Vela 3.0](../vela-3/overview.md) sizes.
 
@@ -119,6 +121,9 @@ question types as d3-turbo
 - A one-question request answers at the temperature the package sets for it.
 - Each question reads up to 131,072 tokens by default, on one AMD Instinct
   MI325X.
+
+`vllm-sr/d3.1-nano` reads a request's input once in the same way, at 2B. It
+answers `choice`, `noul` and `score` questions.
 
 ## Quantized packages
 
