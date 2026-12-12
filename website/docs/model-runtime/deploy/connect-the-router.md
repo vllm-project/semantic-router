@@ -128,7 +128,7 @@ global:
 | `provider` | Always `model_runtime` for models the runtime serves. |
 | `artifact` | A Hugging Face repository, or an absolute path to a local copy. |
 | `revision` | The exact 40-character commit to load. Built-in models are already pinned; other repositories need one. |
-| `device` | `auto` (default), `cpu`, `cuda:N`, `rocm:N`, `xpu:N`, `npu:N`, `mps`, or an accelerator a plugin adds. |
+| `device` | `auto` (default), `cpu`, `cuda:N`, `rocm:N`, `xpu:N`, `npu:N`, `mps`, or an accelerator a plugin adds. A list such as `cuda:0,cuda:1` splits one worker's model across those GPUs; see [Split one worker across GPUs](./placement-and-scaling.md#split-one-worker-across-gpus). |
 | `max_num_seqs`, `max_num_batched_tokens`, `batch_window_ms`, `dtype`, `enable_shared_context`, `max_model_len` | Engine arguments: how the worker batches requests, the precision it computes in and a Decision model's input limit. Leave them out for the runtime's defaults. `max_model_len` applies to a managed worker without replicas. See [Engine arguments](./engine-args.md). |
 | `input` | For task models: the longest input in tokens (`max_tokens`) and what to do with longer input (`overflow`: `reject`, `truncate` or `window`). |
 | `replicas` | Explicit managed `device` or attached `endpoint`/`model` placements for this model. Omit for one worker. |
