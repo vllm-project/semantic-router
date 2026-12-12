@@ -243,3 +243,26 @@ def test_benchmark_preview_and_initial_subject_keep_identical_request_inputs(
     assert live["max_tokens"] == 17
     assert preview["preview_context"] == document["preview_context"]
     assert "NEVER_SEND_REFERENCE" not in json.dumps(endpoint.seen)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "accepted"),
+    [
+        ({f"k{i}": "v" for i in range(33)}, True),
+        ({f"k{i}": "v" for i in range(256)}, True),
+        ({f"k{i}": "v" for i in range(257)}, False),
+        ({"k" * 256: "v"}, True),
+        ({"k" * 257: "v"}, False),
+        ({"cohort": "x" * 8192}, True),
+        ({"cohort": "x" * 8193}, False),
+        ({f"n{i}": "x" * 8000 for i in range(8)}, True),
+        ({f"n{i}": "x" * 8192 for i in range(8)}, False),
+    ],
+)
+def test_preview_metadata_limits_match_router_ingress(metadata, accepted):
+    request = {"messages": [{"role": "user", "content": "hello"}], "metadata": metadata}
+    if accepted:
+        assert build_preview_request(request)["metadata"] == metadata
+    else:
+        with pytest.raises(ValueError, match="metadata"):
+            build_preview_request(request)
