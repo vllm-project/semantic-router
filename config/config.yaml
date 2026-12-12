@@ -2242,9 +2242,12 @@ recipes:
         # fresh_gate turns the session policy's fresh gate on for the
         # decision: a new task the gate passes starts on model, every other
         # new task on otherwise, and a move up from model goes to otherwise.
-        # observe records what it would do; apply routes by it.
+        # observe records what it would do; apply routes by it. mode is the
+        # session policy's own for the decision's instructions, overriding
+        # the policy's mode.
         session_policy:
           value_usd: 3.0
+          mode: observe
           fresh_gate:
             mode: observe
             model: qwen3-8b
@@ -2633,7 +2636,9 @@ global:
         # Keep a routing memory of each agent session under its protection
         # key: the tasks it works on, how each answer went and the models
         # whose prompt cache is warm, as labels, counts and hashes, never the
-        # user's text. Observe mode records only. Rules read its summary with
+        # user's text. Observe mode records only; apply also routes each
+        # instruction to the step the policy chooses, and a decision's own
+        # session_policy.mode overrides it. Rules read its summary with
         # input.session_memory.
         session_policy:
           enabled: true

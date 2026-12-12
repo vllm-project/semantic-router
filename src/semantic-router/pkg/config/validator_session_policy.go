@@ -18,9 +18,9 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 	policy := protection.EffectiveSessionPolicy()
 	if session := protection.SessionPolicy; session != nil {
 		switch session.Mode {
-		case "", SessionPolicyModeObserve:
+		case "", SessionPolicyModeObserve, SessionPolicyModeApply:
 		default:
-			return fmt.Errorf("%s.mode must be %q, got %q", sessionPolicyField, SessionPolicyModeObserve, session.Mode)
+			return fmt.Errorf("%s.mode must be %q or %q, got %q", sessionPolicyField, SessionPolicyModeObserve, SessionPolicyModeApply, session.Mode)
 		}
 		if session.PriorsFile != "" && session.CalibrationID == "" {
 			return fmt.Errorf("%s.priors_file needs the calibration_id the file names", sessionPolicyField)
@@ -69,6 +69,17 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 	for _, decision := range cfg.AllRoutingDecisions() {
 		if err := validateDecisionFreshGate(&decision, policy); err != nil {
 			return err
+		}
+		if decision.SessionPolicy != nil {
+			switch decision.SessionPolicy.Mode {
+			case "", SessionPolicyModeObserve, SessionPolicyModeApply:
+			default:
+				return fmt.Errorf("decision '%s' session_policy.mode must be %q or %q, got %q",
+					decision.Name, SessionPolicyModeObserve, SessionPolicyModeApply, decision.SessionPolicy.Mode)
+			}
+			if decision.SessionPolicy.Mode == SessionPolicyModeApply && !policy.Enabled {
+				logging.Warnf("decision '%s' session_policy: mode apply is read by %s, which is not enabled", decision.Name, sessionPolicyField)
+			}
 		}
 		if decision.SessionPolicy == nil || decision.SessionPolicy.ValueUSD == nil {
 			continue
