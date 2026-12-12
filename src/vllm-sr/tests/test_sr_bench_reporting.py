@@ -1361,3 +1361,40 @@ def test_mixed_baseline_still_requires_outcomes_for_every_planned_target(
     )
     with pytest.raises(ValueError, match="quality results"):
         ComparisonValidator(store, store.get(baseline))
+
+
+def _latency_p50(*samples):
+    rows = [dict(status="completed", **sample) for sample in samples]
+    return metric("demo", rows, [], len(rows))["latency_p50_s"]
+
+
+def test_metric_keeps_subject_only_latency_samples():
+    assert _latency_p50({"subject_latency_s": 2.0}) == 2.0
+
+
+def test_metric_skips_null_subject_latency_without_crashing():
+    assert (
+        _latency_p50(
+            {"subject_latency_s": None, "latency_s": 9.0},
+            {"subject_latency_s": 2.0, "latency_s": 5.0},
+        )
+        == 2.0
+    )
+
+
+def test_metric_keeps_zero_subject_latency():
+    assert _latency_p50({"subject_latency_s": 0.0, "latency_s": 4.0}) == 0.0
+
+
+def test_metric_falls_back_to_wall_time_for_legacy_rows():
+    assert _latency_p50({"latency_s": 3.0}) == 3.0
+
+
+def test_metric_wall_time_percentile_uses_wall_time_only():
+    rows = [
+        dict(status="completed", subject_latency_s=1.0, latency_s=7.0),
+        dict(status="completed", subject_latency_s=None),
+    ]
+    result = metric("demo", rows, [], len(rows))
+    assert result["latency_p50_s"] == 1.0
+    assert result["case_wall_time_p50_s"] == 7.0

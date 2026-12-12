@@ -279,9 +279,12 @@ def metric(
         else None
     )
     latencies = [
-        r.get("subject_latency_s", r["latency_s"])
+        value
         for r in completed
-        if r.get("latency_s") is not None
+        for value in [
+            r["subject_latency_s"] if "subject_latency_s" in r else r.get("latency_s")
+        ]
+        if value is not None
     ]
     known = sum(c["cost_usd"] for c in subject if _known_cost(c.get("cost_usd")))
     return {
