@@ -88,6 +88,9 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		situation.Candidates = append(situation.Candidates, sessionpolicy.Candidate{Action: action, Step: r.policyStep(ref)})
 	}
 	add(sessionpolicy.ActionKeep, held)
+	if otherwise, ok := freshGateOtherwise(decision, held); ok {
+		add(sessionpolicy.ActionModelUp, otherwise)
+	}
 	if onLadder {
 		effortSteps := !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx)
 		if up := r.ladderMove(refs, held, place, config.RetentionMoveUp, effortSteps); up.direction > 0 {

@@ -241,6 +241,7 @@ model is never passed over for one (see
 | Multiple response candidates (`n` above 1) | Buffered only. A streamed request fails with `stream_multiple_choices` before dispatch, unless `request_params` `max_n: 1` lowers it to one choice. A Looper decision, such as Ratings, fails with the same error only when every model call it makes is refused for this reason. If any call passes this check or fails for a different reason, the decision keeps its own result | Not supported | Not supported |
 | Prompt-cache directives | Supported | Not supported | Supported |
 | Prompt cache key (`prompt_cache_key`) | Supported | Supported | Not forwarded; reported as `dropped` |
+| Prompt cache retention (`prompt_cache_retention`: `in_memory` or `24h`) | Supported | Supported | Not forwarded; reported as `dropped` |
 | Reasoning token budget | Supported extension | Not supported | Supported |
 | Seed and frequency or presence penalties | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | `top_k` sampling | Supported extension | Not forwarded; reported as `dropped` | Supported for nonnegative values; `-1` (no limit, the Messages default) is not forwarded and is reported as `dropped` |
@@ -319,7 +320,6 @@ reported.
 | `moderation` | `unsupported_moderation` | None |
 | `prediction` | `unsupported_prediction` | None |
 | `prompt_cache_options` | `unsupported_prompt_cache_options` | None |
-| `prompt_cache_retention` | `unsupported_prompt_cache_retention` | None |
 | `safety_identifier` | `unsupported_safety_identifier` | Any string: an end-user ID for the provider's abuse monitoring, which a backend doesn't use |
 | `service_tier` | `unsupported_service_tier` | `"auto"` and `"default"` |
 | `top_logprobs` | `unsupported_top_logprobs` | None |
@@ -335,8 +335,14 @@ reported.
 A Responses request's `service_tier` and `safety_identifier` follow the same
 rule. Its other top-level fields the Router can't carry, `background`,
 `context_management`, `conversation`, `max_tool_calls`, `moderation`,
-`prompt`, `prompt_cache_options`, `prompt_cache_retention` and
-`top_logprobs`, fail with `unsupported_<field>`.
+`prompt`, `prompt_cache_options` and `top_logprobs`, fail with
+`unsupported_<field>`.
+
+`prompt_cache_retention`, a prompt-cache retention hint (`in_memory` or
+`24h`), is carried like `prompt_cache_key` in both Chat Completions and
+Responses: OpenAI Chat and Responses backends receive it as sent, and an
+Anthropic Messages backend gets the request without it and a `dropped`
+diagnostic. Any other value fails with `invalid_prompt_cache_retention`.
 
 ### The answer after reasoning
 

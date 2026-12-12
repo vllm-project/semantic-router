@@ -429,6 +429,9 @@ type AttemptOutcome struct {
 	ForwardedHeaders []string `json:"forwarded_headers,omitempty"`
 	// LocalReply means the gateway supplied the status before any backend answered.
 	LocalReply bool `json:"-"`
+	// Publisher is the publisher of the model card that served the attempt,
+	// an adapter's base model's; empty when the card names none.
+	Publisher string `json:"-"`
 }
 
 // TokenUsageSummary groups billable vs discarded token counts across attempts.

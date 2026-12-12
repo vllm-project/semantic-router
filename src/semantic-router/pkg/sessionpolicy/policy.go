@@ -148,6 +148,56 @@ type Trace struct {
 	Feedback       map[string]float64 `json:"feedback,omitempty"`
 	TaskType       map[string]float64 `json:"task_type,omitempty"`
 	Fallback       bool               `json:"fallback,omitempty"`
+	// Gate is the fresh gate on a new task's first step, on a decision that
+	// turns it on.
+	Gate *GateTrace `json:"fresh_gate,omitempty"`
+}
+
+// GateTrace is what the fresh gate read and decided for an instruction that
+// starts a task, labels and numbers only.
+type GateTrace struct {
+	Mode          string `json:"mode"`
+	CalibrationID string `json:"calibration_id,omitempty"`
+	// Code is whether the instruction is coding work, and TypeSource what
+	// said so: the harness, or the task-type answer, whose P(code) is
+	// PCode; none when neither did.
+	Code       bool    `json:"code"`
+	TypeSource string  `json:"type_source"`
+	Harness    string  `json:"harness,omitempty"`
+	PCode      float64 `json:"p_code"`
+	// Score is P(complexity:easy) + P(role:ask) - P(complexity:hard), and
+	// Pass whether the instruction is coding work that clears Threshold.
+	Score     float64 `json:"score"`
+	Threshold float64 `json:"threshold"`
+	Pass      bool    `json:"pass"`
+	// Model is the step the gate starts the task on, and Applied whether
+	// the request went there; Reason says why apply mode left it.
+	Model   string `json:"model,omitempty"`
+	Applied bool   `json:"applied,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// The fresh gate's sources for coding work.
+const (
+	GateTypeHarness  = "harness"
+	GateTypeQuestion = "question"
+	GateTypeNone     = "none"
+)
+
+// GateScore is the fresh gate's score of an instruction's complexity and
+// role answers.
+func GateScore(complexity, role map[string]float64) float64 {
+	return round(complexity["easy"] + role["ask"] - complexity["hard"])
+}
+
+// StartsTask reports whether an instruction starts a task: the session's
+// first, or one the continuity answer reads as new rather than as going on
+// with the open task.
+func (m *Memory) StartsTask(continuity map[string]float64) bool {
+	if m.Instructions == 0 {
+		return true
+	}
+	return continuity[ContinuityNew] > continuity[ContinuityContinues]+continuity[ContinuityRelated]
 }
 
 // Evidence is what counted for and against the held step.

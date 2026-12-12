@@ -1,8 +1,10 @@
 // Pure layout and formatting for the routing-memory page: palettes, turn
 // positions with idle gaps, scales, the Sankey and the segment graph.
 import type {
+  FleetView,
   ModelStep,
   Probabilities,
+  SessionSummary,
   SessionView,
   Transition,
   TurnTrace,
@@ -407,4 +409,24 @@ export function deltaLabel(
   return delta < 0
     ? { text: `−${formatPercent(-delta)}`, tone: 'better' }
     : { text: `+${formatPercent(delta)}`, tone: 'worse' }
+}
+
+/**
+ * The harnesses to filter by: the one chosen, the fleet's harness groups for the whole window, and those on
+ * the sessions loaded; a client without a harness can't be filtered for, so it is left out.
+ */
+export function harnessOptions(
+  chosen: string,
+  fleet: Pick<FleetView, 'switching'> | null | undefined,
+  sessions: Pick<SessionSummary, 'harness'>[],
+): string[] {
+  return [
+    ...new Set(
+      [
+        chosen,
+        ...(fleet?.switching ?? []).map((row) => row.group),
+        ...sessions.map((s) => s.harness),
+      ].filter(Boolean),
+    ),
+  ]
 }

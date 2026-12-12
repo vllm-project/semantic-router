@@ -62,8 +62,14 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 				return fmt.Errorf("%s.%s must be within [%d, %d], got %d", sessionPolicyField, bound.field, bound.min, bound.max, *bound.value)
 			}
 		}
+		if err := validateFreshGateCalibration(session.FreshGate); err != nil {
+			return err
+		}
 	}
 	for _, decision := range cfg.AllRoutingDecisions() {
+		if err := validateDecisionFreshGate(&decision, policy); err != nil {
+			return err
+		}
 		if decision.SessionPolicy == nil || decision.SessionPolicy.ValueUSD == nil {
 			continue
 		}
