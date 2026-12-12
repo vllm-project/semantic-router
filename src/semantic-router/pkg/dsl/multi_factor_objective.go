@@ -40,5 +40,6 @@ func multiFactorObjectiveValue(objective *config.MultiFactorObjectiveConfig) Obj
 		}
 		fields["priorities"] = ArrayValue{Items: priorities}
 	}
+	setFloatValue(fields, "value_per_success", objective.ValuePerSuccess)
 	return ObjectValue{Fields: fields}
 }

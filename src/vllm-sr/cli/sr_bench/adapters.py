@@ -98,7 +98,7 @@ def _initialize() -> None:
     with _lock:
         if _loaded.is_set():
             return
-        from . import legacy_mmlu  # noqa: PLC0415 - adapter registry cycle
+        from . import legacy_mmlu, router_flow_gpqa  # noqa: PLC0415 - registry cycle
         from .contracts import (  # noqa: PLC0415 - registry cycle
             BENCHMARK_WEIGHTS,
             BENCHMARKS,
@@ -124,7 +124,8 @@ def _initialize() -> None:
                 not in {"scicode", "tau3", "terminal-bench-2.1"},
                 weight=BENCHMARK_WEIGHTS[identity],
             )
-        found[legacy_mmlu.ADAPTER.id] = legacy_mmlu.ADAPTER
+        for adapter in (router_flow_gpqa.ADAPTER, legacy_mmlu.ADAPTER):
+            found[adapter.id] = adapter
         # Only the operator's installed Python environment supplies entry points.
         for entry in entry_points(group="vllm_sr.sr_bench.adapters"):
             value = entry.load()

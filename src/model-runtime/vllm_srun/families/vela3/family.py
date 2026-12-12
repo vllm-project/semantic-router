@@ -7,14 +7,14 @@ shape of the package's own System One answers. The family reimplements the
 package's runtime (``vela3_encoder.py``, ``vela3_schema.py``); it never imports
 it. The span and router passes reuse the Vela 2.0 0.3B layout, which the
 package copies verbatim: marker sequences, truncation order, windows, word
-units and the span decoder.
+units and the span decoder. A vela3-fast-vision package (``vela3v-encoder/1``)
+answers Choice and Noul decisions over a state and up to three images; this
+module only dispatches it to ``vision_model``.
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -42,28 +42,31 @@ from ..vela2.encoder_layout import (
     SequenceQuestion,
     option_text,
 )
-from ..vela2.layout import Row, SchemaTooLongError, Tokens, fail_unscanned, read_parts
+from ..vela2.layout import Row, SchemaTooLongError, fail_unscanned, read_parts
 from ..vela2.raw import RawRow
 from ..vela2.request import Plan as PartsPlan
-from .answers import Answerer
-from .network import DECISION_BUDGET, Call, Networks, Output, Vela3Item
+from ..vela3_answers import Answerer
+from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
+from ..vela3_shared import PRESETS, decision_state, layout, text, tokens
+from . import vision_model
+from .network import Networks
 from .package import (
     BACKBONE_FILE,
     ENCODER,
     LORA_TARGETS,
+    VELA3V_ENCODER,
     Vela3Package,
     member_of,
+    member_of_vision,
     verify,
 )
-from .request import DECISION, ROUTER, Asked, Read, Reader, text
+from .request import DECISION, ROUTER, Asked, Read, Reader
 from .routing import SPAN_BUDGET, SPAN_ROWS, Router
 
 QUESTION_TYPES = ("choice", "noul", "span")
-PRESETS = ("pii", "halu")
-TOKEN_CACHE = 8192
 # A question reads a part whole up to this many windows' worth of tokens by
 # default (``max_scan_tokens``); a request may set another budget. A question
-# that truncates reads one window.
+# that truncates reads one window of its route: 32,768 tokens for evidence.
 SCAN_INPUTS = {"cpu": 4, "gpu": 32}
 LICENCE = {"spdx": "apache-2.0"}
 GOLDEN_STATE = {
@@ -108,44 +111,6 @@ GOLDEN_QUESTIONS = {
 }
 
 
-def _tokens(package: Vela3Package) -> Tokens:
-    """The base UltraBERT tokenizer without marker tokens, so text never creates one."""
-    from tokenizers import Tokenizer
-
-    markers = set(package.config["decision"]["marker_ids"])
-    data = json.loads((package.root / "tokenizer.json").read_text(encoding="utf-8"))
-    data["added_tokens"] = [
-        token
-        for token in data.get("added_tokens", [])
-        if token["content"] not in markers
-    ]
-    tokenizer = Tokenizer.from_str(json.dumps(data))
-    tokenizer.no_padding()
-    tokenizer.no_truncation()
-    cached = lru_cache(maxsize=TOKEN_CACHE)(
-        lambda value: tuple(tokenizer.encode(value, add_special_tokens=False).ids)
-    )
-    return Tokens(
-        encode=lambda value: tokenizer.encode(value, add_special_tokens=False),
-        ids=lambda value: list(cached(value)) if value else [],
-        tokenizer=tokenizer,
-    )
-
-
-def _layout(package: Vela3Package, window: int, overlap: int) -> EncoderLayout:
-    config = package.config
-    return EncoderLayout(
-        {
-            "marker_ids": config["decision"]["marker_ids"],
-            "bos_token_id": config["bos_token_id"],
-            "eos_token_id": config["eos_token_id"],
-            "pad_token_id": config["pad_token_id"],
-            "max_length": window,
-            "window_overlap": overlap,
-        }
-    )
-
-
 class Vela3Family(ModelFamily):
     name = "vela3"
     surfaces = frozenset({"decisions"})
@@ -156,18 +121,23 @@ class Vela3Family(ModelFamily):
     def descriptor(cls) -> dict[str, Any]:
         return {
             "surfaces": sorted(cls.surfaces),
-            "formats": [ENCODER],
+            "formats": [ENCODER, VELA3V_ENCODER],
             "question_types": list(QUESTION_TYPES),
         }
 
     def detect(self, package: PackageRef) -> bool:
-        return member_of(package.root) is not None
+        return (
+            member_of(package.root) is not None
+            or member_of_vision(package.root) is not None
+        )
 
     def verify(self, package: PackageRef) -> VerifiedPackage:
         known = builtin.lookup(package.repo_id) if package.repo_id else None
         pinned = (
             known if known is not None and known.revision == package.revision else None
         )
+        if member_of_vision(package.root) is not None:
+            return vision_model.verify(self, package, pinned)
         details = verify(package.root, dict(pinned.files) if pinned else None)
         if pinned and details.model_sha256 != pinned.model_sha256:
             raise PackageError(
@@ -191,6 +161,8 @@ class Vela3Family(ModelFamily):
         )
 
     def describe(self, package: VerifiedPackage) -> ModelSpec:
+        if "vision" in package.details:
+            return vision_model.describe(package)
         details: Vela3Package = package.details["package"]
         backbone = BackboneSpec(
             model_type="ultrabert",
@@ -211,14 +183,23 @@ class Vela3Family(ModelFamily):
         return ModelSpec(
             name=package.model_name,
             backbone=backbone,
-            dtype=DtypePolicy(autocast=None, bf16_resident=False),
+            # docs/records/cpu-zentorch-linear-vela3.md: zentorch's FP32 linear
+            # changed no decision and no span set, so it runs on CPUs where
+            # opted in; other CPU slots and GPUs keep exact kernels.
+            dtype=DtypePolicy(
+                autocast=None,
+                bf16_resident=False,
+                approximate_cpu_kernels=frozenset({"linear"}),
+            ),
             max_input_tokens=details.max_input_tokens,
             encoder=True,
         )
 
     def load(
         self, package: VerifiedPackage, spec: ModelSpec, engine_model: EngineModel
-    ) -> Vela3Model:
+    ) -> Vela3Model | vision_model.Vela3VModel:
+        if "vision" in package.details:
+            return vision_model.load(self, package, engine_model)
         details: Vela3Package = package.details["package"]
         networks = Networks(details, engine_model)
         parameters = engine_model.parameter_count() + networks.parameters()
@@ -262,6 +243,8 @@ class Vela3Family(ModelFamily):
         return Vela3Model(info, engine_model, details, networks, router, scan)
 
     def golden(self, package: VerifiedPackage) -> list[dict[str, Any]]:
+        if "vision" in package.details:
+            return vision_model.golden(package)
         return builtin.golden(
             package.model_sha256,
             "decisions",
@@ -305,13 +288,14 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         self.package = package
         self.networks = networks
         self.router = router
-        self.reader = Reader(router)
+        self.reader = Reader(router, render31=package.render31)
         self.answerer = Answerer(router)
-        self.tokens = _tokens(package)
+        self.tokens = tokens(package.root)
         self.scan_tokens = scan_tokens
-        self.truncate_tokens = router.window
-        self.layout = _layout(package, router.window, router.overlap)
-        self.evidence_layout = _layout(package, router.evidence_window, router.overlap)
+        self.layout = layout(package.config, router.window, router.overlap)
+        self.evidence_layout = layout(
+            package.config, router.evidence_window, router.overlap
+        )
         config = package.config
         self.markers = {k: int(v) for k, v in config["decision"]["marker_ids"].items()}
         self.bos, self.eos = int(config["bos_token_id"]), int(config["eos_token_id"])
@@ -323,6 +307,14 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
 
     def run(self, items: list[Vela3Item]) -> list[Output]:
         return self.networks.run(items)
+
+    def run_approximate(self, items: list[Vela3Item]) -> list[Output]:
+        """On a GPU, batches that merge requests share forwards between their equal calls.
+
+        A CPU gains no throughput from them and holds the dense masks of long
+        rows in host memory, so its forwards stay those of ``run``.
+        """
+        return self.networks.run(items, merged=self.engine_model.device.type != "cpu")
 
     # -- planning ------------------------------------------------------------
 
@@ -350,12 +342,15 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         asked = [a for a in request.asked if a.path == DECISION]
         if not asked:
             return
-        state = self.tokens.ids(
-            text("" if request.raw_state is None else request.raw_state)
+        state = decision_state(
+            self.tokens,
+            text("" if request.raw_state is None else request.raw_state),
+            self.max_len,
+            any(entry.question.truncate for entry in asked),
         )
         call = Call(None, DECISION_BUDGET)
         for entry in asked:
-            sequence = self._decision(entry, state)
+            sequence = None if state is None else self._decision(entry, state)
             if sequence is None:
                 plan.errors[entry.question.id] = {
                     "type": entry.question.kind,
@@ -396,7 +391,10 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         if not asked or request.state is None:
             return
         budget = max(scan or self.scan_tokens or 0, self.router.window)
-        cut = self.truncate_tokens
+        cut = max(
+            (self._layout_of(a).max_len for a in asked if a.question.truncate),
+            default=0,
+        )
         parts_plan = PartsPlan(
             request.state, request.question_ids, [a.question for a in asked]
         )
@@ -411,7 +409,6 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         kept = {question.id for question in whole} | {
             a.question.id for a in asked if a.question.truncate
         }
-        cut_parts = [part.cut(cut) for part in parts]
         groups: dict[tuple[Any, ...], list[Asked]] = {}
         for entry in asked:
             if entry.question.id not in kept:
@@ -432,20 +429,28 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
             else:
                 key = ("span", question.id)
             groups.setdefault(key, []).append(entry)
+        turns: dict[tuple[str, int], int] = {}
         for key, members in groups.items():
             first = members[0]
-            row = Row(
-                [entry.question for entry in members],
-                cut_parts if first.question.truncate else parts,
-            )
+            layout = self._layout_of(first)
+            row = Row([entry.question for entry in members], parts)
+            if first.question.truncate:
+                # Only the parts the row reads get its layout's window: the
+                # others stay at the router window, as they would on any row.
+                read = row.read_roles()
+                row.parts = [
+                    part.cut(
+                        layout.max_len if part.role in read else self.layout.max_len
+                    )
+                    for part in parts
+                ]
             if key[0] == ROUTER:
                 assert first.router is not None
                 _, adapters = self.router.router_adapters(first.router.id)
-                layout, budget_tokens = self.layout, SPAN_BUDGET
+                budget_tokens = SPAN_BUDGET
             else:
                 assert first.route is not None
                 adapters = (first.route.adapter,)
-                layout = self.evidence_layout if first.route.evidence else self.layout
                 budget_tokens = max(first.route.window, SPAN_BUDGET)
             try:
                 sequences = layout.sequences(
@@ -460,7 +465,9 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                 continue
             placed = Placed(row, layout, [])
             for adapter in adapters:
-                call = Call(adapter, budget_tokens, SPAN_ROWS)
+                turn = turns.get((adapter, budget_tokens), 0)
+                turns[adapter, budget_tokens] = turn + 1
+                call = Call(adapter, budget_tokens, SPAN_ROWS, turn)
                 placed.calls.append(
                     list(range(len(items), len(items) + len(sequences)))
                 )
@@ -470,18 +477,33 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                 if question.require_full_input:
                     plan.complete.add(question.id)
 
+    def _layout_of(self, asked: Asked) -> EncoderLayout:
+        """The layout a row question reads in: evidence spans one long window."""
+        evidence = (
+            asked.path != ROUTER and asked.route is not None and asked.route.evidence
+        )
+        return self.evidence_layout if evidence else self.layout
+
     # -- answers -------------------------------------------------------------
 
     def finish_surface(
         self, plan: SurfacePlan[Vela3Item], results: Any
     ) -> dict[str, Any]:
-        state: Vela3Plan = plan.state
+        """Answers in request order: each question's error, its deadline, or its readout.
+
+        The plan's ``question_ids`` and ``errors`` include the questions
+        ``plan_surface`` failed itself; a request none of whose questions
+        reached this model has a plain plan, answered by the base.
+        """
+        state = plan.state
+        if not isinstance(state, Vela3Plan):
+            return super().finish_surface(plan, results)
         request = state.request
         assert request is not None
         answers: dict[str, Any] = {}
         by_id = {asked.question.id: asked for asked in request.asked}
         if results is DEADLINE:
-            for question_id in request.question_ids:
+            for question_id in state.question_ids:
                 asked = by_id.get(question_id)
                 answers[question_id] = state.errors.get(question_id) or {
                     "type": asked.question.kind if asked else None,
@@ -493,7 +515,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
             }
         response: dict[str, Any] = {"answers": answers}
         raws: dict[int, RawRow] = {}
-        for question_id in request.question_ids:
+        for question_id in state.question_ids:
             if question_id in state.errors:
                 answers[question_id] = state.errors[question_id]
                 continue

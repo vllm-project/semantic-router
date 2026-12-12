@@ -80,6 +80,16 @@ func (o *Orchestrator) EvaluateAttempt(
 	}
 
 	classification := o.classifier.Classify(attempt.Error, attempt.StatusCode)
+	if attempt.ContextLengthExceeded {
+		classification = ClassificationResult{
+			Retryable: true, TriggerClass: TriggerClassContextLength, Reason: "context_length_exceeded",
+		}
+	}
+	if attempt.EscalationFailure && !classification.Retryable && classification.Reason != "client_canceled" {
+		classification = ClassificationResult{
+			Retryable: true, TriggerClass: TriggerClass5xx, Reason: "escalation_" + statusCodeReason(attempt.StatusCode),
+		}
+	}
 	attempt.TriggerClass = classification.TriggerClass
 	attempt.Retryable = classification.Retryable
 	if attempt.ErrorMessage == "" && attempt.Error != nil {
@@ -94,7 +104,7 @@ func (o *Orchestrator) EvaluateAttempt(
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		o.circuitBreaker.RecordSuccess(attempt.Backend)
+		o.circuitBreaker.RecordSessionSuccess(attempt.Backend, exec.SessionID)
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,
@@ -112,8 +122,10 @@ func (o *Orchestrator) EvaluateAttempt(
 	// (e.g. retryable failures, connection drops, timeouts, 5xx), NOT on client errors (4xx) or client cancellation.
 	isClientCancellation := (ctx != nil && ctx.Err() != nil) || errors.Is(attempt.Error, context.Canceled)
 	isClientError := attempt.StatusCode >= 400 && attempt.StatusCode < 500 && !slices.Contains(o.policy.RetryableStatusCodes, attempt.StatusCode)
-	if !isClientCancellation && !isClientError {
-		o.circuitBreaker.RecordFailure(attempt.Backend)
+	isPerUserRefusal := o.policy.perUserCredentials &&
+		(attempt.StatusCode == 401 || attempt.StatusCode == 403 || attempt.StatusCode == 429)
+	if !isClientCancellation && !isClientError && !isPerUserRefusal {
+		o.circuitBreaker.RecordSessionFailure(attempt.Backend, exec.SessionID)
 	}
 	CorrelateExecution(exec)
 
@@ -269,7 +281,7 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 				// Candidate backend cannot be resolved; skip this candidate
 				continue
 			}
-			if backend != "" && !o.circuitBreaker.Allow(backend) {
+			if backend != "" && !o.circuitBreaker.AllowSession(backend, exec.SessionID) {
 				sawCircuitOpen = true
 				continue
 			}

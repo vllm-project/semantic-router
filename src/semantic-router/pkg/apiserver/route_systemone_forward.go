@@ -10,7 +10,9 @@ import (
 	"net/http"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemone"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
@@ -52,7 +54,10 @@ func (s *ClassificationAPIServer) handleSystemOneForward(w http.ResponseWriter, 
 		writeSystemOneError(w, http.StatusNotFound, "systemone_not_published", "System One is not published for the selected listener")
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), forwarded.Method, forwarded.Path, bytes.NewReader(forwarded.Request))
+	// A forwarded request is a client's, so its calls act for that client,
+	// who reaches the Router here without the authenticator's delegated
+	// credential.
+	request, err := http.NewRequestWithContext(principal.ForRequest(r.Context(), ""), forwarded.Method, forwarded.Path, bytes.NewReader(forwarded.Request))
 	if err != nil {
 		writeSystemOneError(w, http.StatusBadRequest, "invalid_request", "Invalid native operation")
 		return
@@ -60,9 +65,19 @@ func (s *ClassificationAPIServer) handleSystemOneForward(w http.ResponseWriter, 
 	request.Header.Set("Authorization", forwarded.Authorization)
 	request.Header.Set("Api-Key", forwarded.APIKey)
 	if forwarded.BackendRequest {
-		request.Header.Set(systemone.BackendRequestHeader, "1")
+		request.Header.Set(headers.VSRSystemOneBackend, "1")
 	}
-	systemone.Handler(cfg, listener, retainedSystemOneInvoker(snapshot, router, listener.Name))(w, request)
+	// The router of the retained generation evaluates the listener's rules.
+	rules, _ := router.(systemone.ListenerRules)
+	systemone.HandlerWithRules(cfg, listener, retainedSystemOneInvoker(snapshot, router, listener.Name), rules, s.forwardClientAuth(snapshot))(w, request)
+}
+
+// forwardClientAuth admits forwarded requests with the client policy of the
+// retained generation, checked against the serving owner's active policy
+// once the handler knows a request's model. The registry's published snapshot
+// can lag that owner during a reload handoff.
+func (s *ClassificationAPIServer) forwardClientAuth(retained *configsnapshot.Snapshot) systemone.ClientAuth {
+	return systemone.ClientAuth{Served: retained.ClientAuth(), Active: s.runtimeRegistry.ActiveClientAuth}
 }
 
 // retainedSystemOneInvoker uses only services from the caller's acquired
@@ -72,30 +87,10 @@ func retainedSystemOneInvoker(snapshot *configsnapshot.Snapshot, router systemon
 	remote, _ := snapshot.Part(configsnapshot.ComponentUpstream).(*upstream.Set)
 	local := func(ctx context.Context, deployment string, body json.RawMessage) (int, []byte, error) {
 		if models == nil {
-			return localSystemOneAnswer(modelservice.SystemOneResult{}, modelservice.ErrUnavailable)
+			return modelservice.SystemOneAnswer(modelservice.SystemOneResult{}, modelservice.ErrUnavailable)
 		}
-		return localSystemOneAnswer(models.SystemOne(ctx, deployment, body))
+		return modelservice.SystemOneAnswer(models.SystemOne(ctx, deployment, body))
 	}
-	return systemone.ServingInvoker(snapshot.Config(), listener, router, local, remote)
-}
-
-// Runtime-style answers for a refusal that happened before any worker answered.
-var (
-	poolOverloadedAnswer = []byte(`{"error":{"code":"overloaded","message":"every worker of the deployment is busy"}}`)
-	poolNotReadyAnswer   = []byte(`{"error":{"code":"not_ready","message":"the deployment has no ready worker"}}`)
-)
-
-// localSystemOneAnswer gives a refusal of the replica pool (every worker full, or
-// none ready) the status and code a worker's own refusal has, 429 overloaded or
-// 503 not_ready, instead of an unspecified failure.
-func localSystemOneAnswer(result modelservice.SystemOneResult, err error) (int, []byte, error) {
-	if result.Status == 0 {
-		switch {
-		case errors.Is(err, modelservice.ErrOverloaded):
-			return http.StatusTooManyRequests, poolOverloadedAnswer, err
-		case errors.Is(err, modelservice.ErrUnavailable):
-			return http.StatusServiceUnavailable, poolNotReadyAnswer, err
-		}
-	}
-	return result.Status, result.Body, err
+	cards, _ := snapshot.Part(configsnapshot.ComponentModelService).(systemone.Cards)
+	return systemone.ServingInvoker(snapshot.Config(), listener, router, local, remote, cards)
 }

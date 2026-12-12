@@ -175,6 +175,34 @@
       }
     },
     {
+      "name": "safeguards",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "hello",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "max_output_tokens": 2048,
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "safeguards",
+            "action": "dropped"
+          }
+        ]
+      }
+    },
+    {
       "name": "stop_sequences",
       "outcome": {
         "status": "error",
@@ -343,11 +371,29 @@
     {
       "name": "top_k",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_capability"
-        }
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "hello",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "max_output_tokens": 2048,
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "top_k",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {

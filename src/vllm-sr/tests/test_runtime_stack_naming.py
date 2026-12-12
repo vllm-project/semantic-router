@@ -21,6 +21,7 @@ from cli.consts import (
     DEFAULT_METRICS_PORT,
     DEFAULT_ROUTER_PORT,
 )
+from cli.container_management_listener import reject_listener_on_management_port
 from cli.runtime_stack import resolve_runtime_stack
 
 
@@ -201,6 +202,49 @@ def test_start_rejects_configured_host_port_overflow_before_runtime_mutations(
         mutation.assert_not_called()
 
 
+def test_start_rejects_a_listener_on_the_management_port_before_runtime_mutations(
+    monkeypatch, tmp_path
+):
+    config_path = tmp_path / "config.yaml"
+    # The config sets no management API port, so the API uses this default.
+    config_path.write_text(
+        "listeners:\n  - name: custom\n    address: 0.0.0.0\n"
+        f"    port: {DEFAULT_API_PORT}\n"
+    )
+    monkeypatch.setenv("VLLM_SR_PORT_OFFSET", "1000")
+    mutations = []
+    for owner, name in [
+        (subprocess, "run"),
+        (core, "ensure_clean_runtime_container"),
+        (core, "_prepare_runtime_network"),
+        (core, "provision_storage_backends"),
+        (core, "container_start_vllm_sr"),
+    ]:
+        mutation = Mock(name=name)
+        monkeypatch.setattr(owner, name, mutation)
+        mutations.append(mutation)
+
+    with pytest.raises(ValueError, match="management API host port conflicts"):
+        core.start_vllm_sr(str(config_path), env_vars={})
+
+    for mutation in mutations:
+        mutation.assert_not_called()
+
+
+def test_only_a_listener_on_the_management_host_port_is_refused():
+    layout = resolve_runtime_stack(stack_name="port-clash", port_offset=1000)
+
+    with pytest.raises(ValueError, match="management API host port conflicts"):
+        reject_listener_on_management_port(
+            DEFAULT_API_PORT, [{"name": "custom", "port": DEFAULT_API_PORT}], layout
+        )
+    reject_listener_on_management_port(
+        DEFAULT_API_PORT,
+        [{"name": "custom", "port": 8899}, {"name": "unbound"}],
+        layout,
+    )
+
+
 def test_container_start_rejects_listener_overflow_before_preparing_paths(
     monkeypatch, tmp_path
 ):
@@ -305,7 +349,7 @@ def test_container_start_vllm_sr_applies_custom_stack_name_and_port_offset(
 ):
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        "version: v0.3\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n"
+        "version: v0.5\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n"
     )
 
     monkeypatch.setattr(container_start, "get_container_runtime", lambda: "docker")
@@ -343,6 +387,9 @@ def test_container_start_vllm_sr_applies_custom_stack_name_and_port_offset(
     assert "127.0.0.1:9390:9190" in router_cmd
     assert "127.0.0.1:8900:8700" in dashboard_cmd
     assert "127.0.0.1:8280:8080" in router_cmd
+    # The startup port record is container-local and never uses the host offset.
+    assert "/tmp/vllm-sr-management-port" in router_cmd
+    assert "python3" in router_cmd
 
 
 def test_container_start_vllm_sr_propagates_stack_name_to_dashboard(
@@ -356,7 +403,7 @@ def test_container_start_vllm_sr_propagates_stack_name_to_dashboard(
     """
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        "version: v0.3\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n"
+        "version: v0.5\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n"
     )
 
     monkeypatch.setattr(container_start, "get_container_runtime", lambda: "docker")
@@ -406,7 +453,7 @@ def test_container_start_vllm_sr_omits_stack_name_env_for_default_stack(
     """
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        "version: v0.3\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n"
+        "version: v0.5\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n"
     )
 
     monkeypatch.setattr(container_start, "get_container_runtime", lambda: "docker")

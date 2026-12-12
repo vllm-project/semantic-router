@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "9fbd7d85183341c61c25dfc526160eb0599434f8"
+  source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"
   source_file: "docs/tutorials/signal/heuristic/conversation.md"
   outdated: false
 ---
@@ -10,7 +10,7 @@ translation:
 
 ## 概览 {#overview}
 
-`conversation` 按聊天结构与协议事实路由，例如消息数量、开发者指令、可用工具、显式工具使用约束，或正在进行的工具循环。在 `routing.signals.conversation` 下定义这些规则。
+`conversation` 按聊天结构与协议事实路由，例如消息数量、开发者指令、可用工具、显式工具使用约束，或正在进行的工具循环。在 `recipes[].signals.conversation` 下定义这些规则。
 
 该族为启发式：检查请求的 `messages[]` 与 `tools[]` 数组，不做任何模型推理。
 
@@ -37,35 +37,34 @@ translation:
 ## 配置 {#configuration}
 
 ```yaml
-routing:
-  signals:
-    conversation:
-      - name: multi_turn_user
-        description: At least two user messages.
-        feature:
-          type: count
-          source:
-            type: message
-            role: user
-        predicate:
-          gte: 2
-
-      - name: has_developer_message
-        description: Request includes a developer message.
-        feature:
-          type: exists
-          source:
-            type: message
-            role: developer
-
-      - name: tool_heavy
-        description: Three or more tool definitions.
-        feature:
-          type: count
-          source:
-            type: tool_definition
-        predicate:
-          gte: 3
+recipes:
+  - name: default
+    signals:
+      conversation:
+        - name: multi_turn_user
+          description: At least two user messages.
+          feature:
+            type: count
+            source:
+              type: message
+              role: user
+          predicate:
+            gte: 2
+        - name: has_developer_message
+          description: Request includes a developer message.
+          feature:
+            type: exists
+            source:
+              type: message
+              role: developer
+        - name: tool_heavy
+          description: Three or more tool definitions.
+          feature:
+            type: count
+            source:
+              type: tool_definition
+          predicate:
+            gte: 3
 ```
 
 ## 特征类型 {#feature-types}
@@ -85,28 +84,159 @@ routing:
 | `tool_choice_none` | — | 请求协议显式禁止工具调用时返回 1。 |
 | `assistant_tool_call` | — | 统计所有 assistant 消息中的 `tool_calls`。 |
 | `assistant_tool_cycle` | — | 统计 `tool` 角色消息（已完成的工具结果）。 |
-| `active_tool_loop` | — | 请求尾部仍在继续工具循环时返回 1：最后一条 assistant 消息请求工具、最后一条消息是工具结果，或最近用户轮次紧跟工具结果。更早未匹配或已完成的调用不会让后续轮次保持在工具循环中。 |
+| `active_tool_loop` | — | 请求尾部仍在继续工具循环时返回 1：最后一条 assistant 消息请求工具、最后一条消息是工具结果，或最近用户轮次紧跟工具结果。会话中的系统消息（Claude Code 会把它插在工具结果或用户消息之后）会被跳过。更早未匹配或已完成的调用不会让后续轮次保持在工具循环中。 |
 | `flow_tool_state` | — | 仅当请求以携带可恢复工作流状态的 Router Flow 工具结果结尾时返回 1。历史 Flow 工具结果不匹配。 |
-| `image_content` | — | 独立统计图像内容部分，无论本地嵌入模型能否解码该图像。 |
+| `invalid_tool_call` | — | 统计最后一条 assistant 消息中参数缺少所声明工具 schema 必填属性（或根本不是 JSON 对象）的工具调用数。 |
+| `failed_tool_result` | — | 统计当前用户轮次中、自最近一次连续两个成功结果以来失败的工具结果数。参见[工具调用持续失败时升级](#escalate-when-tool-calls-keep-failing)。 |
+| `failed_test_result` | — | 统计当前用户轮次中、自最近一次摘要未报告失败的运行以来，摘要报告失败的测试运行数。参见[了解本轮进展](#read-how-the-turn-is-going)。 |
+| `interrupted_turn` | — | 自助手上次发言以来用户停止了助手（由 harness 在对话中标记）时返回 1。 |
+| `repeated_instruction` | — | 当前用户指令重复了前一条指令时返回 1。 |
+| `turn_index` | — | 会话内从零开始的用户轮次索引。工具延续（工具结果，包括客户端作为用户内容发送的工具结果文本）归入发起它们的用户消息，与 router-replay 的轮次语义一致。看不到用户历史时为 0。 |
+| `session_history_tokens` | — | 请求携带的对话历史（不含当前用户消息）的估计 token 数。看不到历史时为 0。 |
+
+要按请求中的图像路由，请使用 `modality: image` 的 [`input_modality`](./input-modality) 规则。
+
+### 会话位置示例 {#session-position-example}
+
+`turn_index` 支持感知会话位置的策略，例如只有在会话越过早期的探索轮次之后，才允许走更便宜的通道：
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      conversation:
+        - name: late_session
+          description: Third or later user turn of the session.
+          feature:
+            type: count
+            source:
+              type: turn_index
+          predicate:
+            gte: 2
+```
+
+`turn_index` 统计的是用户轮次，而不是工具步骤：客户端作为用户内容发送的工具结果归入发起它的轮次，所以单条提示的编程智能体会话在整个工具循环中都保持 `turn_index: 0`。请改用 `assistant_tool_cycle` 或 `session_history_tokens` 约束智能体循环。
 
 ## 决策用法 {#decision-usage}
 
 ```yaml
-routing:
-  decisions:
-    - name: agentic_routing
-      description: Send tool-heavy chats to an agent-capable model.
-      priority: 100
-      rules:
-        operator: AND
-        conditions:
-          - type: conversation
-            name: tool_heavy
-          - type: conversation
-            name: multi_turn_user
-      modelRefs:
-        - model: gpt-4o
+recipes:
+  - name: default
+    decisions:
+      - name: agentic_routing
+        description: Send tool-heavy chats to an agent-capable model.
+        priority: 100
+        rules:
+          operator: AND
+          conditions:
+            - type: conversation
+              name: tool_heavy
+            - type: conversation
+              name: multi_turn_user
+        modelRefs:
+          - model: gpt-4o
 ```
+
+## 工具调用持续失败时升级 {#escalate-when-tool-calls-keep-failing}
+
+工具调用不断失败的智能体，往往用的是一个不足以胜任这一步的模型。`failed_tool_result` 规则让 recipe 把这些请求发往更强的模型，并在工具恢复正常后把会话带回。在 recipe 声明该规则、并有决策按它路由之前，什么都不会改变。
+
+```yaml
+recipes:
+  - name: agent
+    signals:
+      conversation:
+        - name: repeated_tool_failures
+          description: Two tool results of the current turn failed.
+          feature:
+            type: count
+            source:
+              type: failed_tool_result
+          predicate:
+            gte: 2
+    decisions:
+      - name: escalate_on_tool_failures
+        priority: 200
+        rules:
+          type: conversation
+          name: repeated_tool_failures
+        modelRefs:
+          - model: premium-ref
+      - name: default_route
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen-chat
+```
+
+**什么算失败。** Router 只读取客户端放在请求中的状态标记，从不读取错误的措辞。每个工具结果要么是失败，要么是成功，要么两者都不是；两者都不是的结果不改变计数：
+
+- Anthropic Messages：带 `is_error: true` 的 `tool_result` 块是失败，与工具无关。Claude Code 会在命令以非零码退出、工具报告错误（如文件不存在）、工具调用未获授权，以及用户拒绝调用时设置它。Router 不读取原因，所以被拒绝的写入与失败的构建计数相同。成功是 Claude Code 的 `Bash` 工具在前台运行命令、且不带该标记的结果。其他任何工具不带该标记的结果（如一次读取，或后台命令的启动）两者都不是：它并不表明失败的工作现在成功了。
+- OpenAI Responses 与 Chat Completions：工具输出没有状态字段。Router 读取的唯一标记，是 Codex 写在其 shell 工具输出上方的退出码；这些工具是 `exec_command` 与 `write_stdin`，以及较旧 Codex 版本中的 `shell` 与 `shell_command`：`Process exited with code N` 或 `Exit code: N`。该头部以 `Output:` 行结束，并且只有当该行之上的每一行都是 Codex 会写在那里的行（`Chunk ID`、`Wall time`、退出码、`Process running with session ID`、`Original token count`、`Total output lines`）时才计数。命令打印的任何内容、其他工具返回的任何文本都无法冒充状态。退出码 0 是成功，其他任何退出码是失败，仍在运行的命令两者都不是。其他所有工具的输出两者都不是，其中包括 `apply_patch`、`update_plan`、MCP 工具，以及 Codex code mode 的 `exec` 工具——只有脚本打印出命令的退出码时，其结果才带有退出码。
+- 没有该头部的 Chat 客户端永远不会升级，因为它的工具消息根本不带标记。
+- classify API 读取 Chat Completions 消息，因此对 Chat 请求，它的计数方式与线上路由相同：统计 assistant 消息在 `tool_calls` 中点名该工具的 Codex shell 结果。它的消息没有 `is_error`，所以通过它发送的 Claude Code 历史不计入任何失败。
+
+**何时开始、何时返回。** 计数按顺序遍历当前用户轮次的工具结果。一次失败加一，中间没有失败的两次成功把它重置为零，两者都不是的结果不改变计数，不随工具结果发送的用户消息开始新的轮次、从零计数。使用 `gte: 2` 时，两次失败触发升级，升级在一次成功后仍然保持，连续第二次成功之后的请求再次匹配普通决策。单次成功之间的失败会继续累计，所以交替出现的结果只升级一次并停在那里，而不是每个请求都切换模型。计数来自客户端重新发送的历史，因此不需要会话状态，在每个副本上都给出相同的答案。
+
+**提示缓存。** 更强的模型没有缓存这段对话，所以第一个升级后的请求以冷的提示缓存开始。会话返回时 worker 是否仍持有其缓存前缀，取决于它的后端保留缓存多久。两次成功才重置，使每一轮失败在两个方向上各只切换一次。
+
+**API 格式。** 为两个决策的模型都配置能保留客户端标记的 API 格式，否则转换会拒绝请求：发往 Chat Completions 模型的 Claude Code 请求会丢失 `tool_result.is_error`，除非 `global.router.allow_lossy_translation` 列出了它，否则 Router 会拒绝该请求。
+
+**会话保护。** Router Learning 的保护会让会话留在其模型上（在工具循环内也是如此），但匹配决策的变化会释放它，所以升级和返回都会生效。当前模型是匹配决策的候选时，保护仍把会话留在该模型上，所以只在升级决策中列出更强的模型。如果普通决策也列出了它，返回之后会话会停留在它上面。
+
+**查看原因。** 响应在 `x-vsr-selected-decision` 中给出决策，在 `x-vsr-selected-model` 中给出模型。回放记录在 `signals.conversation` 下列出该规则，在 `signal_values` 下以 `conversation:repeated_tool_failures` 列出计数；对有权查看的调用方，`x-vsr-trace` 在 `signals` 下列出 `conversation:repeated_tool_failures`。
+
+## 了解本轮进展 {#read-how-the-turn-is-going}
+
+另外三个源从客户端重新发送的对话中读出智能体的工作进展：它的测试运行是否失败，用户是否打断了它，以及用户是否再次发送了同一条指令。与 `failed_tool_result` 一样，它们不需要会话状态，在每个副本上读到的都相同。
+
+```yaml
+recipes:
+  - name: agent
+    signals:
+      conversation:
+        - name: failing_tests
+          description: A test run of the current turn failed.
+          feature:
+            type: count
+            source:
+              type: failed_test_result
+          predicate:
+            gte: 1
+        - name: interrupted
+          description: The user stopped the assistant since it last spoke.
+          feature:
+            type: exists
+            source:
+              type: interrupted_turn
+        - name: repeated_instruction
+          description: The current instruction repeats the previous one.
+          feature:
+            type: exists
+            source:
+              type: repeated_instruction
+```
+
+**什么算一次测试运行。** 工具结果的最后 40 行中，若有一行是测试运行器结束输出时写下的摘要，且采用该运行器自己的格式，这个工具结果就是一次测试运行：
+
+| 运行器 | 失败 | 通过 |
+| --- | --- | --- |
+| pytest | `=== 1 failed, 2 passed in 0.12s ===`，或 `-q` 下不带框线的同样计数，含任何失败或错误 | 同样的一行，有通过且没有失败或错误 |
+| Python unittest | `Ran N tests in Xs` 之下的 `FAILED (failures=N)` 或 `FAILED (errors=N)` | `Ran N tests in Xs` 之下的 `OK` |
+| go test | `--- FAIL: TestName (0.00s)`，或 `FAIL <package> <time>`、`FAIL <package> [build failed]` | 没有失败行时的 `ok <package> <time>` |
+| Jest | `Tests: 1 failed, 5 passed, 6 total` | `Tests: 6 passed, 6 total` |
+| Vitest | `Tests 2 failed \| 10 passed (12)` | `Tests 12 passed (12)` |
+| cargo test | `test result: FAILED. ...` | `test result: ok. ...` |
+
+以结果中的最后一个摘要为准，所以先失败、重试后通过的运行算作通过。只提到失败的输出（如日志行或任务描述）不是摘要，单独一行 `FAIL` 也不算 go 的摘要。无论是哪个工具，文本都会被读取，所以智能体获取的 CI 日志若以运行器的摘要结尾，也会计入。计数遍历当前用户轮次的测试运行：失败的运行加一，通过的运行重置为零，没有摘要的结果不改变计数，不随工具结果发送的用户消息开始新的轮次、从零计数。
+
+**打断。** 用户停止助手时，Claude Code 会把 `[Request interrupted by user]` 或 `[Request interrupted by user for tool use]` 写成用户文本。从该标记起直到助手的下一条消息，`interrupted_turn` 都为 1，因此它描述的是用户接下来写的指令，而该指令的工具循环不再读到它。
+
+**重复的指令。** `repeated_instruction` 把当前用户指令与前一条指令比较，忽略大小写、空白与标点。随工具结果发送的用户文本延续当前轮次，不是指令，打断标记也不是。它在该指令的整个工具循环中保持。换了说法的指令不算重复；要识别这类情况，请询问决策模型，如 [`config/fragments/signal/systemone/feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml) 中的 `feedback` 问题。
+
+classify API 以同样的方式读取 Chat Completions 消息，因此对 Chat 请求，预览报告的三个值与线上路由相同。回放记录在 `signal_values` 下列出每个值，上例中即 `conversation:failing_tests`。参见 [`config/fragments/signal/conversation/turn-outcome.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/conversation/turn-outcome.yaml)。
 
 ## 依赖与限制 {#dependencies-and-limitations}
 

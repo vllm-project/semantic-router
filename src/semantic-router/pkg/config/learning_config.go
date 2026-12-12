@@ -1,6 +1,10 @@
 package config
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+)
 
 const (
 	// RouterLearningScopeConversation protects one agent conversation while
@@ -28,8 +32,9 @@ const (
 )
 
 const (
-	routerLearningDefaultSessionHeader      = "x-session-id"
-	routerLearningDefaultConversationHeader = "x-conversation-id"
+	routerLearningDefaultConversationHeader = headers.XConversationID
+
+	defaultProtectionReleaseMinUserTurnsBetween = 2
 )
 
 // RouterLearningConfig is the public cross-request routing intelligence
@@ -67,16 +72,63 @@ type RouterLearningAdaptationConfig struct {
 
 // RouterLearningProtectionConfig configures online stability protection.
 type RouterLearningProtectionConfig struct {
-	Enabled  *bool                          `yaml:"enabled,omitempty"`
-	Scope    string                         `yaml:"scope,omitempty"`
-	Identity RouterLearningIdentityConfig   `yaml:"identity,omitempty"`
-	Tuning   RouterLearningProtectionTuning `yaml:"tuning,omitempty"`
+	Enabled  *bool                                 `yaml:"enabled,omitempty"`
+	Scope    string                                `yaml:"scope,omitempty"`
+	Identity RouterLearningIdentityConfig          `yaml:"identity,omitempty"`
+	Tuning   RouterLearningProtectionTuning        `yaml:"tuning,omitempty"`
+	Release  RouterLearningProtectionReleaseConfig `yaml:"release,omitempty"`
+	// HoldDecisionOnToolTurns makes a request that continues an active tool
+	// loop reuse the decision and model its protection key holds from the
+	// user instruction the loop serves, without evaluating routing signals;
+	// the recipe's tool-result guards still check the request's new tool
+	// results. The next user instruction is evaluated as usual.
+	HoldDecisionOnToolTurns bool `yaml:"hold_decision_on_tool_turns,omitempty"`
+	// SessionPolicy keeps a routing memory of each agent session.
+	SessionPolicy *SessionPolicyConfig `yaml:"session_policy,omitempty"`
+}
+
+// RouterLearningProtectionReleaseConfig lets a client ask, on one request, for
+// a fresh decision on its protection key without changing session identity.
+type RouterLearningProtectionReleaseConfig struct {
+	Enabled             *bool   `yaml:"enabled,omitempty"`
+	Header              *string `yaml:"header,omitempty"`
+	MinUserTurnsBetween *int    `yaml:"min_user_turns_between,omitempty"`
 }
 
 // RouterLearningIdentityConfig declares where protection reads stable client
-// identity. The runtime currently uses the session and conversation keys.
+// identity. The runtime uses the session and conversation keys, and the agent
+// key when one is configured.
 type RouterLearningIdentityConfig struct {
 	Headers RouterLearningIdentityHeadersConfig `yaml:"headers,omitempty"`
+	// Body decides whether protection reads the session, thread and turn ids
+	// a request carries in its body (Codex's client_metadata) and in Codex's
+	// x-codex-turn-metadata header: trust, the default, or ignore. With
+	// ignore, a Codex session needs its session-id and thread-id headers.
+	Body string `yaml:"body,omitempty"`
+	// Synthesize keys a request that names no session on its conversation:
+	// conversation_start, the keyed fingerprint of how the conversation
+	// starts, or a Responses chain's root. The key is marked synthesized,
+	// and two conversations that start alike under one user share it. With
+	// none, the default, such a request keeps no protection key.
+	Synthesize string `yaml:"synthesize,omitempty" jsonschema:"enum=none,enum=conversation_start"`
+}
+
+// The values identity.body accepts.
+const (
+	RouterLearningIdentityBodyTrust  = "trust"
+	RouterLearningIdentityBodyIgnore = "ignore"
+)
+
+// The values identity.synthesize accepts: none keeps no key for a
+// session-less request, and conversation_start keys it on its conversation.
+const (
+	RouterLearningIdentitySynthesizeNone              = "none"
+	RouterLearningIdentitySynthesizeConversationStart = "conversation_start"
+)
+
+// IgnoresBody reports whether protection reads no ids from request bodies.
+func (c RouterLearningIdentityConfig) IgnoresBody() bool {
+	return c.Body == RouterLearningIdentityBodyIgnore
 }
 
 // RouterLearningIdentityHeadersConfig is intentionally typed. The public
@@ -84,8 +136,26 @@ type RouterLearningIdentityConfig struct {
 // runtime; future identity needs should add typed fields instead of accepting
 // arbitrary header keys.
 type RouterLearningIdentityHeadersConfig struct {
+	// Session names the header protection reads the session id from. Unset,
+	// protection keys on the session id the request pins: x-vsr-session-id,
+	// or a header global.router.headers.session_id_headers accepts, and
+	// without one on the session a supported harness sends.
 	Session      *string `yaml:"session,omitempty"`
 	Conversation *string `yaml:"conversation,omitempty"`
+	// Agent names an optional header that identifies one agent inside a
+	// session, such as a delegated subagent. Requests that carry it are held
+	// per agent; requests without it keep the session or conversation key.
+	// Unset, protection reads the agent a supported harness sends.
+	Agent *string `yaml:"agent,omitempty"`
+}
+
+// defaultIdentityHeaders are the headers supported agent harnesses send their
+// ids in, read in order when identity.headers names none. Codex sends
+// session-id and thread-id on every request, and Claude Code sends its
+// subagents' id; its session header is a session_id_headers default.
+var defaultIdentityHeaders = map[string][]string{
+	"session": {headers.CodexSessionID},
+	"agent":   {headers.XClaudeCodeAgentID, headers.CodexThreadID},
 }
 
 // RouterLearningProtectionTuning exposes the stable protection knobs.
@@ -95,7 +165,45 @@ type RouterLearningProtectionTuning struct {
 	SwitchMargin         *float64 `yaml:"switch_margin,omitempty"`
 	StabilityWeight      *float64 `yaml:"stability_weight,omitempty"`
 
-	ProgressGate *ProgressGateTuning `yaml:"progress_gate,omitempty"`
+	ProgressGate   *ProgressGateTuning   `yaml:"progress_gate,omitempty"`
+	CacheEconomics *CacheEconomicsTuning `yaml:"cache_economics,omitempty"`
+}
+
+// CacheEconomicsTuning prices a switch protection would make against the
+// prompt cache the session's last receipt left warm on its current model.
+// Omitting the section keeps it on with the defaults.
+type CacheEconomicsTuning struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// CacheTTLSeconds is how long a cache entry lives after its last use. A
+	// receipt that wrote 1-hour entries extends it to 3600.
+	CacheTTLSeconds *int `yaml:"cache_ttl_seconds,omitempty" jsonschema:"minimum=1,maximum=86400"`
+	// DefaultRemainingTurns is the turns a switch has to repay its rewrite in
+	// when no remaining-turn prior applies.
+	DefaultRemainingTurns *int `yaml:"default_remaining_turns,omitempty" jsonschema:"minimum=1"`
+}
+
+// CacheEconomicsConfig is the resolved policy shared by validation and execution.
+type CacheEconomicsConfig struct {
+	Enabled               bool
+	CacheTTLSeconds       int
+	DefaultRemainingTurns int
+}
+
+func (tuning *CacheEconomicsTuning) EffectiveConfig() CacheEconomicsConfig {
+	cfg := CacheEconomicsConfig{Enabled: true, CacheTTLSeconds: 300, DefaultRemainingTurns: 3}
+	if tuning == nil {
+		return cfg
+	}
+	if tuning.Enabled != nil {
+		cfg.Enabled = *tuning.Enabled
+	}
+	if tuning.CacheTTLSeconds != nil {
+		cfg.CacheTTLSeconds = *tuning.CacheTTLSeconds
+	}
+	if tuning.DefaultRemainingTurns != nil {
+		cfg.DefaultRemainingTurns = *tuning.DefaultRemainingTurns
+	}
+	return cfg
 }
 
 // ProgressGateTuning gates session model switches on recent-window progress
@@ -218,6 +326,26 @@ func (cfg RouterLearningProtectionConfig) EffectiveScope() string {
 	return cfg.Scope
 }
 
+func (cfg RouterLearningProtectionReleaseConfig) EffectiveEnabled() bool {
+	return cfg.Enabled == nil || *cfg.Enabled
+}
+
+func (cfg RouterLearningProtectionReleaseConfig) EffectiveHeader() string {
+	if cfg.Header != nil {
+		if value := strings.ToLower(strings.TrimSpace(*cfg.Header)); value != "" {
+			return value
+		}
+	}
+	return headers.VSRProtectionRelease
+}
+
+func (cfg RouterLearningProtectionReleaseConfig) EffectiveMinUserTurnsBetween() int {
+	if cfg.MinUserTurnsBetween != nil {
+		return *cfg.MinUserTurnsBetween
+	}
+	return defaultProtectionReleaseMinUserTurnsBetween
+}
+
 func (cfg RouterLearningProtectionConfig) HeaderName(key string) string {
 	switch key {
 	case "session":
@@ -226,7 +354,7 @@ func (cfg RouterLearningProtectionConfig) HeaderName(key string) string {
 				return value
 			}
 		}
-		return routerLearningDefaultSessionHeader
+		return ""
 	case "conversation":
 		if cfg.Identity.Headers.Conversation != nil {
 			if value := strings.TrimSpace(*cfg.Identity.Headers.Conversation); value != "" {
@@ -234,9 +362,25 @@ func (cfg RouterLearningProtectionConfig) HeaderName(key string) string {
 			}
 		}
 		return routerLearningDefaultConversationHeader
+	case "agent":
+		if cfg.Identity.Headers.Agent != nil {
+			return strings.TrimSpace(*cfg.Identity.Headers.Agent)
+		}
+		return ""
 	default:
 		return ""
 	}
+}
+
+// IdentityHeaderNames are the headers protection reads key's id from, in
+// order: the one identity.headers names, else the defaults supported
+// harnesses send. An unset session is read first from the session the
+// request pins.
+func (cfg RouterLearningProtectionConfig) IdentityHeaderNames(key string) []string {
+	if header := cfg.HeaderName(key); header != "" {
+		return []string{header}
+	}
+	return defaultIdentityHeaders[key]
 }
 
 func (cfg DecisionAdaptationsConfig) EffectiveMode() string {

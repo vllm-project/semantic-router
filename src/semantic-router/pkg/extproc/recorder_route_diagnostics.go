@@ -33,15 +33,9 @@ func buildReplayRouteDiagnostics(
 		SelectionReasoning:             ctx.VSRSelectionReasoning,
 		SelectionTrace:                 ctx.VSRSelectionTrace.Clone(),
 		FusionQuorum:                   ctx.VSRFusionQuorum,
-		TopicContinuity:                routerreplay.NewTopicContinuityRecords(ctx.TopicContinuityEvaluations),
 		Looper:                         ctx.VSRLooperDiagnostics,
-		PromptHelperModel:              ctx.VSRPromptHelperModel,
-		PromptHelperPromptTokens:       ctx.VSRPromptHelperPromptTokens,
-		PromptHelperCompletionTokens:   ctx.VSRPromptHelperCompletionTokens,
-		PromptHelperTotalTokens:        ctx.VSRPromptHelperTotalTokens,
-		PromptHelperLatencyMs:          ctx.VSRPromptHelperLatencyMs,
 		OriginalModel:                  originalModel,
-		ProposalModel:                  finalModel,
+		ProposalModel:                  firstNonEmpty(ctx.admissionProposalModel, finalModel),
 		SelectedModel:                  finalModel,
 		SessionAction:                  replaySessionActionNone,
 		MemoryBackend:                  ctx.MemoryBackend,
@@ -66,10 +60,15 @@ func buildReplayRouteDiagnostics(
 		ContextCompressionQuality:      ctx.ContextCompressionQuality,
 		ContextCompressionFallback:     ctx.ContextCompressionFallback,
 		ContextCompressionCostSaved:    ctx.ContextCompressionCostSaved,
+		RoutingInputSkippedMessages:    ctx.RoutingInput.SkippedMessages,
+		RoutingInputStrippedBlocks:     ctx.RoutingInput.StrippedBlocks,
 		RequestDemandSnapshots:         cloneRequestDemandSnapshots(ctx.RequestDemandSnapshots),
+		FinalAdmission:                 ctx.finalAdmission.Clone(),
 		SignalErrors:                   cloneReplayStringMap(ctx.VSRSignalErrors),
+		SignalDeployments:              cloneReplayStringMap(ctx.VSRSignalDeployments),
 		AppliedUnknownPolicies:         ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies,
 		DecisionRanking:                replayDecisionRanking(ctx.VSRDecisionDiagnostics.Ranking),
+		Retention:                      ctx.RetentionOutcome.Clone(),
 	}
 	if ctx.preparedDispatchReceipt != nil {
 		receipt := *ctx.preparedDispatchReceipt
@@ -181,11 +180,22 @@ func firstNonEmpty(values ...string) string {
 }
 
 func sessionPolicyMapForReplay(ctx *RequestContext) map[string]interface{} {
-	policy, ok := protectionLearningPolicyForContext(ctx)
-	if !ok {
-		return nil
+	var mapped map[string]interface{}
+	if policy, ok := protectionLearningPolicyForContext(ctx); ok {
+		mapped = cloneReplayInterfaceMap(policy.ToMap())
 	}
-	return cloneReplayInterfaceMap(policy.ToMap())
+	for name, entry := range map[string]map[string]interface{}{
+		"utility": sessionPolicyTraceForReplay(ctx), "failover": sessionFailoverForReplay(ctx),
+	} {
+		if entry == nil {
+			continue
+		}
+		if mapped == nil {
+			mapped = map[string]interface{}{}
+		}
+		mapped[name] = entry
+	}
+	return mapped
 }
 
 // replayDecisionRanking carries the ranking the engine recorded into the

@@ -6,7 +6,6 @@ import argparse
 import json
 import logging
 import os
-import pwd
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -19,6 +18,7 @@ from .config import (
     DTYPES,
     EngineArgs,
     ModelConfig,
+    OptionError,
     ServeConfig,
     load_models_file,
     spin_count,
@@ -26,6 +26,10 @@ from .config import (
 )
 from .plugins import registry
 from .registry import builtin
+from .registry.artifacts import DIGEST_ENV
+
+if sys.platform != "win32":
+    import pwd
 
 log = logging.getLogger("vllm_srun")
 SERVE_DEFAULTS = ServeConfig()
@@ -39,6 +43,8 @@ REMOVED_FLAGS = {
     ),
     "--max-batch-tokens": "it is --max-num-batched-tokens",
 }
+# ServeConfig fields set by a flag that is not the field's name with dashes.
+SERVE_FLAGS = {"memory_budget_gib": "--memory-budget"}
 
 
 class RemovedFlag(argparse.Action):
@@ -175,6 +181,28 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--max-model-len",
+        type=int,
+        default=ENGINE_DEFAULTS.max_model_len,
+        help=(
+            "most input tokens one decision question may have, at most the model "
+            "package's limit; a longer question fails with max_length_exceeded "
+            "before any forward (default: the package's limit)"
+        ),
+    )
+    parser.add_argument(
+        "--layer-yield-tokens",
+        type=int,
+        default=ENGINE_DEFAULTS.layer_yield_tokens,
+        help=(
+            "a batch of more tokens than this pauses between its backbone layers, so "
+            "waiting batches of at most this many tokens whose requests are expected "
+            "to finish first run before it continues; set it above the size of the "
+            "requests that should go first; models whose backbone cannot pause run "
+            "as before; 0 never pauses (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
         "--media-workers",
         type=int,
         default=SERVE_DEFAULTS.media_workers,
@@ -191,6 +219,15 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         help="largest accepted request body in bytes (default: %(default)s)",
     )
     parser.add_argument(
+        "--systemone-schema",
+        choices=("vllm-sr/5.0", "vllm-sr/4.0"),
+        default=SERVE_DEFAULTS.systemone_schema,
+        help=(
+            "the System One schema /v1/systemone and /v1/systemone/batch speak: vllm-sr/5.0, or vllm-sr/4.0, "
+            "which also accepts the earlier contract's request forms (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
         "--max-bundle-tasks",
         type=int,
         default=SERVE_DEFAULTS.max_bundle_tasks,
@@ -200,13 +237,33 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         "--load-attempts",
         type=int,
         default=SERVE_DEFAULTS.load_attempts,
-        help="loads of a model before it stays failed; package and golden failures are never retried (default: %(default)s)",
+        help="loads of a model before it stays failed; package and golden failures and a --max-model-len above the package's limit are never retried (default: %(default)s)",
     )
     parser.add_argument(
         "--load-retry-seconds",
         type=float,
         default=SERVE_DEFAULTS.load_retry_seconds,
         help="wait before the first reload of a model that failed to load, doubling up to 300 s (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--forward-timeout-seconds",
+        type=float,
+        default=SERVE_DEFAULTS.forward_timeout_seconds,
+        help=(
+            "a forward running longer makes GET /health/live and GET /health answer 503 "
+            "until it returns, so a liveness probe restarts a hung worker; 0 turns this "
+            "watchdog off (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
+        "--shutdown-grace-seconds",
+        type=float,
+        default=SERVE_DEFAULTS.shutdown_grace_seconds,
+        help=(
+            "on SIGTERM, how long the server waits for requests and forwards in flight; "
+            "it then exits even while a forward runs, logging what it abandoned "
+            "(default: %(default)s)"
+        ),
     )
     parser.add_argument(
         "--result-cache-entries",
@@ -245,6 +302,15 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
             f"(default: ${AUTOTUNE_ENV})"
         ),
     )
+    parser.add_argument(
+        "--digest-cache",
+        default=os.environ.get(DIGEST_ENV),
+        help=(
+            "reuse a package file's SHA-256 recorded in this directory while the file's "
+            "device, inode, size, mtime and ctime are unchanged "
+            f"(default: ${DIGEST_ENV}; unset hashes every file at every start)"
+        ),
+    )
 
 
 def _engine_args(args: argparse.Namespace) -> EngineArgs:
@@ -255,6 +321,8 @@ def _engine_args(args: argparse.Namespace) -> EngineArgs:
             batch_window_ms=args.batch_window_ms,
             dtype=args.dtype,
             enable_shared_context=args.enable_shared_context,
+            max_model_len=args.max_model_len,
+            layer_yield_tokens=args.layer_yield_tokens,
         )
     except ValueError as exc:
         raise SystemExit(f"--{str(exc).replace('_', '-')}") from exc
@@ -273,7 +341,15 @@ def _models(
                 "--revision and --served-model-name apply to one MODEL argument"
             )
         try:
-            return load_models_file(args.models_file, engine_args)
+            return load_models_file(
+                args.models_file,
+                engine_args,
+                placement={
+                    "device": args.device,
+                    "engine": args.engine,
+                    "family": args.family,
+                },
+            )
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
     if not positional:
@@ -304,31 +380,38 @@ def _models(
 def config_from_args(args: argparse.Namespace) -> ServeConfig:
     engine_args = _engine_args(args)
     models = _models(args, engine_args)
-    if args.media_workers is not None and args.media_workers < 0:
-        raise SystemExit("--media-workers must be a non-negative integer")
-    return ServeConfig(
-        models=models,
-        host=args.host,
-        port=args.port,
-        uds=args.uds,
-        max_bundle_tasks=args.max_bundle_tasks,
-        load_attempts=args.load_attempts,
-        load_retry_seconds=args.load_retry_seconds,
-        result_cache_entries=args.result_cache_entries,
-        threads=args.threads,
-        memory_budget_gib=args.memory_budget,
-        max_queue=args.max_queue,
-        max_queued_tokens=args.max_queued_tokens,
-        engine_args=engine_args,
-        max_request_bytes=args.max_request_bytes,
-        cache_dir=args.cache_dir,
-        offline=args.offline,
-        base_path=args.base_path,
-        accept_licences=tuple(args.accept_licence),
-        log_level=args.log_level,
-        autotune_cache=args.autotune_cache,
-        media_workers=args.media_workers,
-    )
+    try:
+        return ServeConfig(
+            models=models,
+            host=args.host,
+            port=args.port,
+            uds=args.uds,
+            max_bundle_tasks=args.max_bundle_tasks,
+            load_attempts=args.load_attempts,
+            load_retry_seconds=args.load_retry_seconds,
+            result_cache_entries=args.result_cache_entries,
+            threads=args.threads,
+            memory_budget_gib=args.memory_budget,
+            max_queue=args.max_queue,
+            max_queued_tokens=args.max_queued_tokens,
+            engine_args=engine_args,
+            max_request_bytes=args.max_request_bytes,
+            systemone_schema=args.systemone_schema,
+            cache_dir=args.cache_dir,
+            offline=args.offline,
+            base_path=args.base_path,
+            accept_licences=tuple(args.accept_licence),
+            log_level=args.log_level,
+            autotune_cache=args.autotune_cache,
+            digest_cache=args.digest_cache,
+            media_workers=args.media_workers,
+            forward_timeout_seconds=args.forward_timeout_seconds,
+            shutdown_grace_seconds=args.shutdown_grace_seconds,
+        )
+    except OptionError as exc:
+        # ServeConfig names the field it refuses; the operator set a flag.
+        flag = SERVE_FLAGS.get(exc.field, f"--{exc.field.replace('_', '-')}")
+        raise SystemExit(f"{flag} {exc.requirement}") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -374,8 +457,11 @@ def default_identity() -> None:
 
     PyTorch's compile caches name the user (``getpass.getuser``) and live under
     ``HOME``; without a passwd entry, ``USER`` or a writable ``HOME`` the first
-    model load fails. Set variables are kept.
+    model load fails. Set variables are kept. Windows has no passwd database;
+    ``getpass.getuser`` reads ``USERNAME`` there, so nothing is set.
     """
+    if sys.platform == "win32":
+        return
     try:
         pwd.getpwuid(os.getuid())
         return
@@ -407,6 +493,36 @@ def choose_spin_count(config: ServeConfig) -> None:
     os.environ["GOMP_SPINCOUNT"] = value
 
 
+ALLOCATOR_SETTINGS = (
+    "PYTORCH_ALLOC_CONF",
+    "PYTORCH_CUDA_ALLOC_CONF",
+    "PYTORCH_HIP_ALLOC_CONF",
+)
+
+
+def expand_cuda_segments() -> None:
+    """Let PyTorch's CUDA allocator grow its segments; an operator's allocator settings are kept.
+
+    With fixed segments a long Decision 3.0 forward kept about as much memory
+    reserved but unused as its activations took (#7179). PyTorch reads the
+    setting when CUDA initializes, so it is set after ``choose_spin_count``
+    and before the server touches the device. ROCm is left as it is: its
+    allocator reads the same variable and was not measured.
+    """
+    if any(name in os.environ for name in ALLOCATOR_SETTINGS):
+        return
+    import torch
+
+    if torch.version.cuda is None or torch.version.hip is not None:
+        return
+    if torch.cuda.is_initialized():
+        log.warning(
+            "CUDA is already initialized, so expandable_segments takes effect only in a new process"
+        )
+        return
+    os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     default_identity()
     args = build_parser().parse_args(argv)
@@ -417,6 +533,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         config = config_from_args(args)
         choose_spin_count(config)
+        expand_cuda_segments()
         from .api.server import serve
 
         serve(config)

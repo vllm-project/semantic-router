@@ -2,7 +2,12 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+
+	"golang.org/x/net/http/httpguts"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
 
 func validateGlobalRouterLearningConfig(cfg *RouterConfig) error {
@@ -12,18 +17,25 @@ func validateGlobalRouterLearningConfig(cfg *RouterConfig) error {
 	if err := validateRouterLearningAdaptationConfig(cfg.RouterLearning.Adaptation); err != nil {
 		return err
 	}
-	if err := validateRouterLearningProtectionConfig(cfg.RouterLearning.Protection); err != nil {
+	if err := validateRouterLearningProtectionConfig(
+		cfg.RouterLearning.Protection, cfg.Headers.SessionIDHeaderNames(), cfg.Authz.Identity.HeaderNames(),
+	); err != nil {
 		return err
 	}
-	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore)
+	if err := validateSessionPolicyConfig(cfg); err != nil {
+		return err
+	}
+	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore, cfg.SharedRedis.Configured())
 }
 
-func validateRouterLearningStateStoreConfig(cfg RouterLearningStateStoreConfig) error {
+// validateRouterLearningStateStoreConfig checks the state store; with shared,
+// a redis store without an address uses global.stores.redis.
+func validateRouterLearningStateStoreConfig(cfg RouterLearningStateStoreConfig, shared bool) error {
 	switch strings.TrimSpace(cfg.Backend) {
 	case "", "local":
 	case "redis":
-		if strings.TrimSpace(cfg.Redis.Address) == "" {
-			return fmt.Errorf("global.router.learning.state_store.redis.address is required for redis backend")
+		if strings.TrimSpace(cfg.Redis.Address) == "" && !shared {
+			return fmt.Errorf("global.router.learning.state_store.redis.address, or global.stores.redis, is required for redis backend")
 		}
 	default:
 		return fmt.Errorf(
@@ -85,7 +97,7 @@ func validateRouterLearningAdaptationConfig(cfg RouterLearningAdaptationConfig) 
 	return nil
 }
 
-func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig) error {
+func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	if err := validateProtectionScope(
 		"global.router.learning.protection.scope",
 		cfg.Scope,
@@ -98,6 +110,24 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig) 
 	}
 	if cfg.Identity.Headers.Conversation != nil && strings.TrimSpace(*cfg.Identity.Headers.Conversation) == "" {
 		return fmt.Errorf("global.router.learning.protection.identity.headers.conversation cannot be empty")
+	}
+	if cfg.Identity.Headers.Agent != nil && strings.TrimSpace(*cfg.Identity.Headers.Agent) == "" {
+		return fmt.Errorf("global.router.learning.protection.identity.headers.agent cannot be empty")
+	}
+	switch cfg.Identity.Body {
+	case "", RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore:
+	default:
+		return fmt.Errorf("global.router.learning.protection.identity.body must be %q or %q, got %q",
+			RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore, cfg.Identity.Body)
+	}
+	switch cfg.Identity.Synthesize {
+	case "", RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart:
+	default:
+		return fmt.Errorf("global.router.learning.protection.identity.synthesize must be %q or %q, got %q",
+			RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart, cfg.Identity.Synthesize)
+	}
+	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
+		return err
 	}
 
 	return validateProtectionTuning(
@@ -133,7 +163,21 @@ func validateProtectionTuning(prefix string, tuning RouterLearningProtectionTuni
 	}); err != nil {
 		return err
 	}
+	if err := validateCacheEconomicsTuning(prefix+".cache_economics", tuning.CacheEconomics); err != nil {
+		return err
+	}
 	return validateProgressGateTuning(prefix+".progress_gate", tuning.ProgressGate)
+}
+
+func validateCacheEconomicsTuning(prefix string, tuning *CacheEconomicsTuning) error {
+	cfg := tuning.EffectiveConfig()
+	if cfg.CacheTTLSeconds < 1 || cfg.CacheTTLSeconds > 86400 {
+		return fmt.Errorf("%s.cache_ttl_seconds must be between 1 and 86400", prefix)
+	}
+	if cfg.DefaultRemainingTurns < 1 {
+		return fmt.Errorf("%s.default_remaining_turns must be at least 1", prefix)
+	}
+	return nil
 }
 
 // validateProgressGateTuning checks the switch-gate knobs, including the two
@@ -306,36 +350,6 @@ func validateDecisionAdaptationMode(decisionName string, field string, mode stri
 	}
 }
 
-func isSessionAwareSelectionConfigConfigured(cfg SessionAwareSelectionConfig) bool {
-	return cfg.BaseMethod != "" || anyTrue(
-		cfg.IdleTimeoutSeconds != nil,
-		cfg.MinTurnsBeforeSwitch != nil,
-		cfg.SwitchMargin != nil,
-		cfg.StayBias != nil,
-		cfg.ToolLoopHardLock != nil,
-		cfg.ContextPortabilityHardLock != nil,
-		cfg.DecisionDriftReset != nil,
-		cfg.ToolLoopStayBias != nil,
-		cfg.PrefixCacheWeight != nil,
-		cfg.HandoffPenaltyWeight != nil,
-		cfg.DefaultHandoffPenalty != nil,
-		cfg.QualityGapMultiplier != nil,
-		cfg.MaxCacheCostMultiplier != nil,
-		cfg.SwitchHistoryWeight != nil,
-		cfg.RemainingTurnPriorWeight != nil,
-		cfg.RemainingTurnPriorHorizon != nil,
-		cfg.MinRemainingTurnPriorSamples != nil,
-	)
-}
-
-func isModelSwitchGateConfigured(cfg ModelSwitchGateConfig) bool {
-	return cfg.Enabled ||
-		cfg.Mode != "" ||
-		cfg.MinSwitchAdvantage != 0 ||
-		cfg.DefaultHandoffPenalty != 0 ||
-		cfg.CacheWarmthWeight != 0
-}
-
 func isLookupTableConfigConfigured(cfg LookupTableConfig) bool {
 	return cfg.Enabled ||
 		cfg.StoragePath != "" ||
@@ -347,22 +361,60 @@ func isLookupTableConfigConfigured(cfg LookupTableConfig) bool {
 		len(cfg.RemainingTurnPriors) > 0
 }
 
-func isEloSelectionConfigConfigured(cfg EloSelectionConfig) bool {
-	return cfg.InitialRating != 0 ||
-		cfg.KFactor != 0 ||
-		cfg.CategoryWeighted ||
-		cfg.DecayFactor != 0 ||
-		cfg.MinComparisons != 0 ||
-		cfg.CostScalingFactor != 0 ||
-		cfg.StoragePath != "" ||
-		cfg.AutoSaveInterval != ""
+// validateProtectionRelease checks the release header against the headers
+// protection reads identity from, and against authzIdentityHeaders, the
+// headers global.services.authz.identity reads the caller from;
+// sessionHeaders carry the session id when identity.headers.session names
+// none.
+func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
+	const field = "global.router.learning.protection.release"
+	release := cfg.Release
+	if release.Header != nil {
+		header := strings.TrimSpace(*release.Header)
+		if header == "" {
+			return fmt.Errorf("%s.header cannot be empty", field)
+		}
+		if !httpguts.ValidHeaderFieldName(header) {
+			return fmt.Errorf("%s.header %q is not a valid header name", field, header)
+		}
+	}
+	header := release.EffectiveHeader()
+	if protectionReleaseHeaderReserved(header) {
+		return fmt.Errorf("%s.header %q is reserved; use an x- header the router can remove before the backend", field, header)
+	}
+	for _, identity := range []string{"session", "conversation", "agent"} {
+		names := cfg.IdentityHeaderNames(identity)
+		if identity == "session" && cfg.HeaderName(identity) == "" {
+			names = append(slices.Clone(sessionHeaders), names...)
+		}
+		for _, name := range names {
+			if strings.EqualFold(header, name) {
+				return fmt.Errorf("%s.header %q must differ from identity header %s", field, header, identity)
+			}
+		}
+	}
+	// The authenticator sets these on every authenticated request.
+	for _, name := range authzIdentityHeaders {
+		if strings.EqualFold(header, name) {
+			return fmt.Errorf("%s.header %q must differ from authz identity header %q (global.services.authz.identity)", field, header, name)
+		}
+	}
+	if release.MinUserTurnsBetween != nil && *release.MinUserTurnsBetween < 0 {
+		return fmt.Errorf("%s.min_user_turns_between must be >= 0, got %d", field, *release.MinUserTurnsBetween)
+	}
+	return nil
 }
 
-func anyTrue(values ...bool) bool {
-	for _, value := range values {
-		if value {
+// protectionReleaseHeaderReserved rejects names whose removal before the backend
+// would break a standard, credential, gateway or router control header.
+func protectionReleaseHeaderReserved(header string) bool {
+	if !strings.HasPrefix(header, headers.ExtensionPrefix) || IsShadowCredentialHeader(header) || header == headers.RequestID {
+		return true
+	}
+	for _, prefix := range []string{headers.EnvoyPrefix, headers.AuthzPrefix, headers.ForwardedPrefix} {
+		if strings.HasPrefix(header, prefix) {
 			return true
 		}
 	}
-	return false
+	return strings.HasPrefix(header, headers.VSRPrefix) && header != headers.VSRProtectionRelease
 }
