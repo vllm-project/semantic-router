@@ -31,7 +31,8 @@ func rideFailover(ctx context.Context, idempotent bool, op func(context.Context)
 	backoff := failoverFirstBackoff
 	for ctx.Err() == nil {
 		err := op(ctx)
-		if err == nil || !transientRedisError(err, idempotent) || time.Until(deadline) <= backoff {
+		retry := err != nil && (transientRedisError(err, idempotent) || innerTimeout(ctx, err, idempotent))
+		if !retry || time.Until(deadline) <= backoff {
 			return err
 		}
 		select {
@@ -42,6 +43,14 @@ func rideFailover(ctx context.Context, idempotent bool, op func(context.Context)
 		backoff = min(backoff*2, failoverMaxBackoff)
 	}
 	return ctx.Err()
+}
+
+// innerTimeout reports a timeout of an idempotent op that rideFailover's own
+// context didn't cause: go-redis returns a plain context.DeadlineExceeded when
+// a dial, the Sentinel lookup inside it, or a socket runs into its own timeout,
+// as against a node a failover just took away.
+func innerTimeout(ctx context.Context, err error, idempotent bool) bool {
+	return idempotent && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 }
 
 // transientRedisError reports an error a failover causes: a dial that failed
