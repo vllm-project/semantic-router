@@ -114,6 +114,7 @@ def test_removed_flags_name_their_replacements(capsys, argv, message):
             "--max-num-batched-tokens must be at least 8",
         ),
         (["--batch-window-ms", "-1"], "--batch-window-ms must be between 0 and 1000"),
+        (["--layer-yield-tokens", "-1"], "--layer-yield-tokens must be at least 0"),
         (["--max-model-len", "0"], "--max-model-len must be at least 1"),
     ],
 )
