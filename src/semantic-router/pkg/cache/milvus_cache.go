@@ -477,7 +477,7 @@ func (c *MilvusCache) UpdateWithResponse(requestID string, responseBody []byte, 
 	logging.Debugf("MilvusCache.UpdateWithResponse: searching for pending entry with expr: %s", queryExpr)
 
 	// Note: We don't explicitly request "id" since Milvus auto-includes the primary key
-	// We request model, query, request_body and will detect which column is which
+	// Read each requested field by name, including the automatically returned primary key.
 	results, err := c.client.Query(ctx, c.collectionName, []string{}, queryExpr,
 		[]string{"model", "query", "request_body"}, c.searchQueryOptions()...)
 	if err != nil {
@@ -494,7 +494,7 @@ func (c *MilvusCache) UpdateWithResponse(requestID string, responseBody []byte, 
 
 	// Milvus automatically includes the primary key in results but order is non-deterministic
 	// We requested ["model", "query", "request_body"], expect 3-4 columns (primary key may be auto-included)
-	// Strategy: Find the ID column (32-char hex string), then map remaining columns
+	// Match columns by name so their order and contents cannot change field identity.
 	if len(results) < 3 {
 		logging.Debugf("MilvusCache.UpdateWithResponse: unexpected result count: %d", len(results))
 		metrics.RecordCacheOperation("milvus", "update_response", "error", time.Since(start).Seconds())
@@ -502,37 +502,20 @@ func (c *MilvusCache) UpdateWithResponse(requestID string, responseBody []byte, 
 	}
 
 	var id, model, query, requestBody string
-	idColIndex := -1
-
-	// First pass: find the ID column (32-char hex string = MD5 hash)
-	for i := 0; i < len(results); i++ {
-		if col, ok := results[i].(*entity.ColumnVarChar); ok && col.Len() > 0 {
-			val := col.Data()[0]
-			if len(val) == 32 && isHexString(val) {
-				id = val
-				idColIndex = i
-				break
-			}
+	for _, result := range results {
+		col, ok := result.(*entity.ColumnVarChar)
+		if !ok || col.Len() == 0 {
+			continue
 		}
-	}
-
-	// Second pass: extract data fields in order, skipping the ID column
-	dataFieldIndex := 0
-	for i := 0; i < len(results); i++ {
-		if i == idColIndex {
-			continue // Skip the primary key column
-		}
-		if col, ok := results[i].(*entity.ColumnVarChar); ok && col.Len() > 0 {
-			val := col.Data()[0]
-			switch dataFieldIndex {
-			case 0:
-				model = val
-			case 1:
-				query = val
-			case 2:
-				requestBody = val
-			}
-			dataFieldIndex++
+		switch col.Name() {
+		case "id":
+			id = col.Data()[0]
+		case "model":
+			model = col.Data()[0]
+		case "query":
+			query = col.Data()[0]
+		case "request_body":
+			requestBody = col.Data()[0]
 		}
 	}
 
