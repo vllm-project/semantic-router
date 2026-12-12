@@ -42,6 +42,33 @@ Call it with (dict "root" . "suffix" "metrics").
 {{- end }}
 
 {{/*
+Create a release-unique name for the cluster-scoped RBAC objects.
+
+ClusterRoles and ClusterRoleBindings live outside any namespace, so two
+releases that share a release name in different namespaces would otherwise
+claim the same objects and the second install fails Helm's ownership check.
+When the joined "fullname.namespace" fits in 63 characters it is used as it
+is, so short installs keep readable names that stay the same on upgrade.
+A longer pair is shortened by truncating the fullname and the namespace
+separately and joining the pieces with dashes only. The verbatim form
+always carries the joining dot, while the shortened form never contains
+one, so the two forms are disjoint: no crafted namespace can make a short
+name land on a shortened one. Every shortened name ends with 8 characters
+of the sha256 of the full joined pair, so distinct installs stay distinct
+inside the shortened form too.
+*/}}
+{{- define "semantic-router.clusterRBACName" -}}
+{{- $name := printf "%s.%s" (include "semantic-router.fullname" .) .Release.Namespace -}}
+{{- if le (len $name) 63 -}}
+{{- $name -}}
+{{- else -}}
+{{- $hash := sha256sum $name | trunc 8 -}}
+{{- $base := printf "%s-%s" ((include "semantic-router.fullname" .) | trunc 35 | trimSuffix "-") (.Release.Namespace | trunc 18 | trimSuffix "-") -}}
+{{- printf "%s-%s" $base $hash -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "semantic-router.chart" -}}
