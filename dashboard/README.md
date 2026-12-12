@@ -159,6 +159,7 @@ Feature controls:
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
 | `DASHBOARD_ALLOWED_ORIGINS` | Comma-separated browser origins permitted for cookie-authenticated writes; default empty (own request origin only). See [Authentication and write safety](#authentication-and-write-safety). |
+| `DASHBOARD_PLAYGROUND_CLIENT_KEY_ENVS` | Comma-separated environment variable names the Dashboard may use for protected Playground calls. Inject the key values into the Dashboard process as secrets. |
 | `DASHBOARD_JWT_EXPIRY_HOURS` | Session JWT lifetime in hours; default `12`. |
 | `DASHBOARD_PLATFORM` | Platform branding, e.g. `rocm` for AMD GPU deployments; default empty. |
 | `DASHBOARD_STATUS_DB_PATH` | SQLite path for durable hourly service history. Empty selects `status.sqlite` beside `DASHBOARD_AUTH_DB_PATH`, which is `./data/status.sqlite` with the default auth path. |
@@ -174,6 +175,8 @@ Deployment facts, which have no flags:
 | `VLLM_SR_PUBLIC_REQUIRES_KEY` | `true` when clients of `VLLM_SR_PUBLIC_BASE_URL` must send an API key; **Get started** then puts the key in its snippets. It also does so whenever the listener itself checks client keys. |
 | `VLLM_SR_K8S_CONFIGMAP_NAME`, `VLLM_SR_K8S_CONFIGMAP_NAMESPACE` | The ConfigMap that backs the mounted Router config. With both set, the Dashboard saves and reads the config through the Kubernetes API; see [Config on Kubernetes](#config-on-kubernetes). |
 | `VLLM_SR_K8S_CONFIGMAP_KEY` | The key that holds the config in that ConfigMap; default `config.yaml`. |
+| `KUBERNETES_SERVICE_HOST` | Set in every Kubernetes pod. With it, or the service account's namespace file, Status reports the deployment as Kubernetes rather than Docker. |
+| `VLLM_SR_GATEWAY` | `standalone` when the Router serves the listeners itself, with no Envoy in front. Status then lists no Envoy service, `/api/settings` reports `gateway: "standalone"`, and no page or message names Envoy. Unset, the Dashboard assumes Envoy. |
 | `VLLM_SR_LOG_SPOOL_DIR` | A directory holding `router.log`, `envoy.log` and `dashboard.log`, such as the bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is set, and shows no request text, credential or email address: those fields and values are redacted before a line leaves the Dashboard. |
 | `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
 | `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
@@ -350,6 +353,14 @@ test request make a model answer and need `inference.run` (a model probe
 needs `evaluation.run`), so a viewer's Playground previews routes only.
 Previews are limited to 30 a minute per account and, behind
 `DASHBOARD_TRUSTED_PROXIES`, 120 a minute per network.
+
+When the connected Router supports `entrypoints[].client_auth`, a protected
+chat model is available in Playground to admins with both `inference.run` and
+`playground.protected.run`. The Dashboard uses the first usable `api_key_envs`
+reference listed in `DASHBOARD_PLAYGROUND_CLIENT_KEY_ENVS` and provisioned in its
+own environment. The key stays on the server. A missing key makes the model
+unavailable in Playground. A Router `401` reports a model authorization error
+and keeps the Dashboard session signed in.
 
 ### Self-service sign-up
 
@@ -616,6 +627,37 @@ The Dashboard's `/api/decision-model/capabilities` and
 standalone Engine, they use that Engine's `/v1/models` and `/v1/systemone` APIs.
 The native System One contract remains owned by the model runtime; request
 targets come from the connected service rather than a caller-supplied URL.
+
+### Routing memory
+
+**Observe → Routing memory** (`/observe/routing-memory`) shows how each
+session's routing memory shaped its decisions. It reads the Router's read-only
+routing-memory API through the management proxy and needs `replay.read`. The
+API serves labels and numbers only; no user or assistant text, and no hash
+that points at it, reaches the page.
+
+| Endpoint (under `/api/router`) | Page view |
+| --- | --- |
+| `GET /api/v1/observability/routing-memory/sessions` | the session list, filtered by `harness` and `min_turns` |
+| `GET /api/v1/observability/routing-memory/sessions/{ref}` | one session: summary, timeline, decision anatomy, segment graph and transition Sankey |
+| `GET /api/v1/observability/routing-memory/fleet?group_by=harness` | the fleet view: stickiness savings, switching, answer calibration and regret |
+| `GET /api/v1/observability/routing-memory/mock` | a deterministic synthetic session for development |
+
+- **Timeline.** Every track shares the turn axis: task segments, role and
+  type lanes, feedback, answer confidence, cache prefix and warm probability,
+  the utility of each action with the chosen one and its hysteresis band, the
+  model and effort, and the cost split. Idle gaps take space, and a gap past
+  the held model's cache TTL is marked. Hover a turn for its exact values;
+  click it, or use the arrow keys, to open its decision anatomy below.
+- **Decision anatomy.** The selected turn's inputs, a waterfall of an
+  action's utility (quality, then token, cache, latency, friction and
+  hysteresis costs) against the runner-up, the counterfactual costs and links
+  to the turn's Replay records.
+- **Charts** use colour-blind-safe palettes (Okabe–Ito for actions and costs,
+  Paul Tol's for models and segments), and each exports as SVG or PNG.
+- A Router that does not serve the API answers 404, and the page says so; its
+  **Preview with sample data** (`?sample=1`) draws a synthetic session and
+  fleet, labelled as such.
 
 ### Router API reference
 

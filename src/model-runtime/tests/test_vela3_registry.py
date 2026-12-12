@@ -20,9 +20,10 @@ from vllm_srun.families.vela3.vision_model import (
     GOLDEN_QUESTIONS,
 )
 from vllm_srun.plugins.base import PackageRef
-from vllm_srun.plugins.decisions import well_formed
+from vllm_srun.plugins.decisions import compare_answers, well_formed
 from vllm_srun.registry import builtin
 from vllm_srun.registry.artifacts import sha256_json
+from vllm_srun.supervision.readiness import GPU_TOLERANCE
 from vllm_srun.testing.vela3 import write_encoder_package
 from vllm_srun.testing.vela3v import write_vision_package
 
@@ -86,6 +87,9 @@ def test_every_entry_has_its_recorded_golden_answers() -> None:
     answers = vision.golden_answers["cpu"]
     assert set(answers) == {*GOLDEN_QUESTIONS, *GOLDEN_IMAGE_QUESTIONS}
     assert all(well_formed(answer) for answer in answers.values())
+    for model in MODELS:
+        cpu, cuda = model.golden_answers["cpu"], model.golden_answers["cuda:sm_90"]
+        assert compare_answers(cpu, cuda, GPU_TOLERANCE) == (len(cpu), len(cpu))
 
 
 def test_the_vela31_fast_pin_carries_the_released_renderer() -> None:

@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "89058cbbb57fd9b4aa273d7e18a28140910ba2b3"
+  source_commit: "eddfada667fb2fe53fba98f42c02c596d33e6590"
   source_file: "docs/tutorials/global/api-and-observability.md"
   outdated: false
 ---
@@ -174,6 +174,29 @@ global:
 未指定存储的配置，在其 `redis` 块指定了服务器（`address`、`cluster_addresses` 或 `config_path`）时使用 `redis`，与 `redis` 还是默认值时编写的配置一样；否则使用 `memory`，因此无需其他服务即可使用 Responses API。`vllm-sr serve` 会为其技术栈运行 Redis，并在配置未指定存储时选择它。
 
 `redis` 存储需要 `redis.address`（集群模式下为 `cluster_addresses`）。存储无法启动时，路由器仍会启动，记录 `response_api_store_init_failed`，并对每个 `/v1/responses` 请求返回 503 和错误码 `response_store_unavailable`。设置 `enabled: false` 则完全不提供 Responses API，请求返回 404。
+
+保留存储设置不变的配置重载会保留所有已存储的响应（两种后端皆然），因此 `previous_response_id` 链可以跨越重载继续。
+
+#### 加密已存储的 Responses
+
+已存储的响应包含对话文本。若不想让这些文本以明文存放在 Redis 中，可以在写入前对每条响应和会话记录进行加密封装：
+
+```yaml
+global:
+  services:
+    response_api:
+      store_backend: redis
+      encryption:
+        key_env: RESPONSES_ENCRYPTION_KEY
+        previous_key_env: RESPONSES_ENCRYPTION_KEY_PREVIOUS # 可选，轮换期间使用
+```
+
+- 每个字段填写一个环境变量名，该变量保存 32 字节密钥，可用 base64 或 hex 表示（例如 `openssl rand -base64 32`）。密钥本身不会出现在配置、日志或 dashboard 中。
+- 记录使用 AES-256-GCM 加密，并绑定到各自的 Redis 键，复制到其他键的记录无法解开。
+- 开启加密前写入的记录仍可读取，并会在下次写入时被加密，因此开启加密无需迁移。
+- 轮换密钥时，把当前密钥移到 `previous_key_env`，再设置新的 `key_env`；旧记录过期（`ttl_seconds`）后即可删除 `previous_key_env`。
+- 指定的变量未设置或不是 32 字节密钥时，存储会失败（503 `response_store_unavailable`），路由器绝不会退回写入明文记录。
+- 加密只作用于 `store_backend: redis`；内存存储从不离开进程。
 
 ### 可观测性 {#observability}
 

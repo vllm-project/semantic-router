@@ -173,7 +173,7 @@ func writeDeferredConfigResponse(w http.ResponseWriter, warnings []routerconfig.
 	w.WriteHeader(http.StatusAccepted)
 	response := map[string]any{
 		"status":  "persisted",
-		"message": "Configuration saved to the Kubernetes ConfigMap. Roll out the Router and Envoy deployments to activate it.",
+		"message": "Configuration saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
 	}
 	if len(warnings) > 0 {
 		response["warnings"] = warnings

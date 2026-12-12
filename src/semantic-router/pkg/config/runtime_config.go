@@ -325,6 +325,8 @@ type ResponseAPIConfig struct {
 	TTLSeconds   int                    `yaml:"ttl_seconds"`
 	MaxResponses int                    `yaml:"max_responses"`
 	Redis        ResponseAPIRedisConfig `yaml:"redis,omitempty"`
+	// Encryption seals what the Redis store keeps.
+	Encryption *ResponseAPIEncryptionConfig `yaml:"encryption,omitempty" json:"encryption,omitempty"`
 }
 
 // withDefaultStoreBackend resolves an omitted StoreBackend.
