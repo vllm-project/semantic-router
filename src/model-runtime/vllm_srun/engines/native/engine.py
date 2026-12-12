@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, TypeVar, cast
@@ -34,6 +34,7 @@ from ...plugins.base import (
     TreeOutput,
 )
 from ...scheduler.planner import padded
+from ...split import Split
 from . import fast, models, quantized
 from . import threads as adaptive_threads
 from .adapters import load_adapter_network
@@ -160,6 +161,9 @@ class NativeEngineModel(EngineModel):
         self.accelerator = accelerator
         self.device_info = device_info
         self.device = accelerator.torch_device(device_info)
+        self.tower_device = self.device
+        if options.split is not None:
+            self.device, self.tower_device = split_devices(options.split)
         self.spec = spec
         self.options = options
         # Gated adapters wrap the placed backbone's Linears before any view or layout copies them.
@@ -646,7 +650,7 @@ class NativeEngineModel(EngineModel):
         if images.features is not None:
             image_features = images.features.to(self.device)
         elif images.pixel_values is not None:
-            image_features = tower(images.pixel_values.to(self.device), images.grids)
+            image_features = self._tower(tower, images.pixel_values, images.grids)
         else:
             raise ValueError("image inputs need pixel values or features")
         video_inputs = (
@@ -1131,12 +1135,27 @@ class NativeEngineModel(EngineModel):
             raise ValueError(f"the {self.spec.name} model has no {name} tower")
         with torch.inference_mode(), self.autocast():
             if packed and self.packed_reason is None:
-                features: torch.Tensor = tower(
-                    pixel_values.to(self.device), grids, packed=True
-                )
-            else:
-                features = tower(pixel_values.to(self.device), grids)
-        return features
+                return self._tower(tower, pixel_values, grids, packed=True)
+            return self._tower(tower, pixel_values, grids)
+
+    def _tower(
+        self,
+        tower: nn.Module,
+        pixel_values: torch.Tensor,
+        grids: list[tuple[int, int, int]],
+        **options: Any,
+    ) -> torch.Tensor:
+        """The tower's features on the text model's device; the tower runs on its own (``EngineOptions.split``).
+
+        Triton kernels launch on the current device, so a tower on another GPU
+        runs with that GPU current.
+        """
+        apart = self.tower_device != self.device and self.tower_device.type == "cuda"
+        with torch.cuda.device(self.tower_device) if apart else nullcontext():
+            features: torch.Tensor = tower(
+                pixel_values.to(self.tower_device), grids, **options
+            )
+        return features.to(self.device)
 
     def encode(self, batch: EncoderBatch) -> EncoderOutput:
         """Hidden states at the batch's exits, through its branch if it names one.
@@ -1476,6 +1495,8 @@ class NativeEngine(Engine):
         device: DeviceInfo,
         options: EngineOptions,
     ) -> HostStacks:
+        if options.split is not None:
+            split_devices(options.split)
         if options.threads:
             torch.set_num_threads(options.threads)
         target = accelerator.torch_device(device)
@@ -1557,12 +1578,14 @@ class NativeEngine(Engine):
         options: EngineOptions,
     ) -> NativeEngineModel:
         target = accelerator.torch_device(device)
-        for module in (
-            stacks.backbone,
-            *stacks.branches.values(),
-            *stacks.towers.values(),
-        ):
+        towers = target
+        if options.split is not None:
+            target, towers = split_devices(options.split)
+        for module in (stacks.backbone, *stacks.branches.values()):
             module.to(target).eval()
+            quantized.prepare(module)
+        for module in stacks.towers.values():
+            module.to(towers).eval()
             quantized.prepare(module)
         kind = (
             spec.dtype.reduced_cpu if target.type == "cpu" else spec.dtype.reduced_gpu
@@ -1578,6 +1601,17 @@ class NativeEngine(Engine):
             kind if options.reduced_precision and spec.encoder else None,
             stacks.towers,
         )
+
+
+def split_devices(split: Split) -> tuple[torch.device, torch.device]:
+    """The text model's device and the towers' device of a split whose decoder layers share one device."""
+    stages = sorted(set(split.layers))
+    if len(stages) != 1:
+        raise ValueError(
+            f"a split puts the decoder layers on {len(stages)} devices; "
+            "the native engine runs them on one device until #8645"
+        )
+    return split.devices[stages[0]], split.devices[split.towers]
 
 
 def build_on_meta(spec: BackboneSpec) -> nn.Module:
