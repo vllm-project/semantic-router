@@ -173,7 +173,10 @@ class GatedLinear(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y: torch.Tensor = self.base(x)
+        return self.add_delta(x, self.base(x))
+
+    def add_delta(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """``y``, the base output for ``x``, plus each gated adapter's update on its rows."""
         groups = self.gate.active_groups(y.shape[0], y.device)
         if not groups:
             return y
