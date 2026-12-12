@@ -1527,6 +1527,7 @@ def build(
                 "delivery",
                 "by_task",
                 "reason",
+                "unknown_routes",
                 "undecidable_requests",
                 "unscored_requests",
             ):

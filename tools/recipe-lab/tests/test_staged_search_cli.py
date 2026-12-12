@@ -177,6 +177,16 @@ def enroll(trial, episodes=12, slots=("stage-one", "stage-two"), **protocol_fiel
         trial.base,
     ]
     enrollment = trial.run.cli("search-enroll", *common, "--allocation", allocation)
+    folder = trial.ledger.path.parent / "search-enrollments" / STUDY
+    put(
+        folder / f"{METHOD}-usage.json",
+        {
+            "schema": "recipe-lab-search-usage-v1",
+            "enrollment": enrollment["enrollment"],
+            "method": METHOD,
+            "calls": [],
+        },
+    )
     return protocol, common, enrollment
 
 

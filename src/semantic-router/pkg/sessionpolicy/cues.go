@@ -12,9 +12,15 @@ const (
 // answer with.
 const CueConfidence = 0.8
 
+// The pace question's options the cues stand in for.
+const (
+	PaceFaster = "faster"
+	PaceDeeper = "deeper"
+)
+
 // Cues are the session cues an instruction matched.
 type Cues struct {
-	Satisfied, Side, Back, Wrong bool
+	Satisfied, Side, Back, Wrong, Faster, Deeper bool
 }
 
 // WithCues fills a continuity or feedback answer the decision model did not
@@ -61,4 +67,19 @@ func Best(distribution map[string]float64) Answer {
 		}
 	}
 	return best
+}
+
+// PaceWithCues is the pace answer, or, when the decision model gave none,
+// the one the faster or the deeper cue stands in for. An instruction that
+// matches both asks for neither.
+func PaceWithCues(pace string, cues Cues) string {
+	switch {
+	case pace != "":
+		return pace
+	case cues.Faster && !cues.Deeper:
+		return PaceFaster
+	case cues.Deeper && !cues.Faster:
+		return PaceDeeper
+	}
+	return ""
 }

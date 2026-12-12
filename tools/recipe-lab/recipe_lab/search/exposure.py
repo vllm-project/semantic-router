@@ -663,12 +663,12 @@ def _delivery(parent, child, changes, limits, parent_sha, candidate_sha):
     }
 
 
-def _mark_partial(summary, reason):
+def _mark_partial(summary, reason, *, keep_observed_count=False):
     """Keep observed changes, but never certify an empty partial signature."""
     summary["partial"] = True
     if summary["changed_requests"] == 0:
         summary.update(
-            changed_requests=None,
+            changed_requests=0 if keep_observed_count else None,
             signature=None,
             delivery=None,
             route_digest=None,
@@ -799,6 +799,7 @@ def annotate(
         summary = {
             **entry,
             "changed_requests": len(changed_rows),
+            "unknown_routes": undecidable,
             "signature": sorted(row["request_id"] for row, _, _ in changed_rows),
             "exposure_seconds": round(
                 sum(row.get("duration_ms") or 0 for row, _, _ in changed_rows) / 1000,
@@ -864,7 +865,11 @@ def annotate(
             )
         if undecidable:
             summary["undecidable_requests"] = undecidable
-            _mark_partial(summary, "edited route cannot be decided on some requests")
+            _mark_partial(
+                summary,
+                "edited route cannot be decided on some requests",
+                keep_observed_count=True,
+            )
         entries.append(summary)
     result = {
         "schema": SCHEMA,

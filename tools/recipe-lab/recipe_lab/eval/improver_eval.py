@@ -538,6 +538,11 @@ def verify_holdout_sources(
         ),
         "native run does not match the frozen assignment",
     )
+    check(
+        native.get("assessment") == result["assessment"]
+        and native.get("seconds") == result["seconds"],
+        "native run assessment or duration differs from the exported outcome",
+    )
     if valid:
         check(
             result["assessment"] == "valid" and result["strict"] is row["strict"],

@@ -109,7 +109,10 @@ def leaf_state(recipe, row, condition):
         ):
             return None
         return False
-    declared = signal_definition(recipe, "systemone", name) or {}
+    declared = signal_definition(recipe, "systemone", name)
+    if declared is None:
+        # An undeclared signal cannot match; it is not an unanswered score.
+        return False
     question = declared.get("question") or {}
     question_type = question.get("type")
     label = condition.get("label")
@@ -172,6 +175,17 @@ def edited_leaf_reader(changed_cutoffs=()):
     return read
 
 
+def _decided(node, state):
+    if state is not None:
+        return state
+    policy = node.get("on_unknown")
+    if policy == "match":
+        return True
+    if policy in ("no_match", "skip"):
+        return False
+    return None
+
+
 def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
     """Evaluate one rule node; None means an unknown leaf made it undecidable."""
     if not isinstance(node, dict):
@@ -184,7 +198,7 @@ def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
         inner = node_state(
             recipe, row, children[0], unknown, evaluate_leaf=evaluate_leaf
         )
-        return None if inner is None else not inner
+        return _decided(node, None if inner is None else not inner)
     if operator in ("AND", "OR"):
         children = node.get("conditions") or []
         if not children:
@@ -198,13 +212,15 @@ def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
         if operator == "AND":
             if any(state is False for state in states):
                 return False
-            return None if any(state is None for state in states) else True
+            return _decided(
+                node, None if any(state is None for state in states) else True
+            )
         if any(state is True for state in states):
             return True
-        return None if any(state is None for state in states) else False
+        return _decided(node, None if any(state is None for state in states) else False)
     if operator is not None:
         return None
-    state = evaluate_leaf(recipe, row, node)
+    state = _decided(node, evaluate_leaf(recipe, row, node))
     if state is None:
         unknown[f"{node.get('type')}:{node.get('name')}"] = (
             unknown.get(f"{node.get('type')}:{node.get('name')}", 0) + 1
@@ -216,27 +232,43 @@ class UndecidableRouteError(ValueError):
     """A higher-priority rule could match before the recorded fallback."""
 
 
-def select(
+def select_status(
     recipe, row, unknown=None, *, require_decidable=False, evaluate_leaf=leaf_state
 ):
-    """Return the first matching decision in priority order, or None."""
+    """Return the chosen decision and whether a higher-priority rule was undecided."""
     decisions = recipe.get("decisions") or []
     unknown = {} if unknown is None else unknown
     ordered = sorted(
         enumerate(decisions), key=lambda item: (-item[1].get("priority", 0), item[0])
     )
+    undecided = False
     for _, decision in ordered:
         rules = decision.get("rules")
         if not rules:
-            return decision
+            return decision, undecided
         state = node_state(recipe, row, rules, unknown, evaluate_leaf=evaluate_leaf)
-        if state is None and require_decidable:
-            raise UndecidableRouteError(
-                f"cannot replay decision {decision.get('name')}"
-            )
         if state is True:
-            return decision
-    return None
+            return decision, undecided
+        if state is None:
+            if require_decidable:
+                raise UndecidableRouteError(
+                    f"cannot replay decision {decision.get('name')}"
+                )
+            undecided = True
+    return None, undecided
+
+
+def select(
+    recipe, row, unknown=None, *, require_decidable=False, evaluate_leaf=leaf_state
+):
+    """Return the first matching decision in priority order, or None."""
+    return select_status(
+        recipe,
+        row,
+        unknown,
+        require_decidable=require_decidable,
+        evaluate_leaf=evaluate_leaf,
+    )[0]
 
 
 def _model(decision):

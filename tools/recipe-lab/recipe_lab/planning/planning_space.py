@@ -2,6 +2,8 @@
 
 import re
 
+import yaml
+
 from recipe_lab.actions import condition_action, rule_branch_action, semantic_space
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
@@ -821,12 +823,16 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
     }
 
 
-def build_space(doc, *, public_model, strong, fast, semantic_scores=None):
+def build_space(
+    doc, *, public_model, strong, fast, semantic_scores=None, rendered=None
+):
     """Enumerate the active configuration, recorded handoffs and observed cutoffs.
 
     `semantic_scores` maps each SystemOne signal to the scores observed in a
     signal-evidence packet. It only decides which direct-predicate cutoff
-    classes are declared; it never changes the recipe.
+    classes are declared; it never changes the recipe. ``rendered`` optionally
+    receives the exact candidate YAML for casebook references that the current
+    planner can materialize but not classify as a count handoff.
     """
     recipe = require_isolated(doc, public_model)
     cards = _model_cards(doc, strong, fast)
@@ -866,6 +872,12 @@ def build_space(doc, *, public_model, strong, fast, semantic_scores=None):
             child = render_handoff(doc, **args, threshold=ref["lower"])
             candidate = extract_candidate(child, **args)
             candidate.update(id=ref["id"], source=case_id)
+            # Carry the rendered bytes so a non-count shape still has a
+            # materialized candidate for a paired gateway probe.
+            if rendered is not None:
+                rendered[ref["id"]] = yaml.safe_dump(
+                    child, sort_keys=False, allow_unicode=True
+                )
             candidates.append(candidate)
     inventory = _inventory(
         doc, recipe, cards, public_model, semantic_scores=semantic_scores

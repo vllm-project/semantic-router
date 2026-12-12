@@ -260,10 +260,16 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
         for path, raw in files
         if space_mapping(raw).get("action") != "joint_edit"
     ]
+    rendered = {}
     packet = getattr(args, "signal_evidence", None)
     scores = semantic_space.read_scores(packet, scope=scope) if packet else None
     space = build_space(
-        doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
+        doc,
+        public_model=public,
+        strong=strong,
+        fast=fast,
+        semantic_scores=scores,
+        rendered=rendered,
     )
     if files:
         space["edit_spaces"] = declared
@@ -285,7 +291,7 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
     cards = model_cards(doc)
     recipe = require_isolated(doc, public)
     candidates = list(space["candidates"])
-    configs = {}
+    configs = {key: value.encode("utf-8") for key, value in rendered.items()}
     from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
     from recipe_lab.search.exposure import automatic_spaces  # noqa: PLC0415
 

@@ -258,10 +258,12 @@ func assertTheContinuityQuestionKeepsContinuations(t *testing.T, raw json.RawMes
 	continuity := assertQuotes(t, "continuity", raw, map[string][]string{
 		"continues": {`"Good. Continue with the tests"`, `"Now the docs for it"`, `"Next section"`, `"Still fails, fix it"`},
 		"related":   {`"Now add metrics to the server that uses it"`},
-		"returns":   {`"Back to the cache module: add eviction"`},
+		"returns:1": {`"Back to the cache module: add eviction"`, "the earlier task listed as [1], the most recent", "any earlier task when none are listed"},
+		"returns:2": {"the earlier task listed as [2]"},
+		"returns:3": {"the earlier task listed as [3]"},
 		"new":       {"even a short one", `"Unrelated quick question: what does HTTP 429 mean? One sentence."`},
 	})
-	for _, rule := range []string{"Approval or criticism of the previous answer does not change the task", "With no previous instruction, the answer is new"} {
+	for _, rule := range []string{"Approval or criticism of the previous answer does not change the task", "With no previous instruction, the answer is new", "returns:1 when no tasks are listed"} {
 		if !strings.Contains(continuity.Instructions, rule) {
 			t.Errorf("the continuity instructions do not say %q: %q", rule, continuity.Instructions)
 		}

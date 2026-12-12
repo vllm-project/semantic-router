@@ -347,12 +347,12 @@ recipes:
 三个片段询问智能体会话的一条指令对服务该会话的模型意味着什么。它们读取上面的输入，即以一段文本读取 `history_turns: 1`，所以该阶段在这条指令的那一次调用中提出它们：
 
 - [`pace.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/pace.yaml)：指令是否明确要求更快或更少深度（`faster`），要求更仔细的推理（`deeper`），或两者都不要求（`normal`）。
-- [`continuity.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/continuity.yaml)：它是延续前一条指令的任务（`continues`），开始同一目标下的新子任务（`related`），回到前一条指令之前的任务（`returns`），还是开始一个无关的任务或另一个话题的问题（`new`）。
+- [`continuity.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/continuity.yaml)：它是延续前一条指令的任务（`continues`），开始同一目标下的新子任务（`related`），回到前一条指令之前的任务（`returns:1` 到 `returns:3`，按该任务在会话记忆的更早任务列表中的编号），还是开始一个无关的任务或另一个话题的问题（`new`）。
 - [`feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml)：它是说前一个回答是错的（`negative-explicit`），没明说但表明回答没有达到要求（`negative-implicit`），认可它（`positive`），还是没有评价它（`neutral`）。
 
 每个选项都引用了它的提示语，以及措辞所针对的反例。"Good. Continue with the tests" 既延续任务，也认可回答。提到失败的任务（例如 "fix anything that fails"）并没有评价回答。另一个话题的简短问题是新任务。
 
-决策模型没有给出答案时，决策仍可读取对话。[`conversation`](heuristic/conversation#read-how-the-turn-is-going) 事实统计失败的工具结果与测试运行、打断以及重复的指令。[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中锚定的提示语以英文和中文识别认可、旁支问题、回到之前的任务、抱怨以及换一种方法的要求。其中 `wrong_cue` 指向上一个回答，如 "that's wrong" 或 "still fails"，所以提到失败的任务不会匹配它。让会话在延续时保持其模型的决策，可以读取答案，并只在没有答案时读取提示语：
+决策模型没有给出答案时，决策仍可读取对话。[`conversation`](heuristic/conversation#read-how-the-turn-is-going) 事实统计失败的工具结果与测试运行、打断以及重复的指令。[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中锚定的提示语以英文和中文识别认可、旁支问题、回到之前的任务、抱怨、换一种方法的要求，以及要求更快或更仔细推理的请求。其中 `wrong_cue` 指向上一个回答，如 "that's wrong" 或 "still fails"，所以提到失败的任务不会匹配它。让会话在延续时保持其模型的决策，可以读取答案，并只在没有答案时读取提示语：
 
 ```yaml
 recipes:
@@ -364,7 +364,7 @@ recipes:
           question:
             type: choice
             instructions: How does the current instruction relate to the task the previous instruction asked for?
-            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
           input: {history_turns: 1, render: text, max_state_bytes: 8000}
       keywords:
         # Shortened; the whole cue is in session-cues.yaml.

@@ -1,0 +1,73 @@
+"""The ``rms_norm`` slot: its reference keeps the norms' answers, its invariant variant keeps each row's."""
+
+from __future__ import annotations
+
+import pytest
+import torch
+import torch.nn.functional as F
+from vllm_srun.accel.cuda import CUDAAccelerator
+from vllm_srun.accel.kernels import INVARIANT, rms_norm_ref
+from vllm_srun.engines.native.models.common import (
+    GatedRMSNorm,
+    RMSNorm,
+    ZeroCenteredRMSNorm,
+)
+
+EPS = 1e-6
+
+
+def transformers_norm(kind: str, x, weight, gate):
+    """The Transformers 5.17 Qwen3 and Qwen3.5 norms the modules reproduce."""
+    hidden = x.to(torch.float32)
+    hidden = hidden * torch.rsqrt(hidden.pow(2).mean(-1, keepdim=True) + EPS)
+    if kind == "zero":
+        return (hidden * (1.0 + weight.float())).type_as(x)
+    hidden = weight * hidden.to(x.dtype)
+    if kind == "gated":
+        return (hidden * F.silu(gate.to(torch.float32))).to(x.dtype)
+    return hidden
+
+
+@pytest.mark.parametrize("kind", ["rms", "zero", "gated"])
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_the_reference_slot_keeps_each_norms_answers(kind, dtype):
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, 256, generator=generator).to(dtype) * 3
+    gate = torch.randn(3, 5, 256, generator=generator).to(dtype)
+    module = {"rms": RMSNorm, "zero": ZeroCenteredRMSNorm, "gated": GatedRMSNorm}[kind](
+        256, EPS
+    )
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    assert module.normalize is rms_norm_ref
+    with torch.no_grad():
+        out = module(x, gate) if kind == "gated" else module(x)
+    assert torch.equal(out, transformers_norm(kind, x, module.weight, gate))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("columns", [128, 256, 1024, 1025, 1500, 2048, 4096, 5120])
+@pytest.mark.parametrize("strided", [False, True])
+def test_the_invariant_variant_answers_each_row_the_same_in_any_batch(columns, strided):
+    accelerator = CUDAAccelerator()
+    if not accelerator.available():
+        pytest.skip("needs a CUDA GPU")
+    device = accelerator.devices()[0]
+    kernels = accelerator.kernels(device)
+    kernels.use_variants({"rms_norm": INVARIANT})
+    if kernels.select("rms_norm").source != "triton":
+        pytest.skip("needs Triton on Ampere or newer")
+    normalize = kernels("rms_norm")
+    generator = torch.Generator().manual_seed(0)
+    full = torch.randn(8192, columns * (2 if strided else 1), generator=generator)
+    x = (full.to(torch.bfloat16) * 3).to(accelerator.torch_device(device))[:, :columns]
+    alone = torch.cat([normalize(x[row : row + 1], EPS) for row in range(16)])
+    torch.testing.assert_close(alone, rms_norm_ref(x[:16], EPS))
+    for rows in (2, 8, 15, 16, 17, 100, 1024, 8192):
+        batch = normalize(x[:rows], EPS)
+        assert batch.dtype == torch.float32
+        assert torch.equal(batch[: min(rows, 16)], alone[: min(rows, 16)])
+        assert torch.equal(batch[rows - 1 :], normalize(x[rows - 1 : rows], EPS))
+    assert normalize(x[:0], EPS).shape == (0, columns)
+    padded = normalize(x[: 4 * 64].view(4, 64, columns), EPS)
+    assert torch.equal(padded[0, :16], alone)

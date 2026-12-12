@@ -2,6 +2,7 @@
 
 import copy
 
+import pytest
 from recipe_lab.search import rule_replay
 
 RECIPE = {
@@ -303,6 +304,36 @@ def test_empty_or_matches_nothing():
         is False
     )
     assert rule_replay.select({"decisions": []}, observed) is None
+
+
+def test_edited_cutoff_respects_unknown_policy_during_strict_replay():
+    recipe = copy.deepcopy(RECIPE)
+    rules = {
+        "operator": "AND",
+        "conditions": [{"type": "systemone", "name": "tool_use"}],
+    }
+    high = {"name": "tool", "priority": 10, "rules": rules}
+    fallback = {"name": "fallback"}
+    recipe["decisions"] = [high, fallback]
+    evidence = row(signals={"decision": ["tool_use"]})
+    read = rule_replay.edited_leaf_reader({"tool_use"})
+
+    assert rule_replay.select_status(recipe, evidence) == (high, False)
+    assert rule_replay.select_status(recipe, evidence, evaluate_leaf=read) == (
+        fallback,
+        True,
+    )
+    with pytest.raises(rule_replay.UndecidableRouteError, match="tool"):
+        rule_replay.select(recipe, evidence, require_decidable=True, evaluate_leaf=read)
+    for policy, expected in (
+        ("match", high),
+        ("no_match", fallback),
+        ("skip", fallback),
+    ):
+        rules["on_unknown"] = policy
+        assert rule_replay.select_status(
+            recipe, evidence, require_decidable=True, evaluate_leaf=read
+        ) == (expected, False)
 
 
 def test_recorded_noul_membership_survives_branch_removal_but_not_cutoff_changes():

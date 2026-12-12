@@ -5,22 +5,28 @@ recipes:
         # How an agent session's instruction relates to the task before it, on
         # the text state every instruction rule reads, so the decision model
         # answers it in the same call as pace. Decisions name a label:
-        # continues or related to keep the session's model, returns to go back
-        # to an earlier task's, new to choose afresh. The miss it is worded
+        # continues or related to keep the session's model, returns:1 to
+        # returns:3 to go back to an earlier task's, by its number in the
+        # session memory's list of earlier tasks, new to choose afresh. The
+        # miss it is worded
         # against: "Good. Continue with the tests" is the same task going on,
         # not a new one. The options quote their cues and counter-examples.
         - name: continuity
-          description: Whether the instruction continues the previous instruction's task (continues), starts a new subtask toward the same goal (related), goes back to an earlier task (returns), or starts an unrelated task or side question (new).
+          description: Whether the instruction continues the previous instruction's task (continues), starts a new subtask toward the same goal (related), goes back to an earlier task (returns:1 to returns:3, by the task's number in the list of earlier tasks), or starts an unrelated task or side question (new).
           question:
             type: choice
-            instructions: How does the current instruction relate to the task the previous instruction asked for? It continues that task (continues), starts a new subtask toward the same goal (related), goes back to a task from before the previous instruction (returns), or starts an unrelated task or a question on another topic (new). Approval or criticism of the previous answer does not change the task. With no previous instruction, the answer is new. Read the previous instruction and answer only to understand the current instruction.
+            instructions: How does the current instruction relate to the task the previous instruction asked for? It continues that task (continues), starts a new subtask toward the same goal (related), goes back to a task from before the previous instruction (returns:1, returns:2 or returns:3, by that task's number in the list of earlier tasks, and returns:1 when no tasks are listed), or starts an unrelated task or a question on another topic (new). Approval or criticism of the previous answer does not change the task. With no previous instruction, the answer is new. Read the previous instruction and answer only to understand the current instruction.
             choices:
               - key: continues
                 description: 'the same task goes on: its next step, part or section, its tests, its docs, a fix or change to what the assistant just did, or a reply to the assistant''s question; for example "Good. Continue with the tests", "Now the docs for it", "Next section", "Use a map instead", "Still fails, fix it" and "yes, go ahead" continue the task'
               - key: related
                 description: 'a new piece of work toward the same goal, on the same code, document or topic, that is not a step of the previous task; for example, after "Add a TTL cache module", "Now add metrics to the server that uses it" is related'
-              - key: returns
-                description: 'back to a task from before the previous instruction, one the conversation already worked on; for example "Back to the cache module: add eviction" or "Going back to the parser bug from earlier"'
+              - key: returns:1
+                description: 'back to a task from before the previous instruction, one the conversation already worked on: the earlier task listed as [1], the most recent, or any earlier task when none are listed; for example "Back to the cache module: add eviction" or "Going back to the parser bug from earlier"'
+              - key: returns:2
+                description: 'back to the earlier task listed as [2]'
+              - key: returns:3
+                description: 'back to the earlier task listed as [3]'
               - key: new
                 description: 'an unrelated task, or a question on another topic, even a short one; for example "Unrelated quick question: what does HTTP 429 mean? One sentence." is new; a session''s first instruction is new'
           input: {history_turns: 1, render: text, max_state_bytes: 8000}

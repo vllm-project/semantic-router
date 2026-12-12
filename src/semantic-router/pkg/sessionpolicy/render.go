@@ -12,7 +12,7 @@ const summaryEarlierTasks = 3
 
 // Summary is the memory's lines for the decision model's questions about the
 // current instruction: the open task and up to three earlier ones, most
-// recent first, each with its labels and the first sentence of its opening
+// recent first and numbered 1 to 3, each with its labels and the first sentence of its opening
 // instruction when Resolve found it (at most excerptBytes of it). The lines
 // are rendered for one call and never stored. A memory with no task yet has
 // none.
@@ -25,20 +25,17 @@ func (m *Memory) Summary(openers map[int]string, excerptBytes int) string {
 		return ""
 	}
 	var lines []string
-	lines = append(lines, fmt.Sprintf("Active task (task %d, %s): %s", open.ID,
-		plural(m.instructionsOn(open.ID), "instruction"), m.labels(open)))
+	lines = append(lines, fmt.Sprintf("Active task (%s): %s", plural(m.instructionsOn(open.ID), "instruction"), m.labels(open)))
 	lines = append(lines, "  "+opening(openers, open.ID, excerptBytes))
 	if outcome := m.lastOutcome(open.ID); outcome != "" {
 		lines = append(lines, "  last outcome: "+outcome)
 	}
-	earlier := m.closedByRecency()
-	if len(earlier) > summaryEarlierTasks {
-		earlier = earlier[:summaryEarlierTasks]
-	}
-	if len(earlier) > 0 {
+	// The earlier tasks are numbered by their place in the list, as the
+	// continuity answers returns:1 to returns:3 name them.
+	if earlier := m.earlierTasks(); len(earlier) > 0 {
 		lines = append(lines, "Earlier tasks:")
-		for _, segment := range earlier {
-			lines = append(lines, fmt.Sprintf("  [%d] %s; %s", segment.ID, m.labels(segment), opening(openers, segment.ID, excerptBytes)))
+		for position, segment := range earlier {
+			lines = append(lines, fmt.Sprintf("  [%d] %s; %s", position+1, m.labels(segment), opening(openers, segment.ID, excerptBytes)))
 		}
 	}
 	return strings.Join(lines, "\n")

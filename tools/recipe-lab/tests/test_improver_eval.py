@@ -209,7 +209,16 @@ class ImproverEvalTest(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.cli(*args)
 
-    def rewrite(self, manifest, index, *, episode=None, grade_correct=None):
+    def rewrite(
+        self,
+        manifest,
+        index,
+        *,
+        episode=None,
+        grade_correct=None,
+        native_assessment=None,
+        native_seconds=None,
+    ):
         root = self.trial.root
         scores = root / "scores.json"
         rows = fixtures.get(scores)
@@ -217,10 +226,12 @@ class ImproverEvalTest(unittest.TestCase):
         if episode is not None:
             row["episode_sha256"] = episode
         native = root / f"native-{index}.json"
-        fixtures.put(
-            native,
-            dict(fixtures.get(native), episode_sha256=row["episode_sha256"]),
-        )
+        native_row = dict(fixtures.get(native), episode_sha256=row["episode_sha256"])
+        if native_assessment is not None:
+            native_row["assessment"] = native_assessment
+        if native_seconds is not None:
+            native_row["seconds"] = native_seconds
+        fixtures.put(native, native_row)
         outcome = root / f"end-{index}.json"
         result = fixtures.get(outcome)
         result["episode_sha256"] = row["episode_sha256"]
@@ -335,6 +346,8 @@ class ImproverEvalTest(unittest.TestCase):
                     "instruction_sha256": row["instruction_sha256"],
                     "policy_sha256": row["policy_sha256"],
                     "controls_sha256": row["controls_sha256"],
+                    "assessment": "invalid" if row is aborted else "valid",
+                    "seconds": row["seconds"],
                 },
             )
             result = {
@@ -833,6 +846,11 @@ class ImproverEvalTest(unittest.TestCase):
         self.rewrite(manifest, 0, episode=dev_episode)
         self.invalid(*args)
         self.rewrite(manifest, 0, episode=digest(b"fresh-holdout"))
+        self.rewrite(manifest, 0, native_assessment="invalid")
+        self.invalid(*args)
+        self.rewrite(manifest, 0, native_assessment="valid", native_seconds=1)
+        self.invalid(*args)
+        self.rewrite(manifest, 0, native_seconds=20)
         self.rewrite(manifest, 0, grade_correct=False)
         self.invalid(*args)
 

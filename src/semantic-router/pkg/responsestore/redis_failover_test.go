@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -134,6 +135,8 @@ func TestRedisStoreBoundsInFlightRead(t *testing.T) {
 
 func TestTransientRedisError(t *testing.T) {
 	dial := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}
+	// Go's dial timeout also matches context.DeadlineExceeded.
+	dialTimeout := &net.OpError{Op: "dial", Net: "tcp", Err: fmt.Errorf("i/o timeout: %w", context.DeadlineExceeded)}
 	read := &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}
 	discovery := errors.New("redis: all sentinels specified in configuration are unreachable: EOF")
 	for _, tc := range []struct {
@@ -143,6 +146,8 @@ func TestTransientRedisError(t *testing.T) {
 		want       bool
 	}{
 		{"a dial never reached Redis", dial, false, true},
+		{"a dial that timed out never reached Redis", dialTimeout, false, true},
+		{"the caller's own deadline", context.DeadlineExceeded, true, false},
 		{"wrapped discovery error on a read", fmt.Errorf("reading response: %w", discovery), true, true},
 		{"write error only mentioning discovery", errors.New("unknown write outcome after " + discovery.Error()), false, false},
 		{"a read may have been applied", read, false, false},
@@ -154,4 +159,25 @@ func TestTransientRedisError(t *testing.T) {
 	} {
 		require.Equal(t, tc.want, transientRedisError(tc.err, tc.idempotent), tc.name)
 	}
+}
+
+// A create whose first attempt landed but whose answer was lost in a failover
+// succeeds when it is sent again, since a response ID is never reused; a create
+// that finds its key on the first attempt is still a conflict.
+func TestRedisStoreCreateSurvivesALostAnswer(t *testing.T) {
+	store, primary := failoverStore(t, 5*time.Second)
+	ctx := context.Background()
+	key := store.buildKey(ResponseKeyPrefix + "resp_landed")
+	var first atomic.Bool
+	first.Store(true)
+	primary.Server().SetPreHook(func(peer *server.Peer, cmd string, args ...string) bool {
+		if strings.EqualFold(cmd, "SET") && len(args) > 0 && args[0] == key && first.CompareAndSwap(true, false) {
+			_ = primary.Set(key, "{}")
+			peer.WriteError("READONLY You can't write against a read only replica.")
+			return true
+		}
+		return false
+	})
+	require.NoError(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_landed"}))
+	require.ErrorIs(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_landed"}), ErrAlreadyExists)
 }
