@@ -1983,6 +1983,25 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "DecisionFreshGate": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "otherwise": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "DecisionLearningAdaptationConfig": {
       "properties": {
         "mode": {
@@ -2395,6 +2414,9 @@
         "value_usd": {
           "type": "number",
           "minimum": 0
+        },
+        "fresh_gate": {
+          "$ref": "#/$defs/DecisionFreshGate"
         }
       },
       "additionalProperties": false,
@@ -6997,6 +7019,31 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "SessionFreshGateConfig": {
+      "properties": {
+        "calibration_id": {
+          "type": "string"
+        },
+        "score_threshold": {
+          "type": "number",
+          "maximum": 2,
+          "minimum": -1
+        },
+        "type_threshold": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
+        "code_harnesses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "SessionMemoryConfig": {
       "properties": {
         "ttl_seconds": {
@@ -7057,6 +7104,9 @@
         },
         "failover": {
           "$ref": "#/$defs/SessionFailoverConfig"
+        },
+        "fresh_gate": {
+          "$ref": "#/$defs/SessionFreshGateConfig"
         }
       },
       "additionalProperties": false,

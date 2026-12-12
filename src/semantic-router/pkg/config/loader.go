@@ -616,7 +616,11 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 	}
 	if session, ok := raw["session_policy"]; ok {
 		sessionMap := nestedStringMap(session)
-		if err := rejectUnknownMapFields(prefix+".session_policy", sessionMap, []string{"enabled", "mode", "memory", "questions", "cues", "calibration_id", "priors_file", "priors", "value_usd", "margin_usd", "failover"}); err != nil {
+		if err := rejectUnknownMapFields(prefix+".session_policy", sessionMap, []string{"enabled", "mode", "memory", "questions", "cues", "calibration_id", "priors_file", "priors", "value_usd", "margin_usd", "failover", "fresh_gate"}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.fresh_gate", nestedStringMap(sessionMap["fresh_gate"]),
+			[]string{"calibration_id", "score_threshold", "type_threshold", "code_harnesses"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(prefix+".session_policy.memory", nestedStringMap(sessionMap["memory"]),
