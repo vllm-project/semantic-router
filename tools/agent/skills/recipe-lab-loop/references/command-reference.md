@@ -423,10 +423,16 @@ document; report delivery goes to stderr.
   references. Assignment-bound dev measurements stay withheld until their
   completed `--schedule-card` releases them.
 - `recipe-lab loop plan-space --config C --public-model M --strong S
-  --fast F [--anchor A] [--reference R] [--edit-space FILE]`
+  --fast F [--anchor A] [--reference R] [--edit-space FILE]
+  [--signal-evidence PACKET]`
   Inventory the deployed recipe, provider limits, active routing and the
-  supported bounded edits (tool-result window, first-tool model, SystemOne
-  depth), with candidate/reproducible-reference handoffs.
+  supported bounded edits (tool-result window, first-tool model, direct or
+  ordered SystemOne depth, decision rank, choice label, projection boundary),
+  with candidate/reproducible-reference handoffs. The top level reports
+  `supported` and `unsupported_reasons`, so a template with no editable target
+  is not read as "nothing to change". `--signal-evidence` replays each editable
+  rank, choice and first-tool class over the recorded requests and reports
+  `changed_requests` with `parent_mismatches`.
 - `recipe-lab loop plan-dev --base ID --fast F [--anchor A] [--prefixes ID]
   [--comparison ID] [--depth-evidence FILE] [--out-candidate C]
   [--probe-receipt R] [--probe-config C]`
@@ -436,9 +442,11 @@ document; report delivery goes to stderr.
   `--probe-receipt` verifies fixture/real gateway evidence for the emitted
   candidate; the passing report can enter a `recipe-lab-schedule-v2` card.
 - `recipe-lab loop propose --base ID (--recipe R | --space S
-  [--upper N | --first-tool-model M]) --out C`
+  [--upper N | --first-tool-model M | --decision-priority N |
+  --choice-label KEY | --projection-band VALUE]) --out C`
   Materialize one scoped edit: replace only the target recipe, or apply a
-  pinned edit-space action (window bound or first-tool destination).
+  pinned edit-space action (tool-result window, first-tool destination,
+  decision rank, choice label or projection boundary).
   Sibling recipes, providers and entrypoints are preserved.
 - `recipe-lab loop signature --base ID --prefixes ID --space S --upper N
   --candidate C`
@@ -466,6 +474,14 @@ document; report delivery goes to stderr.
   [--disposition keep-baseline|advance-to-holdout] [--reason R]
   [--schedule-card CARD]`
   Record the paired strict/task-timing comparison (as in the paired slice).
+
+- `recipe-lab signal-evidence --records REPLAYS.jsonl --output PACKET.json`
+  (or `--management-url URL`) normalizes router replay records into one
+  deterministic `recipe-lab-signal-evidence-v1` packet: per request the
+  matched decision, the selected model, the duration, the published
+  `systemone:<question>[:<label>]` values and projection scores. Records that
+  did not carry those facts are counted under `coverage.excluded` with a
+  reason, never read as observed values.
 
 ## Notes
 

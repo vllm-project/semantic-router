@@ -32,6 +32,7 @@ global:
 | `--dtype` | `dtype` | `auto` | Precision the model computes in: `auto`, `float32`, `bfloat16` or `float16`. |
 | `--enable-shared-context`, `--no-enable-shared-context` | `enable_shared_context` | the model family's | Compute the shared state of a multi-question decision request once. |
 | `--max-model-len` | `max_model_len` | the package's limit | Most input tokens one question of a Decision model may have; lowers the package's limit ([below](#input-limit)). |
+| `--layer-yield-tokens` | not yet | `0` (off) | Lets a long forward pause between its layers so waiting short requests run first ([below](#layer-yields)). |
 
 ## Batching
 
@@ -250,6 +251,55 @@ global:
   fails that check at startup, and the reason names `max_model_len`.
 - **A prompt within the limit can still run out of memory.** That forward fails
   as out of memory, as it does without the argument.
+
+## Layer yields
+
+The scheduler already lets a short request overtake a long one between
+forwards. A long Decision 3.0 state, though, is one forward: a request that
+arrives just after it starts waits for all of it. `--layer-yield-tokens` lets
+that forward pause between its layers:
+
+```bash
+vllm-srun serve vllm-sr/d3-ultra-NVFP4 --device cuda:0 --layer-yield-tokens 1024
+```
+
+It is a `vllm-srun serve` flag and a `--models` entry field. The Router's
+deployments do not take it yet, so a Router-managed runtime runs without it.
+
+- **Which forwards pause.** A batch of more tokens than the setting may pause
+  after each of its layers. It then runs the waiting batches whose requests are
+  expected to finish before it, and continues. Work queued after its expected
+  finish waits for it.
+- **The long requests pay for it.** On a GB10 serving d3-ultra-NVFP4 at 0.95
+  requests a second, 90% one-question requests (266 tokens) and 10% 3.7K-token
+  states, `--layer-yield-tokens 1024` took the short requests' p50 from 1,783
+  to 440 ms and p90 from 4,007 to 2,769 ms, and the long requests' p50 from
+  4,192 to 6,131 ms. Short p99 stayed near 5.1 s: those requests arrive behind
+  a second long forward, which they may not overtake. Device time is unchanged.
+- **Set it above the size of the requests that should go first.** A batch of
+  more tokens than the setting never runs inside a pause. The setting counts
+  tokens, not time, so the same value holds on every device: a one-question
+  Decision 3.0 Ultra request is about 270 tokens.
+- **Answers are unchanged.** Every layer still runs once on the same inputs; a
+  paused forward answers bit for bit as one that never paused.
+- **A forward that may pause runs without a CUDA graph**, since a replay
+  cannot stop. Smaller batches keep their graphs. Where NVFP4 graphs take
+  FlashInfer's product, which rounds otherwise than the eager one, a forward
+  within the graphs' token limit keeps its graph and does not pause.
+- **One level only.** The work a paused forward runs never pauses itself. A
+  batch that runs out of device memory beside a paused forward answers
+  `overloaded` (HTTP 429), and that forward runs to its end without pausing again.
+- **Its own time.** The forward's `forward` phase (`Server-Timing`) and the
+  costs per token the scheduler and Decision 3.0's batch budget learn exclude
+  the work it ran while paused;
+  that time counts as the request's `queue`. In a JSON answer's `meta`,
+  `queue_ms` ends when the request reaches the scheduler and `compute_ms` runs
+  from there to its answer, so it includes the work a paused forward ran.
+  `vllm_srun_layer_yields` counts the pauses.
+- **Decision 3.0's state-once forwards pause**, with or without images and
+  readouts. Other models and forwards run as before.
+- **CUDA only for now.** Any other device refuses a nonzero setting at
+  startup until a run of its own passes.
 
 ## Faster kernels at the published precision
 

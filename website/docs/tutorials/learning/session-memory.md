@@ -354,8 +354,10 @@ remembers:
 
 - **The request's fallback** tries the candidates on another vendor first,
   nearest in rung to the step that failed, then the rest in the decision's
-  order. A model's vendor is its primary backend, the one its circuit breaker
-  counts, so every model behind one gateway route shares it.
+  order. A model's vendor is its card's publisher (`providers.models[].publisher`,
+  or its catalog card's), so an error from one vendor leaves the others behind
+  the same gateway route alone. A model whose card names no publisher counts
+  its primary backend, the one its circuit breaker counts.
 - **The session keeps off the vendor** for `cooldown_seconds`: a selection
   that lands on it moves to the nearest-rung candidate on another vendor of
   the decision's ladder, and an instruction held on one of its models is not
