@@ -94,8 +94,10 @@ func (d *Deployer) Install(ctx context.Context, opts InstallOptions) error {
 
 // Rollback restores the specified revision and waits for its resources.
 func (d *Deployer) Rollback(ctx context.Context, opts InstallOptions, revision string) error {
-	output, err := d.runHelmCommand(ctx, []string{"rollback", opts.ReleaseName, revision,
-		"--namespace", opts.Namespace, "--kubeconfig", d.KubeConfig, "--wait", "--timeout", opts.Timeout})
+	output, err := d.runHelmCommand(ctx, []string{
+		"rollback", opts.ReleaseName, revision,
+		"--namespace", opts.Namespace, "--kubeconfig", d.KubeConfig, "--wait", "--timeout", opts.Timeout,
+	})
 	if err != nil {
 		return fmt.Errorf("roll back Helm release: %w: %s", err, strings.TrimSpace(output))
 	}
