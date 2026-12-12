@@ -309,6 +309,14 @@ type FieldEntry struct {
 	Value *Val   `parser:"@@"`
 }
 
+// ObjectEntry represents a key-value entry inside a map literal, where keys
+// may be bare identifiers or quoted strings.
+type ObjectEntry struct {
+	Pos   lexer.Position
+	Key   string `parser:"','? @(Ident | String) ':'"`
+	Value *Val   `parser:"@@"`
+}
+
 // Val: value union (string, int, float, bool, array, object, bare ident)
 type Val struct {
 	Pos      lexer.Position
@@ -323,7 +331,7 @@ type Val struct {
 
 // ObjectVal preserves the presence of an empty object independently of its fields.
 type ObjectVal struct {
-	Fields []*FieldEntry `parser:"'{' @@* '}'"`
+	Fields []*ObjectEntry `parser:"'{' @@* '}'"`
 }
 
 // ArrayVal wraps array parsing to handle empty arrays.
