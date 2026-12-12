@@ -215,6 +215,14 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     "autonomy": {"mode": args.autonomy},
                     "redlines": {"never_route": []},
+                    # defaults that make the router improve itself with almost no config
+                    "runtime_bindings": {
+                        "evidence": "replay_api",
+                        "router_mgmt_url": "http://127.0.0.1:8080",
+                        "prune": True,
+                        "internal_llm": True,
+                        "live_canary": True,
+                    },
                 },
             }
         )

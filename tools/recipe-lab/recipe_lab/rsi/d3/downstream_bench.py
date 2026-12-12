@@ -35,8 +35,21 @@ def job_set(datasets, seeds, rounds, budget, d3s: dict[str, dict], judge: str | 
 
 
 def _run(j):
+    import signal
+
     tag, args = j
-    r = run_trial(args)
+
+    def boom(*_):
+        raise TimeoutError("trial exceeded its time limit")
+
+    signal.signal(signal.SIGALRM, boom)
+    signal.alarm(1500)
+    try:
+        r = run_trial(args)
+    except Exception as e:  # noqa: BLE001 - one bad trial must not stall the sweep
+        return {"tag": tag, "error": f"{type(e).__name__}: {e}", "args": [str(x) for x in args[:5]]}
+    finally:
+        signal.alarm(0)
     r["tag"] = tag
     return r
 
@@ -58,8 +71,20 @@ def main() -> None:
         tag, url, cache = spec.split("=", 2)
         d3s[tag] = {"d3_url": url, "d3_version": tag, "d3_cache": cache}
     jobs = job_set(a.datasets, range(a.seed0, a.seed0 + a.seeds), a.rounds, a.budget, d3s, a.judge)
-    with ProcessPoolExecutor(a.workers) as ex:
-        rs = list(ex.map(_run, jobs))
+    import multiprocessing as mp
+    from concurrent.futures import as_completed
+
+    rs = []
+    log = Path(a.out).with_suffix(".trials.jsonl")
+    with ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn")) as ex, open(log, "a") as fh:
+        futs = [ex.submit(_run, j) for j in jobs]
+        for f in as_completed(futs):
+            r = f.result()
+            fh.write(json.dumps(r, default=str) + "\n")
+            fh.flush()
+            rs.append(r)
+            print(f"{len(rs)}/{len(jobs)}", "ERR " + r["error"] if "error" in r else "", flush=True)
+    rs = [r for r in rs if "error" not in r]
     strong = {(r["dataset"], r["scenario"], r["seed"]): r["cost"] for r in rs if r["tag"] == "S0"}
     per: dict[str, dict] = {}
     for r in rs:

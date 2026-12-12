@@ -60,7 +60,7 @@ def score(d: DockerD3, pkg: str, test: list[dict]) -> dict:
 
 
 def run_arm(arm: str, batches, test, out_dir: Path, epochs: int) -> dict:
-    d = NoServe()
+    d = NoServe(pause_server=False)
     base = str(ROOT / "d3-flash")
     shutil.rmtree(out_dir, ignore_errors=True)
     store = ItemStore(out_dir / "items.jsonl")

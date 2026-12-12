@@ -120,13 +120,7 @@ class ShortLoopConfig:
 class LongLoopConfig:
     enabled: bool = True
     proposers: list[str] = field(
-        default_factory=lambda: [
-            "fast",
-            "threshold",
-            "rule",
-            "modelrefs_ladder",
-            "session_policy",
-        ]
+        default_factory=lambda: ["d3"]  # d3 + BO + evolve; prune is added by the live factory
     )
     max_candidates_per_round: int = 32
     topology_enabled: bool = False
@@ -137,16 +131,7 @@ class LongLoopConfig:
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None) -> "LongLoopConfig":
         data = data or {}
-        proposers = list(
-            data.get("proposers")
-            or [
-                "fast",
-                "threshold",
-                "rule",
-                "modelrefs_ladder",
-                "session_policy",
-            ]
-        )
+        proposers = list(data.get("proposers") or ["d3"])
         return cls(
             enabled=bool(data.get("enabled", True)),
             proposers=proposers,

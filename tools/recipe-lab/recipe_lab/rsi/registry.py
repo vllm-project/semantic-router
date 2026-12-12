@@ -252,13 +252,18 @@ def feasible_best(
         vs = by_cand.get(cand.id) or []
         if not vs:
             continue
-        if any(v.result != VerdictResult.PASS for v in vs):
+        # INCONCLUSIVE means "could not tell": it must not block a candidate that
+        # already has a PASS on another tier. Only FAIL rejects.
+        if any(v.result == VerdictResult.FAIL for v in vs):
             continue
-        # Merge metrics from last verdict.
-        metrics = dict(vs[-1].metrics)
+        passed = [v for v in vs if v.result == VerdictResult.PASS]
+        if not passed:
+            continue
+        # Prefer metrics from the latest decisive (PASS) tier.
+        metrics = dict(passed[-1].metrics)
         if metrics.get("error_rate", 0) > goal.max_error_rate:
             continue
-        if any(v.metrics.get("improvement", 1.0) < 1.0 for v in vs if v.metrics):
+        if any(v.metrics.get("improvement", 1.0) < 1.0 for v in passed if v.metrics):
             continue
         feasible.append((cand, metrics))
     if not feasible:

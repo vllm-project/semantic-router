@@ -4,22 +4,24 @@ The intent stays short. Everything else has a default and can be replaced by
 registering an adapter kind, so a new evidence source or actuator never touches
 the orchestrator (ports and adapters, with small registries as factories).
 
-Minimal intent::
+Minimal intent (models can come from the router's base config)::
 
     spec:
-      profile: cost_saver
-      inventory:
-        models: [{name: small, cost_class: low}, {name: large, cost_class: high}]
-      constraints: {quality: {min_quality: 0.8}}
+      profile: quality_then_cost
+      autonomy: {mode: auto}
       runtime_bindings:
-        replay_path: .vllm-sr/router-replay.jsonl
-        config_path: .vllm-sr/rsi/active.yaml
+        evidence: replay_api
+        router_mgmt_url: http://127.0.0.1:8080
+        base_config: .vllm-sr/config.yaml
+        config_path: .vllm-sr/config.yaml
 """
 
 from __future__ import annotations
 
 import dataclasses
 import os
+import json
+import urllib.request
 import random
 from dataclasses import dataclass
 from pathlib import Path
@@ -236,14 +238,25 @@ class ReplayInventory:
         )
 
 
-def _d3_client(s: LiveSettings, workdir: Path):
-    if s.d3_local_url:
-        from recipe_lab.rsi.d3.local import LocalD3Client
+def _probe_local_d3(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url.rsplit("/v1/", 1)[0] + "/health", timeout=2) as r:
+            return json.loads(r.read()).get("status") == "ready"
+    except Exception:  # noqa: BLE001
+        return False
 
-        return LocalD3Client("base", url=s.d3_local_url, cache_dir=workdir / "d3cache"), True
+
+def _d3_client(s: LiveSettings, workdir: Path):
+    """Prefer a local d3, then the hosted API, then continue without d3."""
+    from recipe_lab.rsi.d3.local import LOCAL_URL, LocalD3Client
+
+    url = s.d3_local_url or (LOCAL_URL if _probe_local_d3(LOCAL_URL) else None)
+    if url:
+        s.d3_local_url = url
+        return LocalD3Client("base", url=url, cache_dir=workdir / "d3cache"), True
     if os.environ.get("VLLM_SR_API_KEY"):
         return D3Client(s.d3_model, cache_dir=workdir / "d3cache"), True
-    return NullClient(), False  # no key: BO and evolution still run, d3 is skipped
+    return NullClient(), False  # BO and evolution still run
 
 
 def _attach_d3_lifecycle(orch: Any, proposer: Any, client: Any, workdir: Path, s: LiveSettings) -> None:
@@ -255,8 +268,11 @@ def _attach_d3_lifecycle(orch: Any, proposer: Any, client: Any, workdir: Path, s
     root = Path(s.d3_dir)
     store = ItemStore(root / "d3data" / "live_items.jsonl")
     reg = Registry(workdir / "d3_registry.json")
+    trainer = DockerD3(s.d3_container, host_root=str(root))
+    cur = reg.current()
+    trainer.serving = cur.pkg if cur else str(root / "d3-flash")
     ctl = RetrainController(
-        store, reg, DockerD3(s.d3_container, host_root=str(root)),
+        store, reg, trainer,
         base_pkg=str(root / "d3-flash"), ckpt_dir=str(root / "d3ckpt" / "live"),
     )
     life = D3Lifecycle(ctl, store, proposer, client)
@@ -293,6 +309,13 @@ def build_orchestrator(
         ),
     )
 
+    if not intent.models and s.base_config:
+        from recipe_lab.rsi.live.renderer import load_base
+
+        base = load_base(s.base_config) or {}
+        names = [m["name"] for m in (base.get("providers") or {}).get("models") or [] if m.get("name")]
+        if names:
+            intent = dataclasses.replace(intent, models=[{"name": n} for n in names])
     if s.internal_llm and not s.internal_models:
         s.internal_models = [m if isinstance(m, str) else str(m.get("name")) for m in intent.models]
     evidence = EVIDENCE[s.evidence](s)

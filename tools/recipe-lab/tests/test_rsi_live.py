@@ -314,3 +314,22 @@ def test_user_plugin_is_admitted_or_rejected_automatically(tmp_path):
     assert "noop" not in orch.registry and "broken" not in orch.registry
     again = build_orchestrator(intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted))
     assert again.registry is not None  # known plugins are not re-benchmarked
+
+
+def test_feasible_best_ignores_inconclusive():
+    from recipe_lab.rsi.models import (
+        AutonomyMode, Candidate, ResolvedGoal, Verdict, VerdictResult,
+    )
+    from recipe_lab.rsi.registry import feasible_best
+
+    goal = ResolvedGoal(intent_name="t", profile="cost_saver", autonomy=AutonomyMode.AUTO,
+                        constraints={}, objectives={}, inventory_digest="")
+    c = Candidate(id="c1", parent_version="v0", proposer="x", change_summary="x", config_digest="d")
+    vs = [
+        Verdict(id="v1", candidate_id="c1", tier="replay", result=VerdictResult.INCONCLUSIVE, metrics={}),
+        Verdict(id="v2", candidate_id="c1", tier="shadow", result=VerdictResult.PASS,
+                metrics={"cost": 1.0, "quality": 0.9, "improvement": 1.0, "error_rate": 0.0}),
+    ]
+    assert feasible_best([c], vs, goal) is c
+    vs_fail = vs + [Verdict(id="v3", candidate_id="c1", tier="live", result=VerdictResult.FAIL, metrics={})]
+    assert feasible_best([c], vs_fail, goal) is None

@@ -22,7 +22,11 @@ class DockerD3:
         guest_root: str = "/ben",
         port: int = 8765,
         pythonpath: str = "/ben/pylib",
+        pause_server: bool = True,
     ) -> None:
+        # Training and serving on one GPU starve each other (measured: requests stalled for 40 minutes),
+        # so the server is stopped while a version trains and restarted on the active package after.
+        self.pause_server, self.serving = pause_server, None
         self.c, self.host, self.guest, self.port, self.pp = container, Path(host_root), guest_root, port, pythonpath
         self.tmp = self.host / "tmp"
         self.tmp.mkdir(parents=True, exist_ok=True)
@@ -43,6 +47,16 @@ class DockerD3:
         data = self.tmp / f"train_{int(time.time())}.jsonl"
         self._dump(data, items)
         t0 = time.time()
+        paused = self.pause_server and self.serving is not None
+        if paused:
+            self._stop()
+        try:
+            return self._train(base, data, out, epochs, t0)
+        finally:
+            if paused:
+                self.serve(self.serving)
+
+    def _train(self, base: str, data: Path, out: str, epochs: int, t0: float) -> dict[str, Any]:
         r = self._exec(f"python3 ft_trainer.py train --base {self._g(base)} --data {self._g(data)} --out {self._g(out)} --epochs {epochs}")
         ok = (Path(out) / "ft_note.json").exists()
         info = json.loads((Path(out) / "ft_note.json").read_text()) if ok else {}
@@ -56,9 +70,13 @@ class DockerD3:
             raise RuntimeError("eval failed: " + r.stdout[-400:] + r.stderr[-400:])
         return {x["id"]: (x["loss"], x["correct"]) for x in json.loads(outp.read_text())["rows"]}
 
-    def serve(self, pkg: str) -> None:
+    def _stop(self) -> None:
         subprocess.run(["docker", "exec", self.c, "sh", "-c", "pkill -f d3_server.py || true"], check=False)
         time.sleep(3)
+
+    def serve(self, pkg: str) -> None:
+        self._stop()
+        self.serving = pkg
         g = self._g(pkg)
         subprocess.run(["docker", "exec", "-d", self.c, "sh", "-c",
                         f"PYTHONPATH={self.pp} python3 {g}/d3_server.py --device cuda:0 --host 0.0.0.0 --port {self.port} --verify none "
