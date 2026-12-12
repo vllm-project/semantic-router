@@ -85,7 +85,7 @@ describe('Decision runtime catalog projection', () => {
       DECISION_RUNTIME_CATALOG.filter((value) => value.family === name)
     expect(family('decision2')).toHaveLength(6)
     expect(family('decision1')).toHaveLength(7)
-    expect(family('decision3')).toHaveLength(8)
+    expect(family('decision3')).toHaveLength(9)
     expect(family('vela2')).toHaveLength(4)
     expect(family('vela3').map((value) => value.name)).toEqual([
       'vela3-fast',
