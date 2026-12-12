@@ -26,7 +26,7 @@ four scored panels), so it runs at the published precision by default:
   several forwards each. Graphs are captured until there are ``MAX_GRAPHS`` of
   them or the captures have taken ``MAX_GRAPH_BYTES`` of device memory or half
   of what was free at the first, whichever is less; after that, new shapes run eagerly. A model
-  with gated adapters (``models/gated_lora.py``) keys its graphs by adapter too. Captured graphs are never destroyed while serving: on ROCm,
+  with gated adapters (``models/gated_lora.py``) keys its graphs by the adapters on too. Captured graphs are never destroyed while serving: on ROCm,
   evicting large graphs from the shared memory pool, between large eager
   batches of Index traffic, led to GPU memory access faults. On CUDA the same
   runner also replays Vela 2.0's forest forward (``models/forest.py``) per
@@ -792,8 +792,8 @@ class Graphs:
         gate: Gate | None = None,
     ):
         """A shape of at most ``first_capture_tokens`` tokens is captured the first time it runs,
-        any other the ``capture_after``-th time. With ``gate``, each adapter's forwards replay
-        graphs of their own, which read the gated rows from a buffer."""
+        any other the ``capture_after``-th time. With ``gate``, the forwards of each set of
+        adapters replay graphs of their own, which read the gated rows from a buffer."""
         self.backbone = backbone
         self.gate = gate
         self.first_capture_tokens = first_capture_tokens
@@ -823,7 +823,7 @@ class Graphs:
         rows, length = input_ids.shape
         padded = any(n != length for n in lengths)
         gate = self.gate
-        if gate is None or gate.name is None:
+        if gate is None or not gate.names:
             return self.run(
                 (rows, length, padded),
                 (input_ids, attention_mask),
@@ -838,7 +838,7 @@ class Graphs:
                 return self.eager(ids, mask, padded)
 
         return self.run(
-            (rows, length, padded, gate.name),
+            (rows, length, padded, gate.names),
             (input_ids, attention_mask, gate.buffer(rows, input_ids.device)),
             gated,
             rows * length,

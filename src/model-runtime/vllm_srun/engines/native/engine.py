@@ -50,7 +50,7 @@ from .models.branch import (
 )
 from .models.common import RMS_NORMS
 from .models.forest import ForestShape
-from .models.gated_lora import Gate, attach_gated
+from .models.gated_lora import Gate, attach_gated, spread
 from .models.lora import attach, fold_scaling
 from .models.packed import Packed, packed_unavailable
 from .models.qwen3_5 import Qwen3_5Backbone, noncausal_masks, rope_index
@@ -918,8 +918,9 @@ class NativeEngineModel(EngineModel):
             batch.shared_prefix or batch.packed or batch.images is not None
         )
         if adapter is not None:
-            if adapter.name not in self.gated:
-                raise ValueError(f"the model has no gated adapter {adapter.name!r}")
+            for name in spread(adapter)[0]:
+                if name not in self.gated:
+                    raise ValueError(f"the model has no gated adapter {name!r}")
             if not padded_text:
                 raise ValueError("an adapter gate runs padded text rows only")
         if batch.noncausal and not (padded_text and batch.states is None):

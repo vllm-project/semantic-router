@@ -1,11 +1,12 @@
 """GPU (CUDA): a model with gated adapters (the Vela 3.0 d3 sizes) replays graphs bit for bit.
 
 The engine loads the vela3/3 fixture's gated text model twice, with graphs and without, and runs
-batches with every adapter off, one adapter on every row and adapters on some rows, three times
-each (first use eager, second captured, third replayed). Each adapter replays graphs of its own,
-which read the gated rows from a buffer, so one shape and adapter with other rows replays the same
-graph. vela3-turbo's base branches with every adapter off, so its branched forwards replay the
-graphs of the plain base.
+batches with every adapter off, one adapter on every row, adapters on some rows and an adapter per
+row, three times each (first use eager, second captured, third replayed). Each set of adapters
+replays graphs of its own, which read the gated rows from a buffer, so one shape and set with other
+rows replays the same graph, and each row of a mixed batch equals its adapter's forward alone.
+vela3-turbo's base branches with every adapter off, so its branched forwards replay the graphs of
+the plain base.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ GATES = [
     AdapterGate("decision", (False, True, True)),
     AdapterGate("decision", (True, False, False)),
     AdapterGate("decision_df", (True, False, True)),
+    ("decision_df", None, "decision"),
 ]
 
 
@@ -96,8 +98,8 @@ def test_gated_graphs_equal_the_eager_engine(tmp_path):
             assert torch.equal(got.gathered, want.gathered), batch.adapter
             assert torch.equal(got.query, want.query), batch.adapter
     stats = graphed.receipt()["graphs"]
-    # one graph per shape and adapter: every adapter off, "decision" and "decision_df"
-    assert stats["captures"] == len(ROWS) * 3 and stats["failed"] == 0, stats
+    # one graph per shape and set: every adapter off, "decision", "decision_df" and both
+    assert stats["captures"] == len(ROWS) * 4 and stats["failed"] == 0, stats
     assert stats["replays"] > 0, stats
 
 
@@ -112,6 +114,25 @@ def test_an_adapter_changes_the_replayed_rows_only(tmp_path):
         got = graphed.forward(replace(base, adapter=some)).query
         assert torch.equal(got[0], off[0]) and torch.equal(got[2], off[2])
         assert torch.equal(got[1], every[1])
+
+
+def test_each_row_replays_as_its_adapter_alone(tmp_path):
+    (graphed,) = load(tmp_path, "text", ((True, True),))
+    generator = torch.Generator().manual_seed(11)
+    base = rows(ROWS[0], generator, None)
+    mixed = ("decision_df", None, "decision")
+    alone = [
+        replace(
+            base, adapter=AdapterGate(n, tuple(m == n for m in mixed)) if n else None
+        )
+        for n in mixed
+    ]
+    for _ in range(3):
+        got = graphed.forward(replace(base, adapter=mixed))
+        for row, batch in enumerate(alone):
+            want = graphed.forward(batch)
+            assert torch.equal(got.query[row], want.query[row]), row
+            assert torch.equal(got.gathered[row], want.gathered[row]), row
 
 
 def test_gated_branches_replay_the_base_graphs(tmp_path):
