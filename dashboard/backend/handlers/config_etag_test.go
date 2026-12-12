@@ -104,6 +104,9 @@ func TestConfigETagMatches(t *testing.T) {
 		{"weak", "W/" + tag, true},
 		{"list", `"other", ` + tag, true},
 		{"stale", `"stale"`, false},
+		{"credential view", configETagForView(data, true), true},
+		{"redacted view", configETagForView(data, false), true},
+		{"other document view", configETagForView([]byte("version: v0.4\n"), true), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

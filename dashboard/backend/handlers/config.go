@@ -36,9 +36,14 @@ func ConfigHandler(configPath string, readonlyMode bool) http.HandlerFunc {
 			return
 		}
 		// The editor sends this tag back as the If-Match precondition on save,
-		// and UpdateConfigHandler compares it with the bytes on disk, so the
-		// tag must cover the persisted config rather than the projected view.
-		writeConditionalPayloadWithETag(w, r, "application/json", body, configETag(data))
+		// and UpdateConfigHandler compares its document part with the bytes on
+		// disk, so the tag must cover the persisted config rather than the
+		// projected body. The view suffix keeps the credential and redacted
+		// answers from sharing a tag.
+		writeConditionalPayloadWithETag(
+			w, r, "application/json", body,
+			configETagForView(data, callerCanViewConfigSecrets(r)),
+		)
 	}
 }
 
@@ -179,6 +184,19 @@ func UpdateConfigHandler(configPath string, readonlyMode bool, configDir string)
 		if err != nil {
 			log.Printf("Failed to read existing config: %v", err)
 			http.Error(w, "Failed to read existing config", http.StatusInternalServerError)
+			return
+		}
+		// A stale tab sends the ETag of the snapshot it loaded. Refuse the save
+		// before any write so it cannot overwrite a newer configuration (#7839).
+		if !configETagMatches(r.Header.Get("If-Match"), existingData) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			if writeErr := writeYAMLTaggedJSON(w, map[string]string{
+				"error":   "config_conflict",
+				"message": "The configuration changed since it was loaded. Reload before saving again.",
+			}); writeErr != nil {
+				log.Printf("Error encoding conflict response: %v", writeErr)
+			}
 			return
 		}
 
