@@ -98,7 +98,7 @@ func (r *SemanticRouterReconciler) generateService(sr *vllmv1alpha1.SemanticRout
 		},
 	}
 
-	if sr.Spec.Service.Metrics.Enabled == nil || *sr.Spec.Service.Metrics.Enabled {
+	if (sr.Spec.Service.Metrics.Enabled == nil || *sr.Spec.Service.Metrics.Enabled) && effectiveMetricsPort(sr) != 0 {
 		metricsPort := sr.Spec.Service.Metrics.Port
 		if metricsPort == 0 {
 			metricsPort = DefaultMetricsPort

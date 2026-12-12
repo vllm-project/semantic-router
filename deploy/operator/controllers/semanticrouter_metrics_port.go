@@ -17,9 +17,10 @@ limitations under the License.
 package controllers
 
 import (
+	"flag"
 	"fmt"
+	"io"
 	"strconv"
-	"strings"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
@@ -54,6 +55,9 @@ func routerMetricsArgs(sr *vllmv1alpha1.SemanticRouter) []string {
 
 func validateMetricsPort(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
 	metricsPort := effectiveMetricsPort(sr)
+	if metricsPort == 0 {
+		return nil
+	}
 	apiPort := DefaultAPIPort
 	if port, ok := routerPortArg(sr.Spec.Args, "api-port"); ok {
 		apiPort = servicePortOrDefault(port, DefaultAPIPort)
@@ -78,54 +82,59 @@ func validateMetricsPort(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) er
 }
 
 func routerAPIEnabled(args []string) bool {
-	enabled := true
-	for _, arg := range args {
-		if arg == "--" {
-			break
-		}
-		name, value, hasValue := strings.Cut(arg, "=")
-		if name != "-enable-api" && name != "--enable-api" {
-			continue
-		}
-		if !hasValue {
-			enabled = true
-		} else if parsed, err := strconv.ParseBool(value); err == nil {
-			enabled = parsed
-		}
+	flags, err := parseRouterFlags(args)
+	if err != nil {
+		return true
 	}
-	return enabled
+	enabled, _ := flags.Lookup("enable-api").Value.(flag.Getter)
+	return enabled.Get().(bool)
+}
+
+func parseRouterFlags(args []string) (*flag.FlagSet, error) {
+	flags := flag.NewFlagSet("router", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.String("config", "", "")
+	flags.Int("port", int(DefaultGRPCPort), "")
+	flags.Int("api-port", 0, "")
+	flags.String("api-bind", "", "")
+	flags.String("management-auth-mode", "", "")
+	flags.Bool("management-remote-exposure", false, "")
+	flags.Int("metrics-port", int(DefaultMetricsPort), "")
+	flags.Bool("enable-api", true, "")
+	flags.Bool("secure", false, "")
+	flags.String("cert-path", "", "")
+	flags.String("kubeconfig", "", "")
+	flags.String("namespace", "", "")
+	flags.Bool("download-only", false, "")
+	flags.Bool("validate-config", false, "")
+	flags.Bool("migrate-config", false, "")
+	flags.String("gateway", "", "")
+	flags.String("listener-address", "", "")
+	flags.Int("config-history-limit", 0, "")
+	return flags, flags.Parse(args)
 }
 
 func routerPortArg(args []string, flagName string) (int32, bool) {
-	minimum := int64(1)
-	if flagName == "api-port" {
-		// Zero restores the configured management API port in the Router.
-		minimum = 0
+	flags, err := parseRouterFlags(args)
+	if err != nil {
+		return 0, false
 	}
-	port := int32(0)
+	value, _ := flags.Lookup(flagName).Value.(flag.Getter)
+	parsed := int64(value.Get().(int))
+	if parsed < 0 || parsed > 65535 {
+		return 0, false
+	}
 	found := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			break
+	flags.Visit(func(parsed *flag.Flag) {
+		if parsed.Name == flagName {
+			found = true
 		}
-		name, value, hasValue := strings.Cut(arg, "=")
-		if name != "-"+flagName && name != "--"+flagName {
-			continue
-		}
-		if !hasValue {
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				continue
-			}
-			i++
-			value = args[i]
-		}
-		parsed, err := strconv.ParseInt(value, 0, 32)
-		if err != nil || parsed < minimum || parsed > 65535 {
-			continue
-		}
-		port = int32(parsed)
-		found = true
+	})
+	if !found {
+		return 0, false
 	}
-	return port, found
+	if parsed == 0 && flagName != "api-port" && flagName != "metrics-port" {
+		return 0, false
+	}
+	return int32(parsed), true
 }

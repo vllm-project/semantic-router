@@ -165,28 +165,30 @@ func (r *SemanticRouterReconciler) buildSemanticRouterContainer(sr *vllmv1alpha1
 	args = append(args, routerMetricsArgs(sr)...)
 	args = append(args, sr.Spec.Args...)
 
+	ports := []corev1.ContainerPort{traffic}
+	if metricsPort := effectiveMetricsPort(sr); metricsPort != 0 {
+		ports = append(ports, corev1.ContainerPort{
+			Name:          "metrics",
+			ContainerPort: metricsPort,
+			Protocol:      corev1.ProtocolTCP,
+		})
+	}
+	ports = append(ports, corev1.ContainerPort{
+		Name:          "api",
+		ContainerPort: DefaultAPIPort,
+		Protocol:      corev1.ProtocolTCP,
+	})
+
 	return corev1.Container{
 		Name:            "semantic-router",
 		Image:           semanticRouterImage(sr),
 		ImagePullPolicy: pullPolicy,
 		Args:            args,
 		SecurityContext: r.getContainerSecurityContext(sr),
-		Ports: []corev1.ContainerPort{
-			traffic,
-			{
-				Name:          "metrics",
-				ContainerPort: effectiveMetricsPort(sr),
-				Protocol:      corev1.ProtocolTCP,
-			},
-			{
-				Name:          "api",
-				ContainerPort: DefaultAPIPort,
-				Protocol:      corev1.ProtocolTCP,
-			},
-		},
-		Env:          sr.Spec.Env,
-		Resources:    sr.Spec.Resources,
-		VolumeMounts: r.generateVolumeMounts(sr),
+		Ports:           ports,
+		Env:             sr.Spec.Env,
+		Resources:       sr.Spec.Resources,
+		VolumeMounts:    r.generateVolumeMounts(sr),
 	}
 }
 
