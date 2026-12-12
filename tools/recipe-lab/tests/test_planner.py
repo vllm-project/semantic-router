@@ -185,6 +185,7 @@ class PlannerTest(unittest.TestCase):
         next_step = plan["next"]
         self.assertFalse(plan["dispatch"])
         self.assertEqual(next_step["action"], "probe_public_route")
+        self.assertEqual(next_step["mode"], "EXPLOIT")
         self.assertEqual(next_step["affected_parent_calls"], [2, 3])
         self.assertEqual(next_step["observed_seconds"], 3)
         self.assertEqual(next_step["fraction_of_task"], 3 / 12.5)

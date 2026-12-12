@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import yaml
 
+from recipe_lab.actions import semantic_space
 from recipe_lab.actions.semantic_depth import add_candidate
 from recipe_lab.core.loop_evidence import (
     check,
@@ -23,6 +24,7 @@ from recipe_lab.planning.planning_space import (
     extract_reference,
     render_handoff,
 )
+from recipe_lab.search import mode_control
 
 
 def add_arguments(subs):
@@ -242,10 +244,16 @@ def reference_candidate(
 def inventory_for(doc, source_sha, public, strong, args):
     fast = args.fast
     rendered = {}
-    space = build_space(
-        doc, public_model=public, strong=strong, fast=fast, rendered=rendered
-    )
     packet = getattr(args, "signal_evidence", None)
+    scores = semantic_space.read_scores(packet) if packet else None
+    space = build_space(
+        doc,
+        public_model=public,
+        strong=strong,
+        fast=fast,
+        semantic_scores=scores,
+        rendered=rendered,
+    )
     if packet:
         from recipe_lab.search.exposure import annotate  # noqa: PLC0415
 
@@ -1198,6 +1206,7 @@ def run(ledger, args):
         space, tasks, cards, feedback, depth_observations
     )
     step = next_probe(choices, evidence, space, feedback)
+    step = {**step, "mode": mode_control.ACTION_MODES.get(step["action"], "EXPLOIT")}
     proposal = step
     if args.probe_receipt:
         check(
@@ -1213,6 +1222,10 @@ def run(ledger, args):
             configs[step["candidate"]],
             args.probe_config,
         )
+        step = {
+            **step,
+            "mode": mode_control.ACTION_MODES.get(step["action"], "EXPLOIT"),
+        }
     if args.out_candidate:
         check(
             proposal["action"] in ("probe_public_route", "compare_gateway_decisions")

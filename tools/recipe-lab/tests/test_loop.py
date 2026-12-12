@@ -745,6 +745,21 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(ledger.path.read_bytes(), before)
         self.assertFalse((self.root / "new.yaml").exists())
 
+    def test_history_warnings_keep_a_legacy_terminal_reason_non_fatal(self):
+        # Historical ledgers can carry a transient terminal reason that the
+        # importer accepted at the time. Read-only ancestry records the warning;
+        # comparisons and proposals still reject the measurement.
+        row = {
+            "evidence": {},
+            "cases": {"mvcc": {"termination": "model_endpoint_error"}},
+        }
+        warnings = loop.history_warnings(row)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("model_endpoint_error", str(warnings[0]))
+        with self.assertRaises(ValueError):
+            loop.verify(row)
+        self.assertIsNone(loop.verify_evidence(row))
+
     def test_recovered_transport_error_and_author_deadline_remain_measurements(self):
         folder = self.root / "draft/dsh/runs/task/draft/main"
         receipts = folder / "requests.jsonl"
