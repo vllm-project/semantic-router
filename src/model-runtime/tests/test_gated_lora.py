@@ -79,6 +79,26 @@ def test_a_row_gate_must_cover_the_batch(linear) -> None:
         layer(x)
 
 
+def test_a_held_buffer_gates_its_rows(linear) -> None:
+    """A graphed forward reads the gated rows from a buffer its replays rewrite."""
+    base, gate, layer, a, b, x = linear
+    expected = reference(base, x, a, b, 1.5)
+    with gate.on(AdapterGate("one")):
+        every = gate.buffer(3, x.device)
+        assert every.tolist() == [True, True, True]
+        with gate.holding(every):
+            assert torch.equal(layer(x), expected)
+        held = torch.tensor([False, True, False])
+        with gate.holding(held):
+            out = layer(x)
+            held.copy_(torch.tensor([True, False, True]))
+            again = layer(x)
+    assert torch.equal(out[1], expected[1]) and torch.equal(out[0], base(x)[0])
+    assert torch.equal(again[0], expected[0]) and torch.equal(again[1], base(x)[1])
+    with gate.on(AdapterGate("one", (True, False, True))):
+        assert gate.buffer(3, x.device).tolist() == [True, False, True]
+
+
 @pytest.fixture(scope="module")
 def written(tmp_path_factory) -> Path:
     return fixture.write_fixture(tmp_path_factory.mktemp("gated") / "pkg", "text", 5)
