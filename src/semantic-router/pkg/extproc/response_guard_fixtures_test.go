@@ -49,15 +49,17 @@ type responseStageDecider struct {
 	calls     atomic.Int32
 	// canary, when set, scores jailbreak from whether the answer contains it
 	// (0.95 if it does, 0.01 if it does not) instead of the jailbreak field.
-	canary     string
-	answer     atomic.Value
-	mediaCount atomic.Int32
+	canary   string
+	answer   atomic.Value
+	sawMedia atomic.Bool
 }
 
 func (d *responseStageDecider) Decide(ctx context.Context, _ string, request modelservice.Request) (modelservice.Response, error) {
 	d.calls.Add(1)
 	d.answer.Store(request.Parts["answer"])
-	d.mediaCount.Add(int32(len(request.Images) + len(request.Videos)))
+	if len(request.Images) != 0 || len(request.Videos) != 0 {
+		d.sawMedia.Store(true)
+	}
 	if d.fail {
 		return modelservice.Response{}, modelservice.ErrUnavailable
 	}
