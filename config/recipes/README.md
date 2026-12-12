@@ -22,6 +22,7 @@ start those inference backends.
 | [Multi-Objective](multi-objective/README.md) | Five request-facing balance, speed, cost, accuracy, and privacy profiles over one shared pool. |
 | [Vela AMD](vela-amd/README.md) | Explicit AMD execution of the Vela decision model and Vela 1.0 Embedding, with semantic routing and document retrieval. |
 | [Privacy-First](privacy/README.md) | Local containment for sensitive and suspicious requests. |
+| [Standalone Greeting](standalone-greetings/README.md) | Opt-in deterministic routing of initial greeting-only requests to a lightweight model. |
 
 The [built-in virtual model catalog](built-in/README.md) is a separate
 distribution surface. Its [MoM V1 Model

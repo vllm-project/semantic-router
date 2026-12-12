@@ -1,0 +1,29 @@
+{
+  "id": "chatcmpl-nugi0fbmm09c1tb0qvafhm",
+  "object": "chat.completion",
+  "created": 1796176480,
+  "model": "qwen3-0.6b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "\"Hello!\"",
+        "reasoning_content": "",
+        "tool_calls": []
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 18,
+    "completion_tokens": 4,
+    "total_tokens": 22,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  },
+  "stats": {},
+  "system_fingerprint": "qwen3-0.6b"
+}

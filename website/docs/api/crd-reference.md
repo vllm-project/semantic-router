@@ -653,7 +653,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates if persistence is enabled | true | Optional: \{\} <br /> |
-| `storageClassName` _string_ | StorageClassName is the storage class name | standard | Optional: \{\} <br /> |
+| `storageClassName` _string_ | StorageClassName is the storage class name. Leave it empty to use the<br />cluster's default StorageClass. |  | Optional: \{\} <br /> |
 | `accessMode` _[PersistentVolumeAccessMode](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#persistentvolumeaccessmode-v1-core)_ | AccessMode is the access mode | ReadWriteOnce | Optional: \{\} <br /> |
 | `size` _string_ | Size is the storage size | 10Gi | Optional: \{\} <br /> |
 | `existingClaim` _string_ | ExistingClaim is an existing PVC to use |  | Optional: \{\} <br /> |
@@ -1061,7 +1061,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `create` _boolean_ | Create specifies whether to create a service account | true | Optional: \{\} <br /> |
-| `name` _string_ | Name of the service account to use |  | Optional: \{\} <br /> |
+| `name` _string_ | Name of the service account the pods run as. When empty, the pods use the<br />service account the operator creates, which is named after the<br />SemanticRouter, or the namespace's default service account when create<br />is false. |  | Optional: \{\} <br /> |
 | `annotations` _object (keys:string, values:string)_ | Annotations for the service account |  | Optional: \{\} <br /> |
 
 #### ServiceBackend

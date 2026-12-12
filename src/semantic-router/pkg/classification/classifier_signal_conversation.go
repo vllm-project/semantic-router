@@ -30,6 +30,14 @@ type ConversationFacts struct {
 	LastMessageFlowToolResult bool
 	LastAssistantToolCall     bool
 	LastUserAfterToolResult   bool
+	// TurnIndex is the zero-based user turn index within the session: tool
+	// continuations are grouped with the user message that started them,
+	// matching the router-replay TurnIndex semantics. It stays 0 when no user
+	// history is visible to the router.
+	TurnIndex int
+	// HistoryTokens estimates the token size of the conversation history the
+	// request carries, excluding the current user message.
+	HistoryTokens int
 	// FailedToolResults is ToolFailureCount.Failed for the request.
 	FailedToolResults int
 	// InvalidToolCalls counts tool calls in the last assistant message whose
@@ -37,6 +45,7 @@ type ConversationFacts struct {
 	// JSON object at all. The client resends the history every turn, so the
 	// count needs no session state and reads the same on every replica.
 	InvalidToolCalls int
+	TurnOutcome
 }
 
 // toolFailureRecoveryRun is how many consecutive successful tool results
@@ -247,10 +256,20 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return activeToolLoopCount(facts)
 	case "flow_tool_state":
 		return conversationBoolCount(facts.LastMessageFlowToolResult)
+	case "turn_index":
+		return facts.TurnIndex
+	case "session_history_tokens":
+		return facts.HistoryTokens
 	case "failed_tool_result":
 		return facts.FailedToolResults
 	case "invalid_tool_call":
 		return facts.InvalidToolCalls
+	case "failed_test_result":
+		return facts.FailedTestRuns
+	case "interrupted_turn":
+		return conversationBoolCount(facts.InterruptedTurn)
+	case "repeated_instruction":
+		return conversationBoolCount(facts.RepeatedInstruction)
 	default:
 		return 0
 	}

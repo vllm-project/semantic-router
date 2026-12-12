@@ -124,6 +124,26 @@ func TestValidateContentClosesReasoningScope(t *testing.T) {
 	}
 }
 
+func TestValidateContentClosesRedactedReasoning(t *testing.T) {
+	valid := validSemanticRequest()
+	valid.Messages[0].Content = []Content{{
+		Kind: ContentReasoning, Signature: "opaque", Reasoning: ReasoningScopeRedacted,
+	}}
+	if err := ValidateRequest(valid, DefaultPolicy().Limits); err != nil {
+		t.Fatalf("valid redacted reasoning: %v", err)
+	}
+	for _, invalid := range []Content{
+		{Kind: ContentReasoning, Reasoning: ReasoningScopeRedacted},                                    // no opaque payload
+		{Kind: ContentReasoning, Signature: "opaque", Text: "text", Reasoning: ReasoningScopeRedacted}, // display text
+	} {
+		request := validSemanticRequest()
+		request.Messages[0].Content = []Content{invalid}
+		if err := ValidateRequest(request, DefaultPolicy().Limits); err == nil {
+			t.Fatalf("invalid redacted reasoning accepted: %+v", invalid)
+		}
+	}
+}
+
 func TestMatchedStopSequenceIsResponseOnlyCapability(t *testing.T) {
 	response := Response{MatchedStopSequence: "END"}
 	if required := RequiredResponseCapabilities(response); !required.Supports(CapabilityMatchedStopSequence) {
@@ -211,7 +231,7 @@ func TestValidateRequestReasoningModesAreUnambiguous(t *testing.T) {
 
 func TestValidateRequestReasoningDisplayIsModeScoped(t *testing.T) {
 	limits := DefaultPolicy().Limits
-	for _, mode := range []ReasoningMode{ReasoningModeEnabled, ReasoningModeAdaptive} {
+	for _, mode := range []ReasoningMode{"", ReasoningModeEnabled, ReasoningModeAdaptive} {
 		for _, display := range []string{"summarized", "omitted", "updates"} {
 			request := validSemanticRequest()
 			request.ReasoningMode = mode
@@ -228,9 +248,6 @@ func TestValidateRequestReasoningDisplayIsModeScoped(t *testing.T) {
 		"unknown display": func(request *Request) {
 			request.ReasoningMode = ReasoningModeAdaptive
 			request.ReasoningDisplay = "verbose"
-		},
-		"display without reasoning": func(request *Request) {
-			request.ReasoningDisplay = "omitted"
 		},
 		"display with disabled reasoning": func(request *Request) {
 			request.ReasoningMode = ReasoningModeDisabled
@@ -606,4 +623,49 @@ func TestValidateRequestTakesAHarnessToolsLongDescription(t *testing.T) {
 	if err := ValidateRequest(request, limits); err == nil {
 		t.Fatal("a description over the limit was accepted")
 	}
+}
+
+// A gateway carries Gemini's thought signature in the tool-call id, in some
+// 440 to several thousand bytes. A call and its result with such an id must
+// pass, as a reply carrying the call must, while ids over their own limit and
+// other identifiers over the identifier limit must not.
+func TestValidateToolCallIDsHaveTheirOwnLimit(t *testing.T) {
+	limits := DefaultPolicy().Limits
+	exchange := func(id string) Request {
+		request := validSemanticRequest()
+		request.Messages = append(request.Messages,
+			Message{Role: RoleAssistant, Content: []Content{{Kind: ContentToolCall, ToolCall: &ToolCall{ID: id, Name: "lookup", Arguments: `{}`}}}},
+			Message{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: id, Content: []Content{{Kind: ContentText, Text: "result"}}}}}},
+		)
+		return request
+	}
+	reply := func(id string) Response {
+		return Response{
+			Generation: 1, ID: "response", StopReason: StopToolCall,
+			Output: []OutputItem{{ID: "item", Role: RoleAssistant, Content: []Content{
+				{Kind: ContentToolCall, ToolCall: &ToolCall{ID: id, Name: "lookup", Arguments: `{}`}},
+			}}},
+			Usage: Usage{State: UsageUnavailable},
+		}
+	}
+	signed := "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 256)
+	if len(signed) <= limits.IdentifierBytes {
+		t.Fatalf("the signed id has %d bytes, not more than the identifier limit", len(signed))
+	}
+	if err := ValidateRequest(exchange(signed), limits); err != nil {
+		t.Fatalf("a call and result with a signed id were refused: %v", err)
+	}
+	if err := ValidateResponse(reply(signed), limits); err != nil {
+		t.Fatalf("a reply with a signed id was refused: %v", err)
+	}
+
+	tooLong := strings.Repeat("s", limits.ToolCallIDBytes+1)
+	requireLLMProtocolErrorCode(t, ValidateRequest(exchange(tooLong), limits), "tool_call_limit")
+	request := exchange("call_1")
+	request.Messages[2].Content[0].ToolResult.CallID = tooLong
+	requireLLMProtocolErrorCode(t, ValidateRequest(request, limits), "tool_result_id_limit")
+	requireLLMProtocolErrorCode(t, ValidateResponse(reply(tooLong), limits), "tool_call_limit")
+	request = exchange("call_1")
+	request.PromptCacheKey = signed
+	requireLLMProtocolErrorCode(t, ValidateRequest(request, limits), "prompt_cache_key_limit")
 }

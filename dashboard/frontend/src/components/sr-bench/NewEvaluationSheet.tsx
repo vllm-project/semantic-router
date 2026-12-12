@@ -376,6 +376,8 @@ function Composer({
   const [limits, setLimits] = useState(rerun ? { ...rerun.limits } : { ...DEFAULT_LIMITS })
   function changeCostPolicy(value: 'require_priced' | 'capability_only') {
     setCostPolicy(value)
+    // A plan error from the previous policy (for example missing prices) no longer applies.
+    if (value !== costPolicy) setError('')
     if (value === 'capability_only')
       setLimits((previous) =>
         !Number.isFinite(previous.max_cost_usd) || previous.max_cost_usd <= 0
@@ -393,7 +395,9 @@ function Composer({
   const [sampling, setSampling] = useState<SamplingSettings>(
     rerun?.sampling ?? { temperature: 0, top_p: 1 },
   )
-  const [previewContext, setPreviewContext] = useState<NonNullable<Manifest['preview_context']>>({})
+  const [previewContext, setPreviewContext] = useState<NonNullable<Manifest['preview_context']>>(
+    () => ({ ...rerun?.previewContext }),
+  )
   const [plan, setPlan] = useState<{
     manifest: Manifest
     evidence: Plan

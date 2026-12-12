@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import sys
 import textwrap
 from collections.abc import Iterable
 from typing import Any
@@ -14,6 +15,8 @@ import click
 _DEFAULT_OUTPUT_WIDTH = 120
 _MIN_OUTPUT_WIDTH = 40
 _MAX_OUTPUT_WIDTH = 160
+_SUCCESS_MARK = "✓"
+_SUCCESS_LABEL = "OK:"
 # Pass as a log call's ``extra`` to keep an informational line in quiet output.
 HEADLINE = {"headline": True}
 _LOGS = {"quiet": False}
@@ -56,8 +59,10 @@ def brand(message: str) -> None:
 
 def success(message: str) -> None:
     """Write a successful human-facing result to stdout."""
+    # A redirected stdout on native Windows uses a code page with no check mark.
+    mark = _SUCCESS_MARK if _stdout_can_encode(_SUCCESS_MARK) else _SUCCESS_LABEL
     click.secho(
-        _wrap_labeled(f"✓ {message}", output_width()),
+        _wrap_labeled(f"{mark} {message}", output_width()),
         fg="green",
         color=_color_setting(),
     )
@@ -158,6 +163,17 @@ def _color_setting() -> bool | None:
     if "NO_COLOR" in os.environ:
         return False
     return None
+
+
+def _stdout_can_encode(text: str) -> bool:
+    encoding = getattr(sys.stdout, "encoding", None)
+    if not encoding:
+        return True
+    try:
+        text.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True
 
 
 def _wrap(value: str, width: int) -> list[str]:

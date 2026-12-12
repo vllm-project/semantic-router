@@ -48,6 +48,7 @@ const DECISION_MODEL_REF_OVERRIDES: FieldSchema[] = [
   { key: 'model', label: 'Model', type: 'string', required: true },
   { key: 'lora_name', label: 'LoRA Adapter', type: 'string', placeholder: 'Optional adapter name' },
   { key: 'weight', label: 'Weight', type: 'number', min: 0, placeholder: 'Optional weight' },
+  { key: 'rung', label: 'Rung', type: 'number', min: 0, placeholder: 'Ladder rung for retention.move' },
   { key: 'use_reasoning', label: 'Use Reasoning', type: 'boolean' },
   {
     key: 'reasoning_description',
@@ -123,7 +124,7 @@ export const DECISION_ADAPTATIONS_SCHEMA = mergeRouterFieldSchemas(
   DECISION_ADAPTATIONS_OVERRIDES,
 )
 
-const NATIVE_ONLY = 'Honored in standalone mode only; Envoy cannot apply it to one request.'
+const NATIVE_ONLY = 'Applied per request by the standalone gateway only.'
 const DECISION_RELIABILITY_OVERRIDES: FieldSchema[] = [
   {
     key: 'total_timeout',
@@ -159,7 +160,8 @@ const DECISION_RELIABILITY_OVERRIDES: FieldSchema[] = [
     label: 'Retry On',
     type: 'string',
     placeholder: 'reset,connect-failure',
-    description: "Envoy retry_on conditions, added to the provider model's.",
+    description:
+      "Retry conditions such as reset or connect-failure, added to the provider model's.",
   },
   {
     key: 'retriable_status_codes',
@@ -350,6 +352,7 @@ const DECISION_DECLARATIVE_OVERRIDES: FieldSchema[] = [
         label: 'Prefer Prefix Retention',
         type: 'boolean',
       },
+      { key: 'move', label: 'Move', type: 'select', options: ['', 'up', 'down', 'keep', 'next_model'] },
     ],
   },
   {

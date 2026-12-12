@@ -70,7 +70,12 @@ func dashboardConfigChart(t *testing.T) string {
 	if err := os.Mkdir(filepath.Join(chart, "templates"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"values.yaml", "templates/_helpers.tpl", "templates/configmap.yaml"} {
+	for _, name := range []string{
+		"values.yaml",
+		"templates/_helpers.tpl",
+		"templates/_dashboard-management.tpl",
+		"templates/configmap.yaml",
+	} {
 		if err := os.WriteFile(filepath.Join(chart, name), mustReadRepoFile(t, chartSource+"/"+name), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -12,6 +12,12 @@
           },
           {
             "header": {
+              "key": "cache-control",
+              "rawValueText": "no-store"
+            }
+          },
+          {
+            "header": {
               "key": "x-vsr-config-version",
               "rawValueText": "1"
             }

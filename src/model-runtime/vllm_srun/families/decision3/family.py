@@ -66,6 +66,7 @@ from ...plugins.base import (
 )
 from ...plugins.decisions import LONG_CONTEXT, DecisionModel, RequestPlan
 from ...registry import builtin, policy
+from ...scheduler import yielding
 from ...supervision.readiness import recorded_at
 from ...systemone import (
     GOLDEN_STATE,
@@ -80,6 +81,7 @@ from ...systemone import (
     score_confidence,
     valid_state,
 )
+from ..image_decode import MAX_IMAGE_BYTES, MAX_SOURCE_PIXELS
 from . import cache as mc
 from . import images as img
 from . import package as pkg
@@ -407,8 +409,8 @@ class Decision3Family(ModelFamily):
         if settings is not None:
             limits |= {
                 "image_max_pixels": settings.max_pixels,
-                "image_source_max_pixels": img.MAX_SOURCE_PIXELS,
-                "image_max_bytes": img.MAX_IMAGE_BYTES,
+                "image_source_max_pixels": MAX_SOURCE_PIXELS,
+                "image_max_bytes": MAX_IMAGE_BYTES,
             }
         modalities: tuple[str, ...] = ("text", "image") if settings else ("text",)
         if video_settings is not None:
@@ -1073,10 +1075,13 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
             if not indices:
                 continue
             rows = [items[i] for i in indices]
+            paused = yielding.paused()
             started = time.perf_counter()
             for index, value in zip(indices, run(rows), strict=True):
                 out[index] = value
-            sample = (time.perf_counter() - started) / sum(len(i.ids) for i in rows)
+            # A pass that paused (``scheduler.yielding``) counts its own time.
+            seconds = time.perf_counter() - started - (yielding.paused() - paused)
+            sample = seconds / sum(len(i.ids) for i in rows)
             self._token_seconds[lane] += COST_SMOOTHING * (
                 sample - self._token_seconds[lane]
             )

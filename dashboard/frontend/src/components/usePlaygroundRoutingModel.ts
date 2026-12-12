@@ -20,6 +20,20 @@ interface PlaygroundRoutingModelState extends PlaygroundRoutingModelSelection {
   setModel: (model: string) => void
 }
 
+async function fetchProtectedModels(endpoint: string, signal: AbortSignal): Promise<unknown> {
+  if (endpoint !== '/api/router/v1/chat/completions') return null
+  try {
+    const response = await fetch('/api/playground/protected-models', {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal,
+    })
+    return response.ok ? await response.json() : null
+  } catch {
+    return null
+  }
+}
+
 export function usePlaygroundRoutingModel(endpoint: string): PlaygroundRoutingModelState {
   const [attempt, setAttempt] = useState(0)
   const [selection, setSelection] = useState<PlaygroundRoutingModelSelection>({
@@ -38,24 +52,36 @@ export function usePlaygroundRoutingModel(endpoint: string): PlaygroundRoutingMo
     const controller = new AbortController()
     setSelection((current) => ({ ...current, status: 'discovering' }))
 
-    void fetch(getRouterModelsEndpoint(endpoint), {
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
+    void Promise.allSettled([
+      fetch(getRouterModelsEndpoint(endpoint), {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      }).then(async (response) => {
         if (!response.ok) {
           throw new Error(`Model discovery failed with status ${response.status}`)
         }
         return response.json() as Promise<unknown>
-      })
-      .then((payload) => {
+      }),
+      fetchProtectedModels(endpoint, controller.signal),
+    ])
+      .then(([publicModels, protectedModels]) => {
+        if (controller.signal.aborted) return
+        const payload = publicModels.status === 'fulfilled' ? publicModels.value : null
+        const protectedPayload =
+          protectedModels.status === 'fulfilled' ? protectedModels.value : null
         const models = listRouterModels(payload)
-        const automaticModel = selectRouterAutoModel(payload)
+        const publicIDs = new Set(models.map((option) => option.id))
+        models.push(
+          ...listRouterModels(protectedPayload).filter((option) => !publicIDs.has(option.id)),
+        )
+        const automaticModel =
+          selectRouterAutoModel(payload) ?? selectRouterAutoModel(protectedPayload)
         const defaultModel = models.some((option) => option.id === automaticModel)
           ? automaticModel
           : models[0]?.id
         if (!defaultModel || models.length === 0) {
+          if (publicModels.status === 'rejected') throw publicModels.reason
           throw new Error('The router did not advertise a selectable routing model.')
         }
         setSelection((current) => ({

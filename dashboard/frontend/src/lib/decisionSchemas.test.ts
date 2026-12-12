@@ -58,7 +58,7 @@ describe('decision reliability', () => {
 
   it('marks the fields only standalone mode honors', () => {
     const nativeOnly = DECISION_RELIABILITY_SCHEMA.filter((field) =>
-      field.description?.includes('standalone mode only'),
+      field.description?.includes('standalone gateway only'),
     ).map((field) => field.key)
     expect(nativeOnly).toEqual([
       'idle_timeout',

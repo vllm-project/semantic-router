@@ -31,8 +31,8 @@ PROVIDER_MOCKER_SCENARIO ?= default
 PROVIDER_MOCKER_MODEL ?= Model-A
 
 # Build all Docker images
-# Note: the GPU router images are excluded because they are x86_64 only and
-# carry the ROCm or CUDA PyTorch wheels. Build them explicitly with
+# Note: the GPU router images are excluded because they carry the ROCm or
+# CUDA PyTorch wheels (ROCm is x86_64 only). Build them explicitly with
 # make docker-build-vllm-sr-rocm or make docker-build-vllm-sr-cuda.
 docker-build-all: ## Build all Docker images
 docker-build-all: docker-build-vllm-sr docker-build-provider-mocker docker-build-dashboard docker-build-precommit
@@ -480,7 +480,7 @@ vllm-sr-install-cli: harness-venv-install
 	@"$(AGENT_PYTHON)" -m pip install -e src/vllm-sr
 
 vllm-sr-test: ## Run CLI unit tests (fast, no Docker image required)
-vllm-sr-test: vllm-sr-install-cli
+vllm-sr-test: harness-venv-install
 	@$(LOG_TARGET)
 	@"$(AGENT_PYTHON)" -m pip install -e "src/vllm-sr[bench]"
 	@cd e2e/testing/vllm-sr-cli && PATH="$(AGENT_VENV)/bin:$$PATH" "$(AGENT_PYTHON)" run_cli_tests.py --verbose

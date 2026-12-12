@@ -34,6 +34,7 @@ import {
   cn,
   toast,
 } from '../ui'
+import ConfigSaveWarnings from '../components/ConfigSaveWarnings'
 import { useAuth } from '../contexts/AuthContext'
 import { useReadonly } from '../contexts/ReadonlyContext'
 import { canWriteConfig } from '../utils/accessControl'
@@ -305,7 +306,7 @@ export default function ConfigPageRouterConfigSection({
   const navigate = useNavigate()
   const { hash } = useLocation()
   const [params, setParams] = useSearchParams()
-  const { isReadonly: dashboardReadonly } = useReadonly()
+  const { isReadonly: dashboardReadonly, gateway } = useReadonly()
   const { user } = useAuth()
   const view = params.get('view') === 'yaml' ? 'yaml' : 'form'
   const sections = React.useMemo(() => routerSettingsSections(), [])
@@ -413,11 +414,11 @@ export default function ConfigPageRouterConfigSection({
   const restartNotices = React.useMemo<RestartNotice[]>(() => {
     const notices = new Map<string, RestartNotice>()
     for (const path of changes) {
-      const reason = restartReason(path)
+      const reason = restartReason(path, gateway)
       if (reason) notices.set(path.join('.'), { path: `global.${path.join('.')}`, reason })
     }
     return [...notices.values()]
-  }, [changes])
+  }, [changes, gateway])
 
   const editor = React.useMemo<RouterSettingsEditor>(
     () => ({
@@ -581,8 +582,14 @@ export default function ConfigPageRouterConfigSection({
       })
     } else if (status === 'persisted') {
       toast('Saved to the ConfigMap', {
-        description: message ?? 'Roll out the Router and Envoy deployments to apply it.',
+        description:
+          message ??
+          (gateway === 'standalone'
+            ? 'Roll out the Router deployment to apply it.'
+            : 'Roll out the Router and Envoy deployments to apply it.'),
       })
+    } else if (status === 'unconfirmed') {
+      toast.warning('Saved, but the Router has not confirmed it', { description: message })
     } else {
       toast.success('Router settings saved', {
         description: `${count} ${count === 1 ? 'change' : 'changes'} applied with hot reload.`,
@@ -716,30 +723,7 @@ export default function ConfigPageRouterConfigSection({
               again.
             </Alert>
           ) : null}
-          {saveWarnings.length ? (
-            <Alert
-              tone="warning"
-              title={`Saved. The router reports ${saveWarnings.length === 1 ? 'a warning' : `${saveWarnings.length} warnings`}`}
-              actions={
-                <Button size="sm" variant="ghost" onClick={() => setSaveWarnings([])}>
-                  Dismiss
-                </Button>
-              }
-            >
-              <ul className="flex flex-col gap-1">
-                {saveWarnings.map((warning, index) => (
-                  <li key={`${warning.code}-${warning.field}-${index}`}>
-                    {warning.field ? (
-                      <code className="mr-1 font-mono text-[12px] text-foreground/80">
-                        {warning.field}
-                      </code>
-                    ) : null}
-                    {warning.message}
-                  </li>
-                ))}
-              </ul>
-            </Alert>
-          ) : null}
+          <ConfigSaveWarnings warnings={saveWarnings} onDismiss={() => setSaveWarnings([])} />
 
           <div>
             <div className="min-w-0">

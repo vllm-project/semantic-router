@@ -479,6 +479,7 @@ def metric_delta_block(
         "hold_rate",
         "sampling_rate",
         "rescue_rate",
+        "release_rate",
         "missing_protection_rate",
         "broad_candidate_rate",
         "cache_preservation",

@@ -8,7 +8,7 @@ import { Alert, Button, IconTile, PageContainer, PageHeader, Segmented, Skeleton
 import { DOCS_LINKS } from '../utils/docsLinks'
 import { DecisionBreakdown, ModelBreakdown } from './MetricsBreakdowns'
 import { MetricsHealth } from './MetricsHealth'
-import { MetricsOverview } from './MetricsOverview'
+import { MetricsOverview } from './MetricsOverview.tsx'
 import { formatClock } from './metricsFormat'
 import { scrapeTargets } from './metricsOverview'
 import {

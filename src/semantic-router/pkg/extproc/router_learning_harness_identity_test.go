@@ -93,6 +93,50 @@ func TestProtectionIdentityReadsSupportedHarnessesWithoutConfig(t *testing.T) {
 	}
 }
 
+// Under scope conversation a client that sends x-conversation-id and no
+// session id holds that conversation as a session of its own, so its later
+// turns find the step the conversation holds; under scope session a
+// conversation id alone still names no session.
+func TestProtectionIdentityConversationAloneUnderConversationScope(t *testing.T) {
+	headers := map[string]string{"x-conversation-id": "chat-7f3a"}
+	for _, tc := range []struct {
+		scope string
+		want  bool
+	}{
+		{config.RouterLearningScopeConversation, true},
+		{config.RouterLearningScopeSession, false},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			cfg := &config.RouterConfig{}
+			cfg.RouterLearning.Protection.Scope = tc.scope
+			r := &OpenAIRouter{Config: cfg}
+			first, ok := r.protectionIdentity(&RequestContext{Headers: headers}, cfg.RouterLearning.Protection)
+			if ok != tc.want {
+				t.Fatalf("resolved %v (%+v), want %v", ok, first, tc.want)
+			}
+			if !tc.want {
+				return
+			}
+			if first.sessionID != "chat-7f3a" || first.conversationID != "chat-7f3a" || first.conversationDerived ||
+				first.sessionHeader != "x-conversation-id" {
+				t.Fatalf("identity = %+v, want the conversation as its own session", first)
+			}
+			later, _ := r.protectionIdentity(&RequestContext{Headers: headers}, cfg.RouterLearning.Protection)
+			other, _ := r.protectionIdentity(&RequestContext{Headers: map[string]string{"x-conversation-id": "chat-9c1e"}}, cfg.RouterLearning.Protection)
+			if later.memoryKey != first.memoryKey || other.memoryKey == first.memoryKey {
+				t.Fatalf("keys: first %q, later %q, other %q; want one key per conversation", first.memoryKey, later.memoryKey, other.memoryKey)
+			}
+		})
+	}
+	cfg := &config.RouterConfig{}
+	cfg.RouterLearning.Protection.Scope = config.RouterLearningScopeConversation
+	r := &OpenAIRouter{Config: cfg}
+	both, ok := r.protectionIdentity(&RequestContext{Headers: map[string]string{"x-session-id": "s-1", "x-conversation-id": "chat-7f3a"}}, cfg.RouterLearning.Protection)
+	if !ok || both.sessionID != "s-1" || both.conversationID != "chat-7f3a" {
+		t.Fatalf("identity with both = %+v (resolved %v), want session s-1 and conversation chat-7f3a", both, ok)
+	}
+}
+
 // Configured identity headers replace the defaults: a request is read only
 // from the headers the configuration names, whatever harness sent it.
 func TestProtectionIdentityConfiguredHeadersReplaceTheDefaults(t *testing.T) {

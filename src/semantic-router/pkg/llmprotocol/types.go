@@ -5,6 +5,7 @@ package llmprotocol
 
 import (
 	"encoding/json"
+	"math"
 	"time"
 )
 
@@ -64,10 +65,10 @@ const (
 
 type ContentKind string
 
-// ReasoningScope preserves whether a provider exposed full reasoning text or
-// a user-facing summary. An empty scope means the source format did not make
-// that distinction; codecs must not guess that unspecified reasoning is a
-// summary.
+// ReasoningScope preserves whether a provider exposed full reasoning text,
+// a user-facing summary, or opaque redacted state. An empty scope means the
+// source format did not make that distinction; codecs must not guess that
+// unspecified reasoning is a summary.
 type ReasoningScope string
 
 const (
@@ -94,6 +95,10 @@ const (
 const (
 	ReasoningScopeText    ReasoningScope = "text"
 	ReasoningScopeSummary ReasoningScope = "summary"
+	// ReasoningScopeRedacted marks opaque reasoning that the provider hid. Its
+	// payload lives in Signature and has no text-only approximation, so only a
+	// wire format that can carry the same opacity may accept it.
+	ReasoningScopeRedacted ReasoningScope = "redacted"
 )
 
 // Content is one ordered semantic block. Fields are closed by Kind. Data and
@@ -165,10 +170,10 @@ type InstructionBlock struct {
 	Content []Content
 	Name    string // Chat Completions participant name; formats without one drop it.
 	// Position is how many conversation messages came before the instruction
-	// where the client sent it, zero for one that leads the conversation. Chat
-	// Completions and Responses decoding read a system or developer message
-	// anywhere as an instruction and record it here. Code that inserts or
-	// removes conversation messages keeps it with InsertMessages and
+	// where the client sent it, zero for one that leads the conversation.
+	// Chat and Responses decoding keep later instructions in Messages; an
+	// instruction explicitly positioned here is also supported by the system
+	// message projection. Code that inserts or removes messages keeps it with InsertMessages and
 	// KeepInstructionPositions. It is not a wire field.
 	Position int `json:",omitempty"`
 }
@@ -184,8 +189,8 @@ type ToolCall struct {
 	Name      string
 	Arguments string
 	// Namespace is the Responses namespace the client knows the tool under, and
-	// Name is then the tool's name inside it. Backends never receive it: their
-	// requests carry the flat name of the tool instead.
+	// Name is then the tool's name inside it. A backend receives it only where
+	// the request keeps namespaces; others get the flat name of the tool.
 	Namespace string
 }
 
@@ -223,9 +228,12 @@ type Tool struct {
 	CustomFormat *CustomToolFormat
 	Cache        *CacheDirective
 	// Namespace and LocalName record where a tool flattened from a Responses
-	// namespace came from. Name holds the flat name every backend receives.
-	Namespace string
-	LocalName string
+	// namespace came from. Name holds the flat name a backend receives unless
+	// the request keeps namespaces. Description then begins with the
+	// namespace's own, NamespaceDescription.
+	Namespace            string
+	LocalName            string
+	NamespaceDescription string
 	// Raw is a ToolKindServer definition as sent, in the source wire format.
 	Raw json.RawMessage `json:",omitempty"`
 }
@@ -386,6 +394,10 @@ type Request struct {
 	// flattened a Responses namespace keeps where each tool name came from, so
 	// retained history prepended later is checked against the same names.
 	ToolNameOrigins ToolNameOrigins
+	// KeepToolNamespaces sends each tool and call flattened from a Responses
+	// namespace under that namespace again, to a Responses backend that reads
+	// namespaces. A backend projection sets it; no wire carries it.
+	KeepToolNamespaces bool
 }
 
 type StopReason string
@@ -431,6 +443,21 @@ type Usage struct {
 	InputTotal        TokenCount
 	OutputTotal       TokenCount
 	Total             TokenCount
+	// BilledCost is what the provider charged for the call, as a gateway that
+	// bills per call reports it beside the token counts, in the currency it
+	// bills in. It is never derived from the token counts; nil when none was
+	// reported.
+	BilledCost *float64
+}
+
+// ProviderBilledCost reads a provider's reported charge for a call. A
+// negative or non-finite amount is no charge the Router can use.
+func ProviderBilledCost(amount *float64) *float64 {
+	if amount == nil || *amount < 0 || math.IsNaN(*amount) || math.IsInf(*amount, 0) {
+		return nil
+	}
+	value := *amount
+	return &value
 }
 
 type UsageState string
@@ -449,7 +476,11 @@ type Response struct {
 	// Alternatives preserves additional, ordered model choices when a source
 	// format supports them. A target that cannot represent alternatives must
 	// apply the configured lossy policy; it may never silently pick one.
-	Alternatives        [][]OutputItem
+	Alternatives [][]OutputItem
+	// AlternativeStopReasons follows Alternatives in order. Chat encoding uses
+	// StopReason for any missing or empty entry.
+	AlternativeStopReasons []StopReason
+
 	StopReason          StopReason
 	SourceStopReason    string
 	MatchedStopSequence string

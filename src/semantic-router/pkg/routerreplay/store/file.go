@@ -25,7 +25,7 @@ type FileStore struct {
 	refs int
 
 	mu             sync.Mutex
-	limit          int
+	retention      retentionPolicy
 	pending        []Record
 	rewritePending bool
 	writerStarted  bool
@@ -37,6 +37,15 @@ type FileStore struct {
 	file     *os.File
 	lines    int
 	closeErr error
+
+	// beforeReplace, set by tests, runs once a rewrite is ready to replace the file.
+	beforeReplace func()
+}
+
+// retentionPolicy is the record limit and TTL a Router generation commits together.
+type retentionPolicy struct {
+	maxRecords int
+	ttlSeconds int
 }
 
 // openFileStores lets every Router generation of a process share the store of
@@ -71,12 +80,12 @@ func openFileStore(path string, maxRecords, ttlSeconds int, activate bool) (*Fil
 	if store := openFileStores.byPath[path]; store != nil {
 		store.refs++
 		if activate {
-			store.CommitRetention(maxRecords)
+			store.CommitRetention(maxRecords, ttlSeconds)
 		}
 		return store, nil
 	}
 	store := &FileStore{MemoryStore: NewMemoryStore(maxRecords, ttlSeconds), path: path, refs: 1}
-	store.limit = store.maxRecords
+	store.retention = retentionPolicy{maxRecords: store.maxRecords, ttlSeconds: ttlSeconds}
 	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -91,23 +100,26 @@ func openFileStore(path string, maxRecords, ttlSeconds int, activate bool) (*Fil
 	store.stop = make(chan struct{})
 	store.done = make(chan struct{})
 	if activate {
-		store.CommitRetention(maxRecords)
+		store.CommitRetention(maxRecords, ttlSeconds)
 	}
 	openFileStores.byPath[path] = store
 	return store, nil
 }
 
-// CommitRetention applies the serving Router's record limit. For a newly
-// prepared store it also starts the writer, so discarding a candidate that
-// opened the file cannot checkpoint its provisional history.
-func (f *FileStore) CommitRetention(maxRecords int) {
+// Path is the file the store keeps its records in.
+func (f *FileStore) Path() string { return f.path }
+
+// CommitRetention applies the serving Router's record limit and TTL. For a
+// newly prepared store it also starts the writer, so discarding a candidate
+// that opened the file cannot checkpoint its provisional history.
+func (f *FileStore) CommitRetention(maxRecords, ttlSeconds int) {
 	if maxRecords <= 0 {
 		maxRecords = DefaultMaxRecords
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.MemoryStore.SetMaxRecords(maxRecords)
-	f.limit = maxRecords
+	f.retention = retentionPolicy{maxRecords: maxRecords, ttlSeconds: ttlSeconds}
 	if !f.writerStarted {
 		f.writerStarted = true
 		go f.writeLoop()
@@ -164,7 +176,7 @@ func (f *FileStore) load() error {
 	}
 	now := time.Now()
 	for _, id := range order {
-		if record := latest[id]; !f.expired(record, now) {
+		if record := latest[id]; !f.retention.expired(record, now) {
 			if _, err = f.MemoryStore.Add(context.Background(), record); err != nil {
 				return err
 			}
@@ -190,9 +202,9 @@ func (f *FileStore) rewritePrefix() string {
 	return filepath.Base(f.path) + ".rewrite-"
 }
 
-// expired reports whether a record is older than the store's TTL.
-func (f *FileStore) expired(record Record, now time.Time) bool {
-	return f.ttl > 0 && record.Timestamp.Before(now.Add(-time.Duration(f.ttl)*time.Second))
+// expired reports whether a record is older than the policy's TTL.
+func (p retentionPolicy) expired(record Record, now time.Time) bool {
+	return p.ttlSeconds > 0 && record.Timestamp.Before(now.Add(-time.Duration(p.ttlSeconds)*time.Second))
 }
 
 // Add publishes the record immediately and queues it if it has already ended.

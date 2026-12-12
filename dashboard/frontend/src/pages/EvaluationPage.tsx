@@ -24,6 +24,7 @@ import CompareSheet from '../components/sr-bench/CompareSheet'
 import DatasetsView from '../components/sr-bench/DatasetsView'
 import NewEvaluationSheet, { type EvaluationMode } from '../components/sr-bench/NewEvaluationSheet'
 import { rerunSource } from '../components/sr-bench/rerunSource'
+import { EMPTY_TARGETS_POLL_MS, watchTargets } from '../components/sr-bench/targetRefresh'
 import { Notice } from '../components/sr-bench/benchUi'
 import {
   parseRunFilters,
@@ -46,6 +47,11 @@ const COMPOSER_VIEWS: Record<string, EvaluationMode> = {
   preview: 'preview',
   estimate: 'estimate',
 }
+
+// Start evaluation and the run sheet's primary action (Re-run or Evaluate
+// candidate) share the same footer spot. A repeated Start click that lands
+// after the new run opens must not reopen the composer for that run.
+const START_SETTLE_MS = 1500
 
 function engineLabel(version?: string) {
   const match = version?.match(/^sr-bench-(.+)$/)
@@ -221,6 +227,9 @@ export default function EvaluationPage() {
     setSearch(next)
   }
   const closeOverlay = () => navigate({ view: 'runs', ...experimentRoute })
+  const startedRun = useRef<{ id: string; at: number } | null>(null)
+  const settling = (id: string) =>
+    startedRun.current?.id === id && Date.now() - startedRun.current.at < START_SETTLE_MS
   const rerun = search.get('rerun')
   const rerunRun = rerun ? runs.find((run) => run.id === rerun) : undefined
   const composerExperiment: ExperimentRunContext | undefined = experimentID
@@ -234,6 +243,29 @@ export default function EvaluationPage() {
       }
     : undefined
   const composerOpen = !!composerMode && (!rerun || !!rerunRun || !loaded.runs)
+  const targetsShown = composerOpen && composerMode !== 'estimate'
+  const waitingForTargets = targetsShown && !!loaded.targets && targets.length === 0
+  useEffect(() => {
+    // Targets registered from the CLI appear without reopening the composer.
+    if (!targetsShown) return
+    let controller: AbortController | undefined
+    const refetch = () => {
+      controller?.abort()
+      const current = new AbortController()
+      controller = current
+      benchApi.targets(current.signal).then(
+        (value) => {
+          if (!current.signal.aborted) setTargets(value.targets)
+        },
+        () => {},
+      )
+    }
+    const stop = watchTargets(window, refetch, waitingForTargets ? EMPTY_TARGETS_POLL_MS : null)
+    return () => {
+      stop()
+      controller?.abort()
+    }
+  }, [targetsShown, waitingForTargets])
 
   return (
     <PageContainer>
@@ -412,15 +444,18 @@ export default function EvaluationPage() {
           navigate({ view: 'runs', run: run.id, ...experimentRoute })
           refresh()
         }}
-        onCandidate={(baseline, mode) => openComposer(mode, baseline)}
+        onCandidate={(baseline, mode) => {
+          if (!settling(baseline)) openComposer(mode, baseline)
+        }}
         onCompare={(run) => openCompare([run.id])}
-        onRerun={(run) =>
+        onRerun={(run) => {
+          if (settling(run.id)) return
           navigate({
             view: run.manifest.mode === 'preview' ? 'preview' : 'new',
             rerun: run.id,
             ...experimentRoute,
           })
-        }
+        }}
       />
       <NewEvaluationSheet
         open={composerOpen}
@@ -457,6 +492,7 @@ export default function EvaluationPage() {
         rerun={rerunRun ? rerunSource(rerunRun) : undefined}
         onStarted={(run) => {
           setRuns((previous) => [run, ...previous.filter((item) => item.id !== run.id)])
+          startedRun.current = { id: run.id, at: Date.now() }
           navigate({ view: 'runs', run: run.id, ...experimentRoute })
           refresh()
         }}

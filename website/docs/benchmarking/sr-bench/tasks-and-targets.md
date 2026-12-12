@@ -183,6 +183,31 @@ retest families; these options don't introduce a new unseen-only scoring
 aggregate.
 :::
 
+## Router Flow GPQA diagnostic
+
+The opt-in `router-flow-gpqa-evalscope` adapter reuses the maintained Router Flow
+GPQA smoke prompts and EvalScope 1.8.1 grader through a separate pinned harness.
+It is distinct from the published `gpqa-diamond` adapter. The Dashboard can
+discover it without having its harness or native data installed; discovery
+does not imply readiness.
+
+An operator runs `vllm-sr benchmark setup --benchmark
+router-flow-gpqa-evalscope --install` on the worker, then uses the
+[local Router Flow exporter](https://github.com/vllm-project/semantic-router/tree/main/bench/router_flow/real_eval#evalscope-derived-sr-bench-smoke-diagnostic)
+with an authorized native source snapshot. It emits inline cases for the
+normal plan/run commands, rather than automatically downloading or selecting
+another GPQA dataset. The default selection is the first 20 native cases with
+seed 42; smaller limits are labeled custom smoke subsets.
+
+The frozen manifest carries its source revision and digest, suite digest,
+choice order and generation settings. Keep it with the report. For a managed
+worker, the operator must also register the targets and matching benchmark
+options in its store, as with other optional harnesses.
+
+This diagnostic retains sr-bench's streaming, final-only extraction, no-retry
+behavior and output-limit failures. It does not establish unchanged EvalScope
+parity, an unseen holdout or authority to retire the native runner.
+
 ## Register targets
 
 Register operator-owned targets for Dashboard:
@@ -207,12 +232,57 @@ Record the pricing basis, and use exactly the same rates in paired runs.
 ### MoM targets
 
 - **Runtime binding.** A MoM target also binds the expected runtime
-  `config_hash`; preview uses its `preview_url`.
+  `config_hash`; preview uses its `preview_url`. Registration and live runs
+  reject a MoM target without one.
 - **Pricing.** Priced MoM runs declare `max_inference_calls`. The current
   direct MoM adapter requires one fully accounted inference call; unsupported
   compound usage can't be priced from the final selected model alone.
 - **Read-only in Dashboard.** Dashboard can select registered targets, but
   can't edit their destinations or credentials.
+
+#### Get the runtime `config_hash`
+
+`config_hash` is the lowercase SHA-256 of the configuration document the
+Router serves. Chat responses don't return it. Read `active_runtime_hash` from
+the Router management API, which a local stack serves on `127.0.0.1:8080`:
+
+```bash
+curl -sS http://127.0.0.1:8080/api/v1/config/hash \
+  | jq -r 'select(.activation_status == "active") | .active_runtime_hash'
+```
+
+- **Use it only when active.** An empty result means `activation_status` isn't
+  `active`: a change is still preparing (`pending`), was rejected (`failed`),
+  or needs a restart (`persisted`). See
+  [configuration management](../../installation/configuration-management.md).
+- **Authentication.** When management bearer authentication is enabled, add
+  `-H "Authorization: Bearer $TOKEN"`. See
+  [the API server reference](../../api/apiserver.md).
+- **Same value elsewhere.** `POST /api/v1/routing/preview` acknowledges the
+  generation it used in the `x-vsr-config-hash` response header.
+- **Re-register after a change.** Applying, rolling back or activating another
+  configuration changes the hash. Requests bound to the old hash then fail
+  with HTTP 412 before any model call, so read the hash again and re-register
+  the target.
+
+A `targets.json` with one MoM target for a local stack:
+
+```json
+[
+  {
+    "id": "local-mom",
+    "kind": "mom",
+    "base_url": "http://127.0.0.1:8899/v1",
+    "model": "vllm-sr/auto",
+    "config_hash": "<active_runtime_hash>",
+    "preview_url": "http://127.0.0.1:8080/api/v1/routing/preview"
+  }
+]
+```
+
+Replace `<active_runtime_hash>` with the 64-character value above. Add
+`prices` and `max_inference_calls` for priced runs, and `api_key_env` when the
+router's listener needs a credential.
 
 ### Sessions and generation settings
 

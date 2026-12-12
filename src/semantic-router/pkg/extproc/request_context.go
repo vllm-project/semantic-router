@@ -14,6 +14,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/tasks"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
@@ -56,6 +57,10 @@ const (
 	// message content/structure — a heuristic grouping signal, not an
 	// explicit session declaration; not trusted for sticky state.
 	SessionProvenanceMessageHash SessionProvenance = "message_hash"
+	// SessionProvenanceResponseChain: an id the Router derived from the root
+	// of a Responses request's previous_response_id lineage, the conversation
+	// such a request belongs to; never the client's own id.
+	SessionProvenanceResponseChain SessionProvenance = "response_chain"
 	// SessionProvenanceRequestID: SessionID is a per-request pseudo-session
 	// derived from the request ID — by construction never repeats across
 	// requests, so it cannot carry cross-turn state; not trusted for
@@ -76,12 +81,19 @@ type RequestContext struct {
 	// protocolDiagnosticsReported counts the ProtocolDiagnostics an
 	// x-vsr-warnings header already carried, which metrics counted.
 	protocolDiagnosticsReported int
+	// protectionReleaseWarnings are refused protection releases. They ride in
+	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
+	// so llm_translation_lossy_total does not count them.
+	protectionReleaseWarnings llmprotocol.Diagnostics
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
 	ConfigVersion uint64
-	Headers       map[string]string
-	RequestID     string
+	// ConfigTag is the operator-chosen tag of the document that
+	// serves the request; "" when it sets none.
+	ConfigTag string
+	Headers   map[string]string
+	RequestID string
 	// IngressBodyBytes records only transport size. Source bytes live in the
 	// bounded, ephemeral protocol envelope and are never general-purpose state.
 	IngressBodyBytes  int
@@ -118,6 +130,12 @@ type RequestContext struct {
 	RequestCost                  float64
 	RequestCostCurrency          string
 	RequestCostPriced            bool
+	// RequestCostSource is where RequestCost came from: billed or priced.
+	RequestCostSource string
+	// reasoningTokens are the output tokens the response's usage says went
+	// to reasoning, which x-vsr-reasoning-tokens reports on a buffered
+	// response.
+	reasoningTokens int
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -228,8 +246,9 @@ type RequestContext struct {
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
 
 	// HistoryTokenCount is the estimated token count of conversation history,
-	// excluding the current turn. Source priority: provider usage accumulation
-	// (resp.Usage.InputTokens + OutputTokens) > char/4 text fallback.
+	// excluding the current turn. Source priority: the newest retained
+	// response's billed usage (InputTokens + OutputTokens) > char/4 text
+	// fallback.
 	HistoryTokenCount int
 
 	// PreviousResponseID is the Response API previous_response_id field.
@@ -240,18 +259,23 @@ type RequestContext struct {
 	// Routing is the single source of truth for entrypoint resolution. A
 	// resolved context with no recipe represents concrete-model passthrough.
 	Routing RequestRoutingContext
+	// entrypoint is the entrypoint the request's model names, resolved before
+	// the ingress decode; nil for a concrete model. A hop takes its client
+	// request's. Its accepted losses are the request's (acceptedLosses).
+	entrypoint *config.EntrypointMapping
 
 	// VSR decision tracking
-	VSRSelectedCategory                 string                                      // The category from domain classification (MMLU category)
-	VSRSelectedDecisionName             string                                      // The decision name from DecisionEngine evaluation
-	VSRSelectedDecisionConfidence       float64                                     // Confidence score from DecisionEngine evaluation
-	VSRSelectedDecisionConfidenceScored bool                                        // False for structural and error-policy matches without model scores
-	VSRReasoningMode                    string                                      // "on" or "off" - whether reasoning mode was determined to be used
-	VSRReasoningReason                  string                                      // Why VSRReasoningMode is not the decision's choice, such as "output_budget"
-	VSRSelectedModel                    string                                      // The model selected by VSR
-	VSRSelectionMethod                  string                                      // Model selection algorithm used (e.g., "static", "systemone", "escalate")
-	VSRSelectionReasoning               string                                      // Bounded human-readable selector rationale for replay
-	VSRSelectionTrace                   *selectiontrace.MultiFactorObjective        // Base objective evidence, before Router Learning
+	VSRSelectedCategory                 string                               // The category from domain classification (MMLU category)
+	VSRSelectedDecisionName             string                               // The decision name from DecisionEngine evaluation
+	VSRSelectedDecisionConfidence       float64                              // Confidence score from DecisionEngine evaluation
+	VSRSelectedDecisionConfidenceScored bool                                 // False for structural and error-policy matches without model scores
+	VSRReasoningMode                    string                               // "on" or "off" - whether reasoning mode was determined to be used
+	VSRReasoningReason                  string                               // Why VSRReasoningMode is not the decision's choice, such as "output_budget"
+	VSRSelectedModel                    string                               // The model selected by VSR
+	VSRSelectionMethod                  string                               // Model selection algorithm used (e.g., "static", "systemone", "escalate")
+	VSRSelectionReasoning               string                               // Bounded human-readable selector rationale for replay
+	VSRSelectionTrace                   *selectiontrace.MultiFactorObjective // Base objective evidence, before Router Learning
+	dispatchSelection                   *selection.SelectionResult
 	VSRFusionQuorum                     *routerreplay.FusionQuorumDiagnostics       // Content-free Fusion panel quorum evidence for replay
 	VSRLooperDiagnostics                *routerreplay.LooperDiagnostics             // Content-free Looper attempt evidence for replay
 	VSRLearningPolicy                   *routerLearningPolicy                       // Primary Router Learning trace
@@ -316,6 +340,9 @@ type RequestContext struct {
 	// whose window check is logged and counted.
 	contextTokenizers map[string]modelTokenizer
 	contextVerdicts   map[string]struct{}
+	// contextPreview marks a Preview request, whose window checks decide as
+	// live routing's do but log and count nothing.
+	contextPreview bool
 	// contextAdmission counts a request whose bytes could exceed a window it
 	// can reach, beside its signals (context_window_parallel.go).
 	contextAdmission *contextAdmission
@@ -325,13 +352,36 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// toolTurnHold is the decision and model a tool-loop continuation reuses
+	// instead of evaluating signals (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
+	// retentionMoves are where the retention.move decisions the request can
+	// take route it, by decision name.
+	retentionMoves map[string]retentionMove
+	// ladderMove is what the request did along its decision's ladder (a
+	// headers.LadderMove* value); empty for a request no ladder move or hold
+	// routed.
+	ladderMove string
+	// refusedBeforeRouting marks a request refused for a reason that does not
+	// depend on its route, such as outgrowing the context window of every
+	// model it can reach: its reply opens no routed replay record, whether or
+	// not its decision finished first.
+	refusedBeforeRouting bool
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
+	// routingMemory is the request's view of its session's routing memory,
+	// nil when the session policy keeps none for it.
+	routingMemory *routingMemoryRequest
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
+	// clientReasoningEffort is the effort the client's own request set, read
+	// before the Router changed it; "" when it set none. keptClientEffort
+	// records that the request went with it instead of its decision's.
+	clientReasoningEffort string
+	keptClientEffort      bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
@@ -375,6 +425,7 @@ type RequestContext struct {
 	VSRProjectionScores       map[string]float64
 	VSRSignalConfidences      map[string]float64
 	VSRSignalValues           map[string]float64
+	VSRSignalDeployments      map[string]string
 	VSRSignalErrors           map[string]string
 	VSRSignalErrorMatches     map[string]bool
 	// VSRGuardOverload are the rules ("type:name") unread on an overloaded
@@ -394,6 +445,9 @@ type RequestContext struct {
 	// ResponseStage is what response-stage rules read about the request; the
 	// answer and its grounding context join it once the model has answered.
 	ResponseStage classification.ResponseInput
+	// responseGroundingRequest holds the projected input of the backend that
+	// answers the request.
+	responseGroundingRequest *llmprotocol.Request
 	// ResponseGuard is what the selected decision's response_guard made of
 	// the answer, nil until it ran.
 	ResponseGuard *responseGuardRun
@@ -452,6 +506,9 @@ type RequestContext struct {
 	// preparedDispatchReceipt identifies the final primary payload returned to
 	// Envoy without retaining its bytes beyond the existing body mutation.
 	preparedDispatchReceipt *routerreplay.PreparedDispatchReceipt
+	projectionObservations  *[]func()
+	finalAdmission          *dispatchAdmission
+	admissionProposalModel  string
 
 	// Router replay context
 	RouterReplayID           string                           // ID of the router replay session, if applicable
@@ -479,6 +536,9 @@ type RequestContext struct {
 	// only, like ApprovalReview.
 	SessionTitleRequest bool
 	sessionName         string
+	// titleSession is the run a Codex title thread was matched to, whose
+	// first prompt it titles.
+	titleSession string
 	// cancelAbandonedWork stops request-scoped background work if the response
 	// ends early. Completed responses allow that work to finish on its own.
 	cancelAbandonedWork      context.CancelFunc
@@ -495,11 +555,27 @@ type RequestContext struct {
 	LooperTrace *looperTrace
 	// ToolsSelection is what the tools plugin's selection did, for
 	// x-vsr-trace.
-	ToolsSelection *toolsSelection
+	ToolsSelection            *toolsSelection
+	LooperStreamingActive     bool              // True when a native streaming final stage is dispatched through Envoy
+	LooperTargetModel         string            // Physical target model executing the streamed final stage
+	LooperSynthesisTextBytes  int               // Semantic text bytes of the dispatched synthesis request for token calibration
+	LooperIntermediateUsage   looper.TokenUsage // Token usage accumulated from intermediate panel/analysis stages
+	LooperExecutionTrace      any               // Execution trace from intermediate stages (e.g. *looper.FusionTrace, *workflowTrace, []RoundResponse)
+	LooperModelsUsed          []string          // All model identifiers dispatched across intermediate and final streaming stages
+	LooperIterations          int               // Total looper call/iteration count including dispatched final streaming stage
+	LooperAuditedOutputTokens int               // Estimated output tokens audited from SSE deltas before disconnect
+	LooperUsageSettled        bool              // True once terminal or aborted Looper streaming usage has been settled
 
 	// ListenerModels, when set, are the only request models the listener the
 	// client request arrived on accepts.
 	ListenerModels routing.ListenerModels
+	// GatewayListener is the listener an Envoy gateway received the request
+	// on, from x-vsr-listener on the ext_proc stream; empty when it names
+	// none, and always empty for an in-process session.
+	GatewayListener string
+	// APIPath, when set, reads the request's path under the API prefixes of the
+	// listener it arrived on, so a prefix mounts an API only there.
+	APIPath func(path string) string
 	// UnservedModelRoute, when set, is the model a request naming a model
 	// the listener does not accept or the Router does not serve is routed
 	// as, and RequestedModel the name such a request gave.
@@ -511,10 +587,9 @@ type RequestContext struct {
 	SourceFormat    llmprotocol.WireFormat
 	TargetFormat    llmprotocol.WireFormat
 	SemanticRequest *llmprotocol.Request
-	// FallbackRequest is an immutable, protocol-neutral snapshot taken after all
-	// request plugins and final capability checks. Every provider retry clones
-	// this snapshot instead of replaying mutations made for the primary backend.
+	// FallbackRequest preserves the input before candidate-specific compression.
 	FallbackRequest          *llmprotocol.Request
+	fallbackNeedsCompression bool
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep
@@ -527,18 +602,27 @@ type RequestContext struct {
 	// shadow arm's.
 	PrimaryOutputDigest      string
 	PrimaryOutputChars       int
+	PrimaryOutputStop        llmprotocol.StopReason
 	ProtocolEnvelope         llmprotocol.Envelope
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
 	ProtocolDiagnostics      llmprotocol.Diagnostics
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
-	ImmediateProtocolError   *llmprotocol.ProtocolError
-	ImmediateResponseEncoded bool
+	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
+	// call. It is true when that call replayed the envelope's upstream bytes (a
+	// pristine same-format forward or an in-place patch such as the answer
+	// separator trim) rather than rendering a fresh wire body from the neutral
+	// response, so the result may still carry members the wire contract does
+	// not declare.
+	ResponseClientBodyReplayed bool
+	ImmediateProtocolError     *llmprotocol.ProtocolError
+	ImmediateResponseEncoded   bool
 
 	// Masking is the request-scoped placeholder allocator: created on the
 	// first masked dispatch, never persisted, logged or shared (D5).
-	Masking *masking.Allocator
+	Masking      *masking.Allocator
+	maskingScans maskingScanCache
 
 	// RAG (Retrieval-Augmented Generation) tracking
 	RAGRetrievedContext string  // Retrieved context of the context plugin's rag source
@@ -590,7 +674,8 @@ type RequestContext struct {
 
 	// RateLimitCtx is retained for the existing optional data-plane limiter.
 	// Protocol codecs never read or mutate admission state.
-	RateLimitCtx *ratelimit.Context
+	RateLimitCtx         *ratelimit.Context
+	rateLimitReservation *ratelimit.Reservation
 
 	// Retention is a deep-clone snapshot of the matched Decision's retention
 	// attribute. The clone owns its own pointer fields so that any later

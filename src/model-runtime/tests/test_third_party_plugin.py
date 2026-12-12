@@ -24,7 +24,7 @@ import pytest
 from starlette.testclient import TestClient
 from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
-from vllm_srun.errors import PlacementError, VerificationError
+from vllm_srun.errors import PlacementError, UnsupportedDeviceError, VerificationError
 from vllm_srun.placement import auto_order
 from vllm_srun.plugins import registry
 from vllm_srun.runtime import Runtime
@@ -140,6 +140,7 @@ def test_models_describe_both_models_and_the_plugins(client):
         "example_counts": None,
         "native": 0,
         "onnxruntime": None,
+        "vllm": None,
     }
     health = client.get("/health").json()
     check("Health", health)
@@ -223,6 +224,26 @@ def test_shared_context_is_refused_on_an_engine_without_a_shared_forward(
     with pytest.raises(
         RuntimeError,
         match="enable_shared_context: the loaded engine model has no shared-context forward",
+    ):
+        runtime.start(background=False)
+    runtime.stop()
+
+
+def test_layer_yields_are_refused_on_an_unverified_accelerator(
+    example_plugin, keyword_package
+):
+    config = ModelConfig(
+        model=str(keyword_package),
+        name="keywords",
+        device="example_host",
+        engine="example_counts",
+        layer_yield_tokens=1024,
+    )
+    runtime = Runtime(ServeConfig(models=(config,)))
+    # Refused before any weights load, as a device no retry can change.
+    with pytest.raises(
+        UnsupportedDeviceError,
+        match="layer_yield_tokens: not verified on example_host yet",
     ):
         runtime.start(background=False)
     runtime.stop()
@@ -972,3 +993,92 @@ def test_stop_waits_for_a_load_in_flight_within_its_timeout(
     finally:
         release_load.set()
         runtime.stop()
+
+
+def test_runtime_stop_stops_model_when_load_finishes_after_shutdown(
+    example_plugin, keyword_package, monkeypatch
+):
+    from vllm_srun.runtime import ServedModel
+
+    load_completed = threading.Event()
+    release_loader = threading.Event()
+    stop_called = threading.Event()
+
+    original_load = ServedModel.load
+    original_stop = ServedModel.stop
+
+    def controlled_load(self):
+        # Run the real model loading and initialization.
+        original_load(self)
+
+        # The model is fully loaded, but _load_all() hasn't returned
+        # from served.load(), so self._loading still references it.
+        load_completed.set()
+
+        if not release_loader.wait(timeout=15):
+            raise TimeoutError("test did not release loader")
+
+    def observed_stop(self, timeout=10):
+        stop_called.set()
+        return original_stop(self, timeout)
+
+    monkeypatch.setattr(ServedModel, "load", controlled_load)
+    monkeypatch.setattr(ServedModel, "stop", observed_stop)
+
+    runtime = Runtime(
+        ServeConfig(
+            models=(
+                ModelConfig(
+                    model=str(keyword_package),
+                    name="keywords",
+                    device="cpu",
+                    engine="example_counts",
+                ),
+            ),
+        )
+    )
+
+    try:
+        runtime.start(background=True)
+
+        assert load_completed.wait(timeout=15), "model did not finish loading"
+
+        served = runtime.served[0]
+
+        assert served.model is not None, "model was not fully initialized"
+        assert served.scheduler is not None, "scheduler was not initialized"
+
+        # Loader is deliberately paused after successful load, while
+        # Runtime._loading still points to this model.
+        abandoned = runtime.stop(timeout=0.1)
+
+        assert abandoned == ["keywords: its load has not finished"]
+
+        # Runtime.stop() skipped the model because it considered it loading.
+        assert not stop_called.is_set(), "Runtime.stop() unexpectedly stopped the model"
+
+        # Now let _load_all() continue and exit.
+        release_loader.set()
+
+        assert runtime._thread is not None
+        runtime._thread.join(timeout=10)
+
+        assert not runtime._thread.is_alive(), "loader did not finish"
+
+        # The loader must release the model after shutdown.
+        assert stop_called.is_set(), (
+            "Model load completed successfully during shutdown, "
+            "but ServedModel.stop() was never called"
+        )
+
+        assert served.model is None, "model was not released after shutdown"
+        assert served.scheduler is None, "scheduler was not released after shutdown"
+
+    finally:
+        release_loader.set()
+
+        # Ensure the runtime is fully stopped after the test.
+        runtime.stop(timeout=10)
+
+        if runtime._thread is not None:
+            runtime._thread.join(timeout=10)

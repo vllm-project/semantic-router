@@ -141,9 +141,8 @@ function RouterCard({ status }: { status: SystemStatus | null }) {
         ) : null}
         {!runtime && !models ? (
           <p className="text-xs leading-relaxed text-muted-foreground">
-            The Router has not reported its runtime. Start it with{' '}
-            <code className="font-mono text-foreground">vllm-sr serve</code> to see its startup
-            phase and readiness here.
+            The Router has not reported its runtime yet. Its startup phase and readiness appear here
+            once it does.
           </p>
         ) : null}
         {runtime?.phase === 'error' ? (

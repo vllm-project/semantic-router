@@ -13,7 +13,12 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_ci_gate import evaluate_gate, load_receipts, receipt_artifact_names
 from ci_plan import digest, github_outputs, make_plan
-from ci_reuse import reuse_automatic_results, select_receipts
+from ci_reuse import (
+    capture_receipt_handoff,
+    controller_receipts,
+    reuse_automatic_results,
+    select_receipts,
+)
 from execution_batches import scheduled_verifications
 from test_ci_gate import completed
 
@@ -292,3 +297,209 @@ class ReuseTests(unittest.TestCase):
 
     def test_missing_artifacts(self):
         check_missing_artifacts_falls_back_to_running(self.root)
+
+    def handoff_transport(self):
+        paths = ["src/semantic-router/pkg/config/config.go", "src/vllm-sr/cli/core.py"]
+        previous, plan, receipts = plans(paths)
+        _, _, env, run, client = transport(self.root, paths)
+        event_path = Path(env["GITHUB_EVENT_PATH"])
+        event = json.loads(event_path.read_text())
+        event["number"] = 35
+        event_path.write_text(json.dumps(event))
+        record = {
+            "repository": "owner/repo",
+            "pr_number": 35,
+            "pr_run_id": 42,
+            "head_sha": run["head_sha"],
+            "base_sha": previous["base_sha"],
+            "source_sha": previous["source_sha"],
+            "controller_run_id": 99,
+            "controller_run_attempt": 1,
+            "comment_id": 12,
+            "plan_sha256": previous["plan_sha256"],
+        }
+        candidates = [
+            ("ci-plan", {"plan.json": previous}),
+            (
+                "ci-result-core",
+                {"result.json": next(r for r in receipts if r["id"] == "core")},
+            ),
+            (
+                "ci-result-components-cli-unit",
+                {"cli-unit.json": next(r for r in receipts if r["id"] == "cli-unit")},
+            ),
+        ]
+        artifacts = [
+            {
+                "id": index,
+                "name": name,
+                "size_in_bytes": 1000,
+                "workflow_run": {"id": 42},
+            }
+            for index, (name, _) in enumerate(candidates, 1)
+        ]
+        archive_by_id = {
+            index: archive(files) for index, (_, files) in enumerate(candidates, 1)
+        }
+        jobs = [
+            {
+                "name": name,
+                "status": "completed",
+                "conclusion": "success",
+                "run_id": 42,
+                "run_attempt": 1,
+            }
+            for name in (
+                "CI / Tests / Components / Router / Router Contracts",
+                "CI / Tests / Components (CLI Unit Tests) / Execute Contracts",
+            )
+        ]
+
+        def request(endpoint):
+            if "/jobs?" in endpoint:
+                return {"jobs": jobs}
+            if "/artifacts?" in endpoint:
+                return {"artifacts": artifacts}
+            if endpoint.endswith("workflows/pr.yml"):
+                return {"id": 7}
+            return run
+
+        client.request.side_effect = request
+        client.raw.side_effect = lambda endpoint: archive_by_id[
+            int(endpoint.split("/")[-2])
+        ]
+        return record, plan, env, run, jobs, client
+
+    def test_handoff_survives_full_rerun_without_original_artifacts(self):
+        record, plan, env, run, _, client = self.handoff_transport()
+        snapshot = capture_receipt_handoff(client, record)
+        self.assertEqual({r["id"] for r in snapshot["receipts"]}, {"core", "cli-unit"})
+        source = {
+            key: record[key]
+            for key in (
+                "controller_run_id",
+                "controller_run_attempt",
+                "comment_id",
+                "plan_sha256",
+            )
+        }
+        handoff = {
+            "id": 6,
+            "name": "ci-manual-reuse-42-2",
+            "size_in_bytes": 1000,
+            "workflow_run": {"id": 99},
+        }
+
+        def read_after_rerun(endpoint):
+            if endpoint.endswith("/attempts/1"):
+                return run
+            if endpoint.endswith("workflows/pr.yml"):
+                return {"id": 7}
+            if endpoint.startswith("repos/owner/repo/actions/artifacts?"):
+                return {"artifacts": [handoff]}
+            return {"artifacts": []}
+
+        client.request.side_effect = read_after_rerun
+        client.raw.side_effect = lambda _: archive({"handoff.json": snapshot})
+        reuse_automatic_results(
+            plan,
+            self.root / "reused",
+            client=client,
+            environ=env,
+            authorization_sources=[source],
+        )
+        self.assertEqual(plan["reused_verification_ids"], ["cli-unit", "core"])
+        self.assertFalse(json.loads(github_outputs(plan)["core"]))
+        self.assertTrue(
+            any(row["execution"] == "approved" for row in scheduled_verifications(plan))
+        )
+        finished, all_receipts, builds = completed(
+            plan["paths"],
+            require_approval=True,
+            base_sha=plan["base_sha"],
+            authorization={"authorized": True, "scopes": ["affected"]},
+            execution_environment=ENVIRONMENT,
+        )
+        plan["image_sources"] = finished["image_sources"]
+        plan["plan_sha256"] = digest(
+            {k: v for k, v in plan.items() if k != "plan_sha256"}
+        )
+        jobs = {name: {"result": "success"} for name in plan["expected_dispatch_jobs"]}
+        self.assertTrue(
+            evaluate_gate(
+                plan, all_receipts, builds=builds, jobs=jobs, require_actions=True
+            ).passed
+        )
+        approved_job = next(
+            row["dispatch_job"]
+            for row in scheduled_verifications(plan)
+            if row["execution"] == "approved"
+        )
+        jobs[approved_job] = {"result": "failure"}
+        self.assertFalse(
+            evaluate_gate(
+                plan, all_receipts, builds=builds, jobs=jobs, require_actions=True
+            ).passed
+        )
+
+    def test_capture_excludes_failed_pr_job_and_does_not_wait_for_ci(self):
+        record, _, _, run, jobs, client = self.handoff_transport()
+        jobs[0]["conclusion"] = "failure"
+        self.assertEqual(
+            [r["id"] for r in capture_receipt_handoff(client, record)["receipts"]],
+            ["cli-unit"],
+        )
+        run["status"] = "in_progress"
+        client.raw.reset_mock()
+        self.assertIsNone(capture_receipt_handoff(client, record))
+        client.raw.assert_not_called()
+
+    def test_snapshot_requires_exact_pr_revision_attempt_and_authorization(self):
+        record, plan, env, _, _, client = self.handoff_transport()
+        snapshot = capture_receipt_handoff(client, record)
+        event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+        source = snapshot["authorization"]
+        artifact = {
+            "id": 8,
+            "name": "ci-manual-reuse-42-2",
+            "size_in_bytes": 1000,
+            "workflow_run": {"id": 99},
+        }
+        client.request.side_effect = None
+        client.request.return_value = {"artifacts": [artifact]}
+        for key, wrong in (
+            ("pr_number", 36),
+            ("head_sha", "e" * 40),
+            ("base_sha", "d" * 40),
+            ("source_sha", "d" * 40),
+            ("pr_run_id", 41),
+            ("from_attempt", 0),
+            ("to_attempt", 3),
+            ("authorization", {**source, "controller_run_attempt": 2}),
+        ):
+            with self.subTest(key=key):
+                client.raw.side_effect = None
+                client.raw.return_value = archive(
+                    {"handoff.json": {**snapshot, key: wrong}}
+                )
+                self.assertEqual(
+                    controller_receipts(
+                        client, "owner/repo", 42, 2, plan, event, [source]
+                    ),
+                    [],
+                )
+        for artifacts in (
+            [],
+            [{**artifact, "workflow_run": {"id": 42}}],
+            [artifact, artifact],
+        ):
+            with self.subTest(artifacts=artifacts):
+                client.request.return_value = {"artifacts": artifacts}
+                client.raw.reset_mock()
+                self.assertEqual(
+                    controller_receipts(
+                        client, "owner/repo", 42, 2, plan, event, [source]
+                    ),
+                    [],
+                )
+                client.raw.assert_not_called()

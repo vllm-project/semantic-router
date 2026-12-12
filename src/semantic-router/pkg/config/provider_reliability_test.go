@@ -189,6 +189,16 @@ func TestProviderReliabilityRejectsInvalidTimeoutsAndRetries(t *testing.T) {
 		"budget over 100":        {RetryBudgetPercent: 150},
 		"negative concurrency":   {RetryBudgetMinConcurrency: -1},
 		"zero retry after max":   {RetryAfterMax: "0s"},
+		// the native gateway and the CLI refuse these too: a config valid here must compile there
+		"negative ejection time":    {BaseEjectionTime: "-30s"},
+		"zero ejection time":        {BaseEjectionTime: "0s"},
+		"negative health interval":  {HealthCheckPath: "/health", HealthCheckInterval: "-10s"},
+		"zero health interval":      {HealthCheckPath: "/health", HealthCheckInterval: "0s"},
+		"negative health timeout":   {HealthCheckPath: "/health", HealthCheckTimeout: "-2s"},
+		"unparsable health timeout": {HealthCheckPath: "/health", HealthCheckTimeout: "soon"},
+		"blank ejection time":       {BaseEjectionTime: "  "},
+		"blank health interval":     {HealthCheckPath: "/health", HealthCheckInterval: " "},
+		"blank health timeout":      {HealthCheckPath: "/health", HealthCheckTimeout: "\t"},
 	} {
 		if err := validateProviderReliability("model-a", reliability); err == nil {
 			t.Errorf("%s: accepted %#v", name, reliability)

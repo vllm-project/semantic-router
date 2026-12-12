@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "0873f2c7f01781223836e24da8446006b636115e"
   source_file: "docs/tutorials/global/stores-and-tools.md"
   outdated: false
 ---
@@ -246,6 +246,41 @@ global:
 :::note
 `llama_stack` 后端在远端生成搜索查询向量，因此不能与绑定身份的运行时文档向量组合。这类配置请使用 `memory`、`milvus`、`valkey` 或 `qdrant`。远程提供方的身份验证属于另一项能力。
 :::
+
+### 共享的 Redis 连接 {#shared-redis-connection}
+
+`global.stores.redis` 是 Router 中基于 Redis 的存储在没有设置自己的地址时共用的连接：[学习状态存储](../learning/overview.md)（`state_store.backend: redis`）和 Response API 存储（`response_api.store_backend: redis`）。共用它的多个 Router 持有相同的会话，因此任何副本都能服务任何会话。
+
+```yaml
+global:
+  stores:
+    redis:
+      sentinel:
+        master_name: primary
+        addresses: [valkey-sentinel-0:26379, valkey-sentinel-1:26379, valkey-sentinel-2:26379]
+      username: router
+      password_env: VALKEY_PASSWORD
+      # tls: {ca_file: /etc/ssl/valkey/ca.pem}
+  router:
+    learning:
+      state_store:
+        backend: redis
+        timeout_ms: 500
+        redis: {key_prefix: "stg:router-session:v1:"}
+  services:
+    response_api:
+      enabled: true
+      store_backend: redis
+      redis: {key_prefix: "stg:resp"}
+```
+
+- **单个服务器或 Sentinel。** `address` 指定一个服务器；`sentinel` 指定监控主节点的 Sentinel，故障转移后客户端会跟随它们宣布的新主节点。
+- **机密不进入配置。** `password_env` 和 `sentinel.password_env` 指定保存密码的环境变量。指定的变量未设置时存储无法启动，而不会在没有密码的情况下连接。
+- **前缀隔离各存储。** 每个存储保留自己的 `key_prefix`，因此共用同一个 Redis 的多个环境的键互不干扰。
+- **存储自己的地址优先。** 设置了地址、集群或配置文件的存储继续使用它们，现有配置不受影响。
+- **故障转移。** 故障转移期间，在 Sentinel 提升一个副本之前没有节点接受写入，通常是在 Sentinel 的下线超时之后约一秒。学习状态存储会退回到 Router 自身的内存：请将它的 `timeout_ms` 设为几百毫秒，让重试跨过切换。Response API 存储的故障转移重试时限为 10 秒或请求的剩余时间，以较短者为准；执行中的命令也计入该时限。如果 Sentinel 未能找到主节点，存储会重试响应创建操作。如果主节点可能已创建响应但回执丢失，存储会返回错误，不会再次发送创建命令。
+- **各存储保留自己的超时。** 学习状态存储的 `timeout_ms`，以及 Response API 的 `redis.dial_timeout`、`read_timeout` 和 `write_timeout`（秒）及其 `pool_size` 和 `max_retries`，都作用于它在共享连接上的客户端。客户端每建立一个新连接都会向 Sentinel 询问主节点；随旧主节点一起宕掉的 Sentinel 会耗掉一次拨号超时，之后才会询问下一个。请把 Response API 的 `dial_timeout` 设为 1，让历史读取跨过切换。
+- **守卫判定**保留自己的连接（`guard_verdicts.redis`），这是一个带有独立凭据、仅供 Router 使用的存储。
 
 ### 工具 {#tools}
 

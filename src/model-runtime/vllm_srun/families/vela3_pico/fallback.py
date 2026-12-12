@@ -26,7 +26,7 @@ from ..vela2.encoder_layout import (
 from ..vela2.layout import Row, SchemaTooLongError, Tokens, fail_unscanned, read_parts
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_calls import DECISION_BUDGET, Call, Vela3Item
-from ..vela3_shared import text
+from ..vela3_shared import decision_state, text
 from .request import DECISION, ROUTER, Asked, Read
 
 SPAN_BUDGET = 32768
@@ -89,10 +89,15 @@ def _decisions(
     asked = [a for a in request.asked if a.path == DECISION]
     if not asked:
         return
-    state = tokens.ids(text("" if request.raw_state is None else request.raw_state))
+    state = decision_state(
+        tokens,
+        text("" if request.raw_state is None else request.raw_state),
+        layouts.max_len,
+        any(entry.question.truncate for entry in asked),
+    )
     call = Call(None, DECISION_BUDGET)
     for entry in asked:
-        sequence = _decision(entry, state, tokens, layouts)
+        sequence = None if state is None else _decision(entry, state, tokens, layouts)
         if sequence is None:
             errors[entry.question.id] = {
                 "type": entry.question.kind,

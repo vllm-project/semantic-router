@@ -48,6 +48,10 @@ and `PUT /api/v1/config`, but preserves `${ENV_VAR}` references verbatim rather
 than reading process secrets. The endpoint requires `config.read`; plaintext
 secret viewing is not implied.
 
+Each `global.services.ratelimit.providers` entry needs a supported `type`.
+Use `envoy-ratelimit` with a nonempty `address`, or `local-limiter` with at
+least one rule. Errors for these checks identify the provider index and field.
+
 ### API
 
 ```yaml
@@ -165,8 +169,8 @@ global:
   model's `max_output_tokens`, else `output_reserve_tokens`, at its output rate.
   The call goes out only when that fits every budget. Calls in flight together
   each hold their reservation, so they cannot together spend past a budget.
-- **After the reply**, its priced usage (`x-vsr-cost`) replaces the
-  reservation. Each Looper call is charged its own usage at its model's price,
+- **After the reply**, its cost (`x-vsr-cost`) replaces the reservation:
+  the provider's charge when its usage reports one, else its priced usage. Each Looper call is charged its own usage at its model's price,
   as the request's record prices it, so a run spends what Insights and
   `vllm-sr usage` report for it. A reply without usage that can be priced is
   charged its estimate, a stream cut short, such as by its client, is charged
@@ -203,7 +207,10 @@ global:
 - **Held by calls in flight** means the spend alone leaves room, but the
   reservations of other calls in flight do not. The message says so and asks
   for a retry once they finish, with `Retry-After: 5` and
-  `x-should-retry: true`.
+  `x-should-retry: true`. A Looper run that fails because one of its calls
+  was held out reads that refusal again once its other calls settle: it
+  answers out of budget if what they spent leaves no room, and otherwise asks
+  for a retry with what the budget has left then.
 - **A model with no price** in `currency` is refused with `403`
   `budget_unpriced` under `unpriced: refuse`, the default. `unpriced: allow`
   sends the call, spends nothing for it, and counts it in Replay.
@@ -256,6 +263,29 @@ The `store_backend` field controls where response and conversation history is pe
 A configuration that names no store gets `redis` when its `redis` block names a server (`address`, `cluster_addresses` or `config_path`), as configurations written when `redis` was the default do, and `memory` otherwise, so the Responses API works without another service. `vllm-sr serve` runs Redis for its stack and selects it when the configuration names no store.
 
 The `redis` store needs `redis.address` (or `cluster_addresses` in cluster mode). When the store cannot start, the router still starts, logs `response_api_store_init_failed`, and answers every `/v1/responses` request with 503 and code `response_store_unavailable`. Set `enabled: false` to serve no Responses API at all, which answers 404.
+
+A config reload that keeps the store's settings keeps every stored response, in either backend, so a `previous_response_id` chain goes on across it.
+
+#### Encrypting stored Responses
+
+Stored responses hold the conversation's text. To keep it out of Redis in the clear, seal every response and conversation record before it is written:
+
+```yaml
+global:
+  services:
+    response_api:
+      store_backend: redis
+      encryption:
+        key_env: RESPONSES_ENCRYPTION_KEY
+        previous_key_env: RESPONSES_ENCRYPTION_KEY_PREVIOUS # optional, during a rotation
+```
+
+- Each field names an environment variable holding a 32-byte key, base64 or hex (for example `openssl rand -base64 32`). The key never appears in the config, logs or the dashboard.
+- Records are sealed with AES-256-GCM and bound to their Redis key, so a record copied to another key doesn't open.
+- Records written before encryption was turned on stay readable and are sealed when they are next written, so turning it on needs no migration.
+- To rotate, move the current key to `previous_key_env` and set a new `key_env`; once the old records have expired (`ttl_seconds`), drop `previous_key_env`.
+- A named variable that is unset or not a 32-byte key fails the store (503 `response_store_unavailable`), so the router never falls back to writing plain records.
+- Encryption applies to `store_backend: redis`; the memory store never leaves the process.
 
 ### Observability
 
@@ -559,8 +589,13 @@ The `store_backend` field controls where routing-decision replay records are per
 | `redis` | Survives router restart, shared across replicas | Lightweight deployments already running Redis |
 | `milvus` | Vector-searchable replay records | Semantic replay search |
 | `qdrant` | Vector-searchable replay records | Semantic replay search in a Qdrant deployment |
-| `file` | Survives router restart on one Router; routing data only | The default for local and single-Router deployments |
-| `memory` | Lost on router restart | Local development only |
+| `file` | Survives router restart on one Router; routing data, run names and tool names only | The default for local and single-Router deployments |
+| `memory` | Lost on router restart, kept across a configuration reload that leaves `ttl_seconds` as it was | Local development only |
+
+Any other `store_backend` fails validation, in `vllm-sr config validate` as
+when the Router loads the file.
+The configuration schema lists these six, and the Dashboard's Router Replay
+card offers the same.
 
 ## Data and Security
 

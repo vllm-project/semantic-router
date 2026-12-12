@@ -1,6 +1,11 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
 
 var validConversationFeatureTypes = map[string]bool{
 	"count":  true,
@@ -8,16 +13,21 @@ var validConversationFeatureTypes = map[string]bool{
 }
 
 var validConversationSourceTypes = map[string]bool{
-	"message":              true,
-	"tool_definition":      true,
-	"tool_choice_required": true,
-	"tool_choice_none":     true,
-	"assistant_tool_call":  true,
-	"assistant_tool_cycle": true,
-	"active_tool_loop":     true,
-	"flow_tool_state":      true,
-	"failed_tool_result":   true,
-	"invalid_tool_call":    true,
+	"message":                true,
+	"tool_definition":        true,
+	"tool_choice_required":   true,
+	"tool_choice_none":       true,
+	"assistant_tool_call":    true,
+	"assistant_tool_cycle":   true,
+	"active_tool_loop":       true,
+	"flow_tool_state":        true,
+	"turn_index":             true,
+	"session_history_tokens": true,
+	"failed_tool_result":     true,
+	"invalid_tool_call":      true,
+	"failed_test_result":     true,
+	"interrupted_turn":       true,
+	"repeated_instruction":   true,
 }
 
 var validConversationSourceRoles = map[string]bool{
@@ -51,7 +61,8 @@ func ValidateConversationRuleContract(rule ConversationRule) error {
 		return fmt.Errorf("unsupported feature.type %q; valid types: count, exists", rule.Feature.Type)
 	}
 	if !validConversationSourceTypes[rule.Feature.Source.Type] {
-		return fmt.Errorf("unsupported feature.source.type %q; valid types: message, tool_definition, tool_choice_required, tool_choice_none, assistant_tool_call, assistant_tool_cycle, active_tool_loop, flow_tool_state, failed_tool_result, invalid_tool_call", rule.Feature.Source.Type)
+		return fmt.Errorf("unsupported feature.source.type %q; valid types: %s", rule.Feature.Source.Type,
+			strings.Join(slices.Sorted(maps.Keys(validConversationSourceTypes)), ", "))
 	}
 	if rule.Feature.Source.Role != "" {
 		if rule.Feature.Source.Type != "message" {

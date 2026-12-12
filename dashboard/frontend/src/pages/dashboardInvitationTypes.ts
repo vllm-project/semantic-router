@@ -1,4 +1,4 @@
-export type DashboardRole = 'admin' | 'write' | 'read'
+export type DashboardRole = 'admin' | 'write' | 'read' | 'viewer'
 export type InvitationKind = 'personal' | 'shared'
 export type InvitationStatus = 'pending' | 'accepted' | 'revoked' | 'expired'
 

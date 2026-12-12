@@ -36,6 +36,8 @@ type anthropicUsageWire struct {
 	ServiceTier              string                           `json:"service_tier"`
 	Speed                    string                           `json:"speed,omitempty"`
 	Iterations               []json.RawMessage                `json:"iterations,omitempty"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type anthropicCacheCreationUsageWire struct {
@@ -198,6 +200,7 @@ func decodeAnthropicUsage(wire anthropicUsageWire, policy llmprotocol.Policy, di
 		InputTotal:        authoritative(inputTotal),
 		OutputTotal:       authoritative(wire.OutputTokens),
 		Total:             llmprotocol.TokenCount{Value: llmprotocol.Int64(inputTotal + wire.OutputTokens), Provenance: llmprotocol.UsageDerived},
+		BilledCost:        llmprotocol.ProviderBilledCost(wire.TotalCost),
 	}
 }
 
@@ -341,6 +344,7 @@ func encodeAnthropicUsage(usage llmprotocol.Usage) *anthropicUsageWire {
 		OutputTokensDetails:      anthropicOutputUsageDetailsWire{ThinkingTokens: tokenValue(usage.OutputReasoning)},
 		ServerToolUse:            anthropicServerToolUsageWire{},
 		ServiceTier:              "standard",
+		TotalCost:                llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	return wire
 }
@@ -498,21 +502,24 @@ func canonicalAnthropicErrorType(protocolError *llmprotocol.ProtocolError) strin
 	}
 }
 
+// anthropicErrorTypes are the error types Anthropic documents, each with the
+// categories it can stand for.
+var anthropicErrorTypes = map[string][]llmprotocol.ErrorCategory{
+	"invalid_request_error": {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
+	"request_too_large":     {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
+	"authentication_error":  {llmprotocol.ErrorAuthentication},
+	"billing_error":         {llmprotocol.ErrorUpstreamUnavailable},
+	"permission_error":      {llmprotocol.ErrorPermission},
+	"not_found_error":       {llmprotocol.ErrorNotFound},
+	"conflict_error":        {llmprotocol.ErrorConflict},
+	"rate_limit_error":      {llmprotocol.ErrorRateLimited},
+	"timeout_error":         {llmprotocol.ErrorUpstreamTimeout},
+	"api_error":             {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
+	"overloaded_error":      {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
+}
+
 func canonicalAnthropicErrorTypeMatchesCategory(code string, category llmprotocol.ErrorCategory) bool {
-	categories := map[string][]llmprotocol.ErrorCategory{
-		"invalid_request_error": {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
-		"request_too_large":     {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
-		"authentication_error":  {llmprotocol.ErrorAuthentication},
-		"billing_error":         {llmprotocol.ErrorUpstreamUnavailable},
-		"permission_error":      {llmprotocol.ErrorPermission},
-		"not_found_error":       {llmprotocol.ErrorNotFound},
-		"conflict_error":        {llmprotocol.ErrorConflict},
-		"rate_limit_error":      {llmprotocol.ErrorRateLimited},
-		"timeout_error":         {llmprotocol.ErrorUpstreamTimeout},
-		"api_error":             {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
-		"overloaded_error":      {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
-	}
-	for _, allowed := range categories[code] {
+	for _, allowed := range anthropicErrorTypes[code] {
 		if allowed == category {
 			return true
 		}

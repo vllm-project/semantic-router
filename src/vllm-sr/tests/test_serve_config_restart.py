@@ -12,6 +12,7 @@ import pytest
 import yaml
 from cli import container_images, router_validation, runtime_lifecycle
 from cli.commands import runtime_paths, runtime_serve_config
+from cli.consts import DEFAULT_API_PORT
 from cli.parser import ConfigParseError
 from cli.runtime_stack import resolve_runtime_stack
 
@@ -178,6 +179,27 @@ def test_setup_flag_conflict_does_not_stop_or_publish(tmp_path, monkeypatch, fla
             recipe_env_bindings=(),
             replace_active_config=True,
             **{flag: True},
+        )
+    assert active.read_bytes() == old
+    assert stopped == []
+
+
+def test_a_listener_on_the_management_port_does_not_stop_or_publish(
+    tmp_path, monkeypatch
+):
+    source, active, old, candidate = prepare_replacement(tmp_path, monkeypatch)
+    document = yaml.safe_load(candidate)
+    # The config sets no management API port, so the API uses this default.
+    document["listeners"][0]["port"] = DEFAULT_API_PORT
+    monkeypatch.setattr(
+        runtime_serve_config,
+        "build_effective_config_bytes",
+        lambda *args: yaml.safe_dump(document).encode(),
+    )
+    stopped = _record_stops(monkeypatch)
+    with pytest.raises(ValueError, match="management API host port conflicts"):
+        runtime_serve_config._prepare_docker_runtime_config(
+            source, None, False, None, (), True
         )
     assert active.read_bytes() == old
     assert stopped == []

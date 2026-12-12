@@ -51,10 +51,10 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	decodedDiagnosticsEnd := len(ctx.ProtocolDiagnostics)
 	clientBody := responseBody
 	// Same-format Chat usually forwards upstream bytes. When codec translation
-	// changed those bytes (for example, by dropping provider decorations), or a
-	// second call answered in their place, send the translated response instead.
-	rewriteClientBody := second != nil || requiresClientResponseRewrite(ctx) ||
-		ctx.SourceFormat == llmprotocol.OpenAIChatV1 && ctx.ResponseBodyNeedsRewrite
+	// changed those bytes (for example, by dropping provider decorations or the
+	// separator after reasoning), or a second call answered in their place, send
+	// the translated response instead.
+	rewriteClientBody := second != nil || requiresClientResponseRewrite(ctx) || ctx.ResponseBodyNeedsRewrite
 	if rewriteClientBody {
 		clientBody, err = r.encodeClientResponse(*semanticResponse, ctx)
 		if err != nil {
@@ -245,7 +245,7 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 	originalBody []byte,
 ) (*ext_proc.ProcessingResponse, []byte) {
 	response := buildResponseBodyContinueResponse(nil, nil)
-	changed := r.applyResponseGuardNotes(ctx.ResponseGuard, semanticResponse)
+	changed, noteCodes := ctx.ResponseGuard.prependNotes(semanticResponse)
 	addResponseStageTrace(ctx, response)
 	if !changed {
 		return response, originalBody
@@ -265,6 +265,7 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 		ctx.ProtocolDiagnostics, 0, diagnosticsBeforeEncode,
 	)
 	setResponseBodyMutation(response, encoded)
+	ctx.ResponseGuard.bodyNoteCodes = noteCodes
 	return response, encoded
 }
 
@@ -283,19 +284,27 @@ func addResponseStageTrace(ctx *RequestContext, response *ext_proc.ProcessingRes
 	}
 }
 
-// addResponseCostHeaders reports the priced cost of a buffered response. A
-// streamed response has already sent its headers by the time usage arrives.
+// addResponseCostHeaders reports the cost of a buffered response, billed or
+// priced, and its reasoning tokens. A streamed response has already sent its
+// headers by the time usage arrives; its client reads a billed cost and the
+// reasoning tokens in the stream's usage.
 func addResponseCostHeaders(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
 	if ctx == nil {
 		return
 	}
 	addResponseBudgetHeaders(ctx, response)
+	if ctx.reasoningTokens > 0 {
+		setResponseBodyHeader(response, headers.VSRReasoningTokens, strconv.Itoa(ctx.reasoningTokens))
+	}
 	if !ctx.RequestCostPriced {
 		return
 	}
 	setResponseBodyHeader(response, headers.VSRCost, strconv.FormatFloat(ctx.RequestCost, 'f', -1, 64))
 	if ctx.RequestCostCurrency != "" {
 		setResponseBodyHeader(response, headers.VSRCostCurrency, ctx.RequestCostCurrency)
+	}
+	if ctx.RequestCostSource != "" {
+		setResponseBodyHeader(response, headers.VSRCostSource, ctx.RequestCostSource)
 	}
 }
 
@@ -400,13 +409,18 @@ func isResponseAPIRequest(ctx *RequestContext) bool {
 // Re-encoding from the neutral response yields the canonical equivalent. When
 // that encode fails, nothing is cached: a miss is recoverable, a wrong entry
 // is not.
+//
+// A rewrite that replayed the envelope's bytes, such as the answer separator's
+// in-place trim, carries the same risk as a verbatim forward: it still
+// preserves whatever the upstream wrote outside the wire contract, so it needs
+// the same canonical re-encode rather than the trust a fresh render earns.
 func (r *OpenAIRouter) cacheableClientResponse(
 	clientBody []byte,
 	rewritten bool,
 	response llmprotocol.Response,
 	ctx *RequestContext,
 ) []byte {
-	if rewritten || ctx == nil || !ctx.ResponseUnknownFields {
+	if ctx == nil || !ctx.ResponseUnknownFields || (rewritten && !ctx.ResponseClientBodyReplayed) {
 		return clientBody
 	}
 	canonical, err := r.encodeCanonicalClientResponse(response, ctx)

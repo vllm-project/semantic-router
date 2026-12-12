@@ -176,7 +176,7 @@ models:
       The default decision model. A CPU-friendly encoder with trained adapters
       for every built-in routing question, calibrated thresholds, and spans for
       PII and hallucination checks.
-    records: [vela3-parity.md, vela3-router-signals.md]
+    records: [vela3-parity.md, cuda-vela3-parity.md, vela3-router-signals.md]
   vllm-sr/vela3.1-fast:
     page: vela3-1-fast
     family_label: Vela 3.1
@@ -184,6 +184,14 @@ models:
       The Vela 3.1 release of vela3-fast: the same router questions and spans
       with new weights, and described yes/no questions such as "can wait" or
       "needs immediate action". Opt-in; it has no calibrated thresholds yet.
+    records: [cuda-vela3-parity.md]
+  vllm-sr/vela3-fast-vision:
+    page: vela3-fast-vision
+    summary: >-
+      A CPU-friendly encoder that reads images: it answers choice and noul
+      questions about a state and up to three images. It answers no span or
+      score questions, and needs PyTorch 2.12 or newer.
+    records: [vela3v-parity.md, vela3v-preprocessing.md]
   vllm-sr/vela3-lite:
     page: vela3-lite
     summary: >-

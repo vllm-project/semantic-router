@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { TraceWaterfall } from './TraceWaterfall'
+import { TraceWaterfall } from './TraceWaterfall.tsx'
 import type { TraceSpan } from './jaegerTraces'
 import { layoutWaterfall } from './traceWaterfall'
 

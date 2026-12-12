@@ -67,7 +67,7 @@ func TestStoredGeneratedImageHistory(t *testing.T) {
 			}
 			router.persistResponseObject(ctx)
 			id := ctx.SemanticResponse.ID
-			get, err := router.ResponseAPIFilter.HandleGetResponse(t.Context(), id)
+			get, err := router.getStoredResponse(&RequestContext{TraceContext: t.Context()}, id)
 			if err != nil || get.GetImmediateResponse().GetStatus().GetCode() != 200 {
 				t.Fatalf("GET %s failed: %v %v", id, get, err)
 			}

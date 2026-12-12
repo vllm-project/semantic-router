@@ -90,14 +90,14 @@ func TestPostgresReviewColumnsRoundTrip(t *testing.T) {
 	}
 	args, row := insert.args(), postgresRecordRow{signalsJSON: []byte("{}")}
 	for column, want := range map[string]interface{}{
-		"request_kind": RequestKindCodexApprovalReview, "review_status": ReviewStatusCompleted,
+		"request_kind": string(RequestKindCodexApprovalReview), "review_status": ReviewStatusCompleted,
 		"review_outcome": ReviewOutcomeDeny, "review_risk": "high",
 	} {
 		if got := args[columnIndex(t, column)]; got != want {
 			t.Fatalf("%s = %v, want %v", column, got, want)
 		}
 	}
-	row.review.requestKind.String, row.review.requestKind.Valid = RequestKindCodexApprovalReview, true
+	row.review.requestKind.String, row.review.requestKind.Valid = string(RequestKindCodexApprovalReview), true
 	destination, ok := row.scanDestinations()[columnIndex(t, "review")].(*[]byte)
 	if !ok || destination != &row.review.reviewJSON {
 		t.Fatal("review column scan misaligned")
@@ -128,8 +128,8 @@ func TestPostgresReviewColumnsStayEmptyWithoutAVerdict(t *testing.T) {
 }
 
 func TestPostgresReviewFiltersMigrationAndSummary(t *testing.T) {
-	where, args := postgresReplayWhere(QueryFilters{SessionID: "s", RequestKind: RequestKindCodexApprovalReview, ReviewStatus: "completed", ReviewOutcome: "deny", ReviewRisk: "high"})
-	if !reflect.DeepEqual(args, []interface{}{"s", RequestKindCodexApprovalReview, "completed", "deny", "high"}) {
+	where, args := postgresReplayWhere(QueryFilters{SessionID: "s", RequestKind: string(RequestKindCodexApprovalReview), ReviewStatus: "completed", ReviewOutcome: "deny", ReviewRisk: "high"})
+	if !reflect.DeepEqual(args, []interface{}{"s", string(RequestKindCodexApprovalReview), "completed", "deny", "high"}) {
 		t.Fatalf("args = %#v", args)
 	}
 	for _, clause := range []string{"session_id = $1", "request_kind = $2", "review_status = $3", "review_outcome = $4", "review_risk = $5"} {
@@ -209,14 +209,14 @@ func TestPostgresReviewQueriesIntegration(t *testing.T) {
 	defer cancel()
 	denied, want := seedPostgresReviews(ctx, t, postgres)
 
-	page, err := postgres.QueryPage(ctx, QueryFilters{RequestKind: RequestKindCodexApprovalReview, ReviewOutcome: ReviewOutcomeDeny, ReviewRisk: "high"}, 10, 0, false)
+	page, err := postgres.QueryPage(ctx, QueryFilters{RequestKind: string(RequestKindCodexApprovalReview), ReviewOutcome: ReviewOutcomeDeny, ReviewRisk: "high"}, 10, 0, false)
 	if err != nil || page.Total != 1 || page.Records[0].ID != denied.ID {
 		t.Fatalf("deny page = %+v (%v)", page, err)
 	}
 	if summary := page.Records[0].Review; summary.Action.Arguments != "" || summary.Action.Summary != "rm -rf build" || summary.Assessment.Rationale == "" {
 		t.Fatalf("summary review = %+v", summary)
 	}
-	detail, err := postgres.QueryPage(ctx, QueryFilters{RequestKind: RequestKindCodexApprovalReview}, 10, 0, true)
+	detail, err := postgres.QueryPage(ctx, QueryFilters{RequestKind: string(RequestKindCodexApprovalReview)}, 10, 0, true)
 	if err != nil || detail.Total != 2 || detail.Records[1].ID != denied.ID || !reflect.DeepEqual(*detail.Records[1].Review, want) {
 		t.Fatalf("detail page = %+v (%v)", detail, err)
 	}
