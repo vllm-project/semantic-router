@@ -40,7 +40,11 @@ def _row_selector(
 
 
 class Gate(threading.local):
-    """The adapter(s) the current thread's forward runs, and the rows each covers."""
+    """The adapter(s) the current thread's forward runs, and the rows each covers.
+
+    A graph cannot build the row selectors, so a graphed forward reads them from
+    device buffers instead (``holding``), which each replay rewrites.
+    """
 
     name: str | None = None
     rows: tuple[bool, ...] | None = None
@@ -48,6 +52,7 @@ class Gate(threading.local):
     _mask: torch.Tensor | None = None
     _groups: tuple[tuple[str, torch.Tensor | slice | None], ...] | None = None
     _groups_key: tuple[int, torch.device] | None = None
+    _held: tuple[tuple[str, torch.Tensor], ...] | None = None
 
     @contextlib.contextmanager
     def on(self, adapter: AdapterGate | None) -> Iterator[None]:
@@ -90,6 +95,28 @@ class Gate(threading.local):
                 self._groups_key,
             ) = saved
 
+    @contextlib.contextmanager
+    def holding(self, groups: tuple[tuple[str, torch.Tensor], ...]) -> Iterator[None]:
+        """Read the gated rows from ``groups`` (``indices``' form) until the block ends."""
+        saved = self._held
+        self._held = groups
+        try:
+            yield
+        finally:
+            self._held = saved
+
+    def indices(
+        self, batch: int, device: torch.device
+    ) -> tuple[tuple[str, torch.Tensor], ...]:
+        """Each active adapter's rows as an index tensor, in the adapters' name order."""
+        every = torch.arange(batch, device=device)
+        return tuple(
+            (name, every if rows is None else every[rows])
+            for name, rows in sorted(
+                self.active_groups(batch, device), key=lambda group: group[0]
+            )
+        )
+
     def mask(self, batch: int, device: torch.device) -> torch.Tensor | None:
         """The row mask as a device tensor (built once per forward), or None for every row."""
         if self.rows is None:
@@ -110,6 +137,8 @@ class Gate(threading.local):
         ``selector`` is ``None`` when the single adapter covers every row, a
         contiguous ``slice`` for contiguous runs, or a 1D index tensor.
         """
+        if self._held is not None:
+            return self._held
         if self.name is None and self.per_row is None:
             return ()
         key = (batch, device)
