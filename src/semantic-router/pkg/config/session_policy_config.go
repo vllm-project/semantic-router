@@ -35,6 +35,37 @@ type SessionPolicyConfig struct {
 	// Failover moves a session off a vendor whose upstream answered one of
 	// its requests with a server error.
 	Failover SessionFailoverConfig `yaml:"failover,omitempty"`
+	// FreshGate calibrates the gate on the step a new task starts on, which
+	// the decisions that name its models turn on.
+	FreshGate SessionFreshGateConfig `yaml:"fresh_gate,omitempty"`
+}
+
+// SessionFreshGateConfig calibrates the fresh gate. On a decision that turns
+// it on, a new task that is coding work, by its harness or by the task-type
+// answer, and whose complexity and role answers score at least
+// ScoreThreshold starts on the decision's gated model; every other new task
+// starts on its otherwise model. The score is P(complexity:easy) +
+// P(role:ask) - P(complexity:hard).
+type SessionFreshGateConfig struct {
+	// CalibrationID names the calibration the thresholds come from.
+	CalibrationID string `yaml:"calibration_id,omitempty"`
+	// ScoreThreshold is the least score that passes coding work; a decision
+	// can turn the gate on only once it is set.
+	ScoreThreshold *float64 `yaml:"score_threshold,omitempty" jsonschema:"minimum=-1,maximum=2"`
+	// TypeThreshold is how sure the task-type answer must be that the
+	// instruction is code (default 0.5).
+	TypeThreshold *float64 `yaml:"type_threshold,omitempty" jsonschema:"minimum=0,maximum=1"`
+	// CodeHarnesses are the agent harnesses whose instructions are coding
+	// work whatever the task-type answer says.
+	CodeHarnesses []string `yaml:"code_harnesses,omitempty"`
+}
+
+// SessionFreshGate is the fresh gate's resolved calibration.
+type SessionFreshGate struct {
+	CalibrationID  string
+	ScoreThreshold *float64
+	TypeThreshold  float64
+	CodeHarnesses  []string
 }
 
 // SessionFailoverConfig is a session's failover after a vendor's server
@@ -158,6 +189,7 @@ type SessionPolicy struct {
 	// server error, and FailoverCooldown how long it keeps off the vendor.
 	Failover         bool
 	FailoverCooldown time.Duration
+	FreshGate        SessionFreshGate
 }
 
 // EffectiveSessionPolicy resolves the session policy's defaults. A policy that
@@ -168,7 +200,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace", TaskType: "task_type",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
 		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
-		ValueUSD: 1, MarginUSD: 0.02,
+		ValueUSD: 1, MarginUSD: 0.02, FreshGate: SessionFreshGate{TypeThreshold: 0.5},
 	}
 	cfg := c.SessionPolicy
 	if cfg == nil {
@@ -201,6 +233,12 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	policy.FailoverCooldown = 10 * time.Minute
 	if cfg.Failover.CooldownSeconds != nil {
 		policy.FailoverCooldown = time.Duration(*cfg.Failover.CooldownSeconds) * time.Second
+	}
+	gate := cfg.FreshGate
+	policy.FreshGate.CalibrationID = strings.TrimSpace(gate.CalibrationID)
+	policy.FreshGate.ScoreThreshold, policy.FreshGate.CodeHarnesses = gate.ScoreThreshold, gate.CodeHarnesses
+	if gate.TypeThreshold != nil {
+		policy.FreshGate.TypeThreshold = *gate.TypeThreshold
 	}
 	for _, question := range []struct {
 		name  *string

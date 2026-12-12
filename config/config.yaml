@@ -2239,8 +2239,16 @@ recipes:
           move: up
         # What an instruction this decision matches is worth to the session
         # policy when solved first time; without it, the policy's value_usd.
+        # fresh_gate turns the session policy's fresh gate on for the
+        # decision: a new task the gate passes starts on model, every other
+        # new task on otherwise, and a move up from model goes to otherwise.
+        # observe records what it would do; apply routes by it.
         session_policy:
           value_usd: 3.0
+          fresh_gate:
+            mode: observe
+            model: qwen3-8b
+            otherwise: qwen3-32b
 
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected
@@ -2673,6 +2681,18 @@ global:
           failover:
             enabled: false
             cooldown_seconds: 600
+          # The fresh gate's calibration. On a decision that turns the gate
+          # on, a new task that is coding work, by its harness or by a
+          # task_type answer of code at type_threshold or more, and whose
+          # P(complexity:easy) + P(role:ask) - P(complexity:hard) is at least
+          # score_threshold starts on the decision's gated model; every
+          # other new task starts on its otherwise model. A decision can turn
+          # the gate on only once score_threshold is set.
+          fresh_gate:
+            calibration_id: example-gate@1
+            score_threshold: -0.8
+            type_threshold: 0.5
+            code_harnesses: [claude_code, codex, opencode, openclaw]
       state_store:
         backend: redis
         ttl_seconds: 86400
