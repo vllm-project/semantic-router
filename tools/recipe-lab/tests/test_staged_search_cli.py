@@ -556,9 +556,17 @@ def test_measured_start_competes_with_advancing_trial_and_can_freeze(
     assert result["initial_assessment"] == before["initial_assessment"]
 
 
-def test_starting_rank_uses_the_trial_task_subset_and_does_not_invent_repeats(trial):
+@pytest.mark.parametrize("guard_passes", [True, False])
+def test_starting_rank_uses_the_trial_task_subset_and_does_not_invent_repeats(
+    trial, guard_passes
+):
     install_recipe(trial)
     observed_prefixes(trial, "fixed")
+    if not guard_passes:
+        guard = trial.root / "fixed/dsh/runs/guard/fixed/main"
+        grade = {"correct": False, "criteria": {"delivered": {"passed": False}}}
+        put(guard / "grade/score.json", grade)
+        put(guard / "result.json", {**get(guard / "result.json"), "grade": grade})
     trial.base = trial.run.record("fixed")
     _, _, enrollment = enroll(
         trial, baselines=[external_baseline(trial, "original", 11, 30)]
@@ -580,11 +588,17 @@ def test_starting_rank_uses_the_trial_task_subset_and_does_not_invent_repeats(tr
         )
 
     best, evidence = compare(1)
-    assert best["rank"] == [1, -12] and list(
-        evidence["initial_assessment"]["task_measurements"]
-    ) == ["guard"]
+    assert list(evidence["initial_assessment"]["task_measurements"]) == ["guard"]
+    if guard_passes:
+        assert best["rank"] == [1, -12]
+    else:
+        # The full cohort improved on the target, but the guard has no joint success time.
+        assert best["rank"] == full["rank"]
+        assert (
+            evidence["incumbent_comparison"] == "insufficient_starting_cohort_evidence"
+        )
     best, evidence = compare(2)
-    assert best["origin"] == "initial_parent" and best["rank"] == [2, -24]
+    assert best["origin"] == "initial_parent" and best["rank"] == full["rank"]
     assert (
         evidence["initial_assessment"]["baseline_acceptance"] == "insufficient_evidence"
     )

@@ -194,10 +194,16 @@ def _selection(enrollment, stage, closed, cohort):
     if assessed is not None:
         paired = cohort.get("initial_assessment", assessed)
         evidence["initial_assessment"] = paired
-        if paired["repeats"] != assessed["repeats"] and assessed["rank"] is not None:
-            # The incumbent qualified on its measured cohort. A larger number of
-            # repeats must never win a comparison of raw counts by construction.
-            evidence["incumbent_comparison"] = "unpaired_starting_repeats"
+        if (
+            paired["baseline_acceptance"] == "insufficient_evidence"
+            and assessed["rank"] is not None
+        ):
+            # Keep the measured incumbent until comparable evidence is available.
+            evidence["incumbent_comparison"] = (
+                "unpaired_starting_repeats"
+                if paired["repeats"] != assessed["repeats"]
+                else "insufficient_starting_cohort_evidence"
+            )
             evidence["incumbent_assessment"] = assessed
             return {
                 **initial,
