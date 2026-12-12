@@ -3,8 +3,9 @@ package config
 import "testing"
 
 // A model's publisher comes from its card, the catalog's or the one its entry
-// declares, and an adapter shares its base model's. A model whose card names
-// none has none.
+// declares. A model whose card names none has none, and an adapter's name
+// reads none: adapter names are not unique across cards, so an adapter's
+// publisher is read by its base model's name.
 func TestAModelsPublisherComesFromItsCard(t *testing.T) {
 	cfg, err := ParseYAMLBytes([]byte(`version: v0.5
 listeners:
@@ -37,7 +38,7 @@ recipes:
 	if err != nil {
 		t.Fatal(err)
 	}
-	for model, want := range map[string]string{"house": "Example Labs", "house-adapter": "Example Labs", "plain": ""} {
+	for model, want := range map[string]string{"house": "Example Labs", "house-adapter": "", "plain": ""} {
 		if got := cfg.ModelPublisher(model); got != want {
 			t.Errorf("%s's publisher is %q, want %q", model, got, want)
 		}
