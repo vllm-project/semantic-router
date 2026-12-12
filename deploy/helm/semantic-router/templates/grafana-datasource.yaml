@@ -14,7 +14,7 @@ data:
       - name: Prometheus
         type: prometheus
         access: proxy
-        url: http://{{ .Release.Name }}-prometheus-server:80
+        url: {{ include "semantic-router.prometheus.url" . }}
         isDefault: true
         editable: true
 {{- end }}
