@@ -274,11 +274,8 @@ class NativeEngineModel(EngineModel):
             else packed_unavailable(backbone, self.kernels)
         )
         if self.gated:
-            # Fused layers bypass the wrapped Linears and graphs replay with every adapter off.
             self.fast["gated_adapters"] = self.gated
-            if self.device.type == "cuda":
-                self.fast["fast_path_skipped"] = "gated adapters run eager"
-        elif self.device.type == "cuda" and not spec.encoder:
+        if self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
             nvfp4
@@ -311,7 +308,10 @@ class NativeEngineModel(EngineModel):
         forwards replay their own graphs (``branch_graphs``).
         """
         options, backbone = self.options, self.backbone
-        if options.fused_kernels:
+        if options.fused_kernels and self.gated:
+            # Fused layers bypass the wrapped Linears.
+            self.fast["fused_skipped"] = "gated adapters run eager"
+        elif options.fused_kernels:
             reason = fast.fused_unavailable(backbone, self.kernels)
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
@@ -348,7 +348,9 @@ class NativeEngineModel(EngineModel):
             )
         elif options.graphs:
             assert self.masks is not None
-            self.graphs = fast.Graphs(backbone, self.masks)
+            self.graphs = fast.Graphs(
+                backbone, self.masks, gate=self.gate if self.gated else None
+            )
 
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
@@ -981,8 +983,8 @@ class NativeEngineModel(EngineModel):
         with torch.inference_mode(), self.autocast():
             if batch.images is not None:
                 hidden = self._forward_images(batch, input_ids, attention_mask, padded)
-            elif batch.noncausal:
-                # A noncausal request runs eager: the graphs and fast masks hold the model's own layout.
+            elif batch.noncausal and not self.noncausal:
+                # A noncausal request on another layout runs eager: the graphs and fast masks hold the model's own.
                 hidden = self._forward_noncausal(input_ids, attention_mask, padded)
             elif self.graphs is not None:
                 hidden = self.graphs(input_ids, attention_mask, batch.lengths)
