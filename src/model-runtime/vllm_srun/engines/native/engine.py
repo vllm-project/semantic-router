@@ -359,10 +359,13 @@ class NativeEngineModel(EngineModel):
             self.graphs = fast.Graphs(backbone, self.masks)
 
     def _install_split(self) -> None:
-        """A split causal backbone's graphs, each stage's on its own device (``fast.StageGraphs``); its layers run unfused."""
+        """A split backbone's fused layers and, when causal, its graphs, each stage's on its own device (``fast.StageGraphs``)."""
         options, backbone = self.options, cast(Qwen3_5Backbone, self.backbone)
         if options.fused_kernels:
-            self.fast["fused_skipped"] = "a split model runs its layers unfused"
+            reason = fast.fused_unavailable(backbone, self.kernels)
+            self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
+            if reason:
+                self.fast["fused_skipped"] = reason
         if not options.graphs or backbone.layout != "causal":
             return
         if not quantized.capture_safe(backbone):
