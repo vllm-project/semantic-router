@@ -62,6 +62,9 @@ type Decision struct {
 	CandidateIterations []CandidateIterationConfig `yaml:"candidateIterations,omitempty"`
 	// Retention says what the Router keeps of the decision's answers.
 	Retention *DecisionRetention `yaml:"retention,omitempty" json:"retention,omitempty"`
+	// SessionPolicy overrides protection's session policy for the
+	// instructions the decision matches.
+	SessionPolicy *DecisionSessionPolicy `yaml:"session_policy,omitempty" json:"session_policy,omitempty"`
 	// Output says which media the decision's answers carry; OutputContract
 	// and OutputContractSpec shape the text of an answer.
 	Output *DecisionOutput `yaml:"output,omitempty" json:"output,omitempty"`
@@ -98,6 +101,13 @@ type DecisionRetention struct {
 	KeepCurrentModel      *bool  `yaml:"keep_current_model,omitempty" json:"keep_current_model,omitempty"`
 	PreferPrefixRetention *bool  `yaml:"prefer_prefix_retention,omitempty" json:"prefer_prefix_retention,omitempty"`
 	Move                  string `yaml:"move,omitempty" json:"move,omitempty" jsonschema:"enum=up,enum=down,enum=keep,enum=next_model"`
+}
+
+// DecisionSessionPolicy is a decision's override of the session policy.
+type DecisionSessionPolicy struct {
+	// ValueUSD is what an instruction the decision matches is worth when it
+	// is solved first time; without it the policy's value_usd applies.
+	ValueUSD *float64 `yaml:"value_usd,omitempty" json:"value_usd,omitempty" jsonschema:"minimum=0"`
 }
 
 // The moves of retention.move along a decision's ladder (ModelRef.Rung),

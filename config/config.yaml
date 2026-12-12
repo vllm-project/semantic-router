@@ -927,8 +927,9 @@ recipes:
             session_memory: segment
         # The session's tasks, as protection's session policy remembers them,
         # go first for a rule that reads them (input.session_memory): the open
-        # task and up to three earlier ones, each with its labels and, while
-        # the conversation holds it, the first sentence of its opening
+        # task and up to three earlier ones, numbered 1 to 3 as returns:1 to
+        # returns:3 name them, each with its labels and, while the
+        # conversation holds it, the first sentence of its opening
         # instruction. The whole question is in
         # config/fragments/signal/systemone/continuity.yaml.
         - name: continuity
@@ -942,8 +943,12 @@ recipes:
                 description: the same task goes on
               - key: related
                 description: a new subtask toward the same goal
-              - key: returns
-                description: back to a task from before the previous instruction
+              - key: returns:1
+                description: back to the earlier task listed as [1], the most recent
+              - key: returns:2
+                description: back to the earlier task listed as [2]
+              - key: returns:3
+                description: back to the earlier task listed as [3]
               - key: new
                 description: an unrelated task or a question on another topic
           input:
@@ -1371,6 +1376,9 @@ recipes:
                   action: annotate
                   details: true
               on_unknown: annotate
+              # Opt in to holding annotated streams so the rule's codes reach
+              # x-vsr-warnings at the cost of time to first token.
+              hold_stream: true
           # Disabled sample: field coverage only (reference config union coverage
           # for PromptCachePluginConfig). qwen3-32b speaks the Anthropic Messages
           # wire format this plugin targets; see tutorials/plugin/prompt-cache.
@@ -2229,6 +2237,10 @@ recipes:
             rung: 1
         retention:
           move: up
+        # What an instruction this decision matches is worth to the session
+        # policy when solved first time; without it, the policy's value_usd.
+        session_policy:
+          value_usd: 3.0
 
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected
@@ -2493,7 +2505,7 @@ global:
         groups: [platform-sre]
       # Client headers a request pins its session with when it carries no
       # x-vsr-session-id, in order. These are the defaults.
-      session_id_headers: [x-session-id, x-claude-code-session-id]
+      session_id_headers: [x-session-id, x-claude-code-session-id, x-litellm-session-id]
     # Protocol losses to translate with an x-vsr-warnings protocol entry instead
     # of rejecting them. tool_result.is_error omits the Anthropic failed tool
     # call flag that OpenAI Chat and Responses backends cannot carry, and
@@ -2628,13 +2640,16 @@ global:
             complexity: ""
           # The keyword rules the policy reads: another_approach asks for
           # another approach; satisfied, side, back and wrong stand in for a
-          # continuity or feedback answer the decision model left out.
+          # continuity or feedback answer the decision model left out, and
+          # faster and deeper for a pace answer.
           cues:
             another_approach: ""
             satisfied: ""
             side: ""
             back: ""
             wrong: ""
+            faster: ""
+            deeper: ""
           # In observe mode the policy scores each instruction's actions from the
           # step the session holds and records its choice in Replay. The base
           # success rates come from a bench, in priors_file or inline in
@@ -2649,6 +2664,13 @@ global:
             top: {easy: 0.97, medium: 0.93, hard: 0.85}
           value_usd: 1.0
           margin_usd: 0.02
+          # After a vendor's upstream answers a server error, the request's
+          # fallback tries the other vendors' candidates first, nearest in
+          # rung, and the session keeps off the vendor for cooldown_seconds.
+          # It routes, so it is off by default.
+          failover:
+            enabled: false
+            cooldown_seconds: 600
       state_store:
         backend: redis
         ttl_seconds: 86400
@@ -3304,6 +3326,13 @@ global:
         auth:
           credential: delegated
         timeout_ms: 3000
+        # A slow call is hedged near the deployment's p95; at most 16 calls
+        # are in flight from this Router (beyond them a request falls back as
+        # overloaded); after 3 failed calls in a row the breaker refuses calls
+        # for 5 s, then one probe tries again.
+        hedge_after_ms: 1200
+        max_in_flight: 16
+        breaker: {failures: 3, open_ms: 5000}
       # The same API behind a gateway with its own header and path prefix;
       # prefix "" sends the bare key. capabilities declares the question types,
       # presets and input modalities the model answers and reads, used only

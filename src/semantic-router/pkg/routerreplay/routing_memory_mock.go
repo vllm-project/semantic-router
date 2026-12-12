@@ -40,10 +40,10 @@ func RoutingMemoryMockSample() RoutingMemoryMock {
 		{250, 1, "continues", "positive", 0.94, 0.88, "work", "code", "medium", "normal", 6, 2, "fail", "opus", "high", 7, 118000, 104000, 12000, 6400, "keep", 0.41},
 		{95, 1, "continues", "negative-implicit", 0.91, 0.83, "work", "code", "medium", "normal", 4, 1, "fail", "opus", "high", 5, 96000, 88000, 7000, 4100, "keep", 0.12},
 		{40, 2, "new", "neutral", 0.95, 0.90, "ask", "facts", "easy", "faster", 0, 0, "none", "haiku", "low", 1, 2400, 0, 2300, 120, "fresh", 0},
-		{70, 1, "returns", "neutral", 0.86, 0.88, "work", "code", "medium", "normal", 5, 0, "pass", "opus", "high", 6, 132000, 121000, 10000, 5200, "return", 0.22},
+		{70, 1, "returns:1", "neutral", 0.86, 0.88, "work", "code", "medium", "normal", 5, 0, "pass", "opus", "high", 6, 132000, 121000, 10000, 5200, "return", 0.22},
 		{130, 1, "continues", "positive", 0.90, 0.92, "work", "code", "easy", "normal", 0, 0, "none", "opus", "high", 1, 30000, 29500, 400, 300, "keep", 0.55},
 	}
-	continuityKeys := []string{"continues", "related", "returns", "new"}
+	continuityKeys := []string{"continues", "related", "returns:1", "returns:2", "returns:3", "new"}
 	feedbackKeys := []string{"negative-explicit", "negative-implicit", "neutral", "positive"}
 	distribution := func(keys []string, label string, p float64) map[string]float64 {
 		out := map[string]float64{}

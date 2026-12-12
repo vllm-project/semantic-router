@@ -48,7 +48,14 @@ func rideFailover(ctx context.Context, idempotent bool, op func(context.Context)
 // (the command never reached Redis), or a node that refused the command while
 // demoted or starting. For an idempotent op, any connection error.
 func transientRedisError(err error, idempotent bool) bool {
-	if err == nil || errors.Is(err, redis.Nil) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	// A dial or socket timeout also matches context.DeadlineExceeded; the
+	// caller's own deadline and cancellation are rideFailover's ctx checks.
+	if err == nil || errors.Is(err, redis.Nil) {
+		return false
+	}
+	var opErr *net.OpError
+	isNetOp := errors.As(err, &opErr)
+	if !isNetOp && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		return false
 	}
 	var redisErr redis.Error
@@ -56,8 +63,7 @@ func transientRedisError(err error, idempotent bool) bool {
 		msg := redisErr.Error()
 		return strings.HasPrefix(msg, "READONLY") || strings.HasPrefix(msg, "LOADING") || strings.HasPrefix(msg, "MASTERDOWN")
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
+	if isNetOp && opErr.Op == "dial" {
 		return true
 	}
 	// go-redis reports failed primary discovery as text, before it sends the command.

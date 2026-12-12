@@ -32,6 +32,21 @@ type SessionPolicyConfig struct {
 	// how much better than keep another step must be (default 0.02).
 	ValueUSD  *float64 `yaml:"value_usd,omitempty" jsonschema:"minimum=0"`
 	MarginUSD *float64 `yaml:"margin_usd,omitempty" jsonschema:"minimum=0"`
+	// Failover moves a session off a vendor whose upstream answered one of
+	// its requests with a server error.
+	Failover SessionFailoverConfig `yaml:"failover,omitempty"`
+}
+
+// SessionFailoverConfig is a session's failover after a vendor's server
+// error: the request's fallback tries the candidates on other vendors first,
+// nearest in rung to the step that failed, and the session keeps off the
+// vendor for a cool-down. A model's vendor is its primary backend. Unlike
+// the policy's observe mode, it routes.
+type SessionFailoverConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// CooldownSeconds is how long the session keeps off the vendor (default
+	// 600); 0 orders the request's fallback and keeps the session on.
+	CooldownSeconds *int `yaml:"cooldown_seconds,omitempty" jsonschema:"minimum=0,maximum=86400"`
 }
 
 // SessionPriorsConfig are the chances an instruction succeeds first time at a
@@ -99,6 +114,11 @@ type SessionPolicyCues struct {
 	Side      *string `yaml:"side,omitempty"`
 	Back      *string `yaml:"back,omitempty"`
 	Wrong     *string `yaml:"wrong,omitempty"`
+	// Faster and Deeper stand in for a pace answer the decision model did
+	// not give: an ask for speed or for more careful reasoning (defaults
+	// faster_cue and deeper_cue).
+	Faster *string `yaml:"faster,omitempty"`
+	Deeper *string `yaml:"deeper,omitempty"`
 }
 
 // The session policy's modes.
@@ -121,12 +141,18 @@ type SessionPolicy struct {
 	SideCue         string
 	BackCue         string
 	WrongCue        string
+	FasterCue       string
+	DeeperCue       string
 	CalibrationID   string
 	PriorsFile      string
 	// Priors are the inline rates by place and complexity, nil without them.
 	Priors    map[string]map[string]float64
 	ValueUSD  float64
 	MarginUSD float64
+	// Failover is whether the session fails over to other vendors after a
+	// server error, and FailoverCooldown how long it keeps off the vendor.
+	Failover         bool
+	FailoverCooldown time.Duration
 }
 
 // EffectiveSessionPolicy resolves the session policy's defaults. A policy that
@@ -136,6 +162,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
+		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
 		ValueUSD: 1, MarginUSD: 0.02,
 	}
 	cfg := c.SessionPolicy
@@ -165,6 +192,11 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	if cfg.MarginUSD != nil {
 		policy.MarginUSD = *cfg.MarginUSD
 	}
+	policy.Failover = cfg.Failover.Enabled != nil && *cfg.Failover.Enabled
+	policy.FailoverCooldown = 10 * time.Minute
+	if cfg.Failover.CooldownSeconds != nil {
+		policy.FailoverCooldown = time.Duration(*cfg.Failover.CooldownSeconds) * time.Second
+	}
 	for _, question := range []struct {
 		name  *string
 		field *string
@@ -179,6 +211,8 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		{cfg.Cues.Side, &policy.SideCue},
 		{cfg.Cues.Back, &policy.BackCue},
 		{cfg.Cues.Wrong, &policy.WrongCue},
+		{cfg.Cues.Faster, &policy.FasterCue},
+		{cfg.Cues.Deeper, &policy.DeeperCue},
 	} {
 		if question.name != nil {
 			*question.field = strings.TrimSpace(*question.name)
