@@ -105,6 +105,14 @@ type unsupportedAnthropicStreamCase struct {
 func officialUnsupportedAnthropicStreamCases() []unsupportedAnthropicStreamCase {
 	return []unsupportedAnthropicStreamCase{
 		{
+			name: "toolset tool use block",
+			event: map[string]any{
+				"type": "content_block_start", "index": 0,
+				"content_block": map[string]any{"type": "tool_use", "id": "call_1", "name": "lookup", "input": map[string]any{}, "toolset_name": "web"},
+			},
+			code: "unsupported_content_toolset_name",
+		},
+		{
 			name: "container upload block",
 			event: map[string]any{
 				"type": "content_block_start", "index": 0,
