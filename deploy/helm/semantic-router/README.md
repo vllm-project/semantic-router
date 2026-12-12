@@ -310,6 +310,7 @@ the locked chart dependencies.
 | startupProbe.failureThreshold | int | `360` | Failure threshold (360 * 10s = 60 minutes total timeout for model downloads) |
 | startupProbe.periodSeconds | int | `10` | Period seconds |
 | startupProbe.timeoutSeconds | int | `5` | Timeout seconds |
+| strategy | object | `{}` | Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing claim detected with persistence.accessMode auto) on a single replica with autoscaling off, uses Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy given here without rollingUpdate also clears server-defaulted rolling parameters. |
 | terminationGracePeriodSeconds | int | `nil` | Seconds Kubernetes waits, once it signals the Router to stop, before it kills it. Unset, Kubernetes waits 30 s, which fits the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it. A longer drain or a preStop delay needs at least preStop delay + drain + 5 s, with some margin. |
 | tolerations | list | `[]` |  |
 | toolsDb[0].category | string | `"weather"` |  |

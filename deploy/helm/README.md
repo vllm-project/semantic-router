@@ -149,21 +149,37 @@ Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
 value to the PVC the same release manages. To switch to an independently
 managed PVC, migrate the Dashboard data before changing the setting.
 
-### Upgrade a Router using an exclusive model PVC
+### Upgrade a Router using a single-node model PVC
 
-A Router mounting a `ReadWriteOncePod` model PVC uses the `Recreate` Deployment
-strategy. Keep the Router at one replica and cap any autoscaler at one. The Router
-is unavailable from the time the old Pod exits until the replacement is ready.
-Other model PVC access modes use Kubernetes' default rolling update.
+A model PVC that one node mounts at a time (`ReadWriteOnce` or `ReadWriteOncePod`)
+can deadlock a rolling update: Kubernetes starts the new Router Pod before it
+stops the old one, the new Pod can only run where the claim is attached, and if
+that node has no room for a second Router the rollout never progresses (a
+waiting `helm upgrade` then times out). So a `ReadWriteOncePod` claim, and a
+chart-created model PVC (`ReadWriteOnce` by default) on a single replica with
+autoscaling off, use the `Recreate` Deployment strategy. The Router is
+unavailable from the time the old Pod exits until the replacement is ready. With
+a `ReadWriteOncePod` claim, keep the Router at one replica and cap any
+autoscaler at one. Several replicas on a `ReadWriteOnce` claim already share its
+node, so they keep the rolling update instead of all stopping at once; give that
+node room for one more Router, or set `strategy`. `ReadWriteMany` and other
+access modes use Kubernetes' default rolling update.
+
+Set `strategy` to choose the Deployment strategy yourself; it is rendered as
+given and wins over the detection here. A `Recreate` strategy set without
+`rollingUpdate` also clears the rolling parameters the API server defaulted on
+an existing Deployment.
 
 For an existing `ReadWriteOncePod` claim, set `persistence.accessMode` to
 `ReadWriteOncePod` to select `Recreate` without reading the PVC. An upgrade
 that only sets `persistence.existingClaim` keeps the default rolling update
-and works with a Helm identity that cannot read the claim.
+and works with a Helm identity that cannot read the claim; set
+`strategy.type: Recreate` if that claim is `ReadWriteOnce`.
 
 Set `persistence.accessMode: auto` to opt in to detection. Cluster-backed
 renders then read the PVC in the Router's namespace and require permission to
-get it. For offline rendering, set the actual access mode. A chart-created model
+get it; a claim found `ReadWriteOnce` or `ReadWriteOncePod` selects `Recreate`.
+For offline rendering, set the actual access mode. A chart-created model
 PVC defaults to `ReadWriteOnce`, including when the mode is set to `auto`.
 
 ## Validate chart changes

@@ -10,6 +10,13 @@ global:
   imageRegistry: ""
 # -- Number of replicas for the deployment
 replicaCount: 1
+
+# -- Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a
+# ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing
+# claim detected with persistence.accessMode auto) on a single replica with autoscaling
+# off, uses Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy given here without
+# rollingUpdate also clears server-defaulted rolling parameters.
+strategy: {}
 # How client traffic reaches the Router
 gateway:
   # -- `standalone`: the Router serves the OpenAI-compatible API on
