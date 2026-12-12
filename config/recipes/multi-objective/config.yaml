@@ -886,6 +886,10 @@ recipes:
           escalate:
             order: size
             accept:
+              # gte is a placeholder, not a recommended default. Confidence ranks
+              # answers but is not calibrated, and its range differs by model and
+              # workload; pick gte from first-candidate scores in Router Replay
+              # (Escalate tutorial, "Choose gte").
               confidence:
                 method: avg_logprob
                 gte: 0.72
