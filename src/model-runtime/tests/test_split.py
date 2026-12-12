@@ -14,6 +14,7 @@ from vllm_srun.engines.native.models.common import ALL_KEYS
 from vllm_srun.engines.native.models.forest import Forest, ForestShape
 from vllm_srun.engines.native.models.packed import Packed
 from vllm_srun.engines.native.models.qwen3_5 import to_device
+from vllm_srun.engines.native.models.qwen3_5_decode import greedy, pad_batch
 from vllm_srun.engines.native.models.tree import Tree
 from vllm_srun.families.decision2.family import Decision2Family
 from vllm_srun.families.decision3.family import Decision3Family
@@ -146,6 +147,59 @@ def test_the_engine_runs_a_split_decision_model_like_one_device(tmp_path):
     assert torch.equal(want.query, got.query)
 
 
+def state_once_answers(model) -> list[torch.Tensor]:
+    """A state-once model's branched blocks (last tokens, then readouts), its rows alone and greedy tokens."""
+    generator = torch.Generator().manual_seed(5)
+
+    def ids(length: int) -> list[int]:
+        return torch.randint(1, 100, (length,), generator=generator).tolist()
+
+    states, blocks, owners = [ids(9), ids(4)], [ids(5), ids(3), ids(6)], [0, 0, 1]
+    rows = [states[owner] + block for owner, block in zip(owners, blocks, strict=True)]
+    width = max(map(len, rows))
+    input_ids = torch.zeros(len(rows), width, dtype=torch.long)
+    mask = torch.zeros_like(input_ids)
+    for index, row in enumerate(rows):
+        input_ids[index, width - len(row) :] = torch.tensor(row)
+        mask[index, width - len(row) :] = 1
+    alone = model.forward(
+        ForwardBatch(
+            input_ids=input_ids,
+            attention_mask=mask,
+            gather=torch.tensor([[width - 2, width - 1]] * len(rows)),
+            query=torch.tensor([width - 1] * len(rows)),
+            lengths=[len(row) for row in rows],
+            states=[len(states[owner]) for owner in owners],
+        )
+    )
+    branched = model.branch(BranchBatch(states, blocks, owners))
+    read = model.branch(
+        BranchBatch(states, blocks, owners, readouts=[(0, 2), (1,), (0, 3)])
+    )
+    backbone = model.backbone
+    prompt, prompt_mask = pad_batch(rows, 0, model.device)
+    with torch.inference_mode():
+        tokens = greedy(
+            backbone, backbone.embed_tokens.weight, prompt, prompt_mask, 4, None, 0
+        )
+    return [branched, read, alone.gathered, alone.query, torch.tensor(tokens)]
+
+
+def test_a_split_state_once_model_answers_like_one_device(tmp_path):
+    root = write_fixture(tmp_path / "turbo", "turbo", seed=31)
+    whole = load(root, EngineOptions(), Decision3Family())
+    layers = len(whole.backbone.layers)
+    stages = tuple(int(index >= layers // 2) for index in range(layers))
+    split = load(
+        root, EngineOptions(split=Split((CPU, CPU), stages)), Decision3Family()
+    )
+    assert split.backbone.state_once
+    for want, got in zip(
+        state_once_answers(whole), state_once_answers(split), strict=True
+    ):
+        assert torch.equal(want, got)
+
+
 def test_a_split_refuses_other_backbones_and_a_tower_device_it_does_not_run_on(
     tmp_path,
 ):
@@ -155,18 +209,3 @@ def test_a_split_refuses_other_backbones_and_a_tower_device_it_does_not_run_on(
     root = write_package(tmp_path / "qwen3_5", backbone="qwen3_5", seed=2)
     with pytest.raises(ValueError, match="towers run on its device cpu, not meta"):
         load(root, EngineOptions(split=Split((META, CPU), (0, 0, 1, 1))))
-
-
-def test_a_split_refuses_a_branched_forward_and_generation(tmp_path):
-    root = write_fixture(tmp_path / "turbo", "turbo", seed=31)
-    whole = load(root, EngineOptions(), Decision3Family())
-    layers = len(whole.backbone.layers)
-    stages = tuple(int(index >= layers // 2) for index in range(layers))
-    model = load(
-        root, EngineOptions(split=Split((CPU, CPU), stages)), Decision3Family()
-    )
-    with pytest.raises(ValueError, match="runs no branched forward"):
-        model.branch(BranchBatch([[5, 6, 7]], [[8, 9]], [0]))
-    model.lm_head = model.backbone.embed_tokens.weight
-    with pytest.raises(NotImplementedError, match="runs no generation"):
-        model.generate([[5, 6]], max_new_tokens=1, eos_token_id=None, pad_token_id=0)
