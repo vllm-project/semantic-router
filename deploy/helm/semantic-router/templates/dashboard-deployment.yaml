@@ -51,6 +51,14 @@ spec:
       - name: dashboard
         image: "{{ include "semantic-router.imagePrefix" . }}{{ .Values.dashboard.image.repository }}:{{ default .Chart.AppVersion .Values.dashboard.image.tag }}"
         imagePullPolicy: {{ .Values.dashboard.image.pullPolicy }}
+        {{- if .Values.configMap.liveReload }}
+        # The image CMD hard-codes /app/config/config.yaml; override the args
+        # (the entrypoint stays) to read the refreshing directory mount.
+        args:
+          - /app/dashboard-backend
+          - -static=/app/frontend
+          - -config=/app/config-live/config.yaml
+        {{- end }}
         securityContext:
           {{- toYaml .Values.dashboard.securityContext | nindent 10 }}
         ports:
@@ -76,6 +84,17 @@ spec:
         # A save keeps the keys it moves out of the ConfigMap in this Secret.
         - name: VLLM_SR_K8S_KEY_SECRET_NAME
           value: {{ include "semantic-router.keySecretName" . | quote }}
+        {{- if .Values.configMap.liveReload }}
+        # The ConfigMap directory mount refreshes in place, so a save can
+        # activate without a rollout; the Dashboard reports it pending until
+        # the Router activates the synced document.
+        - name: VLLM_SR_K8S_CONFIG_LIVE_RELOAD
+          value: "true"
+        # The entrypoint prepares permissions from ROUTER_CONFIG_PATH, which
+        # follows the -config arg into the live mount.
+        - name: ROUTER_CONFIG_PATH
+          value: /app/config-live/config.yaml
+        {{- end }}
         - name: TARGET_ROUTER_API_URL
           value: "http://{{ include "semantic-router.fullname" . }}:{{ .Values.service.api.port }}"
         {{- if eq (include "semantic-router.dashboardManagementEnabled" .) "true" }}
@@ -158,6 +177,14 @@ spec:
           mountPath: /app/config/tools_db.json
           subPath: tools_db.json
           readOnly: true
+        {{- if .Values.configMap.liveReload }}
+        # A directory mount, not subPath: the kubelet rewrites its keys in
+        # place, so the Dashboard reads a saved ConfigMap change without a
+        # rollout.
+        - name: config-volume
+          mountPath: /app/config-live
+          readOnly: true
+        {{- end }}
         {{- if .Values.dashboard.persistence.enabled }}
         - name: dashboard-data
           mountPath: {{ .Values.dashboard.persistence.mountPath }}
