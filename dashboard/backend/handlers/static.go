@@ -126,11 +126,15 @@ func setNoCacheHeaders(w http.ResponseWriter) {
 
 // setCacheHeaders sets appropriate caching for static assets.
 // Vite-hashed files (contain hash in name) can be cached aggressively.
+// hashedAssetPattern matches the files the build names after their content,
+// such as /assets/index-BAFxTNbJ.js: a name never serves other bytes.
+var hashedAssetPattern = regexp.MustCompile(`^/assets/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$`)
+
 func setCacheHeaders(w http.ResponseWriter, p string) {
-	base := path.Base(p)
-	// Vite bundles have content hashes like index-abc123.js
-	if strings.Contains(base, "-") && (strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".css")) {
+	if hashedAssetPattern.MatchString(p) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		return
 	}
-	// All other static files: short cache with revalidation
+	// Any other file, such as the favicon, revalidates by its modification time.
+	w.Header().Set("Cache-Control", "no-cache")
 }

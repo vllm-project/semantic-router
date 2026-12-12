@@ -100,5 +100,37 @@ answer-bank import (`bank import`) are chained by
 `tools/recipe-lab/examples/cold-start/cold-start.sh`. Read
 `references/command-reference.md`'s cold-start section before driving it.
 
+## Development loop
+
+A deployed recipe plus independently graded development runs drive the
+planning workflow through `recipe-lab loop --workspace W next`: import arms
+(`record`, fingerprints and split allocation enforced), read the evidence
+(`next` - with casebook references for the symptoms it reports), inventory
+supported edits (`plan-space`), rank probes on verified request prefixes
+(`plan-dev`, including the depth-evidence bridge and `--probe-receipt`
+gateway readback), materialize one scoped edit (`propose --space`), measure
+a window edit on recorded prefixes (`signature`), then run and read back the
+paired whole-task study (`schedule` / `decision-summary`). Assigned dev
+measurements stay invisible until a completed `--schedule-card` releases
+them; invalid attempts consume budget slots; a guard regression drops the
+candidate. Offline sizing comes from `headroom` (frozen objective matrix)
+and `screen-dev`. Read `references/command-reference.md`'s development-loop
+section and the red-lines before proposing anything; the live acceptance
+walkthroughs live in `tools/recipe-lab/SCENARIOS.md`.
+
+## Search and skill evaluation
+
+To evaluate the optimizer itself, the same loop adds four commands:
+`search-preflight` checks the common search space, split allocations and
+budgets; `search-enroll` reserves the three methods' trial slots
+(`existing_skill`, `random`, `guided`); `search-freeze` fixes each selected
+configuration and the controls before any holdout grade is revealed;
+`improver-eval` reads the final paired grades against the baseline recipe
+and the direct strong model. For a change to this skill, `skill-replay`
+binds both versions' decisions to the same recorded development prefix and
+reports lost advancing candidates and the counterfactual episodes saved.
+See [Search and evaluation](../../../recipe-lab/SEARCH.md) and the
+[matched-budget checks](../../../recipe-lab/REFERENCE.md#check-whether-a-matched-budget-search-comparison-can-start).
+
 Run `make check` after changing recipe-lab code; skill changes follow the
 `tools/agent` structure checks and public-skill sync tests.

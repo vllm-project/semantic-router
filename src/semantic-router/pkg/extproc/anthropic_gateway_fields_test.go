@@ -144,7 +144,7 @@ func TestFallbackAnthropicGatewayCandidateDecodesGatewayFields(t *testing.T) {
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
-	resp := router.maybeExecuteFallback(nil, ctx)
+	resp := router.maybeExecuteFallback(nil, false, ctx)
 	if resp == nil || resp.GetImmediateResponse() == nil {
 		t.Fatalf("expected an ImmediateResponse from the gateway candidate, got %#v", resp)
 	}

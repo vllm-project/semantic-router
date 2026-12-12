@@ -79,9 +79,12 @@ type RouterLearningProtectionConfig struct {
 	Release  RouterLearningProtectionReleaseConfig `yaml:"release,omitempty"`
 	// HoldDecisionOnToolTurns makes a request that continues an active tool
 	// loop reuse the decision and model its protection key holds from the
-	// user instruction the loop serves, without evaluating signals; the next
-	// user instruction is evaluated as usual.
+	// user instruction the loop serves, without evaluating routing signals;
+	// the recipe's tool-result guards still check the request's new tool
+	// results. The next user instruction is evaluated as usual.
 	HoldDecisionOnToolTurns bool `yaml:"hold_decision_on_tool_turns,omitempty"`
+	// SessionPolicy keeps a routing memory of each agent session.
+	SessionPolicy *SessionPolicyConfig `yaml:"session_policy,omitempty"`
 }
 
 // RouterLearningProtectionReleaseConfig lets a client ask, on one request, for
@@ -97,6 +100,35 @@ type RouterLearningProtectionReleaseConfig struct {
 // key when one is configured.
 type RouterLearningIdentityConfig struct {
 	Headers RouterLearningIdentityHeadersConfig `yaml:"headers,omitempty"`
+	// Body decides whether protection reads the session, thread and turn ids
+	// a request carries in its body (Codex's client_metadata) and in Codex's
+	// x-codex-turn-metadata header: trust, the default, or ignore. With
+	// ignore, a Codex session needs its session-id and thread-id headers.
+	Body string `yaml:"body,omitempty"`
+	// Synthesize keys a request that names no session on its conversation:
+	// conversation_start, the keyed fingerprint of how the conversation
+	// starts, or a Responses chain's root. The key is marked synthesized,
+	// and two conversations that start alike under one user share it. With
+	// none, the default, such a request keeps no protection key.
+	Synthesize string `yaml:"synthesize,omitempty" jsonschema:"enum=none,enum=conversation_start"`
+}
+
+// The values identity.body accepts.
+const (
+	RouterLearningIdentityBodyTrust  = "trust"
+	RouterLearningIdentityBodyIgnore = "ignore"
+)
+
+// The values identity.synthesize accepts: none keeps no key for a
+// session-less request, and conversation_start keys it on its conversation.
+const (
+	RouterLearningIdentitySynthesizeNone              = "none"
+	RouterLearningIdentitySynthesizeConversationStart = "conversation_start"
+)
+
+// IgnoresBody reports whether protection reads no ids from request bodies.
+func (c RouterLearningIdentityConfig) IgnoresBody() bool {
+	return c.Body == RouterLearningIdentityBodyIgnore
 }
 
 // RouterLearningIdentityHeadersConfig is intentionally typed. The public

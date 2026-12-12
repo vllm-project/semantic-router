@@ -18,7 +18,8 @@ type Reliability struct {
 	PerTryTimeout *time.Duration
 	// IdleTimeout bounds each wait for more of the response. Zero disables it.
 	IdleTimeout *time.Duration
-	// FirstByteTimeout bounds the wait for the first response body byte. Zero
+	// FirstByteTimeout bounds the wait for the first response body byte, or
+	// for the start of the answer when the call has a Started check. Zero
 	// disables it.
 	FirstByteTimeout *time.Duration
 	// RetryCount replaces the number of retries.

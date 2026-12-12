@@ -54,7 +54,7 @@ export function describeOverall(status: SystemStatus | null): OverallState {
     return {
       tone: 'danger',
       title: 'Router offline',
-      copy: 'The Router is not running, so requests cannot be routed. Start it with vllm-sr serve; this page keeps checking.',
+      copy: 'The Router is not answering, so requests cannot be routed. This page keeps checking.',
       fullyOperational: false,
     }
   return {

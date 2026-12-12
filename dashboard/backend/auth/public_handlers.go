@@ -46,6 +46,9 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if svc.refusePasswordLogin(w) {
+			return
+		}
 
 		if !svc.OpenBootstrapEnabled() {
 			http.Error(w, "open bootstrap is disabled; provision an admin via DASHBOARD_ADMIN_* or set DASHBOARD_ALLOW_OPEN_BOOTSTRAP=true to enable web-form bootstrap", http.StatusForbidden)
@@ -125,6 +128,9 @@ func loginHandler(svc *Service) http.HandlerFunc {
 			return
 		}
 
+		if svc.refusePasswordLogin(w) {
+			return
+		}
 		var req LoginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)

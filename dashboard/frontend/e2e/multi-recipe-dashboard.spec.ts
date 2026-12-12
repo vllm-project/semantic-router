@@ -7,7 +7,11 @@ const recipeScope = (page: Page) => page.getByRole('combobox', { name: 'Recipe',
 /** Picks a recipe from the design-system Select, whose options read "<name> <counts>". */
 async function chooseRecipe(page: Page, recipe: string) {
   await recipeScope(page).click()
-  await page.getByRole('option', { name: new RegExp(`^${recipe}\\b`) }).click()
+  // A recipe chosen before is listed under Recent as well; either option selects it.
+  await page
+    .getByRole('option', { name: new RegExp(`^${recipe}\\b`) })
+    .first()
+    .click()
 }
 
 const config = {
@@ -297,12 +301,13 @@ test('dashboard and managers expose recipe-owned routing state', async ({ page }
   await expect(page.getByRole('row', { name: /private-pii/ })).toBeVisible()
   await expect(page.getByRole('row', { name: /balanced-keyword/ })).toHaveCount(0)
 
+  // A page without a recipe in its URL opens on the one chosen last in this browser.
   await page.goto('/routing/projections')
-  await expect(recipeScope(page)).toContainText('balanced')
-  await expect(page.getByText('balanced-score').first()).toBeVisible()
-  await chooseRecipe(page, 'privacy')
+  await expect(recipeScope(page)).toContainText('privacy')
   await expect(page.getByText('private-score').first()).toBeVisible()
-  await expect(page.getByText('balanced-score')).toHaveCount(0)
+  await chooseRecipe(page, 'balanced')
+  await expect(page.getByText('balanced-score').first()).toBeVisible()
+  await expect(page.getByText('private-score')).toHaveCount(0)
 
   await page.goto('/routing/decisions')
   await expect(recipeScope(page)).toContainText('balanced')

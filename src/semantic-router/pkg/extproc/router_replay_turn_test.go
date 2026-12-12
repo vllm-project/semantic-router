@@ -103,12 +103,12 @@ func TestReplayFindsACodexTurnAndWhatItStarted(t *testing.T) {
 func TestAgentTurnReadsTheBodyOnlyOnResponses(t *testing.T) {
 	body := []byte(`{"client_metadata":{"turn_id":"from-body"}}`)
 	chat := &RequestContext{SourceFormat: llmprotocol.OpenAIChatV1}
-	observeAgentTurn(chat, body)
+	observeAgentTurn(chat, body, false)
 	require.Equal(t, codexreview.Turn{}, chat.AgentTurn)
 	chat.Headers = map[string]string{headers.XCodexTurnMetadata: `{"turn_id":"from-header"}`}
-	observeAgentTurn(chat, body)
+	observeAgentTurn(chat, body, false)
 	require.Equal(t, "from-header", chat.AgentTurn.TurnID)
 	responses := &RequestContext{SourceFormat: llmprotocol.OpenAIResponsesV1}
-	observeAgentTurn(responses, body)
+	observeAgentTurn(responses, body, false)
 	require.Equal(t, "from-body", responses.AgentTurn.TurnID)
 }

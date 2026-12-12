@@ -43,6 +43,12 @@ type Config struct {
 	// RoutingURL is where clients reach routing without Envoy, such as the
 	// Router's own listener; Status checks routing access there.
 	RoutingURL string
+	// DecisionForward* send the Dashboard's tests of external decision APIs
+	// through a local forward, with its token, instead of to their endpoints.
+	DecisionForwardURL         string
+	DecisionForwardTokenFile   string
+	DecisionForwardTokenEnv    string
+	DecisionForwardTokenHeader string
 
 	// ReadonlyMode is the explicit, process-wide hard deny. The writable flags
 	// describe the two independent persisted surfaces discovered by the
@@ -73,6 +79,12 @@ type Config struct {
 
 	// Signup is self-service sign-up for viewer accounts (off by default).
 	Signup SignupConfig
+	// OIDC is sign-in through an OpenID Connect provider (off by default).
+	OIDC OIDCConfig
+	// PasswordLoginDisabled turns email-and-password sign-in off: the password
+	// endpoints refuse and only OIDC signs people in. The zero value keeps it on.
+	PasswordLoginDisabled bool
+	signupDefault         string
 
 	// sr-bench is a separate durable service shared by CLI and Dashboard.
 	SRBenchURL      string
@@ -184,6 +196,10 @@ type parsedFlags struct {
 	jaegerURL              *string
 	envoyURL               *string
 	routingURL             *string
+	decisionForwardURL     *string
+	decisionForwardToken   *string
+	decisionForwardEnv     *string
+	decisionForwardHeader  *string
 	readonlyMode           *bool
 	runtimeConfigWritable  *bool
 	recipeStoreWritable    *bool
@@ -213,6 +229,10 @@ func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.JaegerURL = *flags.jaegerURL
 	cfg.EnvoyURL = *flags.envoyURL
 	cfg.RoutingURL = strings.TrimSpace(*flags.routingURL)
+	cfg.DecisionForwardURL = strings.TrimSpace(*flags.decisionForwardURL)
+	cfg.DecisionForwardTokenFile = strings.TrimSpace(*flags.decisionForwardToken)
+	cfg.DecisionForwardTokenEnv = strings.TrimSpace(*flags.decisionForwardEnv)
+	cfg.DecisionForwardTokenHeader = strings.TrimSpace(*flags.decisionForwardHeader)
 	cfg.ReadonlyMode = *flags.readonlyMode
 	cfg.RuntimeConfigWritable = *flags.runtimeConfigWritable
 	cfg.RecipeStoreWritable = *flags.recipeStoreWritable
@@ -305,6 +325,18 @@ func bindCoreFlags() parsedFlags {
 		routingURL: flag.String(
 			"routing-url", env("TARGET_ROUTING_URL", ""), "where clients reach routing without Envoy; Status checks routing access there",
 		),
+		decisionForwardURL: flag.String(
+			"decision-forward-url", env("DASHBOARD_DECISION_FORWARD_URL", ""), "local forward for Playground tests of external decision APIs",
+		),
+		decisionForwardToken: flag.String(
+			"decision-forward-token-file", env("DASHBOARD_DECISION_FORWARD_TOKEN_FILE", ""), "file holding the decision forward's token",
+		),
+		decisionForwardEnv: flag.String(
+			"decision-forward-token-env", env("DASHBOARD_DECISION_FORWARD_TOKEN_ENV", ""), "environment variable holding the decision forward's token",
+		),
+		decisionForwardHeader: flag.String(
+			"decision-forward-token-header", env("DASHBOARD_DECISION_FORWARD_TOKEN_HEADER", "X-VSR-Forward-Token"), "header carrying the decision forward's token",
+		),
 		readonlyMode: flag.Bool(
 			"readonly", env("DASHBOARD_READONLY", "false") == "true", "enable read-only mode (disable config editing)",
 		),
@@ -367,6 +399,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if err := resolveConfigPaths(cfg); err != nil {
+		return nil, err
+	}
+	if err := applyOIDCConfig(cfg); err != nil {
 		return nil, err
 	}
 	if err := applySignupConfig(cfg); err != nil {
