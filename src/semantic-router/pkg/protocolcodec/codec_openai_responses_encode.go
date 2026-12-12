@@ -222,6 +222,9 @@ func encodeResponsesOutputFormat(output llmprotocol.OutputFormat, verbosity stri
 }
 
 func encodeResponsesMessage(message llmprotocol.Message, textDirection string) ([]responsesItemWire, error) {
+	if message.ContextualOutput != nil {
+		return []responsesItemWire{encodeResponsesContextualOutput(message)}, nil
+	}
 	role, err := wireRole(message.Role)
 	if err != nil {
 		return nil, err

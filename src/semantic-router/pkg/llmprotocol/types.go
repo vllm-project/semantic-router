@@ -147,12 +147,21 @@ type Citation struct {
 	EndIndex   int64
 }
 
+// ContextualOutput identifies named context carried by a Responses output item
+// without a corresponding model tool call. Its text lives in Message.Content.
+type ContextualOutput struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Status    string `json:"status,omitempty"`
+}
+
 type Message struct {
-	ID              string
-	Role            Role
-	Content         []Content
-	ReasoningEffort string // Anthropic per-message output_config.effort.
-	Name            string // Chat Completions participant name; formats without one drop it.
+	ContextualOutput *ContextualOutput `json:",omitempty"`
+	ID               string
+	Role             Role
+	Content          []Content
+	ReasoningEffort  string // Anthropic per-message output_config.effort.
+	Name             string // Chat Completions participant name; formats without one drop it.
 	// WithToolResults marks user content the client sent in the same message
 	// as tool results, which decoding splits into a message of its own: text
 	// next to an Anthropic tool_result block. It continues the tool loop

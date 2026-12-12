@@ -6,6 +6,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
 
 // isOpenAIHostedResponses uses provider identity and the resolved service URL.
@@ -31,8 +32,8 @@ func isOpenAIHostedResponses(profile *config.ProviderProfile, endpoint string, t
 // Every endpoint must qualify because Envoy can send the model to any member
 // of its pool. A shadow dispatch instead names one concrete endpoint. An
 // OpenAI-hosted backend also reads tool namespaces, so a request sends its
-// namespaced tools there as its client declared them.
-func (r *OpenAIRouter) projectResponsesReasoningForBackend(request llmprotocol.Request, model string, target llmprotocol.WireFormat, shadows ...*shadowTarget) (llmprotocol.Request, llmprotocol.Diagnostics) {
+// namespaced tools and contextual outputs there as its client declared them.
+func (r *OpenAIRouter) projectResponsesHistoryForBackend(request llmprotocol.Request, model string, target llmprotocol.WireFormat, shadows ...*shadowTarget) (llmprotocol.Request, llmprotocol.Diagnostics) {
 	hosted := false
 	if len(shadows) > 0 {
 		shadow := shadows[0]
@@ -50,5 +51,8 @@ func (r *OpenAIRouter) projectResponsesReasoningForBackend(request llmprotocol.R
 		}
 	}
 	request.KeepToolNamespaces = hosted
+	if target == llmprotocol.OpenAIResponsesV1 && !hosted {
+		request = protocolcodec.ProjectContextualOutputsAsUserText(request)
+	}
 	return llmprotocol.ProjectResponsesReasoning(request, target, hosted)
 }

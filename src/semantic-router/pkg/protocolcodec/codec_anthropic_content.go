@@ -775,6 +775,7 @@ func encodeAnthropicToolChoice(wire *anthropicRequestWire, request llmprotocol.R
 }
 
 func encodeAnthropicMessage(message llmprotocol.Message) ([]anthropicMessageWire, error) {
+	message = projectContextualOutputAsUserText(message)
 	role := message.Role
 	// developer is OpenAI's successor to system, so a later developer message
 	// takes the same channel as a Messages client's system message in place.

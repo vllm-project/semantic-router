@@ -192,6 +192,18 @@ func validateRequestMessage(
 	if !validRequestRole(message.Role) {
 		return NewError(ErrorInvalidRequest, "invalid_role", "message role is invalid", nil)
 	}
+	if output := message.ContextualOutput; output != nil {
+		if message.Role != RoleUser || len(message.Content) != 1 || message.Content[0].Kind != ContentText ||
+			output.Namespace == "" || output.Name == "" ||
+			exceeds(output.Namespace, limits.IdentifierBytes) || exceeds(output.Name, limits.IdentifierBytes) {
+			return NewError(ErrorInvalidRequest, "invalid_contextual_output", "named contextual output requires one user text block and bounded identifiers", nil)
+		}
+		switch output.Status {
+		case "", "in_progress", "completed", "incomplete":
+		default:
+			return NewError(ErrorInvalidRequest, "invalid_contextual_output", "named contextual output status is invalid", nil)
+		}
+	}
 	if message.ReasoningEffort != "" {
 		if message.Role != RoleSystem {
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort requires a system message", nil)
