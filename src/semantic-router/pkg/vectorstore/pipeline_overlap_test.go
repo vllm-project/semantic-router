@@ -102,6 +102,24 @@ var _ = Describe("StaticChunkConfig overlap decoding", func() {
 		chunks := ChunkText(overlapFixtureText(), strategy)
 		Expect(chunkContentLengths(chunks)).To(Equal([]int{800, 800, 800, 800, 800}))
 	})
+
+	It("falls back to the default for an explicit negative overlap", func() {
+		var strategy ChunkingStrategy
+		Expect(json.Unmarshal([]byte(
+			`{"type":"static","static":{"max_chunk_size_tokens":800,"chunk_overlap_tokens":-1}}`,
+		), &strategy)).To(Succeed())
+		Expect(strategy.Static.ChunkOverlapTokens).To(Equal(-1))
+
+		text := overlapFixtureText()
+		chunks := ChunkText(text, &strategy)
+		Expect(chunkContentLengths(chunks)).To(Equal([]int{800, 800, 800, 800, 800}))
+
+		contents := make([]string, 0, len(chunks))
+		for _, chunk := range chunks {
+			contents = append(contents, chunk.Content)
+		}
+		Expect(contents).To(Equal(staticWindowContents(text, 800, DefaultChunkOverlap)))
+	})
 })
 
 var _ = Describe("Static overlap during file ingestion", func() {
@@ -151,5 +169,8 @@ var _ = Describe("Static overlap during file ingestion", func() {
 		Entry("explicit positive overlap is honored",
 			`{"type":"static","static":{"max_chunk_size_tokens":800,"chunk_overlap_tokens":200}}`,
 			200, []int{800, 800, 800, 600}),
+		Entry("explicit negative overlap falls back to the default",
+			`{"type":"static","static":{"max_chunk_size_tokens":800,"chunk_overlap_tokens":-1}}`,
+			-1, []int{800, 800, 800, 800, 800}),
 	)
 })

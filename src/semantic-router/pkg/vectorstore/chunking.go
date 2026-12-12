@@ -62,10 +62,12 @@ func staticChunkConfig(strategy *ChunkingStrategy) (int, int) {
 		maxSize = strategy.Static.MaxChunkSizeTokens
 	}
 	// A decoded explicit zero is distinct from an omitted field, which
-	// UnmarshalJSON has already resolved to the default. Honor the explicit
-	// zero (and any positive value); a zero-value Go struct keeps the default.
-	if strategy.Static.ChunkOverlapTokens > 0 || strategy.Static.overlapExplicit {
-		overlap = strategy.Static.ChunkOverlapTokens
+	// UnmarshalJSON has already resolved to the default. Honor that zero and
+	// any positive value; a negative value and a zero-value Go struct keep the
+	// default, matching the former behavior.
+	requestedOverlap := strategy.Static.ChunkOverlapTokens
+	if requestedOverlap > 0 || (requestedOverlap == 0 && strategy.Static.overlapExplicit) {
+		overlap = requestedOverlap
 	}
 	return maxSize, overlap
 }
