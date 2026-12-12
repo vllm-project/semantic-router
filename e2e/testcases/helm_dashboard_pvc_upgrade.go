@@ -96,6 +96,14 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 		return err
 	}
 
+	// The published chart's Router Deployment has the selector the current
+	// chart replaced; replace it as the chart README's Router selector
+	// migration says, so the upgrade reaches the Dashboard claim check.
+	orphan := metav1.DeletePropagationOrphan
+	if deleteErr := client.AppsV1().Deployments(namespace).Delete(ctx, releaseName, metav1.DeleteOptions{PropagationPolicy: &orphan}); deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
+		return fmt.Errorf("orphan the published chart's Router Deployment: %w", deleteErr)
+	}
+
 	release.Chart = helm.SemanticRouterRelease.Chart
 	release.Version = ""
 	release.Set["dashboard.persistence.existingClaim"] = claim.Name
