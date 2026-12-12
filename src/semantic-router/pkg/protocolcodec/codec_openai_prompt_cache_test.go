@@ -27,13 +27,13 @@ func TestPromptCacheRetentionReachesOpenAIBackendsAndDropsForMessages(t *testing
 			request.Model = "routed-model"
 			request.Generation++
 			for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1} {
-				encoded, err := engine.EncodeRequest(target, request, envelope)
-				if err != nil {
-					t.Fatalf("%s to %s: %v", source, target, err)
+				encoded, encodeErr := engine.EncodeRequest(target, request, envelope)
+				if encodeErr != nil {
+					t.Fatalf("%s to %s: %v", source, target, encodeErr)
 				}
 				var dispatch map[string]json.RawMessage
-				if err := json.Unmarshal(encoded.Body, &dispatch); err != nil {
-					t.Fatal(err)
+				if unmarshalErr := json.Unmarshal(encoded.Body, &dispatch); unmarshalErr != nil {
+					t.Fatal(unmarshalErr)
 				}
 				if string(dispatch["prompt_cache_retention"]) != `"`+retention+`"` {
 					t.Fatalf("%s to %s: prompt_cache_retention = %s", source, target, dispatch["prompt_cache_retention"])
@@ -41,13 +41,13 @@ func TestPromptCacheRetentionReachesOpenAIBackendsAndDropsForMessages(t *testing
 			}
 			limit := int64(16)
 			request.Sampling.MaxOutputTokens = &limit
-			encoded, err := engine.EncodeRequest(llmprotocol.AnthropicMessagesV1, request, envelope)
-			if err != nil {
-				t.Fatalf("%s to Messages: %v", source, err)
+			encoded, encodeErr := engine.EncodeRequest(llmprotocol.AnthropicMessagesV1, request, envelope)
+			if encodeErr != nil {
+				t.Fatalf("%s to Messages: %v", source, encodeErr)
 			}
 			var dispatch map[string]json.RawMessage
-			if err := json.Unmarshal(encoded.Body, &dispatch); err != nil {
-				t.Fatal(err)
+			if unmarshalErr := json.Unmarshal(encoded.Body, &dispatch); unmarshalErr != nil {
+				t.Fatal(unmarshalErr)
 			}
 			if _, forwarded := dispatch["prompt_cache_retention"]; forwarded {
 				t.Fatalf("%s leaked prompt_cache_retention to Messages: %s", source, encoded.Body)
