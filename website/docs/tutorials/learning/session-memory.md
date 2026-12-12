@@ -347,6 +347,15 @@ recorded it, with the `replay.read` permission, labels and numbers only:
 - A turn's tool and test results are the ones the next instruction's decision
   read, so the session's last turn shows none. `always_best` repeats the
   actual cost until a policy acts.
+- A turn's `source` is `system_one` when the decision model answered and
+  `fallback` when the deterministic fallback stood in. A fallback's
+  `fallback_cause` is `unavailable` (the decision call timed out, was
+  refused or met an open breaker), `unanswered` (a question the recipe asks
+  got no answer) or `cue` (a cue stood in where no question was asked). A
+  turn the session policy recorded nothing for, such as one from before the
+  policy was on, is `unrecorded`, not a fallback.
+- The fleet's `fallbacks_rate` and `unavailable_rate` are shares of its
+  `recorded_turns`. `unrecorded_turns` counts the rest.
 
 ## Failover After a Server Error
 
