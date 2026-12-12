@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import time
 from dataclasses import replace
 
@@ -138,6 +139,37 @@ def test_box_block_text_is_the_packages_prompt_format(model):
     assert (
         "in the video frame at 3.2 seconds" in text
         or "in the video frame at 3.3 seconds" in text
+    )
+
+
+PRIVATE_USE_NOTES = [
+    "see \ue0007\ue001",
+    "see \ue000x\ue001",
+    "open \ue000 only",
+    "whole \ue0029\ue002",
+    "dup \ue0000\ue001",
+]
+
+
+@pytest.mark.parametrize("note", PRIVATE_USE_NOTES)
+def test_private_use_characters_in_structured_text_are_text(note):
+    """U+E000 to U+E002 are characters like any other: in a value, in a key and in a reference."""
+    refs = composed.check_references(["<a>", "\ue000b\ue001"])
+    value = {"task": 'Is <a> "red"?\n', note: [note, "<a>", "\ue000b\ue001", 3]}
+    parts = composed.describe_parts(value, refs)
+    assert [item for kind, item in parts if kind == composed.IMAGE] == [
+        "<a>",
+        "<a>",
+        "\ue000b\ue001",
+    ]
+    quoted = json.dumps(note, ensure_ascii=False)
+    text = "".join(
+        "<image>" if kind == composed.IMAGE else item for kind, item in parts
+    )
+    # The text is json.dumps's own; an image that is a whole value replaces its quotes too.
+    assert text == (
+        '{"task": "Is <image> \\"red\\"?\\n", '
+        f"{quoted}: [{quoted}, <image>, <image>, 3]}}"
     )
 
 
