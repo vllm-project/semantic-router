@@ -46,7 +46,7 @@ def _deterministic_execution_target(monkeypatch):
     monkeypatch.setattr(
         execution_platform,
         "_cluster_devices",
-        lambda context=None: {"cuda": (), "rocm": ()},
+        lambda context=None, **kwargs: {"cuda": (), "rocm": ()},
     )
     for name in (
         "VLLM_SR_PLATFORM",

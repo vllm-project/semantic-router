@@ -277,6 +277,9 @@ def test_k8s_serve_keeps_non_persistent_effective_config_flow(
     captured: dict[str, object] = {}
 
     class _StubBackend:
+        def router_tolerations(self):
+            return []
+
         def deploy(self, **kwargs):
             captured.update(kwargs)
 

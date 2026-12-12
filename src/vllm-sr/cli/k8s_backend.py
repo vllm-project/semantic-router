@@ -193,6 +193,26 @@ class K8sBackend:
 
     # -- Deployment operations ------------------------------------------------
 
+    def router_tolerations(self) -> list[dict[str, Any]]:
+        """Read the Router's effective chart/profile tolerations before discovery.
+
+        Helm replaces lists, so a profile's tolerations (including an empty list
+        or null) replace the chart defaults. Dashboard tolerations are unrelated.
+        Resolving on this backend retains a fetched chart for the later deploy.
+        """
+        chart_dir = self._resolve_chart_dir()
+        with open(os.path.join(chart_dir, "values.yaml"), encoding="utf-8") as stream:
+            defaults = yaml.safe_load(stream) or {}
+        profile = load_profile_values(self.profile, chart_dir) or {}
+        tolerations = profile.get("tolerations", defaults.get("tolerations"))
+        if tolerations is None:
+            return []
+        if not isinstance(tolerations, list) or any(
+            not isinstance(item, dict) for item in tolerations
+        ):
+            raise ValueError("Helm Router tolerations must be a list of mappings")
+        return tolerations
+
     def deploy(
         self,
         config_file: str,
