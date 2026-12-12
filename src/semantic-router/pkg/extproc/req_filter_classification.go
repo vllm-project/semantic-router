@@ -60,6 +60,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
 	}
 	r.readFreshGate(ctx, signals)
+	if request := ctx.routingMemory; request != nil && request.instruction != "" {
+		request.signals, request.facts = signals, signalInput.conversationFacts
+	}
 	defer func() {
 		r.recordRoutingMemoryInstruction(ctx, decisionName, selectedModel, signals, signalInput.conversationFacts)
 	}()

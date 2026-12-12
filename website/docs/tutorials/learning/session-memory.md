@@ -83,7 +83,7 @@ and
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `false` | Keep the memory. |
-| `mode` | `observe` | Record only; no routing changes. |
+| `mode` | `observe` | `observe` records the policy's choice and changes no routing; `apply` also routes each instruction to the step the policy chooses; see [Apply Mode](#apply-mode). |
 | `memory.ttl_seconds` | `7200` | How long an idle session's memory lives, refreshed on every read. |
 | `memory.max_bytes` | `4096` | The encoded memory's size limit; the oldest records go first. |
 | `memory.opener_excerpt_bytes` | `120` | How much of a task's opening instruction a summary quotes for one call. |
@@ -100,6 +100,7 @@ and
 | `margin_usd` | `0.02` | How much better than keep another action must score. |
 | `failover.enabled`, `failover.cooldown_seconds` | `false`, `600` | Fail a session over to other vendors after a server error, and keep it off the vendor this long; see [Failover After a Server Error](#failover-after-a-server-error). |
 | `fresh_gate.calibration_id`, `score_threshold`, `type_threshold`, `code_harnesses` | none, none, `0.5`, none | The fresh gate's calibration: the least score that starts coding work on the gated model, how sure the task-type answer must be of `code`, and the harnesses whose instructions are coding work; see [The Fresh Gate](#the-fresh-gate). |
+| `decisions[].session_policy.mode` | `mode` | The policy's mode for the instructions one decision matches, such as `apply` on one A/B arm's decisions while the rest observe. |
 | `decisions[].session_policy.fresh_gate` | none | Turn the fresh gate on for a decision: its `mode` (`observe` or `apply`), the `model` a new task the gate passes starts on, and the `otherwise` model every other new task starts on. |
 
 The policy asks its questions on every instruction the recipe routes, whether
@@ -388,6 +389,28 @@ Which statuses start a fallback stays with the fallback policy's
 `retryable_status_codes`: failover orders the candidates a fallback tries,
 and only a server error that starts one starts a cool-down. List `500` there
 for an empty 500 to fail over.
+
+## Apply Mode {#apply-mode}
+
+In `apply` mode the policy's choice routes. On an instruction a decision in
+apply mode matches (`decisions[].session_policy.mode`, else the policy's
+`mode`), the Router scores the policy at selection, from the step the session
+holds, and selects the step it chooses: keep the held step, a step up in
+effort or model, a step down, the next model, the decision's own choice
+(`fresh`), or a return to an earlier task's step. It runs after the fresh
+gate and before failover, which still moves a selection off a vendor that
+cools down.
+
+- A session that holds no step yet keeps the decision's own choice.
+- Tool turns keep their hold.
+- A hard-locked selection stays.
+- A chosen step the request can't be served at leaves the selection as it was.
+
+The trace says `mode: apply` and whether it `applied`, with an
+`apply_reason` (`not_eligible`, `hard_locked`) when it did not, and the
+selection method reads `session_policy`. A decision's own `mode` overrides
+the policy's either way, so one arm of an A/B can apply while the rest
+observe.
 
 ## The Fresh Gate {#the-fresh-gate}
 

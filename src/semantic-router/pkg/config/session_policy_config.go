@@ -12,7 +12,7 @@ import (
 // user wrote.
 type SessionPolicyConfig struct {
 	Enabled *bool  `yaml:"enabled,omitempty"`
-	Mode    string `yaml:"mode,omitempty" jsonschema:"enum=observe"`
+	Mode    string `yaml:"mode,omitempty" jsonschema:"enum=observe,enum=apply"`
 	// Memory bounds what the Router keeps of each session.
 	Memory SessionMemoryConfig `yaml:"memory,omitempty"`
 	// Questions names the systemone rules whose answers the memory records.
@@ -156,8 +156,12 @@ type SessionPolicyCues struct {
 	Deeper *string `yaml:"deeper,omitempty"`
 }
 
-// The session policy's modes.
-const SessionPolicyModeObserve = "observe"
+// The session policy's modes: observe records the policy's choice; apply
+// also routes an instruction to the step it chooses.
+const (
+	SessionPolicyModeObserve = "observe"
+	SessionPolicyModeApply   = "apply"
+)
 
 // SessionPolicy is the resolved session policy.
 type SessionPolicy struct {

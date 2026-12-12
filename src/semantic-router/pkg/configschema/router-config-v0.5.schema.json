@@ -2420,6 +2420,13 @@
         },
         "fresh_gate": {
           "$ref": "#/$defs/DecisionFreshGate"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
         }
       },
       "additionalProperties": false,
@@ -7076,7 +7083,8 @@
         "mode": {
           "type": "string",
           "enum": [
-            "observe"
+            "observe",
+            "apply"
           ]
         },
         "memory": {
