@@ -286,6 +286,9 @@ class RuleBranchActionTest(unittest.TestCase):
             branch = next(e for e in partial["entries"] if e["family"] == "rule_branch")
             self.assertTrue(branch["partial"])
             self.assertIsNone(branch["changed_requests"])
+            self.assertEqual(branch["unknown_routes"], 1)
+            self.assertIsNone(branch["signature"])
+            self.assertIsNone(branch["delivery"])
             replay = exposure.changed_requests(
                 doc,
                 "remove_rule_branch",

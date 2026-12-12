@@ -865,10 +865,12 @@ def annotate(
             )
         if undecidable:
             summary["undecidable_requests"] = undecidable
+            # Removing a branch exposes its siblings. Missing evidence there
+            # leaves the effect of the removal unknown, even with no confirmed changes.
             _mark_partial(
                 summary,
                 "edited route cannot be decided on some requests",
-                keep_observed_count=True,
+                keep_observed_count=action != rule_branch_action.ACTION,
             )
         entries.append(summary)
     result = {
