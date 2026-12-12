@@ -99,6 +99,34 @@ def test_text_state_keys_load_for_systemone_and_application_rules():
             SystemOneRule(name="role", question=question, input=input_value)
 
 
+def test_systemone_pairs_completed_calls_and_selects_active_failures():
+    question = {"type": "noul", "instructions": "Does a failed check remain?"}
+    for operand in ({"recent_tool_calls": 2}, {"active_tool_failures": True}):
+        rule = SystemOneRule(
+            name="check", question=question, input={"request": False, **operand}
+        )
+        fields = rule.model_dump(exclude_unset=True)["input"]
+        assert fields == {"request": False, **operand}
+    for invalid in (
+        {"input": {"recent_tool_calls": -1}},
+        {"input": {"recent_tool_calls": 33}},
+        {"input": {"active_tool_failures": True, "render": "text"}},
+        {"input": {"recent_tool_calls": 2}, "stage": "response"},
+    ):
+        with pytest.raises(ValueError):
+            SystemOneRule(name="check", question=question, **invalid)
+    with pytest.raises(ValueError, match="non-span"):
+        SystemOneRule(
+            name="scan",
+            question={
+                "type": "span",
+                "instructions": "Locate tokens",
+                "labels": [{"key": "token"}],
+            },
+            input={"recent_tool_calls": 2},
+        )
+
+
 def test_ladder_keys_survive_the_cli():
     ref = ModelRef(model="mid-a", rung=1)
     assert ref.model_dump(exclude_none=True) == {"model": "mid-a", "rung": 1}
