@@ -2421,6 +2421,7 @@ recipes:
         consecutive_failures: 3
         cooldown_period: 30s
         half_open_probes: 1
+        min_distinct_sessions: 2
       # Replaces global.router.fallback's list for this recipe.
       forward_request_headers: [x-user-id]
 
@@ -2491,6 +2492,9 @@ global:
         consecutive_failures: 3
         cooldown_period: 30s
         half_open_probes: 1
+        # Open only on a streak from at least this many sessions; a session
+        # failing alone is backed off by itself. 1 counts every failure.
+        min_distinct_sessions: 1
       # Client request headers a fallback attempt the Router sends itself
       # copies, when the client sent them, over a backend's static header of
       # the same name. Credential, framing and identity headers and the

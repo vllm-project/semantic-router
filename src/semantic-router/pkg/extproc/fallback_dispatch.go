@@ -80,7 +80,7 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 		primaryModel = ctx.RequestModel
 	}
 	backendName := r.primaryBackendForAccounting(ctx, primaryModel)
-	orch.CircuitBreaker().RecordSuccess(backendName)
+	orch.CircuitBreaker().RecordSessionSuccess(backendName, ctx.SessionID)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
