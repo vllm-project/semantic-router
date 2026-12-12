@@ -59,6 +59,7 @@ answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
 - NVIDIA GB10 (sm_121) (`cuda:sm_121`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
@@ -144,5 +145,6 @@ Then set `endpoint: http://<host>:8100` and
 ## Learn more
 
 - [Model card](https://huggingface.co/vllm-sr/d3.1-nano) on Hugging Face
+- [cuda-d3.1-nano](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-d3.1-nano.md) record
 - [rocm-d3.1-nano](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-d3.1-nano.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ
