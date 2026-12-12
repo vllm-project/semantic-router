@@ -216,7 +216,7 @@ func (r *RemoteSystemOne) Forward(ctx context.Context, name string, body json.Ra
 	if err != nil {
 		return SystemOneResult{}, err
 	}
-	status, answer, err := d.exchange(ctx, http.MethodPost, "", encoded)
+	status, answer, _, err := d.exchange(ctx, http.MethodPost, "", encoded)
 	if err != nil {
 		return SystemOneResult{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -456,12 +456,15 @@ func (d *systemOneDeployment) exchangeDecisions(ctx context.Context, body api.De
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return 0, nil, preDispatchDeadline(ctxErr)
 	}
-	status, data, err := d.exchange(ctx, http.MethodPost, "", encoded)
+	status, data, dispatched, err := d.exchange(ctx, http.MethodPost, "", encoded)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		if isPreDispatchDeadline(err) {
+		if !dispatched {
 			return 0, nil, preDispatchDeadline(ctxErr)
 		}
 		return 0, nil, ctxErr
+	}
+	if !dispatched && errors.Is(err, context.DeadlineExceeded) {
+		return 0, nil, preDispatchDeadline(err)
 	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: systemone deployment %q: %w", ErrFailed, d.name, err)
@@ -478,7 +481,8 @@ func connectorDispatched(err error) bool {
 		return true
 	}
 	switch remote.Kind {
-	case connector.KindRequest, connector.KindAuthorization, connector.KindBudget:
+	case connector.KindRequest, connector.KindAuthorization, connector.KindBudget,
+		connector.KindOverloaded, connector.KindBreakerOpen:
 		return false
 	default:
 		return true
@@ -493,22 +497,25 @@ var systemOneOperation = connector.Operation{Name: "systemone", RetrySafe: true}
 // error status's included: a System One API names a failed question in it.
 // A transport failure is reported once and never carries the request URL,
 // whose query may hold a gateway's parameters.
-func (d *systemOneDeployment) exchange(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+func (d *systemOneDeployment) exchange(ctx context.Context, method, path string, body []byte) (int, []byte, bool, error) {
 	operation := systemOneOperation
 	operation.Method, operation.Path = method, path
 	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body})
 	if err == nil {
-		return result.StatusCode, result.Body, nil
+		return result.StatusCode, result.Body, true, nil
 	}
+	dispatched := connectorDispatched(err)
 	var remote *connector.Error
 	if errors.As(err, &remote) {
 		switch remote.Kind {
 		case connector.KindStatus:
 			data, _ := remote.ResponseBody()
-			return remote.StatusCode, data, nil
+			return remote.StatusCode, data, true, nil
 		case connector.KindAuthorization:
-			d.reportFailure(0, "credential", remote.Cause)
-			return 0, nil, remote.Cause
+			if !callerCancelled(ctx, remote.Cause) && !errors.Is(remote.Cause, context.DeadlineExceeded) {
+				d.reportFailure(0, "credential", remote.Cause)
+			}
+			return 0, nil, dispatched, remote.Cause
 		}
 		cause := remote.Cause
 		if cause == nil {
@@ -518,22 +525,19 @@ func (d *systemOneDeployment) exchange(ctx context.Context, method, path string,
 		if errors.As(cause, &urlErr) {
 			cause = urlErr.Err
 		}
-		if !connectorDispatched(remote) && errors.Is(cause, context.DeadlineExceeded) {
-			return 0, nil, preDispatchDeadline(cause)
-		}
 		// A call its caller cancelled did not fail at the deployment; once
 		// reported, it would also hide the deployment's next real failure. A
-		// call the connector refused (in-flight bound, open breaker) never
-		// reached it.
-		if !callerCancelled(ctx, cause) && remote.Kind != connector.KindOverloaded && remote.Kind != connector.KindBreakerOpen {
+		// call the connector refused (in-flight bound, open breaker, or
+		// pre-dispatch check) never reached it.
+		if dispatched && !callerCancelled(ctx, cause) {
 			d.reportFailure(remote.StatusCode, "transport", cause)
 		}
 		if remote.Retryable {
 			cause = retryableDecisionError{cause}
 		}
-		return 0, nil, cause
+		return 0, nil, dispatched, cause
 	}
-	return 0, nil, err
+	return 0, nil, dispatched, err
 }
 
 func (d *systemOneDeployment) readListing(parent context.Context, timeout time.Duration) {
@@ -565,7 +569,7 @@ func (d *systemOneDeployment) listing(ctx context.Context) (ModelCard, error) {
 	if d.lister != nil {
 		return d.listedCard(ctx)
 	}
-	status, data, err := d.exchange(ctx, http.MethodGet, "/models", nil)
+	status, data, _, err := d.exchange(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
 		return ModelCard{}, err
 	}

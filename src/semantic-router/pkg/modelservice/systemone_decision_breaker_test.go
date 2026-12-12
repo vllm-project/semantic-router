@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 )
 
 func TestSystemOneDecisionBreakerIgnoresStaleResults(t *testing.T) {
@@ -617,6 +619,243 @@ func TestSystemOneDecisionBreakerPreDispatchTimeouts(t *testing.T) {
 			}
 			if err := ask("post-recovery traffic"); err != nil {
 				t.Fatalf("post-recovery traffic failed: %v", err)
+			}
+			if got, want := calls.Load(), int32(systemOneFailureThreshold+2); got != want {
+				t.Fatalf("upstream POSTs = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+// deadlineOnTriggerContext starts live with a fixed deadline and transitions
+// to context.DeadlineExceeded when trigger() fires (for example, inside the
+// connector's credential authorizer before any HTTP POST is dispatched).
+type deadlineOnTriggerContext struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	trigger  func()
+}
+
+func newDeadlineOnTriggerContext(parent context.Context) (*deadlineOnTriggerContext, time.Time) {
+	deadline := time.Now().Add(time.Second)
+	done := make(chan struct{})
+	return &deadlineOnTriggerContext{
+		Context:  parent,
+		deadline: deadline,
+		done:     done,
+		trigger:  sync.OnceFunc(func() { close(done) }),
+	}, deadline
+}
+
+func (c *deadlineOnTriggerContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c *deadlineOnTriggerContext) Done() <-chan struct{}       { return c.done }
+
+func (c *deadlineOnTriggerContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func TestSystemOneDecisionBreakerCredentialTimeoutAfterDeadline(t *testing.T) {
+	for _, schema := range []string{"vllm-sr/4.0", "vllm-sr/5.0"} {
+		t.Run(schema+"/closed", func(t *testing.T) {
+			var calls, status, authAttempts atomic.Int32
+			var failCredential atomic.Bool
+			var activeTrigger atomic.Pointer[func()]
+			status.Store(http.StatusOK)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					http.NotFound(w, r)
+					return
+				}
+				calls.Add(1)
+				if code := int(status.Load()); code != http.StatusOK {
+					http.Error(w, "test upstream failure", code)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(routeAnswer))
+			}))
+			defer server.Close()
+
+			remote, _, _ := newClockedSystemOne(t, schema, "        endpoint: "+server.URL+"/v1/systemone\n        model: vllm-sr/d3-ultra\n")
+			d := remote.deployment("remote-d3")
+			_ = d.client.Close()
+			client, clientErr := connector.New(server.URL+"/v1/systemone", func(_ context.Context, req *http.Request) error {
+				n := authAttempts.Add(1)
+				if failCredential.Load() {
+					if fn := activeTrigger.Load(); fn != nil {
+						(*fn)()
+					}
+					if n%2 == 0 {
+						return context.DeadlineExceeded
+					}
+					return errors.New("credential read failed after deadline")
+				}
+				req.Header.Set("Authorization", "Bearer test-token")
+				return nil
+			}, connector.Options{
+				AttemptTimeout:   time.Second,
+				MaxRequestBytes:  systemOneRequestLimit,
+				MaxResponseBytes: SystemOneResponseLimit,
+				MaxErrorBytes:    SystemOneResponseLimit,
+			})
+			if clientErr != nil {
+				t.Fatal(clientErr)
+			}
+			d.client = client
+
+			baseCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			baseDeadline, _ := baseCtx.Deadline()
+			failCredential.Store(true)
+			for i := range systemOneFailureThreshold + 1 {
+				dctx, own := newDeadlineOnTriggerContext(baseCtx)
+				trigger := dctx.trigger
+				activeTrigger.Store(&trigger)
+				_, askErr := remote.Decide(WithDecisionFailover(dctx, own), "remote-d3", Request{
+					State: fmt.Sprintf("credential timeout closed %d", i), Questions: []Question{routeQuestion},
+				})
+				if !errors.Is(askErr, context.DeadlineExceeded) || errors.Is(askErr, ErrDecisionCircuitOpen) {
+					t.Fatalf("attempt %d: got %v, want pre-dispatch context.DeadlineExceeded", i, askErr)
+				}
+			}
+			// Also cover an authorizer returning context.DeadlineExceeded (e.g. from
+			// connector AttemptTimeout) while the outer caller context is still live.
+			activeTrigger.Store(nil)
+			authAttempts.Store(1) // next Add(1) == 2 (even -> returns context.DeadlineExceeded)
+			if _, askErr := remote.Decide(WithDecisionFailover(baseCtx, baseDeadline), "remote-d3", Request{
+				State: "credential attempt timeout with live caller ctx", Questions: []Question{routeQuestion},
+			}); !errors.Is(askErr, context.DeadlineExceeded) || errors.Is(askErr, ErrDecisionCircuitOpen) {
+				t.Fatalf("got %v, want pre-dispatch context.DeadlineExceeded", askErr)
+			}
+			if got := calls.Load(); got != 0 {
+				t.Fatalf("credential failures sent %d POSTs, want 0", got)
+			}
+			d.breaker.mu.Lock()
+			failures, retryAfter := d.breaker.failures, d.breaker.retryAfter
+			d.breaker.mu.Unlock()
+			if failures != 0 || !retryAfter.IsZero() {
+				t.Fatalf("credential timeouts altered closed breaker state: failures=%d retryAfter=%v", failures, retryAfter)
+			}
+
+			failCredential.Store(false)
+			if _, askErr := remote.Decide(WithDecisionFailover(baseCtx, baseDeadline), "remote-d3", Request{
+				State: "healthy call after credential timeouts", Questions: []Question{routeQuestion},
+			}); askErr != nil {
+				t.Fatalf("healthy call after credential timeouts failed: %v", askErr)
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("upstream POSTs = %d, want 1", got)
+			}
+		})
+
+		t.Run(schema+"/half-open", func(t *testing.T) {
+			var calls, status atomic.Int32
+			var failCredential atomic.Bool
+			var activeTrigger atomic.Pointer[func()]
+			status.Store(http.StatusServiceUnavailable)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					http.NotFound(w, r)
+					return
+				}
+				calls.Add(1)
+				if code := int(status.Load()); code != http.StatusOK {
+					http.Error(w, "test upstream failure", code)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(routeAnswer))
+			}))
+			defer server.Close()
+
+			remote, advance, _ := newClockedSystemOne(t, schema, "        endpoint: "+server.URL+"/v1/systemone\n        model: vllm-sr/d3-ultra\n")
+			d := remote.deployment("remote-d3")
+			_ = d.client.Close()
+			client, clientErr := connector.New(server.URL+"/v1/systemone", func(_ context.Context, req *http.Request) error {
+				if failCredential.Load() {
+					if fn := activeTrigger.Load(); fn != nil {
+						(*fn)()
+					}
+					return errors.New("credential read failed after deadline")
+				}
+				req.Header.Set("Authorization", "Bearer test-token")
+				return nil
+			}, connector.Options{
+				AttemptTimeout:   time.Second,
+				MaxRequestBytes:  systemOneRequestLimit,
+				MaxResponseBytes: SystemOneResponseLimit,
+				MaxErrorBytes:    SystemOneResponseLimit,
+			})
+			if clientErr != nil {
+				t.Fatal(clientErr)
+			}
+			d.client = client
+
+			baseCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			baseDeadline, _ := baseCtx.Deadline()
+			ask := func(state string) error {
+				_, askErr := remote.Decide(WithDecisionFailover(baseCtx, baseDeadline), "remote-d3", Request{
+					State: state, Questions: []Question{routeQuestion},
+				})
+				return askErr
+			}
+			for i := range systemOneFailureThreshold {
+				if askErr := ask(fmt.Sprintf("failing %d", i)); !errors.Is(askErr, ErrUnavailable) || errors.Is(askErr, ErrDecisionCircuitOpen) {
+					t.Fatalf("failure %d: got %v, want ErrUnavailable", i, askErr)
+				}
+			}
+			advance(systemOneProbeCooldown)
+
+			d.breaker.mu.Lock()
+			epochBefore := d.breaker.epoch
+			retryAfterBefore := d.breaker.retryAfter
+			d.breaker.mu.Unlock()
+
+			failCredential.Store(true)
+			dctx, own := newDeadlineOnTriggerContext(baseCtx)
+			trigger := dctx.trigger
+			activeTrigger.Store(&trigger)
+			if _, probeErr := remote.Decide(WithDecisionFailover(dctx, own), "remote-d3", Request{
+				State: "half-open credential timeout probe", Questions: []Question{routeQuestion},
+			}); !errors.Is(probeErr, context.DeadlineExceeded) || errors.Is(probeErr, ErrDecisionCircuitOpen) {
+				t.Fatalf("credential-timeout probe returned %v, want context.DeadlineExceeded", probeErr)
+			}
+			if got, want := calls.Load(), int32(systemOneFailureThreshold); got != want {
+				t.Fatalf("credential-timeout probe sent a POST: calls=%d, want %d", got, want)
+			}
+
+			d.breaker.mu.Lock()
+			probing := d.breaker.probing
+			epochAfter := d.breaker.epoch
+			retryAfterAfter := d.breaker.retryAfter
+			d.breaker.mu.Unlock()
+			if probing {
+				t.Fatal("credential-timeout probe did not release its probe slot")
+			}
+			if epochAfter != epochBefore+1 {
+				t.Fatalf("half-open probe did not pass through breaker admission/release: epoch=%d, want %d", epochAfter, epochBefore+1)
+			}
+			if !retryAfterAfter.Equal(retryAfterBefore) {
+				t.Fatalf("credential-timeout probe altered cooldown: got %v, want %v", retryAfterAfter, retryAfterBefore)
+			}
+
+			// Without advancing the clock, restoring credentials and upstream health
+			// must admit the very next call as a probe and close the circuit.
+			failCredential.Store(false)
+			activeTrigger.Store(nil)
+			status.Store(http.StatusOK)
+			if askErr := ask("immediate recovery probe"); askErr != nil {
+				t.Fatalf("recovery probe after credential timeout failed: %v", askErr)
+			}
+			if askErr := ask("post-recovery traffic"); askErr != nil {
+				t.Fatalf("post-recovery traffic failed: %v", askErr)
 			}
 			if got, want := calls.Load(), int32(systemOneFailureThreshold+2); got != want {
 				t.Fatalf("upstream POSTs = %d, want %d", got, want)

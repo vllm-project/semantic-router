@@ -251,8 +251,9 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	}
 	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body, Headers: headers})
 	meteredStatus, meteredBody = result.StatusCode, result.Body
+	dispatched := connectorDispatched(err)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		if !connectorDispatched(err) {
+		if !dispatched {
 			return systemonecodec.WireReply{}, preDispatchDeadline(ctxErr)
 		}
 		return systemonecodec.WireReply{}, ctxErr
@@ -269,6 +270,9 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 			header.Set("Retry-After", remote.RetryAfter)
 		}
 		return systemonecodec.WireReply{Status: remote.StatusCode, Body: data, Header: header}, nil
+	}
+	if !dispatched && errors.Is(err, context.DeadlineExceeded) {
+		return systemonecodec.WireReply{}, preDispatchDeadline(err)
 	}
 	_, _, err = d.exchangeFailure(err)
 	return systemonecodec.WireReply{}, fmt.Errorf("%w: systemone deployment %q: %w", ErrFailed, d.name, err)
