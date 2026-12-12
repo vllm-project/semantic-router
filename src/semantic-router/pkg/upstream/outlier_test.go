@@ -240,3 +240,28 @@ func TestFallbackDeadlineCountsFailedCandidateOnceForOutlierDetection(t *testing
 		t.Fatalf("consecutive 5xx = %d, want one observation for the 503", got)
 	}
 }
+
+// TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap covers the standalone
+// gateway's rule that the first ejection is allowed below the percentage cap.
+// Envoy 1.35 only does this when always_eject_one_host is enabled (default
+// false), so do not "fix" this back to Envoy parity.
+func TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap(t *testing.T) {
+	spec := ClusterSpec{
+		Name: "outlier-at-least-one", Endpoints: endpointSpecs("a", "b"), LBPolicy: LBRoundRobin,
+		Outlier: &OutlierSpec{Consecutive5xx: 1, MaxEjectionPercent: 10},
+	}
+	c := detachedCluster(t, spec, newManualClock())
+
+	// One failure on a: 1/2 = 50% exceeds the 10% cap, but the first ejection
+	// is always allowed.
+	observeN(c, "a", 500, 1)
+	if inRotation(c) != "b" {
+		t.Fatalf("the first ejection must be allowed below the cap; rotation = %s", inRotation(c))
+	}
+
+	// The cap still keeps the second endpoint in rotation: 2/2 = 100% > 10%.
+	observeN(c, "b", 500, 1)
+	if inRotation(c) != "b" {
+		t.Fatalf("the cap must keep the second endpoint in rotation; rotation = %s", inRotation(c))
+	}
+}
