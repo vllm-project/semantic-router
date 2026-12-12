@@ -55,6 +55,7 @@ models:
       A 2B Decision 3.0 model for your own questions about text, images and
       video, released after d3-nano. It reads a request's input once and
       answers every question from that reading.
+    records: [cuda-d3.1-nano.md]
   vllm-sr/d3-mini:
     page: d3-mini
     summary: >-
