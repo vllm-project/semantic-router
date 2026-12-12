@@ -543,7 +543,7 @@ func (v *Validator) checkProjectionScoreInput(context string, pos Position, inpu
 	}
 	if strings.EqualFold(input.SignalType, config.ProjectionInputImageFeatures) {
 		if !config.IsImageFeatureProjectionInput(input.SignalName, input.ValueSource) {
-			v.addDiag(DiagConstraint, pos, context+": image_features requires blur or edge_density and value_source raw", nil)
+			v.addDiag(DiagConstraint, pos, context+": image_features requires value_source raw and one of "+strings.Join(config.ImageFeatureNames(), ", "), nil)
 		}
 		return
 	}

@@ -120,23 +120,44 @@ under **Routing → Projections**.
 ## Route by image quality and layout
 
 Opt in by referencing `image_features` in a recipe's projection score with
-`value_source: raw`. Both indicators range from 0 to 1:
+`value_source: raw`. Each indicator ranges from 0 to 1, and higher means more
+of the property:
 
-- `blur`: higher means lower Laplacian variance, which can indicate blur or
-  simply a smooth image.
-- `edge_density`: higher means larger average grayscale changes between
-  adjacent pixels, which can indicate dense text or chart structure.
+| Indicator | Meaning |
+|---|---|
+| `blur` | Lower Laplacian variance, which can indicate blur or simply a smooth image. |
+| `edge_density` | Larger average grayscale changes between adjacent pixels, which can indicate dense text or chart structure. |
+| `skew` | Text or lines tilted further from horizontal or vertical; 1 is 45°. Unknown when no direction dominates, as in most photos. |
+| `blankness` | A larger share of the image is plain, with no detail. Light grain is not detail, but a faint line is. |
+| `small_dimensions` | A shorter side further below 384 pixels; 0 at 384 or more. |
+| `low_contrast` | A narrower range between the darkest and lightest pixels, as in a faded scan. |
+| `sparsity` | A smaller share of foreground, such as a page with little text. The background is the tone that fills the image's outer edge. Unknown when the image does not split into two tones, or when neither tone fills the edge, as in most photos. |
+| `noise` | Stronger grain in the smoothest regions. Unknown with fewer than eight smooth 8 × 8 blocks, free of edges, strokes and texture and at most a quarter pure black or white, as in a screenshot on a pure white background or a page of fine hatching. |
+| `block_artifacts` | Stronger steps along most lines of an 8-pixel grid in both directions, as left by heavy JPEG compression, wherever the grid starts. Unknown when either side is under 64 pixels. |
+| `glare` | Clipped highlights away from the image's edges and surrounded by darker areas, such as a reflection on a photographed page. Unknown on very small or narrow images. |
+| `uneven_lighting` | A larger brightness change across the plain background, such as a shadow or vignette. Unknown when too little of the image is plain background. |
+| `mixed_sharpness` | A larger gap between the sharpest and softest regions, as when part of a page is out of focus. Unknown when fewer than two regions have enough edges. |
+| `grayscale_entropy` | More gray levels in use: photos score high and two-tone text low. |
+
+Apart from `blur`, `edge_density` and `small_dimensions`, every indicator is
+also unknown when the image has fewer than 256 pixels.
 
 These are heuristics, not calibrated quality scores. The router takes the
-maximum of each indicator independently across readable images. It considers
-the first four top-level image parts from user messages in the current turn.
-System and developer messages do not end the turn; tool results and earlier
-turns do not contribute images. It accepts only inline base64 PNG or JPEG and
-never fetches URLs. After base64 decoding, each image is limited to 2 MiB of
-image data and 4,194,304 pixels, with dimensions of at least 3 × 3. The
-analysis reduces the long side to at most 384 pixels.
-Unreadable images do not contribute. If none can be scored, the projection is
-unknown; a lower-priority image-presence decision can provide the fallback.
+maximum of each indicator independently across readable images, so an
+indicator that is unknown for one image does not hide another image's value
+or the image's other indicators. A measured 0 is a value, not unknown. It
+considers the first four top-level image parts from user messages in the
+current turn. System and developer messages do not end the turn; tool results
+and earlier turns do not contribute images. It accepts only inline base64 PNG
+or JPEG and never fetches URLs. After base64 decoding, each image is limited to
+2 MiB of image data and 4,194,304 pixels, with dimensions of at least 3 × 3.
+`low_contrast`, `sparsity`, `grayscale_entropy`, `blankness` and
+`uneven_lighting` count every pixel. The other indicators read a copy reduced
+to at most 384 pixels on the long side; `noise`, `block_artifacts` and
+`mixed_sharpness` also read up to 16 tiles of at most 96 × 96 pixels at full
+resolution. Unreadable images do not contribute. If no
+image gives an indicator a value, a score that uses it is unknown; a
+lower-priority image-presence decision can provide the fallback.
 
 For example, put this in a recipe whose strategy is `priority`, using model
 aliases that accept images. Tune the illustrative thresholds to your traffic.
@@ -178,6 +199,33 @@ decisions:
     priority: 20
     rules: {type: projection, name: simple, on_unknown: no_match}
     modelRefs: [{model: standard-vision}]
+  - name: image-fallback
+    priority: 10
+    rules: {type: input_modality, name: has-image}
+    modelRefs: [{model: fallback-vision}]
+```
+
+A score can also read a single indicator. With the same `has-image` signal,
+this sends faded scans to a stronger model; an image too small to measure
+contrast takes the fallback:
+
+```yaml
+projections:
+  scores:
+    - name: contrast-score
+      method: weighted_sum
+      inputs:
+        - {type: image_features, name: low_contrast, value_source: raw, weight: 1}
+  mappings:
+    - name: contrast-band
+      source: contrast-score
+      outputs:
+        - {name: faded, gte: 0.5}
+decisions:
+  - name: faded-scan
+    priority: 20
+    rules: {type: projection, name: faded, on_unknown: no_match}
+    modelRefs: [{model: strong-vision}]
   - name: image-fallback
     priority: 10
     rules: {type: input_modality, name: has-image}

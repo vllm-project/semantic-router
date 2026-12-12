@@ -1,0 +1,619 @@
+package classification
+
+import (
+	"context"
+	"image"
+	"math"
+	"slices"
+)
+
+const (
+	// featureMinSamples is the fewest pixels for any score but blur, edge
+	// density and small dimensions.
+	featureMinSamples = 256
+	// featureUniformRange is the widest gray range of a uniform region.
+	featureUniformRange = 16
+	// featureTileSide is the side of each full-resolution tile.
+	featureTileSide = featureImageSide / 4
+)
+
+// featureGrid counts every pixel of the image in gx×gy cells, so thin and
+// faint marks count at any image size. Cell cx holds the reduced columns x
+// with x*gx/w == cx, and cell rows likewise.
+type featureGrid struct {
+	gx, gy int
+	hists  [][256]int
+	// borders counts the first column of the cell to the right and the first
+	// row of the cell below, so a step along a cell border still marks a cell.
+	borders [][256]int
+}
+
+func newFeatureGrid(w, h int) *featureGrid {
+	gx, gy := max(1, min(8, w/4)), max(1, min(8, h/4))
+	return &featureGrid{gx: gx, gy: gy, hists: make([][256]int, gx*gy), borders: make([][256]int, gx*gy)}
+}
+
+// addBorders reads the pixels just past each cell's right and bottom edges.
+// b and xBounds give the boxes of the reduced image, which has h rows.
+func (g *featureGrid) addBorders(grayAt func(int, int) float64, b image.Rectangle, xBounds []int, h int) {
+	w := len(xBounds) - 1
+	xs, ys := make([]int, g.gx+1), make([]int, g.gy+1)
+	for cx := range xs {
+		xs[cx] = xBounds[(cx*w+g.gx-1)/g.gx]
+	}
+	for cy := range ys {
+		ys[cy] = b.Min.Y + (cy*h+g.gy-1)/g.gy*b.Dy()/h
+	}
+	for cy := range g.gy {
+		for cx := range g.gx {
+			border := &g.borders[cy*g.gx+cx]
+			for sy := ys[cy]; cx+1 < g.gx && sy < ys[cy+1]; sy++ {
+				border[featureGrayBin(grayAt(xs[cx+1], sy))]++
+			}
+			for sx := xs[cx]; cy+1 < g.gy && sx < xs[cx+1]; sx++ {
+				border[featureGrayBin(grayAt(sx, ys[cy+1]))]++
+			}
+		}
+	}
+}
+
+// cells summarizes each cell from its histogram and its border.
+func (g *featureGrid) cells() []featureCell {
+	cells := make([]featureCell, len(g.hists))
+	for i := range g.hists {
+		hist, border := &g.hists[i], &g.borders[i]
+		var cell featureCell
+		for bin := range hist {
+			cell.count += hist[bin]
+			cell.seen += hist[bin] + border[bin]
+		}
+		median := featureHistogramRank(hist, cell.count, .5)
+		cell.median, cell.far = float64(median), cell.seen
+		for bin := max(0, median-featureUniformRange); bin <= min(255, median+featureUniformRange); bin++ {
+			cell.near += hist[bin]
+			cell.far -= hist[bin] + border[bin]
+		}
+		for _, count := range hist[250:] {
+			cell.clip += count
+		}
+		cells[i] = cell
+	}
+	return cells
+}
+
+// featureCell summarizes one cell of the grid: its pixels near the median,
+// clipped, and, with its border, further from the median than
+// featureUniformRange.
+type featureCell struct {
+	median                       float64
+	count, near, clip, far, seen int
+}
+
+// uniform allows one pixel in 200 off the median, so light grain does not
+// mark a plain cell but a faint rule across it does.
+func (c *featureCell) uniform() bool { return 200*c.far <= c.seen }
+
+// featureTile is a full-resolution region at x0, y0 in the image.
+type featureTile struct {
+	x0, y0, w, h int
+	gray         []float64
+}
+
+// measureLowContrast reads the range between the 0.1st and 99.9th
+// percentiles of the histogram of every pixel. scikit-image's
+// is_low_contrast uses the 1st and 99th; narrower tails keep a sparse page's
+// text in the range.
+func measureLowContrast(features *imageFeatures, hist *[256]int) {
+	samples := 0
+	for _, count := range hist {
+		samples += count
+	}
+	features.set(featureLowContrast, 1-float64(featureHistogramRank(hist, samples, .999)-featureHistogramRank(hist, samples, .001))/255)
+}
+
+// measureGrayQuality scores the reduced grayscale image and the grid of every
+// pixel.
+func measureGrayQuality(features *imageFeatures, gray []float64, w, h int, grid *featureGrid) {
+	blurred := make([]float64, len(gray))
+	featureBoxBlur(blurred, make([]float64, len(gray)), gray, w, h)
+	measureSkew(features, blurred, w, h)
+	var hist [256]int
+	for i := range grid.hists {
+		for bin, count := range &grid.hists[i] {
+			hist[bin] += count
+		}
+	}
+	measureLowContrast(features, &hist)
+	measureHistogram(features, &hist, gray, w, h)
+	measureGrid(features, grid, gray, w, h)
+}
+
+func featureGrayBin(v float64) int {
+	return int(min(255, max(0, v+0.5)))
+}
+
+// featureHistogramRank returns the bin holding the sample at the given
+// fraction of the sorted samples.
+func featureHistogramRank(hist *[256]int, n int, fraction float64) int {
+	rank := int(fraction * float64(n-1))
+	for bin, count := range hist {
+		if rank -= count; rank < 0 {
+			return bin
+		}
+	}
+	return 255
+}
+
+func measureHistogram(features *imageFeatures, hist *[256]int, gray []float64, w, h int) {
+	var total, entropy, sum float64
+	for _, count := range hist {
+		total += float64(count)
+	}
+	for bin, count := range hist {
+		if count > 0 {
+			p := float64(count) / total
+			entropy -= p * math.Log2(p)
+			sum += float64(bin * count)
+		}
+	}
+	features.set(featureGrayscaleEntropy, entropy/8)
+
+	// Otsu's threshold; its separability says whether there are two tones.
+	mean := sum / total
+	var variance float64
+	for bin, count := range hist {
+		variance += float64(count) * (float64(bin) - mean) * (float64(bin) - mean)
+	}
+	variance /= total
+	var below, belowSum, best, bestBelow float64
+	threshold := 0
+	for bin, count := range hist[:255] {
+		below += float64(count)
+		belowSum += float64(bin * count)
+		if below == 0 || below == total {
+			continue
+		}
+		gap := belowSum/below - (sum-belowSum)/(total-below)
+		if between := below * (total - below) * gap * gap / (total * total); between > best {
+			best, bestBelow, threshold = between, below, bin
+		}
+	}
+	if variance > 0 && best/variance >= .8 {
+		measureSparsity(features, gray, w, h, threshold, bestBelow/total)
+	}
+}
+
+// measureSparsity takes the tone that fills three quarters of the image's
+// outer sixteenth as the background and the other as the foreground; a border
+// the two tones share leaves them ambiguous. dark is the share of pixels at or
+// below the threshold.
+func measureSparsity(features *imageFeatures, gray []float64, w, h, threshold int, dark float64) {
+	band := max(1, min(w, h)/16)
+	border, darkBorder := 0, 0
+	for y := range h {
+		for x := range w {
+			if x < band || x >= w-band || y < band || y >= h-band {
+				border++
+				if featureGrayBin(gray[y*w+x]) <= threshold {
+					darkBorder++
+				}
+			}
+		}
+	}
+	foreground := dark
+	switch {
+	case 4*darkBorder >= 3*border:
+		foreground = 1 - dark
+	case 4*darkBorder > border:
+		return
+	}
+	features.set(featureSparsity, 1-2*foreground)
+}
+
+// featureBoxBlur averages each pixel's 5×5 neighbourhood. Text lines rather
+// than single strokes then set the dominant direction, and sharp edges lose
+// more of their detail than soft ones.
+func featureBoxBlur(out, rows, gray []float64, w, h int) {
+	for y := range h {
+		featureBoxPass(rows, gray, y*w, 1, w)
+	}
+	for x := range w {
+		featureBoxPass(out, rows, x, w, h)
+	}
+}
+
+// featureBoxPass averages a line of n values, step apart, over a running
+// window of 5 that shrinks at the ends.
+func featureBoxPass(dst, src []float64, start, step, n int) {
+	var sum float64
+	for k := range min(n, 3) {
+		sum += src[start+k*step]
+	}
+	for k := range n {
+		dst[start+k*step] = sum / float64(min(n-1, k+2)-max(0, k-2)+1)
+		if k+3 < n {
+			sum += src[start+(k+3)*step]
+		}
+		if k >= 2 {
+			sum -= src[start+(k-2)*step]
+		}
+	}
+}
+
+// measureSkew takes the circular mean of the gradient directions with a
+// period of 90°, weighted by squared magnitude, so horizontal and vertical
+// structure agree.
+func measureSkew(features *imageFeatures, gray []float64, w, h int) {
+	var c, s, total float64
+	for y := 1; y < h-1; y++ {
+		for x := 1; x < w-1; x++ {
+			i := y*w + x
+			gx := gray[i-w+1] + 2*gray[i+1] + gray[i+w+1] - gray[i-w-1] - 2*gray[i-1] - gray[i+w-1]
+			gy := gray[i+w-1] + 2*gray[i+w] + gray[i+w+1] - gray[i-w-1] - 2*gray[i-w] - gray[i-w+1]
+			m2 := gx*gx + gy*gy
+			if m2 == 0 {
+				continue
+			}
+			cos2, sin2 := (gx*gx-gy*gy)/m2, 2*gx*gy/m2
+			c, s, total = c+m2*(cos2*cos2-sin2*sin2), s+m2*2*sin2*cos2, total+m2
+		}
+	}
+	if total == 0 || math.Hypot(c, s)/total < .3 {
+		return
+	}
+	features.set(featureSkew, math.Abs(math.Atan2(s, c))/math.Pi)
+}
+
+func measureGrid(features *imageFeatures, grid *featureGrid, gray []float64, w, h int) {
+	cells := grid.cells()
+	uniform := 0
+	for _, cell := range cells {
+		if cell.uniform() {
+			uniform++
+		}
+	}
+	features.set(featureBlankness, float64(uniform)/float64(len(cells)))
+	if lit, ok := measureLighting(cells, grid.gx, grid.gy); ok {
+		features.set(featureUnevenLighting, lit)
+	}
+	if grid.gx >= 3 && grid.gy >= 3 {
+		features.set(featureGlare, measureGlare(grid, gray, w, h))
+	}
+}
+
+// measureLighting compares the brightness of background cells. Lighting
+// changes gradually, so it uses the largest group of background cells joined
+// by steps of at most 32.
+func measureLighting(cells []featureCell, gx, gy int) (float64, bool) {
+	seen := make([]bool, len(cells))
+	best, bestRange := 0, 0.0
+	for start := range cells {
+		if size, spread := growBackgroundGroup(cells, gx, gy, start, seen); size > best {
+			best, bestRange = size, spread
+		}
+	}
+	return bestRange / 128, best >= 2 && 4*best >= len(cells)
+}
+
+// growBackgroundGroup marks the unseen background cells joined to start and
+// returns their number and brightness range. Most pixels of a background cell
+// sit near its median.
+func growBackgroundGroup(cells []featureCell, gx, gy, start int, seen []bool) (int, float64) {
+	background := func(i int) bool { return !seen[i] && 2*cells[i].near >= cells[i].count }
+	if !background(start) {
+		return 0, 0
+	}
+	seen[start] = true
+	queue, lo, hi := []int{start}, cells[start].median, cells[start].median
+	for k := 0; k < len(queue); k++ {
+		i := queue[k]
+		x, y := i%gx, i/gx
+		for _, n := range [][2]int{{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}} {
+			j := n[1]*gx + n[0]
+			if n[0] < 0 || n[0] >= gx || n[1] < 0 || n[1] >= gy || !background(j) ||
+				math.Abs(cells[j].median-cells[i].median) > 2*featureUniformRange {
+				continue
+			}
+			seen[j] = true
+			queue = append(queue, j)
+			lo, hi = min(lo, cells[j].median), max(hi, cells[j].median)
+		}
+	}
+	return len(queue), hi - lo
+}
+
+// measureGlare scores each region of clipped pixels in the reduced image by
+// its area, up to a cell's, and by how much darker the unclipped pixels of the
+// cells around it are. A region that reaches the image border, such as a white
+// margin or the sky, is not a localized highlight.
+func measureGlare(grid *featureGrid, gray []float64, w, h int) float64 {
+	var glare float64
+	seen := make([]bool, len(gray))
+	var queue []int
+	for start, v := range gray {
+		if seen[start] || featureGrayBin(v) < 250 {
+			continue
+		}
+		seen[start] = true
+		queue = append(queue[:0], start)
+		x0, y0, x1, y1 := w, h, 0, 0
+		for k := 0; k < len(queue); k++ {
+			x, y := queue[k]%w, queue[k]/w
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+			for _, n := range [][2]int{{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}} {
+				j := n[1]*w + n[0]
+				if n[0] >= 0 && n[0] < w && n[1] >= 0 && n[1] < h && !seen[j] && featureGrayBin(gray[j]) >= 250 {
+					seen[j] = true
+					queue = append(queue, j)
+				}
+			}
+		}
+		size := min(1, float64(len(queue)*len(grid.hists))/float64(len(gray)))
+		if x0 == 0 || y0 == 0 || x1 == w-1 || y1 == h-1 || size <= glare {
+			continue
+		}
+		var around [256]int
+		n := 0
+		for cy := max(0, y0*grid.gy/h-1); cy <= min(grid.gy-1, y1*grid.gy/h+1); cy++ {
+			for cx := max(0, x0*grid.gx/w-1); cx <= min(grid.gx-1, x1*grid.gx/w+1); cx++ {
+				for bin, count := range grid.hists[cy*grid.gx+cx][:250] {
+					around[bin] += count
+					n += count
+				}
+			}
+		}
+		if n > 0 {
+			glare = max(glare, size*min(1, max(0, float64(255-featureHistogramRank(&around, n, .5))/128)))
+		}
+	}
+	return glare
+}
+
+// featureTileSpan keeps a tile within a quarter of the image and on the
+// 8-pixel grid when it is that large, but at least 8 pixels when the image is,
+// so a small image still has whole 8×8 blocks.
+func featureTileSpan(size int) int {
+	span := max(min(featureTileSide, size/4), min(8, size))
+	if span >= 8 {
+		span &^= 7
+	}
+	return span
+}
+
+// featureTileStart centres tile i of n along the image, on the 8-pixel grid
+// when the tile is that large.
+func featureTileStart(i, n, span, size int) int {
+	start := max(0, (2*i+1)*size/(2*n)-span/2)
+	if span >= 8 {
+		start &^= 7
+	}
+	return min(size-span, start)
+}
+
+// readFeatureTiles reads a 4×4 spread of full-resolution tiles, where noise,
+// compression blocks and local blur are still visible. Each tile starts on the
+// 8-pixel grid; an image of at most 384×384 is covered whole.
+func readFeatureTiles(ctx context.Context, im image.Image, b image.Rectangle) ([]featureTile, bool) {
+	w, h := featureTileSpan(b.Dx()), featureTileSpan(b.Dy())
+	nx, ny := min(4, b.Dx()/w), min(4, b.Dy()/h)
+	grayAt := featureGraySampler(im)
+	tiles := make([]featureTile, 0, nx*ny)
+	for ty := range ny {
+		for tx := range nx {
+			x0, y0 := featureTileStart(tx, nx, w, b.Dx()), featureTileStart(ty, ny, h, b.Dy())
+			tile := featureTile{x0: x0, y0: y0, w: w, h: h, gray: make([]float64, w*h)}
+			for y := range h {
+				if ctx.Err() != nil {
+					return nil, false
+				}
+				row := tile.gray[y*w : (y+1)*w]
+				for x := range row {
+					row[x] = grayAt(b.Min.X+x0+x, b.Min.Y+y0+y)
+				}
+			}
+			tiles = append(tiles, tile)
+		}
+	}
+	return tiles, true
+}
+
+// measureTileQuality scores the full-resolution tiles.
+func measureTileQuality(features *imageFeatures, tiles []featureTile) {
+	measureMixedSharpness(features, tiles)
+	measureNoise(features, tiles)
+	measureBlockArtifacts(features, tiles)
+}
+
+func measureMixedSharpness(features *imageFeatures, tiles []featureTile) {
+	detailed := 0
+	sharpest, softest := 0.0, 1.0
+	scratch := make([]float64, 2*len(tiles[0].gray))
+	for _, tile := range tiles {
+		if sharpness, ok := featureTileSharpness(tile, scratch); ok {
+			sharpest, softest = max(sharpest, sharpness), min(softest, sharpness)
+			detailed++
+		}
+	}
+	if detailed >= 2 {
+		features.set(featureMixedSharpness, sharpest-softest)
+	}
+}
+
+// measureNoise takes Immerkær's estimate per smooth 8×8 block. Within those,
+// the least active ones set the score.
+func measureNoise(features *imageFeatures, tiles []featureTile) {
+	sigmas := make([]float64, 0, len(tiles)*(featureTileSide/8)*(featureTileSide/8))
+	for _, tile := range tiles {
+		for by := 0; by+8 <= tile.h; by += 8 {
+			for bx := 0; bx+8 <= tile.w; bx += 8 {
+				if sigma, ok := featureBlockNoise(tile, bx, by); ok {
+					sigmas = append(sigmas, sigma)
+				}
+			}
+		}
+	}
+	if len(sigmas) >= 8 {
+		slices.Sort(sigmas)
+		features.set(featureNoise, sigmas[(len(sigmas)-1)/10]/16)
+	}
+}
+
+func measureBlockArtifacts(features *imageFeatures, tiles []featureTile) {
+	// Every tile has the same size, so one scratch row serves them all.
+	span := max(tiles[0].w, tiles[0].h)
+	var lines [2][8][]float64
+	for d := range lines {
+		for offset := range lines[d] {
+			lines[d][offset] = make([]float64, 0, len(tiles)*(span/8+1))
+		}
+	}
+	var measured [2]bool
+	scratch := make([]float64, tiles[0].w+tiles[0].h)
+	for _, tile := range tiles {
+		addFeatureBlockLines(tile, scratch, &lines, &measured)
+	}
+
+	// The strongest of the 8 offsets is the block grid, so a cropped JPEG still
+	// scores. JPEG blocks repeat along both axes; content aligned to 8 pixels
+	// rarely does, so the weaker direction counts, and both must be measured.
+	ratio := math.Inf(1)
+	for d := range lines {
+		if !measured[d] {
+			return
+		}
+		ratio = min(ratio, featureBlockRatio(&lines[d]))
+	}
+	features.set(featureBlockArtifacts, (ratio-1)/3)
+}
+
+// featureTileSharpness re-blurs the tile: blurring removes most of a sharp
+// edge's Laplacian energy and little of a soft one's, whatever the contrast.
+// A tile without enough gradient has no edges to judge. scratch holds two
+// tiles.
+func featureTileSharpness(tile featureTile, scratch []float64) (float64, bool) {
+	g, w := tile.gray, tile.w
+	blurred := scratch[:len(g)]
+	featureBoxBlur(blurred, scratch[len(g):2*len(g)], g, w, tile.h)
+	var detail, left, gradient float64
+	n := 0
+	for y := 1; y < tile.h-1; y++ {
+		for x := 1; x < w-1; x++ {
+			i := y*w + x
+			lap := g[i-1] + g[i+1] + g[i-w] + g[i+w] - 4*g[i]
+			soft := blurred[i-1] + blurred[i+1] + blurred[i-w] + blurred[i+w] - 4*blurred[i]
+			dx, dy := (g[i+1]-g[i-1])/2, (g[i+w]-g[i-w])/2
+			detail += lap * lap
+			left += soft * soft
+			gradient += dx*dx + dy*dy
+			n++
+		}
+	}
+	if detail == 0 || gradient < 16*float64(n) {
+		return 0, false
+	}
+	return max(0, 1-math.Sqrt(left/detail)), true
+}
+
+// featureBlockNoise takes Immerkær's estimate for an 8×8 block and says
+// whether the block is smooth. Blocks more than a quarter clipped are skipped,
+// since clipping hides noise.
+func featureBlockNoise(tile featureTile, bx, by int) (float64, bool) {
+	w, clipped := tile.w, 0
+	for y := by; y < by+8; y++ {
+		for _, v := range tile.gray[y*w+bx : y*w+bx+8] {
+			if v < .5 || v > 254.5 {
+				clipped++
+			}
+		}
+	}
+	if clipped > 16 {
+		return 0, false
+	}
+	var mask, xx, yy, xy, mx, my float64
+	g := tile.gray
+	for y := by + 1; y < by+7; y++ {
+		for x := bx + 1; x < bx+7; x++ {
+			i := y*w + x
+			mask += math.Abs(4*g[i] - 2*(g[i-1]+g[i+1]+g[i-w]+g[i+w]) + g[i-w-1] + g[i-w+1] + g[i+w-1] + g[i+w+1])
+			dx, dy := (g[i+1]-g[i-1])/2, (g[i+w]-g[i-w])/2
+			xx, yy, xy, mx, my = xx+dx*dx, yy+dy*dy, xy+dx*dy, mx+dx, my+dy
+		}
+	}
+	sigma := math.Sqrt(math.Pi/2) / (6 * 36) * mask
+
+	// The gradients' covariance, without the mean gradient that a plane adds.
+	// Noise of level sigma spreads it evenly at about sigma²/2; edges, strokes
+	// and hatching stretch it along one direction or beyond what the noise
+	// explains. Gradients too weak to matter leave the block smooth.
+	xx, yy, xy = xx/36-mx*mx/1296, yy/36-my*my/1296, xy/36-mx*my/1296
+	mid, spread := (xx+yy)/2, math.Hypot((xx-yy)/2, xy)
+	strongest, weakest := mid+spread, mid-spread
+	return sigma, strongest <= 16 || 4*weakest >= strongest && strongest <= 2*sigma*sigma
+}
+
+// addFeatureBlockLines adds the mean step across each line of a tile, between
+// neighbouring columns or rows, to its offset on the image's 8-pixel grid. A
+// tile under 16 pixels along a direction has too few boundaries in it, and a
+// tile without steps has none to compare. scratch holds the tile's width and
+// height.
+func addFeatureBlockLines(tile featureTile, scratch []float64, lines *[2][8][]float64, measured *[2]bool) {
+	g, w, h := tile.gray, tile.w, tile.h
+	clear(scratch)
+	steps := [2][]float64{scratch[:w], scratch[w : w+h]}
+	var total [2]float64
+	for y := range h {
+		for x := range w {
+			i := y*w + x
+			if x > 0 {
+				d := math.Abs(g[i] - g[i-1])
+				steps[0][x], total[0] = steps[0][x]+d, total[0]+d
+			}
+			if y > 0 {
+				d := math.Abs(g[i] - g[i-w])
+				steps[1][y], total[1] = steps[1][y]+d, total[1]+d
+			}
+		}
+	}
+	origin, across := [2]int{tile.x0, tile.y0}, [2]int{h, w}
+	for d := range steps {
+		if len(steps[d]) < 16 {
+			continue
+		}
+		measured[d] = true
+		for k := 1; k < len(steps[d]) && total[d] > 0; k++ {
+			offset := (origin[d] + k) % 8
+			lines[d][offset] = append(lines[d][offset], steps[d][k]/float64(across[d]))
+		}
+	}
+}
+
+// featureBlockRatio compares the median line at the strongest offset with the
+// median lines at the other seven. A block grid steps on most of its lines,
+// while the median ignores an edge that happens to fall on one offset.
+func featureBlockRatio(lines *[8][]float64) float64 {
+	var medians [8]float64
+	strongest := 0
+	for offset, steps := range lines {
+		if n := len(steps); n > 0 {
+			slices.Sort(steps)
+			medians[offset] = (steps[(n-1)/2] + steps[n/2]) / 2
+		}
+		if medians[offset] > medians[strongest] {
+			strongest = offset
+		}
+	}
+	var others float64
+	for offset, median := range medians {
+		if offset != strongest {
+			others += median / 7
+		}
+	}
+	switch {
+	case others > 0:
+		return medians[strongest] / others
+	case medians[strongest] > 0:
+		return math.Inf(1)
+	default:
+		return 1
+	}
+}
