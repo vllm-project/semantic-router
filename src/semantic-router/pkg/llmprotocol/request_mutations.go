@@ -137,8 +137,9 @@ func BlockRequestField(request *Request, field string) (bool, error) {
 		request.ReasoningBudgetTokens = nil
 		return changed, nil
 	case "metadata":
-		changed := len(request.Metadata) > 0
+		changed := len(request.Metadata) > 0 || len(request.MetadataJSON) > 0
 		request.Metadata = nil
+		request.MetadataJSON = nil
 		return changed, nil
 	case "store":
 		changed := request.Store != nil

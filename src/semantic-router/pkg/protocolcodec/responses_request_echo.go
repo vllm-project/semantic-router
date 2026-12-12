@@ -9,19 +9,19 @@ import (
 // responsesRequestEchoWire holds the request members a Responses object
 // repeats. Each has the same name and shape in the response object.
 type responsesRequestEchoWire struct {
-	Instructions      json.RawMessage         `json:"instructions,omitempty"`
-	Tools             json.RawMessage         `json:"tools,omitempty"`
-	ToolChoice        json.RawMessage         `json:"tool_choice,omitempty"`
-	ParallelToolCalls *bool                   `json:"parallel_tool_calls,omitempty"`
-	MaxOutputTokens   *int64                  `json:"max_output_tokens,omitempty"`
-	Temperature       *float64                `json:"temperature,omitempty"`
-	TopP              *float64                `json:"top_p,omitempty"`
-	Text              *responsesTextWire      `json:"text,omitempty"`
-	Reasoning         *responsesReasoningWire `json:"reasoning,omitempty"`
-	Metadata          map[string]string       `json:"metadata,omitempty"`
-	Truncation        string                  `json:"truncation,omitempty"`
-	User              string                  `json:"user,omitempty"`
-	PromptCacheKey    string                  `json:"prompt_cache_key,omitempty"`
+	Instructions      json.RawMessage            `json:"instructions,omitempty"`
+	Tools             json.RawMessage            `json:"tools,omitempty"`
+	ToolChoice        json.RawMessage            `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool                      `json:"parallel_tool_calls,omitempty"`
+	MaxOutputTokens   *int64                     `json:"max_output_tokens,omitempty"`
+	Temperature       *float64                   `json:"temperature,omitempty"`
+	TopP              *float64                   `json:"top_p,omitempty"`
+	Text              *responsesTextWire         `json:"text,omitempty"`
+	Reasoning         *responsesReasoningWire    `json:"reasoning,omitempty"`
+	Metadata          map[string]json.RawMessage `json:"metadata,omitempty"`
+	Truncation        string                     `json:"truncation,omitempty"`
+	User              string                     `json:"user,omitempty"`
+	PromptCacheKey    string                     `json:"prompt_cache_key,omitempty"`
 }
 
 // responsesRequestEcho is the request echo of a decoded Responses request, or
@@ -52,7 +52,7 @@ func newResponsesResponseWire(id, model, status string, createdAt int64, render 
 	wire := responsesResponseWire{
 		ID: id, Object: "response", CreatedAt: float64(createdAt), Model: model, Status: status,
 		Output:             json.RawMessage(`[]`),
-		Metadata:           map[string]string{},
+		Metadata:           map[string]json.RawMessage{},
 		Instructions:       json.RawMessage(`null`),
 		ParallelToolCalls:  json.RawMessage(`true`),
 		Temperature:        json.RawMessage(`null`),
