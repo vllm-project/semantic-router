@@ -55,6 +55,32 @@ func (r *Recorder) ScanMetadata(ctx context.Context, filters store.QueryFilters,
 	return nil
 }
 
+// ScanRoutingMemory visits what the routing-memory views read of the records
+// the filters select: a store that can reads only that, any other is scanned
+// as ScanMetadata scans it.
+func (r *Recorder) ScanRoutingMemory(ctx context.Context, filters store.QueryFilters, visit func(RoutingRecord) error) error {
+	reader, ok := r.storage.(store.RoutingMemoryReader)
+	if !ok {
+		return r.ScanMetadata(ctx, filters, visit)
+	}
+	ctx, cancel := r.replayReadContext(ctx)
+	defer cancel()
+	return reader.ScanRoutingMemory(ctx, filters, visit)
+}
+
+// SessionIDs lists the sessions of the records the filters select when the
+// store can; the boolean is false when it cannot, and the caller scans.
+func (r *Recorder) SessionIDs(ctx context.Context, filters store.QueryFilters) ([]string, bool, error) {
+	reader, ok := r.storage.(store.RoutingMemoryReader)
+	if !ok {
+		return nil, false, nil
+	}
+	ctx, cancel := r.replayReadContext(ctx)
+	defer cancel()
+	ids, err := reader.SessionIDs(ctx, filters)
+	return ids, true, err
+}
+
 // ScanFilterOptions visits the values the replay filters offer, from every
 // retained record, when ScanMetadata with these filters would not visit every
 // record. It reports false, visiting nothing, when that scan already does.
