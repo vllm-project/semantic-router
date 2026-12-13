@@ -717,7 +717,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     ) -> None:
         manifest, resources, _ = catalog.load_and_validate()
         ling_models = {
-            "inclusionai/ling-3.1-flash",
+            "inclusionai/ling-3.2-flash",
             "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.0-flash-vl",
         }
@@ -730,16 +730,30 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
         self.assertNotIn("min_representatives", creators["InclusionAI"])
 
+        models = {model["id"]: model for model in resources["models"]}
+        ling_3_2 = models["inclusionai/ling-3.2-flash"]
+        self.assertEqual(
+            ling_3_2["revision"],
+            "e3042e5f03c61d012b1574a0956bb03b16f464fc",
+        )
+        self.assertEqual(
+            ling_3_2["distribution"]["source"],
+            "https://huggingface.co/inclusionAI/Ling-3.2-flash/tree/"
+            "e3042e5f03c61d012b1574a0956bb03b16f464fc",
+        )
+        self.assertEqual(ling_3_2["reasoning_family"], "ling")
+        self.assertEqual(ling_3_2["modalities"]["input"], ["text", "image", "video"])
+
         buckets = _evaluation_benchmarks_by_bucket(resources, ling_models)
         self.assertEqual(
             buckets,
             {
-                ("inclusionai/ling-3.1-flash", "unspecified", "vendor_claimed"): {
-                    "harbor/terminal-bench@2.1.0",
-                    "harbor/terminal-bench@4.0.0",
-                    "swe-bench/pro@1.0.0",
-                    "cais/humanitys-last-exam@1.0.0",
-                    "scale/mcp-atlas@1.0.0",
+                ("inclusionai/ling-3.2-flash", "unspecified", "third_party"): {
+                    "artificial-analysis/gdp-pdf@1.0.0",
+                    "harbor/terminal-bench@4.1.0",
+                    "artificial-analysis/briefcase@1.1.0",
+                    "artificial-analysis/omniscience@1.1.0",
+                    "cais/hle-diamond@1.0.0",
                 },
                 ("inclusionai/ling-3.0-flash", "enabled", "vendor_claimed"): {
                     "swe-bench/pro@1.0.0",
@@ -768,7 +782,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertEqual(
             set(bindings),
             {
-                ("sglang", "inclusionai/ling-3.1-flash"),
+                ("vllm", "inclusionai/ling-3.2-flash"),
                 ("sglang", "inclusionai/ling-3.0-flash"),
                 ("sglang", "inclusionai/ling-3.0-flash-vl"),
                 ("vllm", "inclusionai/ling-3.0-flash"),
@@ -778,9 +792,64 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         for binding in bindings.values():
             self.assertEqual(binding["relationship"], "self_hosted")
         self.assertEqual(
-            bindings[("sglang", "inclusionai/ling-3.1-flash")]["id"],
-            "inclusionAI/Ling-3.1-flash",
+            bindings[("vllm", "inclusionai/ling-3.2-flash")]["id"],
+            "inclusionAI/Ling-3.2-flash",
         )
+        self.assertEqual(
+            bindings[("vllm", "inclusionai/ling-3.2-flash")]["restrictions"],
+            {
+                "trust_remote_code": True,
+                "vllm_revision": "02b583b271eac9d6be28caf7eeaf79b593fe2b7a",
+            },
+        )
+
+        expected_metrics = {
+            "artificial-analysis/gdp-pdf@1.0.0": {"all_pass": 0.248},
+            "harbor/terminal-bench@4.1.0": {"resolved": 0.353535353535354},
+            "artificial-analysis/briefcase@1.1.0": {
+                "elo": 1533.18,
+                "elo_lower": 1522.11,
+                "elo_upper": 1543.66,
+            },
+            "artificial-analysis/omniscience@1.1.0": {
+                "accuracy": 0.318,
+                "net_score": 8.166666666666666,
+                "hallucination_rate": 0.3465298142717498,
+            },
+            "cais/hle-diamond@1.0.0": {"accuracy": 0.185},
+        }
+        ling_3_2_records = [
+            record
+            for record in resources["evaluations"]
+            if record["model"] == "inclusionai/ling-3.2-flash"
+        ]
+        self.assertEqual(
+            {record["benchmark"]: record["metrics"] for record in ling_3_2_records},
+            expected_metrics,
+        )
+        for record in ling_3_2_records:
+            self.assertEqual(record["reasoning_effort"], "unspecified")
+            self.assertEqual(record["subject"]["run_kind"], "independent")
+            self.assertEqual(record["subject"]["source_model_slug"], "ling-3-2-flash")
+            self.assertEqual(record["evidence"]["provenance"], "third_party")
+            self.assertEqual(record["evidence"]["verification"], "imported")
+            self.assertEqual(
+                record["evidence"]["source"],
+                "https://artificialanalysis.ai/models/ling-3-2-flash",
+            )
+
+        public_snapshot = json.loads(catalog.render_outputs()[catalog.WEBSITE_OUTPUT])
+        default_rows = [
+            result
+            for result in public_snapshot["index_results"]
+            if result["model"] == "inclusionai/ling-3.2-flash"
+            and result["index"] == DEFAULT_INDEX_ID
+        ]
+        self.assertEqual(
+            {result["reasoning_effort"] for result in default_rows},
+            {"enabled", "disabled", "unspecified"},
+        )
+        self.assertTrue(all(result["status"] == "missing" for result in default_rows))
 
     def test_mistral_large_4_binding_distribution_and_high_evidence(self) -> None:
         _, resources, _ = catalog.load_and_validate()
@@ -1189,6 +1258,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             "nvidia/nemotron-3.5-super-vl": "nemotron-ultra",
             "nvidia/nemotron-3.5-bolt": "nemotron-ultra",
             "google/gemini-3.5-flash-lite": "gemini-flash-four-level-minimal",
+            "inclusionai/ling-3.2-flash": "ling",
             "inclusionai/ling-3.1-flash": "ling",
             "inclusionai/ling-3.0-flash": "ling",
             "inclusionai/ling-3.0-flash-vl": "ling",
