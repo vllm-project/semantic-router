@@ -543,6 +543,22 @@ export const REPLAY_RECORDS: Raw[] = [
       session_action: 'stay',
       session_phase: 'user_turn',
       session_reason: 'stay_has_best_adjusted_score',
+      // From a Router that records stage times: ms from the record's timestamp, taken after routing.
+      stage_timings: {
+        memory_load: { start_ms: -415.9, duration_ms: 0.002, outcome: 'hit' },
+        signals: { start_ms: -415.8, duration_ms: 412.6 },
+        decision: { start_ms: -3.1, duration_ms: 0.021 },
+        selection: { start_ms: -3.05, duration_ms: 2.61 },
+        session_policy: { start_ms: -2.9, duration_ms: 0.004 },
+        upstream: {
+          start_ms: 0.42,
+          duration_ms: 5259.1,
+          first_byte_ms: 1105.6,
+          first_token_ms: 1190.3,
+        },
+        memory_update: { start_ms: 5259.8, duration_ms: 0.031, outcome: 'stored' },
+      },
+      skipped_questions: { difficulty: 'not_needed', needs_reasoning: 'not_needed' },
     },
     session_policy: {
       identity,

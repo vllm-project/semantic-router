@@ -119,31 +119,33 @@ export interface ReplayFallbackExecution {
   skipped?: { model: string; reason: string }[]
 }
 
-/** One stage's time, in ms from the record's timestamp, once the Router records it. */
+/**
+ * One stage's time, in ms from the record's timestamp. The Router takes that
+ * timestamp after routing, so the routing stages start before it.
+ */
 export interface ReplayStageTiming {
-  stage: string
   start_ms: number
   duration_ms: number
-  status?: string
-  ttfb_ms?: number
-  ttft_ms?: number
+  /** memory_load: hit, miss or error; memory_update: stored, newer_kept or error. */
+  outcome?: string
 }
 
-/** One signal family's call, such as the decision model's batch of questions. */
-export interface ReplaySignalCall {
-  family: string
-  rules?: string[]
-  start_ms?: number
-  duration_ms?: number
-  status?: string
+/** The upstream call, from its dispatch to the end of the response, fallback attempts included. */
+export interface ReplayUpstreamTiming extends ReplayStageTiming {
+  /** When the first response's headers came, and on a stream its first token, from the record's timestamp. */
+  first_byte_ms?: number
+  first_token_ms?: number
 }
 
-/** route_diagnostics.stage_timings, as requested of the Router; absent from today's records. */
+/** route_diagnostics.stage_timings: the stages a request went through; one it didn't is absent. */
 export interface ReplayStageTimings {
-  version?: number
-  stages?: ReplayStageTiming[]
-  signal_calls?: ReplaySignalCall[]
-  skipped_rules?: Record<string, string>
+  memory_load?: ReplayStageTiming
+  signals?: ReplayStageTiming
+  decision?: ReplayStageTiming
+  session_policy?: ReplayStageTiming
+  selection?: ReplayStageTiming
+  upstream?: ReplayUpstreamTiming
+  memory_update?: ReplayStageTiming
 }
 
 /** The session policy map a record carries: protection's trace, its identity, and the utility and failover entries. */
@@ -206,5 +208,7 @@ export type ReplayRecord = Omit<InsightsRecord, 'session_policy'> & {
     memory_status?: string
     memory_fail_open?: boolean
     stage_timings?: ReplayStageTimings
+    /** The recipe's decision-model rules the request did not ask, each with why: not_needed, tool_turn or no_input. */
+    skipped_questions?: Record<string, string>
   }
 }

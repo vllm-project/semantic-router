@@ -46,7 +46,10 @@ export function stageTimeText(stage: ReplayStage | undefined): string | null {
   if (stage.state === 'unrecorded') return 'not recorded'
   if (stage.ms === undefined) return null
   const text = stage.ms > 0 && stage.ms < 1 ? `${stage.ms.toFixed(2)}ms` : formatLatency(stage.ms)
-  return stage.clock === 'end_to_end' ? `${text} end to end` : text
+  if (stage.clock === 'end_to_end') return `${text} end to end`
+  if (stage.clock === 'first_byte') return `${text} to first byte`
+  if (stage.clock === 'receiving') return `${text} receiving`
+  return text
 }
 
 // ---------------------------------------------------------------- station satellites
