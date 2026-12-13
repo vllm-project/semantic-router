@@ -284,10 +284,10 @@ func TestPostgresHarnessQueriesIntegration(t *testing.T) {
 	}
 }
 
-// StorageIntegration: postgres
-//
 // The routing-memory scan fills every field the routing-memory views read as
 // the metadata scan does, and SessionIDs lists the filtered sessions.
+//
+// StorageIntegration: postgres
 func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 	postgres := openPostgresReviewStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -319,12 +319,16 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 		if !ok {
 			return fmt.Errorf("routing-memory scan visited %s, which the metadata scan didn't", narrow.ID)
 		}
-		got := []any{narrow.SessionID, narrow.TurnIndex, narrow.Timestamp, narrow.Recipe, narrow.Decision, narrow.SelectedModel,
+		got := []any{
+			narrow.SessionID, narrow.TurnIndex, narrow.Timestamp, narrow.Recipe, narrow.Decision, narrow.SelectedModel,
 			narrow.PromptTokens, narrow.CachedPromptTokens, narrow.CacheWriteTokens, narrow.CompletionTokens, narrow.ActualCost,
-			narrow.SessionPolicy, narrow.Agent, narrow.ReasoningEffort}
-		expected := []any{want.SessionID, want.TurnIndex, want.Timestamp, want.Recipe, want.Decision, want.SelectedModel,
+			narrow.SessionPolicy, narrow.Agent, narrow.ReasoningEffort,
+		}
+		expected := []any{
+			want.SessionID, want.TurnIndex, want.Timestamp, want.Recipe, want.Decision, want.SelectedModel,
 			want.PromptTokens, want.CachedPromptTokens, want.CacheWriteTokens, want.CompletionTokens, want.ActualCost,
-			want.SessionPolicy, want.Agent, want.ReasoningEffort}
+			want.SessionPolicy, want.Agent, want.ReasoningEffort,
+		}
 		if !reflect.DeepEqual(got, expected) {
 			return fmt.Errorf("record %s: routing-memory fields %+v, want %+v", narrow.ID, got, expected)
 		}
