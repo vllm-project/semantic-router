@@ -24,6 +24,20 @@ func TestValidateConversationRuleContract_ValidRule(t *testing.T) {
 	}
 }
 
+func TestValidateConversationRuleContract_ToolProgressSources(t *testing.T) {
+	for _, source := range []string{"repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete"} {
+		rule := validConversationRule()
+		rule.Feature.Source = ConversationSource{Type: source}
+		if err := ValidateConversationRuleContract(rule); err != nil {
+			t.Fatalf("%s: %v", source, err)
+		}
+		rule.Feature.Source.Role = "assistant"
+		if err := ValidateConversationRuleContract(rule); err == nil {
+			t.Fatalf("%s accepted a message role", source)
+		}
+	}
+}
+
 func TestValidateConversationRuleContract_ActiveToolLoopSource(t *testing.T) {
 	rule := ConversationRule{
 		Name: "active_tool_loop",

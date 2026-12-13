@@ -45,6 +45,8 @@ type ConversationFacts struct {
 	// JSON object at all. The client resends the history every turn, so the
 	// count needs no session state and reads the same on every replica.
 	InvalidToolCalls int
+	// ToolProgress is populated lazily only for rules that read tool evidence.
+	ToolProgress
 	TurnOutcome
 }
 
@@ -270,6 +272,14 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return conversationBoolCount(facts.InterruptedTurn)
 	case "repeated_instruction":
 		return conversationBoolCount(facts.RepeatedInstruction)
+	case "repeated_tool_read":
+		return facts.RepeatedReadResults
+	case "unresolved_test_failure":
+		return facts.UnresolvedTests
+	case "recent_tool_error":
+		return facts.RecentErrors
+	case "tool_evidence_incomplete":
+		return conversationBoolCount(facts.Incomplete)
 	default:
 		return 0
 	}

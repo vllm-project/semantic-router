@@ -25,7 +25,7 @@ func (c *Classifier) buildPolicySignalDispatchers(
 				c.evaluateConversationSignal(
 					results,
 					mu,
-					convFacts,
+					c.withToolProgress(convFacts, requestFacts, usedSignals),
 					usedSignals,
 				)
 			},
@@ -54,4 +54,24 @@ func (c *Classifier) buildPolicySignalDispatchers(
 			},
 		},
 	}
+}
+
+func (c *Classifier) withToolProgress(facts ConversationFacts, request RequestFacts, used map[string]bool) ConversationFacts {
+	for _, rule := range c.Config.ConversationRules {
+		if !signalRuleUsed(used, config.SignalTypeConversation, rule.Name) {
+			continue
+		}
+		switch rule.Feature.Source.Type {
+		case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete":
+			if request.ToolEvidence == nil {
+				facts.ToolProgress.Incomplete = true
+			} else if evidence := request.ToolEvidence(); evidence != nil {
+				facts.ToolProgress = evidence.Progress()
+			} else {
+				facts.ToolProgress.Incomplete = true
+			}
+			return facts
+		}
+	}
+	return facts
 }

@@ -15,6 +15,7 @@ type ToolEvidence struct {
 	calls    []toolObservation
 	active   []toolObservation
 	unpaired bool
+	progress ToolProgress
 }
 
 // RequestToolEvidence defers the extra walk and argument decoding until a configured
@@ -30,6 +31,7 @@ type completedCall struct {
 	call              *llmprotocol.ToolCall
 	result            *llmprotocol.ToolResult
 	issued, completed int
+	turn              int
 	ambiguous         bool
 	view              toolObservation
 }
@@ -48,7 +50,11 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	byID := make(map[string]*completedCall)
 	var calls, completions []*completedCall
 	position := 0
+	turn := 0
 	for _, msg := range req.Messages {
+		if startsToolEvidenceTurn(msg) {
+			turn++
+		}
 		for _, block := range msg.Content {
 			position++
 			switch {
@@ -62,7 +68,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 					prev.ambiguous, out.unpaired = true, true
 					continue
 				}
-				item := &completedCall{call: call, issued: position}
+				item := &completedCall{call: call, issued: position, turn: turn}
 				byID[call.ID] = item
 				calls = append(calls, item)
 			case block.Kind == llmprotocol.ContentToolResult && (msg.Role == llmprotocol.RoleTool || msg.Role == llmprotocol.RoleUser):
@@ -117,6 +123,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	}
 	slices.Reverse(out.calls)
 	slices.Reverse(out.active)
+	out.progress = projectToolProgress(calls, turn, out)
 	return out
 }
 

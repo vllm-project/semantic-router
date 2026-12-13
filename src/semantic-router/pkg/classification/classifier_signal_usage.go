@@ -72,8 +72,16 @@ func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
 // input.tool_results that is not one of its ToolResultGuards.
 func (c *Classifier) ReadsToolResults() bool {
 	used := c.getUsedSignals()
+	for _, rule := range c.Config.ConversationRules {
+		switch rule.Feature.Source.Type {
+		case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete":
+			if signalRuleUsed(used, config.SignalTypeConversation, rule.Name) {
+				return true
+			}
+		}
+	}
 	for _, rule := range c.Config.SystemOneRules {
-		if rule.EffectiveStage() == config.SystemOneStageRequest && rule.Input.ToolResults &&
+		if rule.EffectiveStage() == config.SystemOneStageRequest && (rule.Input.ToolResults || rule.Input.ReadsToolEvidence()) &&
 			signalRuleUsed(used, config.SignalTypeSystemOne, rule.Name) {
 			return true
 		}
