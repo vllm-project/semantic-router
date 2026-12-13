@@ -118,6 +118,13 @@ func TestAFusedTasksErrorReachesEveryCaller(t *testing.T) {
 	}
 }
 
+func TestSplitClassifyRefusesAnIndexRepeatedWithinOneCall(t *testing.T) {
+	body := api.ClassifyResponse{Results: []api.ClassifyResult{{Index: 0}, {Index: 1}, {Index: 1}}}
+	if parts := splitClassify(body, []int{1, 2}); parts != nil {
+		t.Fatalf("a duplicated index split into %+v", parts)
+	}
+}
+
 func TestSplitClassifyRefusesResultsThatMissAnInput(t *testing.T) {
 	label := "x"
 	body := api.ClassifyResponse{Results: []api.ClassifyResult{{Index: 0, Label: &label}, {Index: 0, Label: &label}, {Index: 2, Label: &label}}}

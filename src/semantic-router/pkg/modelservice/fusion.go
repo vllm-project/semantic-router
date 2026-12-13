@@ -158,10 +158,12 @@ func splitClassify(body api.ClassifyResponse, sizes []int) []api.ClassifyRespons
 		parts[index] = api.ClassifyResponse{Model: body.Model, Head: body.Head, Kind: body.Kind, Labels: body.Labels, Results: make([]api.ClassifyResult, 0, sizes[index])}
 	}
 	owner := 0
+	seen := make([]bool, starts[len(sizes)])
 	for _, result := range body.Results {
-		if result.Index < 0 || result.Index >= starts[len(sizes)] {
+		if result.Index < 0 || result.Index >= starts[len(sizes)] || seen[result.Index] {
 			return nil
 		}
+		seen[result.Index] = true
 		for result.Index < starts[owner] || result.Index >= starts[owner+1] {
 			owner = (owner + 1) % len(sizes)
 		}
@@ -169,11 +171,6 @@ func splitClassify(body api.ClassifyResponse, sizes []int) []api.ClassifyRespons
 		parts[owner].Results = append(parts[owner].Results, result)
 		if result.Input != nil {
 			parts[owner].Usage.InputTokens += result.Input.Tokens
-		}
-	}
-	for index := range parts {
-		if len(parts[index].Results) != sizes[index] {
-			return nil
 		}
 	}
 	return parts
