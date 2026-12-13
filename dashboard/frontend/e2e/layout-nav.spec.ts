@@ -575,6 +575,7 @@ test.describe('Shell navigation', () => {
       'Decision models',
       'Model Hub',
       'Requests',
+      'Memory',
       'Evaluations',
       'Status',
       'Logs',

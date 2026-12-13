@@ -83,9 +83,12 @@ how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. A Codex request is named by its thread instead,
 its `thread-id` or the `thread_id` of its turn metadata, which outlives the
 compactions that rewrite how a conversation starts.
-On `/v1/responses` a request is named either way only when it carries its whole
-conversation, with `store: false` and no `previous_response_id`, as Codex
-sends it; a request that continues stored state needs a conversation header.
+On `/v1/responses` a request that carries its whole conversation, with
+`store: false` and no `previous_response_id` as Codex sends it, is named
+either way. A request that continues stored state is named by the root of its
+lineage: the response a `store: true` request creates, which every
+`previous_response_id` continuation of it reads back as the first response of
+its chain.
 See
 [Session identification](../../api/session-identification#choose-the-identity-you-need).
 
@@ -451,6 +454,30 @@ global:
 Without an authenticator in front of the Router, a gateway that serves
 several callers has to scope each header above per caller, and set
 `identity.body: ignore`.
+
+### Keep a sessionless conversation
+
+A client that sends no session header keeps no protection key: its tool loop
+is decided again on every turn, and there is no session state to route from.
+`identity.synthesize: conversation_start` keys such a request on its
+conversation instead: a Responses chain's root, else the fingerprint of how it
+starts, keyed with `USER_SCOPE_NAMESPACE_SECRET` inside the authenticated
+user's namespace. Holds, releases, retention moves and the session routing
+memory then work for it, and Replay marks the key
+`identity_source: synthesized`.
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          synthesize: conversation_start   # none, the default, keeps no key
+```
+
+Two conversations that start alike, with the same instructions and first user
+message, under one user and tenant share the key. A session header, a
+`x-conversation-id` or a harness's session always takes precedence.
 
 ## Guards
 

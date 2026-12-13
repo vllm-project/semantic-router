@@ -57,6 +57,10 @@ const (
 	// message content/structure — a heuristic grouping signal, not an
 	// explicit session declaration; not trusted for sticky state.
 	SessionProvenanceMessageHash SessionProvenance = "message_hash"
+	// SessionProvenanceResponseChain: an id the Router derived from the root
+	// of a Responses request's previous_response_id lineage, the conversation
+	// such a request belongs to; never the client's own id.
+	SessionProvenanceResponseChain SessionProvenance = "response_chain"
 	// SessionProvenanceRequestID: SessionID is a per-request pseudo-session
 	// derived from the request ID — by construction never repeats across
 	// requests, so it cannot carry cross-turn state; not trusted for
@@ -366,6 +370,9 @@ type RequestContext struct {
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
+	// routingMemory is the request's view of its session's routing memory,
+	// nil when the session policy keeps none for it.
+	routingMemory *routingMemoryRequest
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
@@ -602,8 +609,15 @@ type RequestContext struct {
 	ProtocolDiagnostics      llmprotocol.Diagnostics
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
-	ImmediateProtocolError   *llmprotocol.ProtocolError
-	ImmediateResponseEncoded bool
+	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
+	// call. It is true when that call replayed the envelope's upstream bytes (a
+	// pristine same-format forward or an in-place patch such as the answer
+	// separator trim) rather than rendering a fresh wire body from the neutral
+	// response, so the result may still carry members the wire contract does
+	// not declare.
+	ResponseClientBodyReplayed bool
+	ImmediateProtocolError     *llmprotocol.ProtocolError
+	ImmediateResponseEncoded   bool
 
 	// Masking is the request-scoped placeholder allocator: created on the
 	// first masked dispatch, never persisted, logged or shared (D5).

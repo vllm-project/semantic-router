@@ -83,6 +83,8 @@ type RouterLearningProtectionConfig struct {
 	// the recipe's tool-result guards still check the request's new tool
 	// results. The next user instruction is evaluated as usual.
 	HoldDecisionOnToolTurns bool `yaml:"hold_decision_on_tool_turns,omitempty"`
+	// SessionPolicy keeps a routing memory of each agent session.
+	SessionPolicy *SessionPolicyConfig `yaml:"session_policy,omitempty"`
 }
 
 // RouterLearningProtectionReleaseConfig lets a client ask, on one request, for
@@ -103,12 +105,25 @@ type RouterLearningIdentityConfig struct {
 	// x-codex-turn-metadata header: trust, the default, or ignore. With
 	// ignore, a Codex session needs its session-id and thread-id headers.
 	Body string `yaml:"body,omitempty"`
+	// Synthesize keys a request that names no session on its conversation:
+	// conversation_start, the keyed fingerprint of how the conversation
+	// starts, or a Responses chain's root. The key is marked synthesized,
+	// and two conversations that start alike under one user share it. With
+	// none, the default, such a request keeps no protection key.
+	Synthesize string `yaml:"synthesize,omitempty" jsonschema:"enum=none,enum=conversation_start"`
 }
 
 // The values identity.body accepts.
 const (
 	RouterLearningIdentityBodyTrust  = "trust"
 	RouterLearningIdentityBodyIgnore = "ignore"
+)
+
+// The values identity.synthesize accepts: none keeps no key for a
+// session-less request, and conversation_start keys it on its conversation.
+const (
+	RouterLearningIdentitySynthesizeNone              = "none"
+	RouterLearningIdentitySynthesizeConversationStart = "conversation_start"
 )
 
 // IgnoresBody reports whether protection reads no ids from request bodies.

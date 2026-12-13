@@ -469,6 +469,19 @@ def test_autotune_cache_comes_from_the_flag_or_the_environment(monkeypatch):
     assert config_from_args(parsed).autotune_cache == "/cache/flag"
 
 
+def test_digest_cache_comes_from_the_flag_or_the_environment(monkeypatch):
+    monkeypatch.delenv("VLLM_SRUN_DIGEST_CACHE", raising=False)
+    parsed = build_parser().parse_args(["serve", "/models/kai"])
+    assert config_from_args(parsed).digest_cache is None
+    monkeypatch.setenv("VLLM_SRUN_DIGEST_CACHE", "/digests/from-env")
+    parsed = build_parser().parse_args(["serve", "/models/kai"])
+    assert config_from_args(parsed).digest_cache == "/digests/from-env"
+    parsed = build_parser().parse_args(
+        ["serve", "/models/kai", "--digest-cache", "/digests/flag"]
+    )
+    assert config_from_args(parsed).digest_cache == "/digests/flag"
+
+
 def test_surface_goldens_compare_flattened_values():
     from vllm_srun.supervision.readiness import flatten
 
