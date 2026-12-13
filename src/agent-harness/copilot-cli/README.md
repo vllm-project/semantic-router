@@ -79,8 +79,9 @@ the same text, and what either finds is hidden together, a rule's find as `[vsr:
 advisory one adds a line saying it was not checked. The rules last read from a listener stay in
 `vsr-listener.json` (per listener and token), so an outage after that never drops a required rule.
 Before vSR has read a listener's listing once with this token it knows no rules, and when the
-listing does not answer, its checks step aside as they do for any outage. The tests cover this
-against a mocked listener; it has not been run against a live Router from Copilot CLI.
+listing does not answer, its checks step aside as they do for any outage. The listener profile and
+bound guard and redact rules were verified through Copilot CLI against a live Router. See the
+[commands and captured results](DEVELOPMENT.md#verify-listener-rules-through-a-live-router).
 
 ## What you see
 

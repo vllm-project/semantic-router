@@ -96,7 +96,7 @@ func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classificatio
 	}
 	// While the held model's vendor cools down after its server error, the
 	// session stays with the model that answered in its place.
-	if r.heldModelCoolsDown(ctx, noted.Held.Model) {
+	if r.heldModelCoolsDown(ctx, noted.Held) {
 		return
 	}
 	routerHeldFailovers.drop(key)

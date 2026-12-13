@@ -33,6 +33,7 @@ import {
   formatTokens,
   formatUsd,
   harnessLabel,
+  harnessOptions,
   initialTurn,
   modelColorsOf,
 } from './routingMemoryLayout'
@@ -255,7 +256,16 @@ function SessionList({
   )
 }
 
-function SessionDetail({ sessionRef, sample }: { sessionRef: string; sample: boolean }) {
+function SessionDetail({
+  sessionRef,
+  sample,
+  onSettled,
+}: {
+  sessionRef: string
+  sample: boolean
+  /** Called once the session has loaded or failed, so slower reads can wait for it. */
+  onSettled?: (sessionRef: string) => void
+}) {
   const [params, setParams] = useSearchParams()
   const tab = readTab(params.get('tab'))
   const resource = useRoutingMemoryResource<SessionView>(
@@ -263,6 +273,10 @@ function SessionDetail({ sessionRef, sample }: { sessionRef: string; sample: boo
     'the session',
     sample ? SAMPLE_VIEW : null,
   )
+  const settled = !resource.loading
+  useEffect(() => {
+    if (settled) onSettled?.(sessionRef)
+  }, [settled, sessionRef, onSettled])
   const view = resource.data
   const [selected, setSelected] = useState<number | null>(null)
   useEffect(() => {
@@ -397,8 +411,13 @@ export default function RoutingMemoryPage() {
     view === 'fleet' && sample ? SAMPLE_FLEET : null,
   )
   // The harnesses to filter by come from the whole window's fleet groups, not the first page of sessions.
+  // Every routing-memory read scans the whole window, so the harness options wait until the list and
+  // the session shown have settled rather than competing with them.
+  const [settledSession, setSettledSession] = useState<string | null>(null)
+  const shownSession = params.get('session') ?? list.data?.sessions[0]?.session_ref ?? null
+  const readyForGroups = !!list.data && (shownSession === null || settledSession === shownSession)
   const groups = useRoutingMemoryResource<FleetView>(
-    view === 'session' && !sample ? fleetUrl() : null,
+    view === 'session' && !sample && readyForGroups ? fleetUrl() : null,
     'the harnesses',
     view === 'session' && sample ? SAMPLE_FLEET : null,
   )
@@ -451,15 +470,7 @@ export default function RoutingMemoryPage() {
   const active = view === 'session' ? list : fleet
   const unavailable = active.error instanceof RoutingMemoryError && active.error.unavailable
   const sessions = [...(list.data?.sessions ?? []), ...more.sessions]
-  const harnesses = [
-    ...new Set(
-      [
-        harness,
-        ...(groups.data?.switching ?? []).map((row) => row.group),
-        ...sessions.map((session) => session.harness),
-      ].filter(Boolean),
-    ),
-  ]
+  const harnesses = harnessOptions(harness, groups.data, sessions)
   const selected = params.get('session') ?? sessions[0]?.session_ref ?? null
   const filters = (
     <div className="flex flex-wrap items-center gap-3">
@@ -547,7 +558,14 @@ export default function RoutingMemoryPage() {
             load: loadMore,
           }}
         />
-        {selected ? <SessionDetail key={selected} sessionRef={selected} sample={sample} /> : null}
+        {selected ? (
+          <SessionDetail
+            key={selected}
+            sessionRef={selected}
+            sample={sample}
+            onSettled={setSettledSession}
+          />
+        ) : null}
       </div>
     )
   }
