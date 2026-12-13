@@ -10,7 +10,9 @@ import {
   RotateCcw,
   StepBack,
   StepForward,
+  Waypoints,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { useFlowClock } from '../components/flow/useFlowClock'
 import {
@@ -76,11 +78,14 @@ export default function InsightsSessionReplay({
   calls,
   autoplay = false,
   startAt,
+  memoryPath,
   onOpenRecord,
 }: {
   sessionId: string
   calls: RunCall[]
   autoplay?: boolean
+  /** The session's Memory view, for a Router that names the session there. */
+  memoryPath?: string
   /** The record the replay opens on; the session's first request otherwise. */
   startAt?: string
   onOpenRecord?: (recordId: string) => void
@@ -356,6 +361,18 @@ export default function InsightsSessionReplay({
               <Keyboard className="size-4" />
             </span>
           </Tooltip>
+          {memoryPath ? (
+            <Button variant="outline" size="xs" asChild>
+              <Link
+                to={memoryPath}
+                aria-label="Open this session in Memory"
+                title="Open this session in Memory"
+              >
+                <Waypoints />
+                Memory
+              </Link>
+            </Button>
+          ) : null}
         </CardAction>
       </CardHeader>
       <CardContent>

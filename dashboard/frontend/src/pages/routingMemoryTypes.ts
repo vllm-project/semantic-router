@@ -40,6 +40,8 @@ export interface SessionSummary {
 export interface SessionListResponse {
   sessions: SessionSummary[]
   next_cursor?: string | null
+  /** When the scan this answer comes from finished, RFC 3339; absent from Routers that scan per request. */
+  refreshed_at?: string
 }
 
 export interface Segment {
@@ -172,4 +174,6 @@ export interface FleetView {
   unrecorded_turns?: number
   /** The share of recorded turns whose decision call failed. */
   unavailable_rate?: number
+  /** When the scan this answer comes from finished, RFC 3339; absent from Routers that scan per request. */
+  refreshed_at?: string
 }

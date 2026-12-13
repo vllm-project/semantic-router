@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test'
 
-import { REPLAY_RECORDS, REPLAY_SESSION, mockSessionReplay } from './support/sessionReplay'
+import {
+  REPLAY_RECORDS,
+  REPLAY_RUN,
+  REPLAY_SESSION,
+  mockSessionReplay,
+} from './support/sessionReplay'
 
 const replayPath = `/observe/runs?session=${encodeURIComponent(REPLAY_SESSION.replace(/^key_[^:]*:/, ''))}&replay=1`
 
@@ -14,6 +19,9 @@ test('the Agent runs tab is Sessions now: keyed identities, and a replay for eac
   await expect(page.getByRole('tab', { name: 'Sessions' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('tab', { name: 'Agent runs' })).toHaveCount(0)
   await expect(page.getByText('1–2 of 2 sessions')).toBeVisible()
+  // the same windows as the Memory page, and no all-time scan
+  const windows = page.getByRole('radiogroup', { name: 'Time range' }).getByRole('radio')
+  await expect(windows).toHaveText(['24h', '7d', '30d'])
   await expect(page.getByText('router-keyed', { exact: true })).toHaveCount(1)
 
   await page.getByRole('button', { name: /^Replay the routing of session 3f0b9c1e/ }).click()
@@ -128,4 +136,33 @@ test('steps without travel under reduced motion', async ({ page }) => {
   await expect(replay).toHaveAttribute('data-stage', 'signals')
   await replay.press('ArrowLeft')
   await expect(replay).toHaveAttribute('data-stage', 'memory')
+})
+
+test('links a session’s replay to its Memory view once the Router names the session there', async ({
+  page,
+}) => {
+  await mockSessionReplay(page, {
+    run: {
+      ...REPLAY_RUN,
+      run: {
+        ...REPLAY_RUN.run,
+        routing_memory_ref: '5be0c3d1a2b4c6d8',
+        ended_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+      },
+    },
+  })
+  await page.goto(replayPath)
+  const link = page.getByRole('link', { name: 'Open this session in Memory' })
+  // three days old: the shortest window that lists it is the week
+  await expect(link).toHaveAttribute(
+    'href',
+    '/observe/routing-memory?session=5be0c3d1a2b4c6d8&range=7d',
+  )
+})
+
+test('shows no Memory link for a Router that does not name the session there', async ({ page }) => {
+  await mockSessionReplay(page)
+  await page.goto(replayPath)
+  await expect(page.getByRole('region', { name: 'Routing replay' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open this session in Memory' })).toHaveCount(0)
 })
