@@ -446,7 +446,7 @@ type AttemptOutcome struct {
 	RetrySameModel bool `json:"retry_same_model,omitempty"`
 	// Publisher is the publisher of the model card that served the attempt,
 	// an adapter's base model's; empty when the card names none.
-	Publisher string `json:"-"`
+	Publisher string `json:"publisher,omitempty"`
 }
 
 // TokenUsageSummary groups billable vs discarded token counts across attempts.

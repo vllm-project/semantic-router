@@ -264,7 +264,7 @@ global:
 - 当回退的回答持有当前步骤时，记忆中的当前步骤记为 `how: failover`。
 - **Replay 记录故障转移做了什么。**
   - 被移动的选择记在 `session_policy.failover.moved` 下，含 `vendor`、`from` 和 `to`。
-  - 请求的回退结果记录响应返回过程中发生的事：对路由到的模型的重试（`retry_same_model`，也记在其执行记录中的那次尝试上）、锚点（`anchor_model`、`anchor_effort`）以及回答的模型（`served_by_fallback`）、会话开始避开的厂商及其冷却期（`avoided`），以及回退链是否被重排（`reordered`）。
+  - 请求的回退结果记录响应返回过程中发生的事：每次尝试的厂商（`publisher`，模型卡写了发布方时才有）、对路由到的模型的重试（`retry_same_model`，也记在其执行记录中的那次尝试上）、锚点（`anchor_model`、`anchor_effort`）以及回答的模型（`served_by_fallback`）、会话开始避开的厂商及其冷却期（`avoided`），以及回退链是否被重排（`reordered`）。
   - 回到锚点的指令记为 `session_action: restore_anchor`，`session_reason` 为 `vendor_cooled_down`，未开启故障转移时为 `new_instruction`；仍被避开锚点的指令记为 `session_reason: anchor_cooling_down`。
 
 与策略的 observe 模式不同，故障转移会改变路由，所以默认关闭。哪些状态码会触发回退仍由回退策略的 `retryable_status_codes` 决定：故障转移只决定回退尝试候选的顺序，也只有触发了回退的服务端错误才会开始冷却期。要让空的 500 触发故障转移，请把 `500` 列进去。

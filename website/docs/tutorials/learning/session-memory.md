@@ -418,7 +418,8 @@ remembers:
   - The selection it moved is under `session_policy.failover.moved`, with its
     `vendor`, `from` and `to`.
   - The request's fallback outcome records what happened while the response
-    was on its way: the retry of the routed model (`retry_same_model`, also
+    was on its way: each attempt's vendor (`publisher`, when its card names
+    one), the retry of the routed model (`retry_same_model`, also
     on that attempt of its execution record), the anchor (`anchor_model`,
     `anchor_effort`) with the model that answered (`served_by_fallback`), the
     vendors the session started keeping off with their cool-downs
