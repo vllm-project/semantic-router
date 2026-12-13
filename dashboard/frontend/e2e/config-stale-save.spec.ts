@@ -103,6 +103,8 @@ type StaleSaveHarness = {
   serverEntrypoints: () => string[]
   /** The recipe names the server would hold now. */
   serverRecipes: () => string[]
+  /** The partition names a recipe on the server would hold now. */
+  serverPartitions: (recipeName: string) => string[]
   /** Make the next GET return the current ETag with a body that cannot be parsed. */
   failNextReload: () => void
   /** Simulate another tab saving a newer configuration. */
@@ -163,6 +165,10 @@ async function mockStaleSaveHarness(
     serverEntrypoints: () =>
       (server.config.entrypoints ?? []).map((entrypoint) => entrypoint.model_names[0]),
     serverRecipes: () => server.config.recipes.map((recipe) => recipe.name),
+    serverPartitions: (recipeName) => {
+      const recipe = server.config.recipes.find((entry) => entry.name === recipeName)
+      return (recipe?.projections?.partitions ?? []).map((partition) => partition.name)
+    },
     failNextReload: () => {
       failNextGet = true
     },
@@ -411,4 +417,49 @@ test('a recipe rename cancels a pending decision delete instead of retargeting i
   expect(harness.preconditions).toEqual(['"v1"'])
   expect(harness.accepted()).toBe(0)
   expect(harness.serverPriority()).toBe(10)
+})
+
+test('a recipe rename cancels a pending projection delete and keeps the fallback recipe intact', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page, configWithRecipePair())
+  await page.goto('/routing/projections?recipe=spare')
+
+  await expect(page.getByRole('button', { name: 'Actions for practice_areas' })).toBeVisible({
+    timeout: 20000,
+  })
+  await page.getByRole('button', { name: 'Actions for practice_areas' }).click()
+  await page.getByRole('menuitem', { name: 'Delete partition' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete practice_areas?' })
+  await expect(dialog).toBeVisible()
+
+  // Another tab renames the recipe this page edits. After the 409 reload the
+  // manager falls back to "default", which holds a partition of the same name.
+  harness.saveElsewhereConfig(
+    renameRecipe(configWithRecipePair(), 'spare', 'spare-renamed'),
+    '"v2"',
+  )
+  await dialog.getByRole('button', { name: 'Delete partition' }).click()
+
+  // The confirmation must close rather than delete "default"'s partition.
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('The recipe this page was editing changed')).toBeVisible()
+  expect(harness.preconditions).toEqual(['"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverPartitions('default')).toEqual(['practice_areas'])
+  expect(harness.serverPartitions('spare-renamed')).toEqual(['practice_areas'])
+
+  // Reopening the delete in the renamed recipe still deletes it there.
+  await page.goto('/routing/projections?recipe=spare-renamed')
+  await expect(page.getByRole('button', { name: 'Actions for practice_areas' })).toBeVisible({
+    timeout: 20000,
+  })
+  await page.getByRole('button', { name: 'Actions for practice_areas' }).click()
+  await page.getByRole('menuitem', { name: 'Delete partition' }).click()
+  const reopened = page.getByRole('alertdialog', { name: 'Delete practice_areas?' })
+  await reopened.getByRole('button', { name: 'Delete partition' }).click()
+
+  await expect.poll(() => harness.accepted()).toBe(1)
+  expect(harness.serverPartitions('default')).toEqual(['practice_areas'])
+  expect(harness.serverPartitions('spare-renamed')).toEqual([])
 })
