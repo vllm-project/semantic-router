@@ -200739,11 +200739,11 @@
           ],
           "relationship": "self_hosted",
           "restrictions": {
-            "trust_remote_code": true,
-            "vllm_revision": "02b583b271eac9d6be28caf7eeaf79b593fe2b7a"
+            "reference_vllm_revision": "02b583b271eac9d6be28caf7eeaf79b593fe2b7a",
+            "trust_remote_code": true
           },
           "verification": {
-            "source": "https://github.com/vllm-project/vllm/commit/02b583b271eac9d6be28caf7eeaf79b593fe2b7a",
+            "source": "https://github.com/vllm-project/vllm/blob/02b583b271eac9d6be28caf7eeaf79b593fe2b7a/docs/models/supported_models.md",
             "status": "claimed",
             "verified_at": "2026-12-13"
           }
