@@ -48,10 +48,12 @@ from .models import Backbone
 from .models.branch import (
     Branches,
     StaticBranches,
+    blocks_gapped,
     branch_rule,
     delta_kernel,
     is_branches,
     is_static,
+    state_tails,
 )
 from .models.common import AllKeys, attention
 from .models.forest import Forest, forest_attention, forest_gated_delta
@@ -462,7 +464,18 @@ def _branch_gated_delta(
     prep = kernels("gdn_prep")
     args = (p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim)
     segments = getattr(prep, "segments", None)
-    if segments is not None and is_static(branches):
+    capture = None if is_static(branches) else branches.capture
+    tails = state_tails(branches, mixed, window) if capture is not None else []
+    entries = (
+        None if is_static(branches) or branches.past is None else next(branches.past)
+    )
+    if entries is not None:
+        # Blocks-only row: each block's lead inputs are its state's cached pre-convolution tail.
+        gapped, real = blocks_gapped(branches, entries, [mixed, b, a], window)
+        q, k, v, g, beta = (
+            x[:, real] for x in prep(*(t.contiguous() for t in gapped), *args)
+        )
+    elif segments is not None and is_static(branches):
         # The prep's segmented form reads each block's first taps in its state: no gap layout copies.
         q, k, v, g, beta = segments(
             mixed.contiguous(),
@@ -485,7 +498,13 @@ def _branch_gated_delta(
     if repeat > 1:
         q = q.repeat_interleave(repeat, dim=2)
         k = k.repeat_interleave(repeat, dim=2)
-    core = branch_rule(delta_kernel(kernels, branches), branches, q, k, v, g, beta)
+    finals_out: list[torch.Tensor] | None = [] if capture is not None else None
+    core = branch_rule(
+        delta_kernel(kernels, branches), branches, q, k, v, g, beta, finals_out,
+        torch.cat([e[1] for e in entries]) if entries is not None else None,
+    )  # fmt: skip
+    if capture is not None and finals_out is not None:
+        capture.append(list(zip(tails, finals_out, strict=True)))
     if rows is not None:
         core, z, length = core[:, rows], z[:, rows], len(rows)
     out = kernels("gated_rmsnorm")(

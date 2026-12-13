@@ -8,7 +8,7 @@ import torch
 
 from ....cache import LRUCache
 from ....plugins.base import BranchBatch
-from .branch import CAUSAL, PREFIX_BIDIR
+from .branch import CAUSAL, PREFIX_BIDIR, Branches
 from .common import ALL_KEYS, AllKeys
 from .qwen3_5 import Qwen3_5Backbone, Qwen3_5Layer
 from .qwen3_5_decode import LayerState
@@ -90,34 +90,100 @@ def answer_blocks(
     return normed
 
 
+def _branched(
+    model: Qwen3_5Backbone,
+    batch: BranchBatch,
+    states: list[tuple[int, ...]],
+    indices: list[list[int]],
+    device: torch.device,
+    out: dict[int, torch.Tensor],
+    cached: list[EncodedState] | None,
+) -> list[EncodedState] | None:
+    """One branched forward over ``states`` and their blocks; with ``cached``, the blocks alone.
+
+    Without ``cached`` it returns each state's entry, captured from the forward.
+    """
+    owners = [n for n, rows in enumerate(indices) for _ in rows]
+    order = [index for rows in indices for index in rows]
+    blocks = [batch.blocks[index] for index in order]
+    layout = Branches(
+        [len(tokens) for tokens in states],
+        [len(block) for block in blocks],
+        owners,
+        model.layout,
+        device,
+    )
+    positions = [
+        torch.arange(len(states[owner]), len(states[owner]) + len(block))
+        for owner, block in zip(owners, blocks, strict=True)
+    ]
+    if cached is None:
+        ids = [token for sequence in (*states, *blocks) for token in sequence]
+        positions = [torch.arange(len(tokens)) for tokens in states] + positions
+        layout.capture = []
+        base = layout.state_tokens
+    else:
+        ids = [token for block in blocks for token in block]
+        layout.past = iter(
+            [[entry[layer] for entry in cached] for layer in range(len(model.layers))]
+        )
+        base = 0
+    hidden = model.forward_branches(
+        model.embed_tokens(torch.tensor([ids], device=device)),
+        torch.cat(positions).expand(3, -1).to(device),
+        layout,
+    )
+    for slot, index in enumerate(order):
+        end = base + layout.cu_blocks_host[slot + 1] - 1
+        if batch.readouts is None:
+            out[index] = hidden[0, end : end + 1]
+        else:
+            out[index] = hidden[0, [end - offset for offset in batch.readouts[index]]]
+    if layout.capture is None:
+        return None
+    if len(layout.capture) != len(model.layers):
+        raise RuntimeError(
+            f"captured {len(layout.capture)} of {len(model.layers)} layers' states"
+        )
+    return [tuple(layer[n] for layer in layout.capture) for n in range(len(states))]
+
+
 def branch_cached(
     model: Qwen3_5Backbone,
     batch: BranchBatch,
     device: torch.device,
     cache: LRUCache[EncodedState],
 ) -> torch.Tensor:
-    """Read each distinct text state once, and return question readouts in caller order."""
-    groups: dict[tuple[int, ...], dict[int, list[int]]] = {}
-    for index, (owner, block) in enumerate(
-        zip(batch.owners, batch.blocks, strict=True)
-    ):
-        tokens = tuple(batch.states[owner])
-        groups.setdefault(tokens, {}).setdefault(len(block), []).append(index)
+    """Missed states run the packed branched forward and keep what it computed for them; hit
+    states run all their blocks in one blocks-only forward over the cached entries."""
+    by_state: dict[tuple[int, ...], list[int]] = {}
+    for index, owner in enumerate(batch.owners):
+        by_state.setdefault(tuple(batch.states[owner]), []).append(index)
+    hits: dict[tuple[int, ...], EncodedState] = {}
+    misses: list[tuple[int, ...]] = []
+    for tokens in by_state:
+        entry = cache.get(tokens)
+        if entry is None:
+            misses.append(tokens)
+        else:
+            hits[tokens] = entry
     out: dict[int, torch.Tensor] = {}
-    for tokens, widths in groups.items():
-        encoded = cache.get(tokens)
-        if encoded is None:
-            encoded = encode_state(model, tokens, device)
-            cache.put(tokens, encoded, state_bytes(encoded))
-        for indices in widths.values():
-            hidden = answer_blocks(
-                model, [batch.blocks[i] for i in indices], len(tokens), encoded, device
-            )
-            for row, index in enumerate(indices):
-                if batch.readouts is None:
-                    out[index] = hidden[row, -1:]
-                else:
-                    out[index] = hidden[
-                        row, [-1 - offset for offset in batch.readouts[index]]
-                    ]
+    if misses:
+        captured = _branched(
+            model, batch, misses, [by_state[t] for t in misses], device, out, None
+        )
+        assert captured is not None
+        for tokens, entry in zip(misses, captured, strict=True):
+            cache.put(tokens, entry, state_bytes(entry))
+    if hits:
+        states = list(hits)
+        _branched(
+            model,
+            batch,
+            states,
+            [by_state[t] for t in states],
+            device,
+            out,
+            [hits[t] for t in states],
+        )
     return torch.cat([out[i] for i in range(len(batch.blocks))])
