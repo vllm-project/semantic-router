@@ -101,7 +101,7 @@ and
 | `value_usd` | `1` | What an instruction solved first time is worth, the weight that trades quality against spend. |
 | `decisions[].session_policy.value_usd` | `value_usd` | The same worth for the instructions one decision matches, such as more for code than for chat. |
 | `margin_usd` | `0.02` | How much better than keep another action must score. |
-| `failover.enabled`, `failover.cooldown_seconds` | `false`, `600` | Fail a session over to other vendors after a server error, and keep it off the vendor this long; see [Failover After a Server Error](#failover-after-a-server-error). |
+| `failover.enabled`, `failover.cooldown_seconds` | `false`, `600` | Retry the routed model once, then fail a session over to other vendors after a server error, and keep it off the vendor this long after a second error within ten minutes (a minute after a first); see [Failover After a Server Error](#failover-after-a-server-error). |
 | `fresh_gate.calibration_id`, `score_threshold`, `type_threshold`, `code_harnesses` | none, none, `0.5`, none | The fresh gate's calibration: the least score that starts coding work on the gated model, how sure the task-type answer must be of `code`, and the harnesses whose instructions are coding work; see [The Fresh Gate](#the-fresh-gate). |
 | `decisions[].session_policy.mode` | `mode` | The policy's mode for the instructions one decision matches, such as `apply` on one A/B arm's decisions while the rest observe. |
 | `decisions[].session_policy.fresh_gate` | none | Turn the fresh gate on for a decision: its `mode` (`observe` or `apply`), the `model` a new task the gate passes starts on, and the `otherwise` model every other new task starts on. |
@@ -379,6 +379,15 @@ that route's other models for the same request. With
 `session_policy.failover.enabled`, the Router acts on it for the sessions it
 remembers:
 
+- **One retry of the routed model comes first.** A call of the routed model
+  that fails before any answer byte, with a server error and an empty body
+  (as a gateway's fast empty 500) or a connection the backend refused or
+  reset, goes once more to the same model and publisher after 250 ms, within
+  the request's budget, before any fallback. A retry that answers keeps the
+  session where it was routed and starts no cool-down; one that fails falls
+  back as below. The retry is the chain's second attempt, so it counts
+  against the fallback's `max_attempts`. A call that timed out waiting for
+  its answer is not retried.
 - **The request's fallback** tries the candidates on another vendor first,
   nearest in rung to the step that failed, then the rest in the decision's
   order. A model's vendor is its card's publisher (`providers.models[].publisher`,
@@ -387,16 +396,38 @@ remembers:
   its backend, the one its circuit breaker counts. A LoRA adapter's card is
   its base model's, and an error counts the card and backend that served it,
   since several base models may declare adapters of the same name.
-- **The session keeps off the vendor** for `cooldown_seconds`: a selection
-  that lands on it moves to the nearest-rung candidate on another vendor of
-  the decision's ladder, and an instruction held on one of its models is not
-  put back on it. A hard-locked selection does not move.
+- **The session keeps off the vendor** for a minute after its first server
+  error, and for `cooldown_seconds` when it fails again within ten minutes of
+  the last one, so a one-off blip keeps the session on its fallback for about
+  a minute. A request's errors on one vendor count once, and a
+  `cooldown_seconds` shorter than a minute stands as set. While it lasts, a
+  selection that lands on the vendor moves to the nearest-rung candidate on
+  another vendor of the decision's ladder, and an instruction held on one of
+  its models is not put back on it. A hard-locked selection does not move.
+- **The session returns to its anchor.** A fallback that answers notes the
+  model it took the instruction from: the model the instruction was held on,
+  or the one it was routed to. The instruction keeps the model that answered
+  for its tool turns, so a loop meets one failure, not one per turn. The
+  first instruction after the vendor's cool-down returns to the anchor while
+  the session is still on the model that answered. In between, the session
+  policy scores from the anchor's step. Without the failover, a protected
+  session returns at its next instruction.
 - The memory's current step says `how: failover` while a fallback's answer
   holds it.
-- Replay records what the failover did under `session_policy.failover`: the
-  vendors it started keeping off (`avoided`), whether it reordered the chain
-  (`reordered`), and the selection it moved (`moved`, with its `vendor`,
-  `from` and `to`).
+- **Replay records what the failover did.**
+  - The selection it moved is under `session_policy.failover.moved`, with its
+    `vendor`, `from` and `to`.
+  - The request's fallback outcome records what happened while the response
+    was on its way: each attempt's vendor (`publisher`, when its card names
+    one), the retry of the routed model (`retry_same_model`, also
+    on that attempt of its execution record), the anchor (`anchor_model`,
+    `anchor_effort`) with the model that answered (`served_by_fallback`), the
+    vendors the session started keeping off with their cool-downs
+    (`avoided`), and whether the chain was reordered (`reordered`).
+  - An instruction given its anchor back reads `session_action:
+    restore_anchor`, with `session_reason: vendor_cooled_down`, or
+    `new_instruction` without the failover. One kept off it reads
+    `session_reason: anchor_cooling_down`.
 
 Unlike the policy's observe mode, failover routes, so it is off by default.
 Which statuses start a fallback stays with the fallback policy's
