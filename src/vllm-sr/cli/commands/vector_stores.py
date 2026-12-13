@@ -6,6 +6,8 @@ from cli.router_management_client import RouterManagementClient
 from cli.terminal import echo, fields, heading
 
 VECTOR_STORES_PATH = "/api/v1/storage/vector-stores"
+# The Router answers 20 stores per page by default and at most 100.
+PAGE_LIMIT = 100
 
 
 def list_vector_stores(
@@ -16,15 +18,37 @@ def list_vector_stores(
     """List vector stores through the canonical Router management API."""
 
     client = RouterManagementClient(endpoint, timeout=timeout, token_env=token_env)
-    data = client.request("GET", VECTOR_STORES_PATH).payload
-    stores = data.get("data") if isinstance(data, dict) else None
-    if not isinstance(stores, list):
-        stores = []
+    stores = _fetch_all_vector_stores(client)
 
     heading(f"Vector stores ({len(stores)})")
     fields((("Endpoint", client.base_url + VECTOR_STORES_PATH),))
     echo()
     _print_vector_stores(stores)
+
+
+def _fetch_all_vector_stores(client: RouterManagementClient) -> list:
+    stores: list = []
+    seen: set[str] = set()
+    params = {"limit": str(PAGE_LIMIT)}
+    while True:
+        data = client.request("GET", VECTOR_STORES_PATH, params=params).payload
+        page = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(page, list) or not page:
+            return stores
+        ids = [_store_id(store) for store in page]
+        # An unknown cursor makes the Router start over from the first page.
+        if any(store_id in seen for store_id in ids if store_id):
+            return stores
+        stores.extend(page)
+        seen.update(store_id for store_id in ids if store_id)
+        if len(page) < PAGE_LIMIT or not ids[-1]:
+            return stores
+        params = {"limit": str(PAGE_LIMIT), "after": ids[-1]}
+
+
+def _store_id(store: object) -> str:
+    store_id = store.get("id") if isinstance(store, dict) else None
+    return store_id if isinstance(store_id, str) else ""
 
 
 def _print_vector_stores(stores: list) -> None:

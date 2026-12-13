@@ -208,3 +208,55 @@ def test_rag_list_uses_canonical_path_and_token_env(monkeypatch: pytest.MonkeyPa
         request.call_args.kwargs["headers"]["Authorization"] == "Bearer private-token"
     )
     assert "private-token" not in result.output
+
+
+def _paging_router(stores: list[dict], honour_after: bool = True):
+    """Serve stores like the Router: 20 per page by default, at most 100."""
+
+    def _request(method, url, *, params=None, **kwargs):
+        params = params or {}
+        limit = min(int(params.get("limit", 20)), 100)
+        start = 0
+        after = params.get("after")
+        if after and honour_after:
+            ids = [store["id"] for store in stores]
+            start = ids.index(after) + 1 if after in ids else 0
+        return _fake_response(
+            200, {"object": "list", "data": stores[start : start + limit]}
+        )
+
+    return MagicMock(side_effect=_request)
+
+
+def _numbered_stores(count: int) -> list[dict]:
+    return [
+        {"id": f"vs_{index:03d}", "name": f"store-{index:03d}"}
+        for index in range(count, 0, -1)
+    ]
+
+
+def test_rag_list_follows_pages_past_the_first(monkeypatch: pytest.MonkeyPatch):
+    request = _paging_router(_numbered_stores(205))
+    monkeypatch.setattr(management_client.requests, "request", request)
+
+    result = CliRunner().invoke(main, ["storage", "vector-stores"])
+
+    assert result.exit_code == 0, result.output
+    assert "Vector stores (205)" in result.stdout
+    assert "vs_205" in result.stdout
+    assert "vs_001" in result.stdout
+    afters = [call.kwargs["params"].get("after") for call in request.call_args_list]
+    assert afters == [None, "vs_106", "vs_006"]
+
+
+def test_rag_list_stops_when_the_cursor_is_not_honoured(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    request = _paging_router(_numbered_stores(150), honour_after=False)
+    monkeypatch.setattr(management_client.requests, "request", request)
+
+    result = CliRunner().invoke(main, ["storage", "vector-stores"])
+
+    assert result.exit_code == 0, result.output
+    assert request.call_count == 2
+    assert "Vector stores (100)" in result.stdout
