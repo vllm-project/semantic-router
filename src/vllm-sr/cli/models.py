@@ -3208,7 +3208,7 @@ class EntrypointClientAuth(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     type: Literal["bearer_api_key"]
-    api_key_envs: List[StrictStr] = Field(min_length=1)
+    api_key_envs: List[StrictStr] = Field(min_length=1, strict=True)
 
     @field_validator("api_key_envs")
     @classmethod
@@ -3223,7 +3223,7 @@ class EntrypointClientAuth(BaseModel):
 class Entrypoint(BaseModel):
     """Request-facing virtual model names mapped to one routing recipe."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
@@ -3288,7 +3288,9 @@ class Recipe(BaseModel):
 class UserConfig(BaseModel):
     """Canonical v0.5 user configuration."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(
+        populate_by_name=True, extra="forbid", hide_input_in_errors=True
+    )
 
     version: str
     listeners: List[Listener] = Field(default_factory=list)
