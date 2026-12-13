@@ -69,7 +69,7 @@ global:
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `enabled` | `false` | 保留记忆。 |
-| `mode` | `observe` | 只记录，不改变路由。 |
+| `mode` | `observe` | `observe` 记录策略的选择，不改变路由；`apply` 还会把每条指令路由到策略选择的步骤；见 [apply 模式](#apply-mode)。 |
 | `memory.ttl_seconds` | `7200` | 空闲会话的记忆保留多久，每次读取都会续期。 |
 | `memory.max_bytes` | `4096` | 编码后记忆的大小上限；最旧的记录最先丢弃。 |
 | `memory.opener_excerpt_bytes` | `120` | 摘要为一次调用引用任务开头指令的最大字节数。 |
@@ -78,7 +78,7 @@ global:
 | `questions.complexity` | 无 | 策略用来打分的 `easy`、`medium` 或 `hard` 选择题；没有它时每条指令都按 `medium` 处理。 |
 | `questions.task_type` | 同名规则 | `code`、`knowledge`、`writing` 或 `other` 的选择题，即指令要求的工作类型；策略的记录以 `task_type` 记下它的各项概率。 |
 | `cues.another_approach` | `approach_cue` | 其匹配表示明确要求换一种方法的关键词规则。 |
-| `cues.satisfied`、`side`、`back`、`wrong`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
+| `cues.satisfied`、`side`、`back`、`wrong`、`reask`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`reask_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
 | `calibration_id`、`priors_file` | 占位比率 | 策略为每个步骤打分所用的基础成功率，以及文件必须声明的校准。 |
 | `priors` | 无 | 不用文件、直接写在配置里的同一组比率，由 `calibration_id` 命名。 |
 | `value_usd` | `1` | 一条指令一次解决的价值，用来权衡质量与花费。 |
@@ -86,6 +86,7 @@ global:
 | `margin_usd` | `0.02` | 其他动作的得分必须比 keep 高出多少。 |
 | `failover.enabled`、`failover.cooldown_seconds` | `false`、`600` | 在服务端错误后让会话切换到其他厂商，并在这段时间内避开该厂商；见[服务端错误后的故障转移](#failover-after-a-server-error)。 |
 | `fresh_gate.calibration_id`、`score_threshold`、`type_threshold`、`code_harnesses` | 无、无、`0.5`、无 | 起步门槛的标定：让编码工作从门槛模型起步的最低分数、任务类型答案判为 `code` 所需的把握，以及其指令算作编码工作的 harness；见[新任务的起步门槛](#the-fresh-gate)。 |
+| `decisions[].session_policy.mode` | `mode` | 某个决策所匹配指令的策略模式，例如只在一个 A/B 组的决策上用 `apply`，其余决策仍为 observe。 |
 | `decisions[].session_policy.fresh_gate` | 无 | 为某个决策开启起步门槛：它的 `mode`（`observe` 或 `apply`）、门槛通过的新任务起步的 `model`，以及其余新任务起步的 `otherwise` 模型。 |
 
 无论是否有决策读取这些问题，策略都会在 recipe 路由的每条指令上提出它们。与该指令其他问题读取相同输入的问题，会共享它们的那次调用。以下情况配置会被拒绝：
@@ -184,10 +185,11 @@ Back to the cache module: add eviction.
 | `side` | `related` | | |
 | `satisfied` | `continues` | `positive` | |
 | `wrong` | | `negative-explicit` | |
+| `reask` | | `negative-implicit` | |
 | `faster` | | | `faster` |
 | `deeper` | | | `deeper` |
 
-back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。节奏提示语就是用户的明确要求，所以选择只限于满足它的动作；同时匹配 faster 和 deeper 提示语的指令两者都不算。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
+back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。re-ask 提示语，即以再要一次上一个回答开头的指令（如 "Can you go through that once more, carefully?"），无论决策模型怎么回答都算作重复，所以被读作 neutral 的再问一遍仍算作对持有步骤不利的证据。节奏提示语就是用户的明确要求，所以选择只限于满足它的动作；同时匹配 faster 和 deeper 提示语的指令两者都不算。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
 
 当每次决策调用都失败或超时时也是如此；在一个不提出策略任何问题的 recipe 上（例如决策模型宕机时网关转发到的 recipe）同样如此：recipe 声明的提示语仍会代替答案，代替了答案的提示语算作回退，工具循环的结果和测试运行仍会结束每条指令并算作证据。
 
@@ -243,6 +245,8 @@ global:
 - `ref` 是会话 ID 在 `USER_SCOPE_NAMESPACE_SECRET` 下的 HMAC，16 个十六进制字符；任何响应都不携带会话 ID、指令的哈希或对话中的文本。
 - `live` 表示会话的最近活动在记忆的 TTL 之内。
 - 一个轮次的工具与测试结果是下一条指令的决定所读取的结果，所以会话的最后一个轮次不显示它们。在有策略执行动作之前，`always_best` 重复实际成本。
+- 决策模型作答时轮次的 `source` 为 `system_one`，由确定性回退代替时为 `fallback`。回退的 `fallback_cause` 为 `unavailable`（决策调用超时、被拒绝或遇到断开的熔断器）、`unanswered`（recipe 提出的问题没有得到答案）或 `cue`（在没有提问的地方由提示语代替）。会话策略没有记录任何内容的轮次（例如策略开启之前的轮次）为 `unrecorded`，不算回退。
+- 全局视图的 `fallbacks_rate` 和 `unavailable_rate` 是占其 `recorded_turns` 的比例；`unrecorded_turns` 统计其余轮次。
 
 ## 服务端错误后的故障转移 {#failover-after-a-server-error}
 
@@ -254,6 +258,17 @@ global:
 - Replay 在 `session_policy.failover` 下记录故障转移做了什么：开始避开的厂商（`avoided`）、是否重排了回退链（`reordered`），以及被移动的选择（`moved`，含 `vendor`、`from` 和 `to`）。
 
 与策略的 observe 模式不同，故障转移会改变路由，所以默认关闭。哪些状态码会触发回退仍由回退策略的 `retryable_status_codes` 决定：故障转移只决定回退尝试候选的顺序，也只有触发了回退的服务端错误才会开始冷却期。要让空的 500 触发故障转移，请把 `500` 列进去。
+
+## apply 模式 {#apply-mode}
+
+在 `apply` 模式下，策略的选择会改变路由。对于 apply 模式的决策（`decisions[].session_policy.mode`，否则为策略的 `mode`）匹配的指令，Router 在选择时从会话持有的步骤出发为策略打分，并选择策略选中的步骤：保持当前步骤、在推理强度或模型上升一级、降一级、换到下一个模型、采用决策自己的选择（`fresh`），或回到更早任务的步骤。它在起步门槛之后、故障转移之前运行，故障转移仍会把选择移出冷却中的厂商。
+
+- 尚未持有步骤的会话保持决策自己的选择。
+- 工具轮次保持其持有的决定。
+- 被硬锁定的选择不变。
+- 请求无法在选中的步骤上得到服务时，选择保持原样。
+
+trace 记为 `mode: apply` 并说明是否 `applied`；未应用时附 `apply_reason`（`not_eligible`、`hard_locked`），选择方法记为 `session_policy`。决策自己的 `mode` 无论哪种都会覆盖策略的模式，所以一个 A/B 组可以 apply，其余的仍然 observe。
 
 ## 新任务的起步门槛 {#the-fresh-gate}
 

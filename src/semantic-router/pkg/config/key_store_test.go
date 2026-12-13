@@ -189,6 +189,47 @@ type keepingStore struct{}
 func (keepingStore) Ref(string, bool) (KeyRef, bool, error) { return KeyRef{}, false, nil }
 func (keepingStore) Remove(KeyRef) error                    { return nil }
 
+// environmentStore stores each key under a new environment entry, like the
+// chart's key Secret that both pods load at startup.
+type environmentStore struct{ entries int }
+
+var environmentEntryNames = []string{"VSR_KEY_TEST_A", "VSR_KEY_TEST_B"}
+
+func (s *environmentStore) Ref(key string, create bool) (KeyRef, bool, error) {
+	if !create {
+		return KeyRef{}, false, nil
+	}
+	s.entries++
+	return KeyRef{Env: environmentEntryNames[s.entries-1]}, true, nil
+}
+
+func (s *environmentStore) Remove(KeyRef) error { return nil }
+
+func TestAKeyMovedIntoANewEnvironmentEntryWarnsThatAProcessReadsItAtStart(t *testing.T) {
+	save, err := StoreLiteralKeys([]byte(storedKeysConfig), &environmentStore{}, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := save.Warnings()
+	if len(warnings) != 2 || warnings[0].Code != "key_environment_restart_required" {
+		t.Fatalf("warnings = %+v, want one per moved environment key", warnings)
+	}
+	if warnings[0].Field != "providers.models[gpt].backend_refs[openai].api_key" ||
+		warnings[1].Field != "listeners[http].api_keys[0]" {
+		t.Fatalf("warning fields = %q, %q", warnings[0].Field, warnings[1].Field)
+	}
+	for _, warning := range warnings {
+		if strings.Contains(warning.Message, "key-one") {
+			t.Fatalf("a warning exposes the key: %+v", warning)
+		}
+	}
+	// A plan stores nothing, so it warns about nothing it did not move.
+	plan, err := StoreLiteralKeys([]byte(storedKeysConfig), &environmentStore{}, false, true)
+	if err != nil || len(plan.Warnings()) != 0 {
+		t.Fatalf("plan warnings = %+v (%v), want none", plan.Warnings(), err)
+	}
+}
+
 func TestAKeyTheStoreCannotTakeStaysWithAWarning(t *testing.T) {
 	save, err := StoreLiteralKeys([]byte(storedKeysConfig), keepingStore{}, true, true)
 	if err != nil || string(save.Data) != storedKeysConfig {

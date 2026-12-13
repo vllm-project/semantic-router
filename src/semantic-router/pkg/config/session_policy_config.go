@@ -12,7 +12,7 @@ import (
 // user wrote.
 type SessionPolicyConfig struct {
 	Enabled *bool  `yaml:"enabled,omitempty"`
-	Mode    string `yaml:"mode,omitempty" jsonschema:"enum=observe"`
+	Mode    string `yaml:"mode,omitempty" jsonschema:"enum=observe,enum=apply"`
 	// Memory bounds what the Router keeps of each session.
 	Memory SessionMemoryConfig `yaml:"memory,omitempty"`
 	// Questions names the systemone rules whose answers the memory records.
@@ -149,6 +149,11 @@ type SessionPolicyCues struct {
 	Side      *string `yaml:"side,omitempty"`
 	Back      *string `yaml:"back,omitempty"`
 	Wrong     *string `yaml:"wrong,omitempty"`
+	// Reask is an instruction that only asks for the last answer again: it
+	// stands in for a missing feedback answer as negative-implicit and
+	// counts as a repeated instruction whatever the answer (default
+	// reask_cue).
+	Reask *string `yaml:"reask,omitempty"`
 	// Faster and Deeper stand in for a pace answer the decision model did
 	// not give: an ask for speed or for more careful reasoning (defaults
 	// faster_cue and deeper_cue).
@@ -156,8 +161,12 @@ type SessionPolicyCues struct {
 	Deeper *string `yaml:"deeper,omitempty"`
 }
 
-// The session policy's modes.
-const SessionPolicyModeObserve = "observe"
+// The session policy's modes: observe records the policy's choice; apply
+// also routes an instruction to the step it chooses.
+const (
+	SessionPolicyModeObserve = "observe"
+	SessionPolicyModeApply   = "apply"
+)
 
 // SessionPolicy is the resolved session policy.
 type SessionPolicy struct {
@@ -177,6 +186,7 @@ type SessionPolicy struct {
 	SideCue         string
 	BackCue         string
 	WrongCue        string
+	ReaskCue        string
 	FasterCue       string
 	DeeperCue       string
 	CalibrationID   string
@@ -199,7 +209,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace", TaskType: "task_type",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
-		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
+		ReaskCue: "reask_cue", FasterCue: "faster_cue", DeeperCue: "deeper_cue",
 		ValueUSD: 1, MarginUSD: 0.02, FreshGate: SessionFreshGate{TypeThreshold: 0.5},
 	}
 	cfg := c.SessionPolicy
@@ -255,6 +265,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		{cfg.Cues.Side, &policy.SideCue},
 		{cfg.Cues.Back, &policy.BackCue},
 		{cfg.Cues.Wrong, &policy.WrongCue},
+		{cfg.Cues.Reask, &policy.ReaskCue},
 		{cfg.Cues.Faster, &policy.FasterCue},
 		{cfg.Cues.Deeper, &policy.DeeperCue},
 	} {

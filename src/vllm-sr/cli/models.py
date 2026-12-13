@@ -1795,6 +1795,7 @@ class RouterLearningSessionPolicyCues(BaseModel):
     side: Optional[StrictStr] = None
     back: Optional[StrictStr] = None
     wrong: Optional[StrictStr] = None
+    reask: Optional[StrictStr] = None
     faster: Optional[StrictStr] = None
     deeper: Optional[StrictStr] = None
 
@@ -1846,7 +1847,7 @@ class RouterLearningSessionPolicyConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Optional[StrictBool] = None
-    mode: Optional[Literal["observe"]] = None
+    mode: Optional[Literal["observe", "apply"]] = None
     memory: Optional[RouterLearningSessionMemoryConfig] = None
     questions: Optional[RouterLearningSessionPolicyQuestions] = None
     cues: Optional[RouterLearningSessionPolicyCues] = None
@@ -2057,6 +2058,7 @@ class DecisionSessionPolicy(BaseModel):
 
     value_usd: Optional[float] = Field(default=None, ge=0)
     fresh_gate: Optional[DecisionFreshGate] = None
+    mode: Optional[Literal["observe", "apply"]] = None
 
 
 class DecisionOutput(BaseModel):
