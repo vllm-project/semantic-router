@@ -779,6 +779,11 @@ test.describe('Shell navigation', () => {
     await expect(status).toBeVisible()
     await expect(status).toHaveText('')
     await expect(status).toHaveAttribute('href', '/observe/status')
+    // a new status pulses three times and rests, so an idle page stops animating
+    await expect(status.locator('.animate-pulse-ring')).toHaveAttribute(
+      'style',
+      /animation-iteration-count: 3/,
+    )
     await status.hover()
     await expect(page.getByRole('tooltip')).toContainText('Router healthy')
     await status.click()
