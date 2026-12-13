@@ -101,13 +101,33 @@ question `swe_failure_present`. Existing action/guard decisions require a
 separate precedence review. Session protection must be disabled. No metadata
 adapter is required for this arm.
 
-The prepared strong decision reads `repeated_tool_read`,
-`unresolved_test_failure`, and a revised failure question with paired recent
-calls, active failures and task instructions. Its old difficulty/implement OR
-conditions are replaced. Other decisions and backend settings are preserved.
+The prepared strong decision always escalates `repeated_tool_read`. Otherwise
+it requires a completed observation, an unresolved task defect or test, and
+a separate answer that the next step needs a new diagnosis or repair design.
+An open task alone does not send every intervening operation to strong. A
+known missing-description repair on an already specified command stays on
+the ordinary lane once. A second consecutive rejection for the same command
+escalates, with three rescue continuations before blocking. These thresholds
+are configured by `--argument-repeat-limit` and `--rescue-calls`; a successful
+retry clears the streak. Other missing operands do not get this exception. The
+old difficulty/implement OR conditions are replaced. Other decisions and
+backend settings are preserved.
+
+Both questions read paired recent calls, active failures, task instructions
+and `task_tool_calls` (default 12, configurable with `--task-tool-calls`). The
+bounded task window keeps early executions and recent changes/checks across
+intervening reads. It supplies observations, not an assumed recovery verdict.
 Successful corrected operations no longer contribute old error text. Named
 test checks resolve only their own failures; XFail/skip cannot erase an actual
 failed check. Command success alone does not prove correct task behavior.
+
+These two semantic answers are hypotheses to calibrate, not proof of backend
+capability. A low decision score can still miss a substantive repair, while
+early inspections can score too high. More task observations and a second
+question also increase inference cost, especially without shared-context
+execution. Review both missed repairs and unnecessary escalations on recorded
+prefixes before evaluating this candidate on complete tasks. Neither the
+bounded window nor a lower count of strong selections establishes a speedup.
 
 At nine identical sequential reads, the next request escalates. Repeated reads
 continue matching rather than triggering only once. At twelve, the higher
@@ -116,6 +136,11 @@ bounds three further *identical-read continuations*, not all strong-model
 calls. A changed observation resets this narrow detector; it does not certify
 task completion. Clients must record the block as an unsuccessful task, not
 retry it indefinitely or count it as a model answer.
+
+Harness notifications may mark their user messages with `name: vsr_runtime`.
+They continue the same task and do not reset the detector. Legacy DSH repeat
+notices also continue it when their complete format and operands match the
+actual completed repeated reads. Ordinary user instructions still reset it.
 
 Both thresholds are numeric predicates in the recipe. The existing
 `threshold-search` proposer can edit them with an explicit integer range;

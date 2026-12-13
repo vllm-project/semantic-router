@@ -56,17 +56,22 @@ def test_recovery_is_opt_in_and_replaces_the_old_or_gate():
     assert source == frozen
     recipe = changed["recipes"][0]
     hard = next(d for d in recipe["decisions"] if d["name"] == "swe_hard_strong")
-    assert all(c["name"] != "difficulty" for c in hard["rules"]["conditions"])
+    assert "difficulty" not in str(hard["rules"])
     assert "tool_results" not in recipe["signals"]["systemone"][0]["input"]
     assert "learning" not in changed.get("global", {}).get("router", {})
     for matches, expected in (
         (["tool_recovery_stalled"], "swe_hard_strong"),
-        (["tool_recovery_test_open"], "swe_hard_strong"),
+        (["tool_recovery_argument_stalled"], "swe_hard_strong"),
+        (["tool_recovery_test_open"], "fast"),
         (
             ["tool_recovery_stalled", "tool_recovery_exhausted"],
             "tool_recovery_budget_exhausted",
         ),
         ([], "fast"),
+        (
+            ["tool_recovery_argument_stalled", "tool_recovery_argument_exhausted"],
+            "tool_recovery_budget_exhausted",
+        ),
     ):
         row = {"signals": {"conversation": matches, "decision": [], "metadata": []}}
         assert select(recipe, row, require_decidable=True)["name"] == expected
@@ -74,11 +79,59 @@ def test_recovery_is_opt_in_and_replaces_the_old_or_gate():
     assert blocked["block"] is True
 
 
+def test_open_task_and_next_decision_are_independent():
+    recipe = recovery_recipe(parent())["recipes"][0]
+    for conversation, semantic, expected in (
+        ([], ["swe_failure_present", "tool_recovery_decision_needed"], "fast"),
+        (["tool_recovery_observed"], ["swe_failure_present"], "fast"),
+        (["tool_recovery_observed"], ["tool_recovery_decision_needed"], "fast"),
+        (
+            ["tool_recovery_observed"],
+            ["swe_failure_present", "tool_recovery_decision_needed"],
+            "swe_hard_strong",
+        ),
+        (
+            ["tool_recovery_observed", "tool_recovery_test_open"],
+            ["tool_recovery_decision_needed"],
+            "swe_hard_strong",
+        ),
+        (
+            ["tool_recovery_observed", "tool_recovery_argument_fix"],
+            ["swe_failure_present", "tool_recovery_decision_needed"],
+            "fast",
+        ),
+        (
+            ["tool_recovery_stalled", "tool_recovery_argument_fix"],
+            [],
+            "swe_hard_strong",
+        ),
+    ):
+        row = {"signals": {"conversation": conversation, "decision": semantic}}
+        assert select(recipe, row, require_decidable=True)["name"] == expected
+
+
+def test_decision_question_preserves_deployment_and_timeout():
+    source = parent()
+    failure = source["recipes"][0]["signals"]["systemone"][0]
+    failure.update(deployment="external", timeout_ms=6000)
+    changed = recovery_recipe(source, task_tool_calls=8)
+    questions = changed["recipes"][0]["signals"]["systemone"]
+    assert len(questions) == 2
+    assert all(
+        q["deployment"] == "external" and q["timeout_ms"] == 6000 for q in questions
+    )
+    assert all(q["input"]["task_tool_calls"] == 8 for q in questions)
+
+
 def test_thresholds_are_recipe_parameters_not_hidden_adapter_constants():
-    changed = recovery_recipe(parent(), repeat_limit=7, rescue_calls=4)
+    changed = recovery_recipe(
+        parent(), repeat_limit=7, rescue_calls=4, argument_repeat_limit=3
+    )
     signals = {s["name"]: s for s in changed["recipes"][0]["signals"]["conversation"]}
     assert signals["tool_recovery_stalled"]["predicate"] == {"gte": 7}
     assert signals["tool_recovery_exhausted"]["predicate"] == {"gte": 11}
+    assert signals["tool_recovery_argument_stalled"]["predicate"] == {"gte": 3}
+    assert signals["tool_recovery_argument_exhausted"]["predicate"] == {"gte": 7}
     candidates = propose_thresholds(
         changed, "tool_recovery_stalled", [-1, 1], lo=2, hi=10
     )
@@ -86,7 +139,17 @@ def test_thresholds_are_recipe_parameters_not_hidden_adapter_constants():
 
 
 @pytest.mark.parametrize(
-    "kwargs", [{"repeat_limit": 1}, {"repeat_limit": True}, {"rescue_calls": 0}]
+    "kwargs",
+    [
+        {"repeat_limit": 1},
+        {"repeat_limit": True},
+        {"rescue_calls": 0},
+        {"task_tool_calls": True},
+        {"task_tool_calls": 1},
+        {"task_tool_calls": 33},
+        {"argument_repeat_limit": 1},
+        {"argument_repeat_limit": True},
+    ],
 )
 def test_invalid_budgets_are_rejected(kwargs):
     with pytest.raises(ValueError):

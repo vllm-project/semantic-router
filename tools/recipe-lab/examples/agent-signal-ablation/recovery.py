@@ -14,12 +14,16 @@ def main():
     parser.add_argument("--recipe")
     parser.add_argument("--repeat-limit", type=int, default=9)
     parser.add_argument("--rescue-calls", type=int, default=3)
+    parser.add_argument("--task-tool-calls", type=int, default=12)
+    parser.add_argument("--argument-repeat-limit", type=int, default=2)
     args = parser.parse_args()
     result = recovery_recipe(
         yaml.safe_load(args.parent.read_text(encoding="utf-8")),
         recipe_name=args.recipe,
         repeat_limit=args.repeat_limit,
         rescue_calls=args.rescue_calls,
+        task_tool_calls=args.task_tool_calls,
+        argument_repeat_limit=args.argument_repeat_limit,
     )
     # Deliberately refuse to replace a frozen parent or another prepared recipe.
     with args.output.open("x", encoding="utf-8") as stream:
