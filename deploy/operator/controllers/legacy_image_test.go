@@ -570,6 +570,92 @@ func TestImageChangeAfterConfirmedSwitchRestoresReadyLegacyReplicaSet(t *testing
 	}
 }
 
+// TestFirstReconcileAfterImageRollbackRestoresReadyLegacyReplicaSet covers the
+// review follow-up on #7785: right after spec.image is rolled back, the
+// Deployment template still runs the newer image. The first reconcile must
+// already restore the ready legacy Pod spec of the requested image, not start a
+// standalone rollout that the legacy image cannot serve.
+func TestFirstReconcileAfterImageRollbackRestoresReadyLegacyReplicaSet(t *testing.T) {
+	ctx := context.Background()
+	legacyImage := "example.test/router:legacy"
+	confirmedImage := "example.test/router:confirmed"
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default", UID: types.UID("sr-uid")},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Image: vllmv1alpha1.ImageSpec{Repository: legacyImage},
+		},
+	}
+	labels := semanticRouterLabels(sr)
+	// spec.image was rolled back, but the Deployment still carries the newer
+	// image's standalone template and the marker of its confirmed switch.
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        sr.Name,
+			Namespace:   sr.Namespace,
+			UID:         types.UID("deploy-uid"),
+			Annotations: map[string]string{standaloneRequestedAnnotation: confirmedImage},
+		},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "semantic-router",
+						Image: confirmedImage,
+						Args:  []string{"-gateway=standalone"},
+					}},
+				},
+			},
+		},
+	}
+	legacyReplicaSet := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-legacy", Namespace: sr.Namespace, Labels: labels},
+		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: labels},
+			Spec: corev1.PodSpec{
+				Containers: []corev1.Container{
+					{Name: "semantic-router", Image: legacyImage, Args: []string{"-config=/etc/config.yaml"}},
+					{Name: "envoy-proxy", Image: "envoyproxy/envoy:v1.35.3"},
+				},
+			},
+		}},
+		Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
+	}
+	s := newOperatorTestScheme(t)
+	if err := controllerutil.SetControllerReference(deployment, legacyReplicaSet, s); err != nil {
+		t.Fatal(err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(sr, deployment, legacyReplicaSet, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+		}).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.reconcileDeployment(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileDeployment: %v", err)
+	}
+	got := &appsv1.Deployment{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	containers := got.Spec.Template.Spec.Containers
+	if len(containers) != 2 || containers[1].Name != "envoy-proxy" {
+		t.Fatalf("first reconcile did not restore the full legacy Pod spec: %+v", containers)
+	}
+	if containers[0].Image != legacyImage {
+		t.Fatalf("first reconcile kept the newer image: %s", containers[0].Image)
+	}
+	for _, arg := range containers[0].Args {
+		if arg == "-gateway=standalone" {
+			t.Fatalf("standalone args were applied to the rolled-back legacy image: %v", containers[0].Args)
+		}
+	}
+	if got.Annotations[standaloneRequestedAnnotation] == confirmedImage {
+		t.Fatalf("the rollback kept the marker of the newer image: %v", got.Annotations)
+	}
+}
+
 // TestRetiredEnvoyConfigKeptWhileLegacyPodTemplateMountsIt covers the follow-up
 // on issue #7485: while the Operator defers the standalone Pod template for a
 // pinned legacy image, the running template still mounts the Envoy ConfigMap.

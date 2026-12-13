@@ -252,12 +252,6 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 	if isLegacyPodTemplate(&found.Spec.Template, image) {
 		return &found.Spec.Template, nil
 	}
-	// The image changed together with the mode: the running template is the
-	// one to apply, and an older legacy ReplicaSet must not be restored.
-	if len(found.Spec.Template.Spec.Containers) > 0 &&
-		found.Spec.Template.Spec.Containers[0].Image != image {
-		return nil, nil
-	}
 	// A confirmed deliberate switch has no failed upgrade to recover from.
 	// Keep the new template even while the previous Pods are still ready.
 	if standaloneRequested {
@@ -270,7 +264,11 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 	}
 
 	// Pick the ReplicaSet with the most ready Pods so the kept template matches
-	// what the Service currently routes to.
+	// what the Service currently routes to. A ready legacy Pod of the requested
+	// image is the fallback even when the Deployment template still runs a
+	// newer image: after spec.image is rolled back, the first reconcile must
+	// restore that Pod spec instead of starting a rollout that cannot become
+	// ready.
 	var best *appsv1.ReplicaSet
 	for i := range readyLegacy {
 		rs := &readyLegacy[i]
@@ -281,10 +279,15 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 			best = rs
 		}
 	}
-	if best == nil {
-		return nil, nil
+	if best != nil {
+		return &best.Spec.Template, nil
 	}
-	return &best.Spec.Template, nil
+
+	// No ready legacy Pod of the requested image is left. Apply the desired
+	// template: an image change that arrives with the mode switch is
+	// deliberate, and a stale legacy ReplicaSet from another image must not be
+	// restored.
+	return nil, nil
 }
 
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
