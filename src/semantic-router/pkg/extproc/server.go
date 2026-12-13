@@ -847,6 +847,20 @@ func publishSnapshotState(
 	selection.SetGlobalRegistry(router.ModelSelector)
 }
 
+// ResponseStoreReady reports whether the serving router's Responses API store
+// has connected. A router without a Redis store is always ready.
+func (s *Server) ResponseStoreReady() bool {
+	if s == nil || s.service == nil {
+		return true
+	}
+	router := s.service.GetRouter()
+	if router == nil {
+		return true
+	}
+	ready := router.ResponseAPIFilter.readiness()
+	return ready == nil || ready()
+}
+
 func (s *Server) EmbeddingRuntimeState() modelruntime.EmbeddingRuntimeState {
 	if s == nil || s.service == nil {
 		return modelruntime.EmbeddingRuntimeState{}
