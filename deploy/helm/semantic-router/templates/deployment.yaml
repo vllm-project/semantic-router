@@ -41,6 +41,9 @@
 {{- if hasPrefix "/app/config/" (.mountPath | default "") -}}
 {{- $customConfigMount = true -}}
 {{- end -}}
+{{- if and $.Values.configMap.liveReload (eq (trimSuffix "/" (.mountPath | default "")) "/app/config-live") -}}
+{{- fail (printf "extraVolumeMounts entry %s must not use mountPath /app/config-live when configMap.liveReload is true: the chart mounts the live-reload ConfigMap there" (.name | default "" | quote)) -}}
+{{- end -}}
 {{- end }}
 {{- $dashboardManagement := eq (include "semantic-router.dashboardManagementEnabled" .) "true" -}}
 {{- range .Values.args -}}

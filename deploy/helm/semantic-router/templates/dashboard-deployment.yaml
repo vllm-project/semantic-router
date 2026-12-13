@@ -5,6 +5,9 @@
 {{- if not (has .Values.dashboard.persistence.accessMode (list "ReadWriteOnce" "ReadWriteOncePod")) }}
 {{- fail "dashboard.persistence.accessMode must be ReadWriteOnce or ReadWriteOncePod: the dashboard's SQLite auth/session store requires single-writer access. ReadWriteMany would allow concurrent writers and corrupt the database" }}
 {{- end }}
+{{- if and .Values.configMap.liveReload (eq (trimSuffix "/" (toString .Values.dashboard.persistence.mountPath)) "/app/config-live") }}
+{{- fail "dashboard.persistence.mountPath must not be /app/config-live when configMap.liveReload is true: the chart mounts the live-reload ConfigMap there" }}
+{{- end }}
 {{- end }}
 {{- if .Values.dashboard.enabled }}
 {{- $psc := .Values.dashboard.podSecurityContext | default dict }}

@@ -140,6 +140,56 @@ class ConfigLiveReloadTest(unittest.TestCase):
             "-config=/app/config/config.yaml", container(docs, "router")["args"]
         )
 
+    def test_live_reload_rejects_an_extra_router_mount_at_the_live_path(self):
+        for path in ("/app/config-live", "/app/config-live/"):
+            with self.subTest(path=path):
+                with self.assertRaises(AssertionError) as failure:
+                    render(
+                        {
+                            "configMap": {"liveReload": True},
+                            "extraVolumes": [{"name": "custom", "emptyDir": {}}],
+                            "extraVolumeMounts": [{"name": "custom", "mountPath": path}],
+                        }
+                    )
+                self.assertIn("extraVolumeMounts", str(failure.exception))
+                self.assertIn("/app/config-live", str(failure.exception))
+
+    def test_live_reload_rejects_dashboard_persistence_at_the_live_path(self):
+        with self.assertRaises(AssertionError) as failure:
+            render(
+                {
+                    "configMap": {"liveReload": True},
+                    "dashboard": {
+                        "enabled": True,
+                        "persistence": {
+                            "enabled": True,
+                            "mountPath": "/app/config-live",
+                        },
+                    },
+                }
+            )
+        self.assertIn("dashboard.persistence.mountPath", str(failure.exception))
+        self.assertIn("/app/config-live", str(failure.exception))
+
+    def test_the_live_path_is_free_for_other_mounts_when_live_reload_is_off(self):
+        docs = render(
+            {
+                "extraVolumes": [{"name": "custom", "emptyDir": {}}],
+                "extraVolumeMounts": [
+                    {"name": "custom", "mountPath": "/app/config-live"}
+                ],
+                "dashboard": {
+                    "enabled": True,
+                    "persistence": {"enabled": True, "mountPath": "/app/config-live"},
+                },
+            }
+        )
+        self.assertEqual(mount(container(docs, "router"), "/app/config-live")["name"], "custom")
+        self.assertEqual(
+            mount(container(docs, "dashboard"), "/app/config-live")["name"],
+            "dashboard-data",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
