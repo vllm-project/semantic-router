@@ -312,6 +312,13 @@ def test_learn_posts_no_outcome_after_a_failed_step(backend):
     assert posted == []
 
 
+def test_fetch_names_the_package_it_misses(monkeypatch, tmp_path):
+    # A None entry in sys.modules makes the import fail as a missing package does.
+    monkeypatch.setitem(sys.modules, "pandas", None)
+    with pytest.raises(SystemExit, match="needs pandas and huggingface_hub"):
+        replay.fetch_tbench(tmp_path / "runs.jsonl", ["m"], "terminus-2", 1, "rev")
+
+
 def test_tbench_rows_mark_strings_the_scrape_did_not_resolve():
     events = [
         {"src": "system", "msg": "Reply with JSON.", "tools": "None", "obs": "None"},

@@ -531,8 +531,13 @@ def fetch_tbench(
 ) -> int:
     """Write the recordings of the named models from the pinned Terminal-Bench 2.0 scrape."""
     # Only fetching needs these, so the replay itself runs on the standard library.
-    import pandas as pd  # noqa: PLC0415
-    from huggingface_hub import hf_hub_download  # noqa: PLC0415
+    try:
+        import pandas as pd  # noqa: PLC0415
+        from huggingface_hub import hf_hub_download  # noqa: PLC0415
+    except ImportError as error:
+        raise SystemExit(
+            f"fetch-tbench needs pandas and huggingface_hub ({error.name} is missing)"
+        ) from error
 
     columns = [
         "task_name",
