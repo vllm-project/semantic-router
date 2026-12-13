@@ -197,7 +197,11 @@ func (r *OpenAIRouter) readStoredResponse(ctx *RequestContext, id string) (*resp
 	if err != nil {
 		return nil, r.storedResponseError(ctx, id, err)
 	}
-	if !r.responseReader(ctx).allows(record.Origin) {
+	reader := r.responseReader(ctx)
+	if !reader.owns(record.Origin) {
+		return nil, responseObjectNotFound(id)
+	}
+	if !reader.allows(record.Origin) {
 		return nil, r.responseObjectProtocolError(ctx, responseAccessDenied())
 	}
 	return record, nil
@@ -227,8 +231,12 @@ func (r *OpenAIRouter) deleteStoredResponse(ctx *RequestContext, responseID stri
 	if f == nil || !f.enabled {
 		return responseObjectNotFound(responseID), nil
 	}
+	reader := r.responseReader(ctx)
 	err := f.store.DeleteResponseIf(ctx.TraceContext, responseID, func(origin responseapi.ResponseOrigin) error {
-		if !r.responseReader(ctx).allows(origin) {
+		if !reader.owns(origin) {
+			return responsestore.ErrNotFound
+		}
+		if !reader.allows(origin) {
 			return responseAccessDenied()
 		}
 		return nil

@@ -31,6 +31,7 @@ import {
   loadModelHubPage,
   loadMonitoringPage,
   loadPlaygroundPage,
+  loadRoutingMemoryPage,
   loadSetupWizardPage,
   loadStatusPage,
   loadTopologyPage,
@@ -73,6 +74,9 @@ const shellPageElements: Record<ShellRoutePage, React.ReactElement> = {
   requests: <RecoverableLazyRoute loader={loadInsightsPage} routeLabel="Requests" />,
   'request-record': <RecoverableLazyRoute loader={loadInsightsRecordPage} routeLabel="Request" />,
   'agent-run': <RecoverableLazyRoute loader={loadAgentRunPage} routeLabel="Agent run" />,
+  'routing-memory': (
+    <RecoverableLazyRoute loader={loadRoutingMemoryPage} routeLabel="Routing memory" />
+  ),
   evaluations: <RecoverableLazyRoute loader={loadEvaluationPage} routeLabel="Evaluations" />,
   status: <RecoverableLazyRoute loader={loadStatusPage} routeLabel="Status" />,
   logs: <RecoverableLazyRoute loader={loadLogsPage} routeLabel="Logs" />,

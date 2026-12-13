@@ -28,6 +28,7 @@ pip install -e '.[dev]'
 | `hash` | frozen dataset identity: sha256 over the raw bytes (A4) |
 | `split` | deterministic group-wise calib / dev / frozen_test split (B) |
 | `collect-replays` | pull `router_replay` records from the router management API and join them against the labeled case list (`--unlabeled` emits raw diagnostic rows) |
+| `signal-evidence` | normalize replay records into one deterministic per-request signal packet (`recipe-lab-signal-evidence-v1`) with explicit coverage exclusions |
 | `attribute` | run the E1 / decision_mismatch / E2 / E3 misroute attribution over labeled records |
 | `attribute-session` | session-aware agentic attribution: lane_flap / tool_loop_interrupted / selection_failed (sub-issue 6 P2) |
 | `bank` | build / apply the per-case, per-model answer bank (`build` / `apply` / `import`) |
@@ -226,6 +227,48 @@ Markdown delivery fails. A slower or unsuccessful fast case protects its
 score - no proposal without separating evidence, and the returned candidate
 is a development proposal that still has to earn a live verdict.
 
+## Development loop
+
+Already have a deployed recipe and independently graded development runs?
+`recipe-lab loop` drives the planning and scheduling workflow over one
+append-only development ledger:
+
+```bash
+recipe-lab loop --workspace "$WORK" record --run "$RUN" --arm speed \
+  --config "$CONFIG" --public-model "$PUBLIC" --strong "$STRONG" \
+  --hypothesis "Measure tool-result traffic on the strong model"
+recipe-lab loop --workspace "$WORK" next > "$WORK/next.json"
+recipe-lab loop --workspace "$WORK" plan-space --config "$CONFIG" \
+  --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" --anchor "$HAND_TUNED"
+recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" \
+  --anchor "$HAND_TUNED" --out-candidate "$WORK/candidate.yaml"
+recipe-lab loop --workspace "$WORK" propose --base "$PARENT" \
+  --space space.yaml --upper 8 --out candidate.yaml
+recipe-lab loop --workspace "$WORK" schedule --card card.json
+recipe-lab loop --workspace "$WORK" decision-summary --card card.json
+```
+
+`record` imports one independently graded arm behind its fingerprint; `next`
+exports development attribution with related casebook references;
+`plan-space` inventories the deployed recipe and its supported edits;
+`plan-dev` ranks candidate probes on verified request prefixes; `propose`
+materializes a bounded edit (typed `--space` values or a recipe replacement);
+`signature` measures a window edit on observed prefixes; `schedule` and
+`decision-summary` run and read back the paired whole-task experiment. The
+commands preserve sibling recipes and frozen fields, refuse assigned
+measurements without a completed schedule card, and keep report delivery on
+stderr. The workflow and its receipts are documented in
+[SCENARIOS.md](SCENARIOS.md) and [REFERENCE.md](REFERENCE.md#optimize-a-deployed-v05-recipe).
+
+## Matched-budget search evaluation
+
+To evaluate the optimizer itself, `search-preflight` checks the common search
+space and allocations. `search-enroll` reserves the three methods' trial
+slots. `search-freeze` fixes each selected configuration and the controls
+before `improver-eval` scores the held-out tasks. To evaluate a change to the
+agent's skill, `skill-replay` compares two versions on the same historical
+development evidence. [Search and evaluation guide](SEARCH.md)
+
 ## Cold start
 
 No existing config to tune? Two starter paths exist before any dataset is
@@ -409,6 +452,11 @@ recipe-lab provenance --ledger ledger.jsonl --output manifest.json
 # promotion draft from the latest PASS live record (a draft, never a merge)
 recipe-lab record-draft --ledger ledger.jsonl --output promotion-draft.md
 
+# per-request routing evidence from router replay records
+recipe-lab signal-evidence --records replays.jsonl --output signals.json
+recipe-lab signal-evidence --management-url http://127.0.0.1:8080 \
+  --output signals.json
+
 # next-round context for an agent (same input -> byte-identical output)
 recipe-lab next --spec spec.yaml --ledger ledger.jsonl \
   --symptom timeout --output next-context.md
@@ -423,6 +471,20 @@ the latest attribution summary (read through the hash-verified
 `--diagnosis` and `--symptom` inputs join diagnosis highlights and casebook
 references - casebook entries are repository reference material, never
 measurements of this run. Frozen-test case content is never exported.
+
+`signal-evidence` normalizes router replay records into one deterministic
+`recipe-lab-signal-evidence-v1` packet. Per request it keeps the matched
+decision, the selected model, the observed duration, the published signal
+values (`systemone:<question>` and `systemone:<question>:<label>`) and the
+projection scores. A record that did not carry those facts is counted under
+`coverage.excluded` with a reason instead of being read as an observed value.
+
+`rule_replay` decides a choice label only when the published values can: a
+condition-level predicate reads that option's probability, a two-option
+question with a signal predicate is an operating point, and a signal predicate
+the option fails proves a non-match. Otherwise the router matches the option
+the model chose, and the replay record publishes every option's probability but
+not the chosen key, so the condition is reported as unknown rather than guessed.
 
 ## Agent-driven loop
 

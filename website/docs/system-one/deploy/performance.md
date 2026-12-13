@@ -61,7 +61,7 @@ is not asked, and a stage with no question makes no call.
 | Setting | Bounds |
 | --- | --- |
 | A rule's or judge's `timeout_ms` | Its answer, up to 60,000 ms; else the deployment's, else 1,000 ms |
-| A deployment's `timeout_ms` | One attempt of a call to an attached or remote deployment |
+| A deployment's `timeout_ms` | One attempt of a call to an attached or remote deployment, and each failover attempt on a worker the Router starts |
 | `global.model_catalog.signal_timeout_ms` | All of a request's signals; 0 (the default) derives it from the request's own deadline |
 | An executor's `budget` | `escalate`'s deadline and calls, its `answer_check` calls included in the deadline |
 

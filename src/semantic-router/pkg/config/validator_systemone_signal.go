@@ -206,6 +206,9 @@ func validateSystemOneInput(rule SystemOneRule) error {
 	if err := validateRender(rule); err != nil {
 		return err
 	}
+	if err := validateSessionMemoryInput(rule); err != nil {
+		return err
+	}
 	switch rule.Coverage {
 	case "", SystemOneCoverageTruncate, SystemOneCoverageFull:
 	default:
@@ -262,6 +265,26 @@ func validateRender(rule SystemOneRule) error {
 		return fmt.Errorf("input.render: %s carries the user's instructions and the answers before them, never tool results; drop input.tool_results", SystemOneRenderText)
 	case rule.Question.Type == SystemOneQuestionSpan:
 		return fmt.Errorf("input.render: %s labels the text a span question locates its spans in; drop it", SystemOneRenderText)
+	}
+	return nil
+}
+
+// validateSessionMemoryInput checks a rule that reads the session's routing
+// memory: a request-stage question about the request, not a span question,
+// whose spans are places in the request.
+func validateSessionMemoryInput(rule SystemOneRule) error {
+	switch rule.Input.SessionMemory {
+	case "":
+		return nil
+	case SystemOneSessionMemorySegment:
+	default:
+		return fmt.Errorf("input.session_memory must be %s", SystemOneSessionMemorySegment)
+	}
+	switch {
+	case rule.EffectiveStage() != SystemOneStageRequest:
+		return fmt.Errorf("input.session_memory applies to a request-stage rule")
+	case rule.Question.Type == SystemOneQuestionSpan:
+		return fmt.Errorf("input.session_memory adds lines a span question would locate spans in; drop it")
 	}
 	return nil
 }

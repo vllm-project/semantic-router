@@ -69,10 +69,11 @@ and token sources in the management API configuration. Then send:
 Authorization: Bearer <token>
 ```
 
-`GET /health` remains public. Other routes enforce their assigned permission
-when bearer authentication is enabled. Configuration and replay responses can
-also redact sensitive fields unless the principal has the corresponding detail
-permission.
+`GET /health` remains public. When bearer authentication is enabled, other
+routes enforce their assigned permission. On the management port,
+`GET /v1/models` requires `config.read` and returns a catalog with
+`Cache-Control: no-store`. Configuration and replay responses can redact
+sensitive fields according to the principal's detail permission.
 
 ## Health and discovery
 
@@ -696,7 +697,7 @@ Inspect configured and loaded model and classifier resources.
 | `GET` | `/api/v1/inventory/classifier` | Get classifier information and status (secrets redacted without secret_view) |
 | `GET` | `/api/v1/inventory/embedding-models` | Get information about loaded embedding models |
 | `GET` | `/api/v1/inventory/model-runtime` | Get the model_runtime deployments: process, readiness, restarts and served model cards |
-| `GET` | `/v1/models` | OpenAI-compatible public model and Entrypoint listing |
+| `GET` | `/v1/models` | List OpenAI-compatible models visible to the caller |
 
 ### observability
 
@@ -716,6 +717,10 @@ Inspect routing replays, metrics, and management audit; submit outcome evidence.
 | `GET` | `/api/v1/observability/replays/dataset` | Export a shadow comparison dataset manifest built from the selected Router Replay records |
 | `GET` | `/api/v1/observability/replays/dataset/judge-tasks` | Build blinded pairwise judge tasks over the shadow comparison dataset |
 | `GET` | `/api/v1/observability/replays/{id}` | Read one Router Replay record |
+| `GET` | `/api/v1/observability/routing-memory/sessions` | List agent sessions with their routing memory summaries, latest activity first |
+| `GET` | `/api/v1/observability/routing-memory/sessions/{ref}` | Read one session's turns, tasks and moves as the session policy saw them |
+| `GET` | `/api/v1/observability/routing-memory/fleet` | Aggregate the window's sessions: stickiness, switching and answer calibration |
+| `GET` | `/api/v1/observability/routing-memory/mock` | A deterministic synthetic session list, session and fleet view, for building and testing clients |
 | `GET` | `/api/v1/observability/audit` | Page through this Router process's bounded management mutation audit, configuration lifecycle outcomes included; filter by action and resume after a sequence |
 | `GET` | `/api/v1/observability/plugins/context/compression/stats` | Get redacted context-compression statistics |
 
@@ -793,6 +798,7 @@ Inspect and invoke recipe-scoped prepared models, classifiers, embeddings, and r
 | `POST` | `/api/v1/diagnostics/routes/systemone` | Run a native recipe using operator classify.invoke permission; signals and the selected algorithm share one deadline and physical call ledger, with per-decision limits tightening the request ceiling; independent of public listener grants |
 | `GET` | `/api/v1/diagnostics/models` | List prepared model bindings in an explicitly selected recipe |
 | `POST` | `/api/v1/diagnostics/models/embeddings` | Run the explicitly selected prepared embedding binding at its published representation |
+| `POST` | `/api/v1/diagnostics/model-pools` | Explain declared pool roles and evidence gaps without changing routing |
 <!-- END-GENERATED-ENDPOINT-INDEX -->
 
 ### Testing the Decision Model

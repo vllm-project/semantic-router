@@ -134,7 +134,7 @@ until the selected cases are known to be isolated.
 - **masking**: the masking plugin on Chat, Responses and Anthropic, including a coding-agent tool loop whose tool results and tool call arguments reach the backend masked, scan errors that refuse the request without dispatching it, and session protection that holds a session's model, scopes subagents to their own key and releases after the idle timeout.
 - **provider-protocols**: affected-change Anthropic backend and cross-protocol matrix coverage.
 - **response-api**: affected-change memory-backed Responses API and cross-protocol matrix coverage.
-- **route-action**: decision route action for detected prompt attacks and benign traffic, and, behind `vllm-sr/response-guard`, response-direction jailbreak signal and response_guard coverage for LLM output carrying jailbreak content past the classifier's sequence window, and the streamed-response pass-through contract.
+- **route-action**: decision route action for detected prompt attacks and benign traffic, and, behind `vllm-sr/response-guard`, response-direction jailbreak signal and response_guard coverage for LLM output carrying jailbreak content past the classifier's sequence window, and the streamed-response pass-through contract; behind `vllm-sr/refusal`, response_guard block, annotate and pass outcomes for the refusal signal.
 - **image-routing**: routing on what a request's image shows through a `systemone` question with `input.image`, and decisions whose output contract generates an image, for Responses and Images API clients, on the provider mocker's System One fixture and images API.
 - **response-api-redis**: manual Redis persistence and TTL coverage.
 - **response-api-redis-cluster**: manual Redis Cluster persistence and TTL coverage.

@@ -70,6 +70,7 @@ describe('model form backend targets', () => {
         cert_file: '/etc/vllm-sr/certs/router.crt',
         key_file: '/etc/vllm-sr/certs/router.key',
       },
+      reasoning_transport: 'top_level_effort',
       engine: 'tensorrt-llm',
       metrics: { port: 8002, path: '/v2/metrics' },
     } as const

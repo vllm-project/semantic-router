@@ -33,11 +33,13 @@ translation:
 | `POST` | `/v1/systemone`、`/v1/decisions` | 原生 System One | 独立监听器上的直接决策模型或显式发布的原生配方 |
 | `GET` | `/v1/systemone/models` | 原生模型发现 | 列出该监听器发布的 System One 模型 |
 
+模型发现返回调用者可见的模型。没有可见模型时，OpenAI 格式的响应返回 `200` 和 `data: []`。目录响应带有 `Cache-Control: no-store`。
+
 `GET /v1/responses/{id}/input_items` 会把非空的存储 `instructions` 作为一个 system 消息条目，放在存储的输入条目之前。对于未改变的存储响应，重复读取时条目 ID、`first_id` 和 `last_id` 保持稳定。
 
 Engine 模式在关闭配方路由的情况下提供原生 System One 路径。在 `apis` 中列出 `systemone` 的监听器（`listeners[].apis.systemone`，可选择带上 `models`）提供原生 API；LLM API 的 `models` 不授予原生访问权限。所有 API 都使用监听器的 API 密钥，`apis.systemone.schema` 设置监听器使用的 System One schema（默认为 `vllm-sr/5.0`，或 `vllm-sr/4.0`）；参见 [System One schema](../system-one/use/schemas.md)。请求示例参见[模型运行时快速开始](../model-runtime/get-started/quickstart.md)。
 
-System One 路径可以读取经过一层 gzip 或 zstd 压缩的请求体（其他任何编码返回 `415` 和 `unsupported_media_type`），以及图像部分作为请求 `assets` 的 `multipart/form-data` 请求体。Router 在读取请求之前先解码它们，并把 JSON 请求（每个部分的图像以 `data_base64` 形式）转发给模型。在 `/v1/systemone` 上，含有失败问题的请求会整体以 `question_failed` 作答，带有该问题的 `question_error`、固定的 `reason` 和 ID（在批量请求中还带有其条目作为 `state`），而 `/v1/decisions` 会就地回答每个问题。监听器未发布的模型返回 `403` `model_not_allowed`，并列出它发布的模型。关于 assets、Box、track 和长上下文，参见 [System One 兼容性](../model-runtime/reference/http-api.md#system-one-compatibility)。
+System One 路径可以读取经过一层 gzip 或 zstd 压缩的请求体（其他任何编码返回 `415` 和 `unsupported_media_type`），以及图像部分作为请求 `assets` 的 `multipart/form-data` 请求体。Router 在读取请求之前先解码它们，并把 JSON 请求（每个部分的图像以 `data_base64` 形式）转发给模型。在 `/v1/systemone` 上，含有失败问题的请求会整体以 `question_failed` 作答，带有该问题的 `question_error`、固定的 `reason` 和 ID（在批量请求中还带有其条目作为 `state`），而 `/v1/decisions` 会就地回答每个问题。请求的模型超出监听器的授权范围时，返回 `403` `model_not_allowed`，并列出调用者可见的模型名称（如有）。关于 assets、Box、track 和长上下文，参见 [System One 兼容性](../model-runtime/reference/http-api.md#system-one-compatibility)。
 
 ### 路由 System One 请求 {#route-a-system-one-request}
 

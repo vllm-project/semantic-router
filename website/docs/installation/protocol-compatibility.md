@@ -241,6 +241,7 @@ model is never passed over for one (see
 | Multiple response candidates (`n` above 1) | Buffered only. A streamed request fails with `stream_multiple_choices` before dispatch, unless `request_params` `max_n: 1` lowers it to one choice. A Looper decision, such as Ratings, fails with the same error only when every model call it makes is refused for this reason. If any call passes this check or fails for a different reason, the decision keeps its own result | Not supported | Not supported |
 | Prompt-cache directives | Supported | Not supported | Supported |
 | Prompt cache key (`prompt_cache_key`) | Supported | Supported | Not forwarded; reported as `dropped` |
+| Prompt cache retention (`prompt_cache_retention`: `in_memory` or `24h`) | Supported | Supported | Not forwarded; reported as `dropped` |
 | Reasoning token budget | Supported extension | Not supported | Supported |
 | Seed and frequency or presence penalties | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | `top_k` sampling | Supported extension | Not forwarded; reported as `dropped` | Supported for nonnegative values; `-1` (no limit, the Messages default) is not forwarded and is reported as `dropped` |
@@ -319,7 +320,6 @@ reported.
 | `moderation` | `unsupported_moderation` | None |
 | `prediction` | `unsupported_prediction` | None |
 | `prompt_cache_options` | `unsupported_prompt_cache_options` | None |
-| `prompt_cache_retention` | `unsupported_prompt_cache_retention` | None |
 | `safety_identifier` | `unsupported_safety_identifier` | Any string: an end-user ID for the provider's abuse monitoring, which a backend doesn't use |
 | `service_tier` | `unsupported_service_tier` | `"auto"` and `"default"` |
 | `top_logprobs` | `unsupported_top_logprobs` | None |
@@ -335,8 +335,27 @@ reported.
 A Responses request's `service_tier` and `safety_identifier` follow the same
 rule. Its other top-level fields the Router can't carry, `background`,
 `context_management`, `conversation`, `max_tool_calls`, `moderation`,
-`prompt`, `prompt_cache_options`, `prompt_cache_retention` and
-`top_logprobs`, fail with `unsupported_<field>`.
+`prompt`, `prompt_cache_options` and `top_logprobs`, fail with
+`unsupported_<field>`.
+
+`prompt_cache_retention`, a prompt-cache retention hint (`in_memory` or
+`24h`), is carried like `prompt_cache_key` in both Chat Completions and
+Responses: OpenAI Chat and Responses backends receive it as sent, and an
+Anthropic Messages backend gets the request without it and a `dropped`
+diagnostic. Any other value fails with `invalid_prompt_cache_retention`.
+
+### The answer after reasoning
+
+A reasoning parser, such as vLLM's `qwen3` parser, splits a model's output at
+the closing think tag and keeps the blank line the model writes after it at the
+start of the answer. The Router drops the whitespace in front of the first
+answer text of a reply that carries reasoning, so a Chat Completions,
+Responses, or Messages client reads `Red` and not a blank line and `Red`,
+buffered or streamed. A reply without reasoning keeps its text, leading
+whitespace included, and the reasoning and tool calls are never changed.
+
+A Messages client of an `anthropic` backend that streams reasoning still gets
+the backend's frames as sent, so a separator in front of its answer stays.
 
 ### Anthropic Messages clients on other backends
 
@@ -804,6 +823,20 @@ not a requirement:
   policy. Strict routing does not change object access.
   An access denial returns `401`. Missing or expired history returns `404`,
   and an unavailable store returns a server error.
+- **Stored Responses and authenticated users.** A response stored by a
+  request with an authenticated user (the trusted user id header,
+  `global.services.authz.identity.user_id_header`, `x-authz-user-id` by
+  default) belongs to that user. Only the same user can continue it with
+  `previous_response_id`, retrieve it, list its input items or delete it.
+  Every record of a continuation is checked. Another user, and a request
+  without an authenticated user, get the answer for an unknown id
+  (`previous_response_not_found`, or `404` on the object paths), so a
+  response id reveals nothing about another user's responses. The record
+  keeps a digest of the user, not the user id. The user is read only from the
+  trusted header, never from the request body, and a standalone listener
+  keeps that header only with `listeners[].identity.trust_headers`. A response
+  stored without an authenticated user, or by an older Router, follows the
+  entrypoint rules above.
 - **Upgrades and rollback.** The Router keeps the origin in the existing
   stored JSON record. Records from older versions have no origin and are
   accessible only while every entrypoint is public. Older binaries ignore
@@ -1037,7 +1070,11 @@ tools or error translation.
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
-  successful model responses.
+  successful model responses. A provider error body that is not a readable
+  error, such as an empty one, reaches the client with the provider's HTTP
+  status and a message that names the status and what came back; the body's
+  text is not repeated, since a provider may echo the prompt there, and Router
+  Replay keeps it when response capture is on.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
   interpreted as null with a bounded compatibility diagnostic. This applies to
   buffered Messages, `message_start.message`, and `message_delta.delta`.

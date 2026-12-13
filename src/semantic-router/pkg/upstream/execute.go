@@ -177,5 +177,6 @@ func RequestFromCall(call *routing.Call, listener string) *Request {
 		Listener:              listener,
 		Reliability:           call.Reliability,
 		ResponseStartDeadline: call.ResponseStartDeadline,
+		Started:               call.Started,
 	}
 }

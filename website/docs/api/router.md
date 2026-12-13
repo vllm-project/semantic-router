@@ -31,6 +31,10 @@ queries. See [Router management API](./apiserver).
 | `POST` | `/v1/systemone`, `/v1/decisions` | Native System One | Direct decision models or explicitly published native recipes on a standalone listener |
 | `GET` | `/v1/systemone/models` | Native model discovery | Lists that listener's published System One models |
 
+Model discovery returns the models visible to the caller. An empty listing
+returns `200` with `data: []` in the OpenAI response format. Catalog responses
+carry `Cache-Control: no-store`.
+
 `GET /v1/responses/{id}/input_items` includes nonempty stored `instructions` as a
 system-message item before the stored input items. Item IDs, `first_id`, and
 `last_id` remain stable across repeated reads of an unchanged stored response.
@@ -52,8 +56,8 @@ request, with each part's image as `data_base64`, to the model. On
 `/v1/systemone` a request with a failed question is answered as a whole with
 `question_failed`, the question's `question_error`, fixed `reason` and ID
 (in a batch, also its entry as `state`), while `/v1/decisions` answers each
-question in place. A model the listener does
-not publish returns `403` `model_not_allowed` with the models it does publish.
+question in place. When a model is outside the listener's grant, it returns
+`403` `model_not_allowed` and includes any model names visible to the caller.
 See [System One compatibility](../model-runtime/reference/http-api.md#system-one-compatibility)
 for assets, Box, track and long context.
 

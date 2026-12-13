@@ -109,6 +109,14 @@ instructions and assistant replies are not read as attack evidence. It also
 reads what `global.router.routing_input` removes from the routing text, so a
 fake memory block or runtime-context turn cannot hide an attack.
 
+On a recipe with
+[`hold_decision_on_tool_turns`](../../learning/protection.md#hold-the-decision-on-tool-turns),
+a rule with `input.tool_results` that decisions read only by whether it
+matches does not end the hold: it runs on each held tool turn, on that step's
+results, and a turn it flags is evaluated in full, as any request is. A rule
+a condition reads by `predicate` or `label`, or a projection reads, routes by
+the tool results, and the recipe evaluates every tool turn.
+
 The question reads its whole input. An input longer than one of the
 deployment's `scan_window`s, a long pasted document or a long tool output, is
 read in overlapping windows, the tail first, then the head, then the middle by

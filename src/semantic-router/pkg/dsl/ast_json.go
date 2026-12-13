@@ -40,6 +40,9 @@ type EntrypointDeclJSON struct {
 	// AllowLossyTranslation is absent when the entrypoint takes the global
 	// accepted losses.
 	AllowLossyTranslation *[]string `json:"allowLossyTranslation,omitempty"`
+	// ReasoningEffortPolicy is absent when the entrypoint takes the global
+	// policy.
+	ReasoningEffortPolicy string `json:"reasoningEffortPolicy,omitempty"`
 }
 
 // RecipeDeclJSON is the JSON form of one isolated recipe program.
@@ -271,6 +274,7 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 			Pos:         entrypoint.Pos,
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	for _, recipe := range prog.Recipes {

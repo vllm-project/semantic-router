@@ -141,6 +141,12 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			c.addError(entrypoint.Pos, "ENTRYPOINT api must be chat or systemone, got %q", entrypoint.API)
 			continue
 		}
+		switch entrypoint.ReasoningEffortPolicy {
+		case "", config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever:
+		default:
+			c.addError(entrypoint.Pos, "ENTRYPOINT reasoning_effort_policy must be %s, %s or %s, got %q",
+				config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever, entrypoint.ReasoningEffortPolicy)
+		}
 		if entrypoint.Default {
 			switch {
 			case api != config.ChatAPI:
@@ -174,6 +180,7 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			MemoryModel: entrypoint.MemoryModel,
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	switch {

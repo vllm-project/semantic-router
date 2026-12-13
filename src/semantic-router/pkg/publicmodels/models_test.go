@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
@@ -37,6 +38,46 @@ func TestEntrypointsOnlyCatalogListsOnlyExplicitChatAliases(t *testing.T) {
 	cfg.Entrypoints = append(cfg.Entrypoints, config.EntrypointMapping{ModelNames: []string{"company/chat"}, Recipe: "other"})
 	if data := NewOpenAIModelList(cfg, 123).Data; len(data) != 1 || data[0].ID != "company/chat" {
 		t.Fatalf("catalog with one explicit chat entrypoint = %#v", data)
+	}
+}
+
+func TestClientCatalogHidesAnUncompiledEntrypointEvenIfItsBackendSharesTheName(t *testing.T) {
+	cfg := &config.RouterConfig{
+		RouterOptions: config.RouterOptions{ListBackendModels: true},
+		BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{"private": {}, "backend": {}}},
+		Entrypoints: []config.EntrypointMapping{
+			{ModelNames: []string{"public"}, Recipe: config.DefaultRecipeName},
+			{ModelNames: []string{"private"}, Recipe: config.DefaultRecipeName, ClientAuth: &config.EntrypointClientAuth{
+				Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{"PRIVATE_KEY"},
+			}},
+		},
+	}
+	policy, problems := clientauth.Compile(cfg.Entrypoints, false, func(string) (string, bool) { return "fixture-key", true })
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	for _, tc := range []struct {
+		name           string
+		served, active *clientauth.Policy
+		want           []string
+	}{
+		{"startup", nil, nil, []string{"public", "backend"}},
+		{"publishing", nil, policy, []string{"public", "backend"}},
+		{"activated", policy, policy, []string{"public", "private", "backend"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := NewClientOpenAIModelList(cfg, 0, tc.served, tc.active, "Bearer fixture-key")
+			var names []string
+			for _, model := range list.Data {
+				names = append(names, model.ID)
+				if model.ID == "private" && model.Routing.Source != config.EntrypointExplicit {
+					t.Fatalf("private model listed as a backend: %+v", model)
+				}
+			}
+			if !reflect.DeepEqual(names, tc.want) {
+				t.Fatalf("listed %v, want %v", names, tc.want)
+			}
+		})
 	}
 }
 

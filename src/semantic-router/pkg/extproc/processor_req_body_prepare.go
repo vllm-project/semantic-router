@@ -71,6 +71,9 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 		ctx,
 	)
 	if refusal := r.contextAdmissionRefusal(ctx); refusal != nil {
+		// The count runs beside the signals, so the decision may or may not
+		// have finished; the refusal is the same either way.
+		ctx.refusedBeforeRouting = true
 		logRoutingFailure(ctx, "context_window_exceeded", routingFailureContextLength.code, refusal)
 		return requestDecisionState{}, r.routingFailureResponse(ctx, refuseForLength(refusal, ctx.SourceFormat))
 	}

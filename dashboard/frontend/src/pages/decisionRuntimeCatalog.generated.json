@@ -598,10 +598,16 @@
       "backbone": "ultravbert",
       "minMemoryGiB": 6,
       "parameters": 254681857,
-      "questionTypes": [],
-      "modalities": [],
+      "questionTypes": [
+        "choice",
+        "noul"
+      ],
+      "modalities": [
+        "text",
+        "image"
+      ],
       "spanHeads": [],
-      "summary": ""
+      "summary": "A CPU-friendly encoder that reads images: it answers choice and noul questions about a state and up to three images. It answers no span or score questions, and needs PyTorch 2.12 or newer."
     },
     {
       "id": "vllm-sr/vela3-flash",

@@ -12,6 +12,9 @@ import (
 type ResponseOrigin struct {
 	Entrypoint string `json:"entrypoint,omitempty"`
 	Model      string `json:"model,omitempty"`
+	// Owner is a digest of the authenticated user that stored the response,
+	// empty when the request had none. Only that user reads an owned record.
+	Owner string `json:"owner,omitempty"`
 }
 
 // UnmarshalJSON distinguishes an absent legacy field from a damaged origin.

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -693,19 +692,31 @@ func (s *ClassificationAPIServer) activeConfigDocumentHash() string {
 // asynchronous behavior.
 //
 // generatedDocument is the document this write just persisted. On a
-// Kubernetes ConfigMap target, runtimePath is a read-only mount that this
-// write never touches, so hashing it and comparing against the active
+// Kubernetes ConfigMap subPath mount, runtimePath is a read-only mount that
+// this write never touches, so hashing it and comparing against the active
 // runtime would find the old, unrelated match and falsely report "active"
 // (review on #3814). Report the honest "persisted" status instead, hashing
 // the document that was actually written rather than the untouched file.
+//
+// A live-reload deployment mounts the ConfigMap as a directory the kubelet
+// refreshes in place, so a write does reach the running Router, after the
+// sync. Watch the written document's hash rather than the mounted file, which
+// still holds the previous revision until that sync lands.
 func (s *ClassificationAPIServer) waitForRuntimeConfigActivation(runtimePath string, generatedDocument []byte, afterAttempt uint64) (string, string) {
-	if _, ok := configwriter.ConfigMapTargetFromEnv(); ok {
+	_, kubernetesTarget := configwriter.ConfigMapTargetFromEnv()
+	if kubernetesTarget && !configwriter.ConfigLiveReloadEnabled() {
 		return configDocumentETagHash(generatedDocument), "persisted"
 	}
 
-	runtimeHash, err := configFileHash(runtimePath)
-	if err != nil {
-		return "", "unknown"
+	runtimeHash := ""
+	if kubernetesTarget {
+		runtimeHash = configDocumentETagHash(generatedDocument)
+	} else {
+		hash, err := configFileHash(runtimePath)
+		if err != nil {
+			return "", "unknown"
+		}
+		runtimeHash = hash
 	}
 	if s.runtimeRegistry == nil {
 		return runtimeHash, "unknown"
@@ -831,37 +842,5 @@ func writeConfigAtomicallyIfUnchanged(configPath string, expected, yamlBytes []b
 
 // writeConfigFileAtomically writes via a temp file and rename, and fails on a rename error instead of falling back to a non-atomic direct write.
 func writeConfigFileAtomically(configPath string, yamlBytes []byte) error {
-	tmpConfigFile := configPath + ".tmp"
-	tmpFile, err := os.OpenFile(tmpConfigFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	err = config.KeepReplacedFileMode(tmpFile, configPath)
-	if err == nil {
-		_, err = tmpFile.Write(yamlBytes)
-	}
-	if err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := atomicRename(tmpConfigFile, configPath); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	// Best-effort: fsync the directory too so the rename is durable, not just the bytes.
-	if dir, derr := os.Open(filepath.Dir(configPath)); derr == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	return config.WriteFileAtomically(configPath, yamlBytes, atomicRename)
 }

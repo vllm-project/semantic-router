@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "68519cf498b94c947cf4c7cd9a2800a41276dea6"
+  source_commit: "1d0cf50836e65781e08bbb4c2c6c4d9ec5c83929"
   source_file: "docs/tutorials/learning/overview.md"
   outdated: false
 ---
@@ -89,6 +89,8 @@ global:
 ```
 
 共享存储是可选的。请求时读取使用严格超时，并失败开放到有界本地存储。响应侧更新会把同一快照写入 Redis，以便另一副本恢复对话防护状态。
+
+共享存储还保存 Router 对交给会话客户端的回复所记住的内容：每个短工具调用 ID 背后的提供方 ID、为每段推理签名的模型、被保持轮次的故障转移，以及最近一次服务每个 `prompt_cache_key` 的模型。每个 Router 都会写入这些内容，并在本地未命中时读取其他 Router 写入的内容，因此会话的下一个请求可以到达任何副本。`address` 可以留给共享连接 [`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection)，它可以跟随 Sentinel 主节点。
 
 决策局部控制应保持稀疏。大多数决策继承全局行为：
 

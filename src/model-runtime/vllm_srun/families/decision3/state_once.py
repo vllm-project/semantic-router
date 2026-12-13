@@ -47,6 +47,7 @@ from ...errors import (
 )
 from ...plugins.base import BranchBatch, Expired, ForwardBatch, ImageInputs, VideoInputs
 from ...plugins.decisions import RequestPlan
+from ...scheduler import yielding
 from ...systemone import QUESTION_TYPES, read_question, track_rate, valid_state
 from . import composed, prompt
 from . import images as img
@@ -1001,6 +1002,7 @@ class StateOnceModel(Decision3Model):
         layouts, where it is a joined row of its own.
         """
         captured = self._graph_captures()
+        paused = yielding.paused()
         started = time.perf_counter()
         own = [index for index, item in enumerate(items) if item.block_images]
         if own:
@@ -1028,9 +1030,11 @@ class StateOnceModel(Decision3Model):
         tokens = sum(
             item.cost if item.cost is not None else len(item.ids) for item in items
         )
-        # A forward that captured a graph ran its body several times: not what its tokens cost.
+        # A forward that captured a graph ran its body several times, so its time is not what its
+        # tokens cost; one that paused (``scheduler.yielding``) counts its own time.
         if tokens and self._graph_captures() == captured:
-            sample = (time.perf_counter() - started) / tokens
+            seconds = time.perf_counter() - started - (yielding.paused() - paused)
+            sample = seconds / tokens
             for lane in {self.lane(item) for item in items}:
                 self._token_seconds[lane] += COST_SMOOTHING * (
                     sample - self._token_seconds[lane]
