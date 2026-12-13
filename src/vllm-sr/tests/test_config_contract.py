@@ -101,7 +101,11 @@ def test_text_state_keys_load_for_systemone_and_application_rules():
 
 def test_systemone_pairs_completed_calls_and_selects_active_failures():
     question = {"type": "noul", "instructions": "Does a failed check remain?"}
-    for operand in ({"recent_tool_calls": 2}, {"active_tool_failures": True}):
+    for operand in (
+        {"recent_tool_calls": 2},
+        {"active_tool_failures": True},
+        {"task_tool_calls": 12},
+    ):
         rule = SystemOneRule(
             name="check", question=question, input={"request": False, **operand}
         )
@@ -110,8 +114,11 @@ def test_systemone_pairs_completed_calls_and_selects_active_failures():
     for invalid in (
         {"input": {"recent_tool_calls": -1}},
         {"input": {"recent_tool_calls": 33}},
+        {"input": {"task_tool_calls": -1}},
+        {"input": {"task_tool_calls": 33}},
         {"input": {"active_tool_failures": True, "render": "text"}},
         {"input": {"recent_tool_calls": 2}, "stage": "response"},
+        {"input": {"task_tool_calls": 12}, "stage": "response"},
     ):
         with pytest.raises(ValueError):
             SystemOneRule(name="check", question=question, **invalid)
@@ -125,6 +132,33 @@ def test_systemone_pairs_completed_calls_and_selects_active_failures():
             },
             input={"recent_tool_calls": 2},
         )
+
+
+def test_systemone_local_failure_review_is_exclusive_and_preserved():
+    question = {"type": "noul", "instructions": "Does this result report a failure?"}
+    local = {"request": False, "tool_failure_review": True}
+    rule = SystemOneRule(name="local", question=question, input=local)
+    assert rule.model_dump(exclude_unset=True)["input"] == local
+    for extra in (
+        {"request": None},
+        {"history": True},
+        {"history_turns": 1},
+        {"previous_turns": 1},
+        {"tool_results": True},
+        {"recent_tool_calls": 2},
+        {"task_tool_calls": 12},
+        {"active_tool_failures": True},
+        {"session_memory": "segment"},
+        {"image": True},
+    ):
+        with pytest.raises(ValueError, match="exclusive"):
+            SystemOneRule(name="local", question=question, input={**local, **extra})
+    for invalid in (
+        {"input": {**local, "render": "text"}},
+        {"input": local, "stage": "response"},
+    ):
+        with pytest.raises(ValueError):
+            SystemOneRule(name="local", question=question, **invalid)
 
 
 def test_ladder_keys_survive_the_cli():

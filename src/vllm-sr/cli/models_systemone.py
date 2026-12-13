@@ -129,7 +129,11 @@ class SystemOneInput(BaseModel):
     recent_tool_calls: int | None = Field(
         default=None, ge=0, le=MAX_SYSTEMONE_RECENT_TOOL_CALLS
     )
+    task_tool_calls: int | None = Field(
+        default=None, ge=0, le=MAX_SYSTEMONE_RECENT_TOOL_CALLS
+    )
     active_tool_failures: bool | None = None
+    tool_failure_review: bool | None = None
     # Media parts; the answering deployment must declare the input modality.
     image: bool = False
     audio: bool = False
@@ -147,7 +151,40 @@ class SystemOneInput(BaseModel):
 
     @property
     def reads_tool_evidence(self) -> bool:
-        return bool(self.recent_tool_calls or self.active_tool_failures)
+        return bool(
+            self.recent_tool_calls
+            or self.task_tool_calls
+            or self.active_tool_failures
+            or self.tool_failure_review
+        )
+
+    @model_validator(mode="after")
+    def validate_local_review(self):
+        if self.tool_failure_review and (
+            self.request is not False
+            or any(
+                (
+                    self.history,
+                    self.history_turns,
+                    self.previous_turns,
+                    self.answer,
+                    self.context,
+                    self.tool_results,
+                    self.recent_tool_calls,
+                    self.task_tool_calls,
+                    self.active_tool_failures,
+                    self.session_memory,
+                    self.image,
+                    self.audio,
+                    self.video,
+                )
+            )
+        ):
+            raise ValueError(
+                "input.tool_failure_review is exclusive: set request: false "
+                "and leave other inputs unset"
+            )
+        return self
 
 
 def turnless_input_error(reads, stage: str | None) -> str | None:
