@@ -87,7 +87,7 @@ global:
 | `value_usd` | `1` | 一条指令一次解决的价值，用来权衡质量与花费。 |
 | `decisions[].session_policy.value_usd` | `value_usd` | 某个决策匹配的指令的同一价值，例如代码比闲聊更高。 |
 | `margin_usd` | `0.02` | 其他动作的得分必须比 keep 高出多少。 |
-| `failover.enabled`、`failover.cooldown_seconds` | `false`、`600` | 在服务端错误后让会话切换到其他厂商，并在这段时间内避开该厂商；见[服务端错误后的故障转移](#failover-after-a-server-error)。 |
+| `failover.enabled`、`failover.cooldown_seconds` | `false`、`600` | 服务端错误后先对路由到的模型重试一次，再让会话切换到其他厂商；十分钟内第二次出错后在这段时间内避开该厂商（首次出错后避开一分钟）；见[服务端错误后的故障转移](#failover-after-a-server-error)。 |
 | `fresh_gate.calibration_id`、`score_threshold`、`type_threshold`、`code_harnesses` | 无、无、`0.5`、无 | 起步门槛的标定：让编码工作从门槛模型起步的最低分数、任务类型答案判为 `code` 所需的把握，以及其指令算作编码工作的 harness；见[新任务的起步门槛](#the-fresh-gate)。 |
 | `decisions[].session_policy.mode` | `mode` | 某个决策所匹配指令的策略模式，例如只在一个 A/B 组的决策上用 `apply`，其余决策仍为 observe。 |
 | `decisions[].session_policy.fresh_gate` | 无 | 为某个决策开启起步门槛：它的 `mode`（`observe` 或 `apply`）、门槛通过的新任务起步的 `model`，以及其余新任务起步的 `otherwise` 模型。 |
@@ -257,10 +257,15 @@ global:
 
 网关某条路由后面的一个模型返回空的 500 时，同一请求在这条路由的其他模型上往往也会这样失败。开启 `session_policy.failover.enabled` 后，Router 会为它记住的会话据此处理：
 
+- **先对路由到的模型重试一次。** 路由到的模型的调用若在任何回答字节之前失败（返回空响应体的服务端错误，例如网关快速返回的空 500，或者后端拒绝或重置了连接），会在 250 毫秒后、在请求的预算之内，对同一模型和同一发布方再发一次，然后才会回退。重试成功时，会话留在路由到的模型上，也不开始冷却期；重试失败时，按下文回退。重试是回退链的第二次尝试，计入回退的 `max_attempts`。等待回答超时的调用不会重试。
 - **请求的回退**先尝试另一个厂商的候选，按与失败步骤的阶梯距离由近到远，然后按决策的顺序尝试其余候选。模型的厂商是其模型卡的发布方（`providers.models[].publisher`，或其目录卡片的发布方），所以一个厂商的错误不会影响同一条网关路由后面的其他厂商。模型卡未写发布方的模型，以其后端（即其熔断器所统计的那个）作为厂商。LoRA 适配器的模型卡是其基础模型的；由于多个基础模型可能声明同名的适配器，一次错误计入实际处理它的模型卡和后端。
-- **会话在 `cooldown_seconds` 内避开该厂商**：落到该厂商的选择会移到决策阶梯上另一厂商、阶梯距离最近的候选；持有在该厂商某个模型上的指令不会被放回去。被硬锁定的选择不会移动。
+- **会话避开该厂商**：首次服务端错误后避开一分钟；若该厂商在上次错误后十分钟内再次出错，则避开 `cooldown_seconds`。因此一次偶发的抖动只会让会话在回退模型上停留约一分钟。同一请求在同一厂商上的多次错误只计一次；短于一分钟的 `cooldown_seconds` 按设定值生效。冷却期内，落到该厂商的选择会移到决策阶梯上另一厂商、阶梯距离最近的候选；持有在该厂商某个模型上的指令不会被放回去。被硬锁定的选择不会移动。
+- **会话回到它的锚点。** 回退的回答会记下它从哪个模型接过这条指令：指令被持有的模型，或它被路由到的模型。这条指令的工具轮次留在回答的模型上，所以一个循环只会遇到一次失败，而不是每个轮次一次。该厂商冷却期结束后的第一条指令，只要会话仍在回答的模型上，就会回到锚点；在此之前，会话策略按锚点的步骤打分。没有开启故障转移时，受保护的会话在下一条指令就回到锚点。
 - 当回退的回答持有当前步骤时，记忆中的当前步骤记为 `how: failover`。
-- Replay 在 `session_policy.failover` 下记录故障转移做了什么：开始避开的厂商（`avoided`）、是否重排了回退链（`reordered`），以及被移动的选择（`moved`，含 `vendor`、`from` 和 `to`）。
+- **Replay 记录故障转移做了什么。**
+  - 被移动的选择记在 `session_policy.failover.moved` 下，含 `vendor`、`from` 和 `to`。
+  - 请求的回退结果记录响应返回过程中发生的事：对路由到的模型的重试（`retry_same_model`，也记在其执行记录中的那次尝试上）、锚点（`anchor_model`、`anchor_effort`）以及回答的模型（`served_by_fallback`）、会话开始避开的厂商及其冷却期（`avoided`），以及回退链是否被重排（`reordered`）。
+  - 回到锚点的指令记为 `session_action: restore_anchor`，`session_reason` 为 `vendor_cooled_down`，未开启故障转移时为 `new_instruction`；仍被避开锚点的指令记为 `session_reason: anchor_cooling_down`。
 
 与策略的 observe 模式不同，故障转移会改变路由，所以默认关闭。哪些状态码会触发回退仍由回退策略的 `retryable_status_codes` 决定：故障转移只决定回退尝试候选的顺序，也只有触发了回退的服务端错误才会开始冷却期。要让空的 500 触发故障转移，请把 `500` 列进去。
 

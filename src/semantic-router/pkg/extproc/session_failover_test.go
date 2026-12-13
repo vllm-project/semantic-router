@@ -234,7 +234,9 @@ func TestAnAttemptCountsTheCardThatServedIt(t *testing.T) {
 		session := &routingSession{router: router, ctx: ctx, clientHeader: routing.Header{
 			{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: "content-type", Value: "application/json"},
 		}}
-		_, err := session.Fallback().Next(context.Background(), routing.Outcome{Route: "shared", Status: http.StatusServiceUnavailable, Duration: time.Millisecond})
+		_, err := session.Fallback().Next(context.Background(), routing.Outcome{
+			Route: "shared", Status: http.StatusServiceUnavailable, Body: []byte(`{"error":{"message":"overloaded"}}`), Duration: time.Millisecond,
+		})
 		require.NoError(t, err, "publishers %v", publishers)
 
 		failed, other := "Publisher of base-b", "Publisher of base-a"
