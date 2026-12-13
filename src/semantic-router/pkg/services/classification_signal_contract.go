@@ -9,6 +9,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	modelselection "github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
@@ -43,6 +44,12 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 
 	wantTrace := req.Options != nil && req.Options.Trace
 	input.requestFacts.Context = ctx
+	signalFacts := input.requestFacts
+	if input.semanticRequest != nil && len(classifier.Config.ContextRules) > 0 {
+		// Live context signals count input on the decoded request. Keep the
+		// envelope estimate for callers that supply shapes the codec cannot decode.
+		signalFacts.ContextTokenFloor = llmprotocol.EstimateInput(input.semanticRequest).Tokens
+	}
 	signals := classifier.EvaluateAllSignalsWithRequestFacts(
 		input.evaluationText,
 		input.contextText,
@@ -55,7 +62,7 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 		nil,
 		input.conversationFacts,
 		input.imageURL,
-		input.requestFacts,
+		signalFacts,
 	)
 
 	var decisionResult *decision.DecisionResult
@@ -114,6 +121,13 @@ func (s *ClassificationService) populateEvalModelSelection(
 		return
 	}
 	demand, _ := modelselection.EffectiveCandidateDemand(input.semanticRequest, decisionResult.Decision)
+	contextTokens, reserveTokens := input.requestFacts.ContextTokenFloor, input.requestFacts.ContextReserveTokens
+	if input.semanticRequest != nil {
+		// Live routing estimates the decoded request's input, without the
+		// output limit.
+		estimate := llmprotocol.EstimateInput(input.semanticRequest)
+		contextTokens, reserveTokens = estimate.Tokens, estimate.ReserveTokens
+	}
 	selection := selector.SelectModelForEval(EvalModelSelectionInput{
 		Context:           input.requestFacts.Context,
 		PreviewContext:    previewContext,
@@ -124,9 +138,9 @@ func (s *ClassificationService) populateEvalModelSelection(
 		Decision:          decisionResult.Decision,
 		Query:             input.currentUserText,
 		Category:          evalDecisionCategory(decisionResult.MatchedRules),
-		ContextTokenCount: input.requestFacts.ContextTokenFloor,
+		ContextTokenCount: contextTokens,
 		// A refusal does not count the estimate's reserves.
-		ContextReserveTokens: input.requestFacts.ContextReserveTokens,
+		ContextReserveTokens: reserveTokens,
 	})
 	response.SelectedModel = selection.SelectedModel
 	response.SelectionStatus = selection.Status

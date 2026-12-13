@@ -23,12 +23,13 @@ func (c *Classifier) sendSystemOneFailover(ctx context.Context, call *systemOneC
 		if stopped := ctx.Err(); stopped != nil {
 			return systemOneCallResult{}, stopped
 		}
-		response, err = c.sendFailoverAttempt(ctx, deployment, call, request, i > 0)
+		var imagesLeftOut bool
+		response, imagesLeftOut, err = c.sendFailoverAttempt(ctx, deployment, call, request, i > 0)
 		if !answersGivenUp(ctx) {
 			metrics.RecordSystemOneSignalFailoverAttempt(deployment, call.rules[0].rule.EffectiveStage(), i > 0, modelservice.ErrorReason(err))
 		}
 		if err == nil {
-			return systemOneCallResult{response: response, answeredBy: deployment}, nil
+			return systemOneCallResult{response: response, answeredBy: deployment, imagesLeftOut: imagesLeftOut}, nil
 		}
 		if !modelservice.CanFailOverDecision(err) {
 			break
@@ -52,7 +53,7 @@ func decisionFailoverContext(ctx context.Context, rules []askedRule) (context.Co
 	return context.WithTimeout(ctx, timeout)
 }
 
-func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string, call *systemOneCall, request modelservice.Request, backup bool) (modelservice.Response, error) {
+func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string, call *systemOneCall, request modelservice.Request, backup bool) (modelservice.Response, bool, error) {
 	resource := c.Config.ModelDeployments[deployment]
 	if backup {
 		// The stage expects this participant to ask the primary only. Mark it
@@ -66,9 +67,11 @@ func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string,
 		limit, headShare := c.routingViewBudget(deployment)
 		request = boundedState(request, limit, headShare)
 	}
+	images, imagesLeftOut := c.newestImages(deployment, request.Images)
+	request.Images = images
 	request.MaxTokens = resource.ScanBudget()
 	if err := c.checkFailoverMedia(deployment, request); err != nil {
-		return modelservice.Response{}, err
+		return modelservice.Response{}, false, err
 	}
 	timeout := resource.CallTimeout()
 	if timeout == 0 {
@@ -78,9 +81,9 @@ func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string,
 	defer cancel()
 	response, err := c.askDecisionDeployment(attempt, deployment, request)
 	if err == nil && attempt.Err() != nil {
-		return modelservice.Response{}, attempt.Err()
+		return modelservice.Response{}, false, attempt.Err()
 	}
-	return response, err
+	return response, imagesLeftOut, err
 }
 
 // An attached card can arrive after preparation. Do not silently drop media

@@ -130305,6 +130305,344 @@ const builtInCatalogJSON = `{
     {
       "auth": {
         "header": "Authorization",
+        "prefix": "Bearer",
+        "strategy": "bearer"
+      },
+      "category": "model_api",
+      "conformance": {
+        "status": "unverified"
+      },
+      "default_base_url": "https://inference.baseten.co/v1",
+      "default_protocol": "openai/chat-completions@1",
+      "description": "Open models through Baseten Model APIs.",
+      "display_name": "Baseten",
+      "id": "baseten",
+      "models": [
+        {
+          "catalog": "deepseek/deepseek-v4.1-flash",
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.007,
+            "completion_per_1m": 1.2,
+            "currency": "USD",
+            "prompt_per_1m": 0.3
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "deepseek/deepseek-v4-pro",
+          "id": "deepseek-ai/DeepSeek-V4-Pro-0813",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.132,
+            "completion_per_1m": 3.96,
+            "currency": "USD",
+            "prompt_per_1m": 1.32
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "deepseek/deepseek-v4-flash",
+          "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.028,
+            "completion_per_1m": 0.26,
+            "currency": "USD",
+            "prompt_per_1m": 0.13
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "zai/glm-5.2",
+          "id": "zai-org/GLM-5.2",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.14,
+            "completion_per_1m": 4.4,
+            "currency": "USD",
+            "prompt_per_1m": 1.4
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_efforts": [
+            "high",
+            "max"
+          ],
+          "reasoning_modes": [
+            "enabled"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "zai/glm-5.3",
+          "id": "zai-org/GLM-5.3",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.14,
+            "completion_per_1m": 4.4,
+            "currency": "USD",
+            "prompt_per_1m": 1.4
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "zai/glm-5.3-flash",
+          "id": "zai-org/GLM-5.3-Flash",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.03,
+            "completion_per_1m": 0.5,
+            "currency": "USD",
+            "prompt_per_1m": 0.15
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "moonshot/kimi-k3",
+          "id": "moonshotai/Kimi-K3",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.3,
+            "completion_per_1m": 15.0,
+            "currency": "USD",
+            "prompt_per_1m": 3.0
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "restrictions": {
+            "input_modalities": [
+              "text",
+              "image"
+            ]
+          },
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "moonshot/kimi-k3.1-pro",
+          "id": "moonshotai/Kimi-K3.1-Pro",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.2,
+            "completion_per_1m": 10.0,
+            "currency": "USD",
+            "prompt_per_1m": 2.0
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "restrictions": {
+            "input_modalities": [
+              "text",
+              "image"
+            ]
+          },
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "meta/muse-spark-open",
+          "id": "meta-models/muse-spark-open",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.15,
+            "completion_per_1m": 4.25,
+            "currency": "USD",
+            "prompt_per_1m": 1.25
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "restrictions": {
+            "input_modalities": [
+              "text",
+              "image",
+              "audio"
+            ]
+          },
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "nvidia/nemotron-3.5-super-vl",
+          "id": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.04,
+            "completion_per_1m": 0.5,
+            "currency": "USD",
+            "prompt_per_1m": 0.2
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_efforts": [
+            "high"
+          ],
+          "reasoning_modes": [
+            "enabled"
+          ],
+          "relationship": "managed_cloud",
+          "restrictions": {
+            "input_modalities": [
+              "text",
+              "image"
+            ]
+          },
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "nvidia/nemotron-3-ultra",
+          "id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.12,
+            "completion_per_1m": 2.4,
+            "currency": "USD",
+            "prompt_per_1m": 0.6
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_efforts": [
+            "high"
+          ],
+          "reasoning_modes": [
+            "enabled"
+          ],
+          "relationship": "managed_cloud",
+          "restrictions": {
+            "context_window_size": 262144
+          },
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "openai/gpt-oss-120b",
+          "id": "openai/gpt-oss-120b",
+          "lifecycle": "active",
+          "pricing": {
+            "completion_per_1m": 0.5,
+            "currency": "USD",
+            "prompt_per_1m": 0.1
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        },
+        {
+          "catalog": "reflection/beam-1.0",
+          "id": "reflection/Beam-1.0",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.04,
+            "completion_per_1m": 1.2,
+            "currency": "USD",
+            "prompt_per_1m": 0.4
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://www.baseten.co/pricing",
+            "status": "claimed",
+            "verified_at": "2026-12-12"
+          }
+        }
+      ],
+      "presentation": {
+        "logo": "monogram",
+        "monochrome": true,
+        "monogram": "B"
+      },
+      "protocols": [
+        "openai/chat-completions@1"
+      ],
+      "reasoning_transport": "top_level_effort",
+      "support_tier": "compatible",
+      "supported_operations": [
+        "openai/chat-completions@1#create",
+        "openai/chat-completions@1#list_models"
+      ]
+    },
+    {
+      "auth": {
+        "header": "Authorization",
         "injected_header": "x-user-bedrock-key",
         "prefix": "Bearer",
         "strategy": "bearer"
@@ -131433,7 +131771,8 @@ const builtInCatalogJSON = `{
       },
       "category": "private_runtime",
       "conformance": {
-        "status": "unverified"
+        "status": "live_verified",
+        "verified_at": "2026-12-02"
       },
       "default_protocol": "openai/chat-completions@1",
       "description": "Connect a private LM Studio endpoint.",

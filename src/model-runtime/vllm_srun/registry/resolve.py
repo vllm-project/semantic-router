@@ -12,7 +12,6 @@ the environment or the Hugging Face token file, never from arguments.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import time
@@ -22,6 +21,7 @@ from pathlib import Path
 from ..errors import PackageError
 from ..plugins.base import PackageRef
 from . import builtin
+from .artifacts import read_json
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 SHORT_REVISION = re.compile(r"[0-9a-f]{7,39}\Z")
@@ -95,7 +95,7 @@ def download(
     manifest_path = root / "MODEL_MANIFEST.json"
     if not manifest_path.is_file():
         return root
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = read_json(manifest_path)
     files = manifest.get("files_sha256") if isinstance(manifest, dict) else None
     if not isinstance(files, dict) or not files:
         raise PackageError(f"{repo_id}@{revision}: MODEL_MANIFEST.json lists no files")

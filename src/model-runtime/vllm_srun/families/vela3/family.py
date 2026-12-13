@@ -489,13 +489,21 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
     def finish_surface(
         self, plan: SurfacePlan[Vela3Item], results: Any
     ) -> dict[str, Any]:
-        state: Vela3Plan = plan.state
+        """Answers in request order: each question's error, its deadline, or its readout.
+
+        The plan's ``question_ids`` and ``errors`` include the questions
+        ``plan_surface`` failed itself; a request none of whose questions
+        reached this model has a plain plan, answered by the base.
+        """
+        state = plan.state
+        if not isinstance(state, Vela3Plan):
+            return super().finish_surface(plan, results)
         request = state.request
         assert request is not None
         answers: dict[str, Any] = {}
         by_id = {asked.question.id: asked for asked in request.asked}
         if results is DEADLINE:
-            for question_id in request.question_ids:
+            for question_id in state.question_ids:
                 asked = by_id.get(question_id)
                 answers[question_id] = state.errors.get(question_id) or {
                     "type": asked.question.kind if asked else None,
@@ -507,7 +515,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
             }
         response: dict[str, Any] = {"answers": answers}
         raws: dict[int, RawRow] = {}
-        for question_id in request.question_ids:
+        for question_id in state.question_ids:
             if question_id in state.errors:
                 answers[question_id] = state.errors[question_id]
                 continue
