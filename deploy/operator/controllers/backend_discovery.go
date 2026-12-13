@@ -129,7 +129,7 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 	if err := c.Get(ctx, predictorKey, predictor); err != nil {
 		return nil, fmt.Errorf("failed to get KServe predictor Service %s: %w", predictorKey, err)
 	}
-	port, protocol := kservePredictorPort(predictor)
+	port, protocol := serviceHTTPPort(predictor)
 	if port == 0 {
 		return nil, fmt.Errorf("KServe predictor Service %s has no HTTP or HTTPS port", predictorKey)
 	}
@@ -152,7 +152,11 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 	return endpoint, nil
 }
 
-func kservePredictorPort(service *corev1.Service) (int32, string) {
+// serviceHTTPPort picks the Service port that serves inference traffic: the
+// first HTTPS port, else the first HTTP port, else the first TCP port whose
+// protocol is unknown. A port of another declared protocol, such as gRPC, or a
+// non-TCP port is never selected. It returns 0 when no port qualifies.
+func serviceHTTPPort(service *corev1.Service) (int32, string) {
 	var httpPort, fallbackPort int32
 	for _, port := range service.Spec.Ports {
 		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
@@ -232,16 +236,21 @@ func discoverLlamaStackBackend(ctx context.Context, c client.Client, namespace s
 		return nil, fmt.Errorf("service %s has no ports defined", service.Name)
 	}
 
-	port := service.Spec.Ports[0].Port
+	// Prefer the port that declares HTTP(S) over Spec.Ports order, so a
+	// metrics port listed first is not used as the inference endpoint.
+	port, protocol := serviceHTTPPort(&service)
+	if port == 0 {
+		return nil, fmt.Errorf("service %s has no HTTP or HTTPS port", service.Name)
+	}
 	address := backendServiceFQDN(service.Name, namespace, clusterDNSDomain())
 
 	endpoint := &BackendEndpoint{
 		Address:  address,
 		Port:     port,
-		Protocol: "http",
+		Protocol: protocol,
 	}
 
-	logger.Info("Discovered Llama Stack backend", "address", address, "port", port, "service", service.Name)
+	logger.Info("Discovered Llama Stack backend", "address", address, "port", port, "protocol", protocol, "service", service.Name)
 	return endpoint, nil
 }
 

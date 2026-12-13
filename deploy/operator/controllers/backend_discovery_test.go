@@ -232,3 +232,60 @@ func TestBackendServiceFQDNIncludesSvcLabel(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverLlamaStackBackendSelectsInferencePort(t *testing.T) {
+	metrics := corev1.ServicePort{Name: "metrics", Protocol: corev1.ProtocolTCP, Port: 9090}
+	httpPort := corev1.ServicePort{Name: "http", Protocol: corev1.ProtocolTCP, Port: 8321, AppProtocol: ptr.To("http")}
+	tests := map[string]struct {
+		ports        []corev1.ServicePort
+		wantPort     int32
+		wantProtocol string
+	}{
+		"metrics port listed first": {ports: []corev1.ServicePort{metrics, httpPort}, wantPort: 8321, wantProtocol: "http"},
+		"http port listed first":    {ports: []corev1.ServicePort{httpPort, metrics}, wantPort: 8321, wantProtocol: "http"},
+		"http port only":            {ports: []corev1.ServicePort{httpPort}, wantPort: 8321, wantProtocol: "http"},
+		"http named port without appProtocol": {
+			ports:        []corev1.ServicePort{metrics, {Name: "http-api", Port: 8321}},
+			wantPort:     8321,
+			wantProtocol: "http",
+		},
+		"https port preferred": {
+			ports:        []corev1.ServicePort{metrics, httpPort, {Name: "https", Port: 8443}},
+			wantPort:     8443,
+			wantProtocol: "https",
+		},
+		"udp port skipped": {
+			ports:        []corev1.ServicePort{{Name: "dns", Protocol: corev1.ProtocolUDP, Port: 53}, {Name: "api", Port: 8321}},
+			wantPort:     8321,
+			wantProtocol: "http",
+		},
+		"unnamed single port": {ports: []corev1.ServicePort{{Port: 8321}}, wantPort: 8321, wantProtocol: "http"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			service := &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{Name: "llama-stack", Namespace: "models", Labels: map[string]string{"app": "llama-stack-fixture"}},
+				Spec:       corev1.ServiceSpec{Ports: tc.ports},
+			}
+			c := fake.NewClientBuilder().WithObjects(service).Build()
+			endpoint, err := discoverLlamaStackBackend(t.Context(), c, "models", map[string]string{"app": "llama-stack-fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if endpoint.Port != tc.wantPort || endpoint.Protocol != tc.wantProtocol {
+				t.Errorf("expected %s port %d, got %s port %d", tc.wantProtocol, tc.wantPort, endpoint.Protocol, endpoint.Port)
+			}
+		})
+	}
+}
+
+func TestDiscoverLlamaStackBackendRejectsServiceWithoutTCPPort(t *testing.T) {
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "llama-stack", Namespace: "models", Labels: map[string]string{"app": "llama-stack-fixture"}},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "dns", Protocol: corev1.ProtocolUDP, Port: 53}}},
+	}
+	c := fake.NewClientBuilder().WithObjects(service).Build()
+	if _, err := discoverLlamaStackBackend(t.Context(), c, "models", map[string]string{"app": "llama-stack-fixture"}); err == nil {
+		t.Fatal("expected an error for a Service without a TCP port")
+	}
+}
