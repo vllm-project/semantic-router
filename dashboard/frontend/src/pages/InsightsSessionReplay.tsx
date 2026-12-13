@@ -29,9 +29,8 @@ import {
 } from '../ui'
 
 import { formatLatency } from './insightsDisplayFormat'
-import { ModelChip } from './insightsModelLabelSupport'
 import type { RunCall } from './insightsRunTypes'
-import InsightsSessionReplayDetail from './InsightsSessionReplayDetail'
+import InsightsSessionReplayDetail, { ReplayModel } from './InsightsSessionReplayDetail'
 import { useReplayRecords } from './insightsSessionReplayData'
 import {
   STAGE_IDS,
@@ -112,6 +111,16 @@ export default function InsightsSessionReplay({
   )
   const schedule = useMemo(() => buildSchedule(stages, reduced), [reduced, stages])
   const segments = useMemo(() => segmentTrack(requests, replay.records), [replay.records, requests])
+  const waterfall = useMemo(
+    () =>
+      STAGE_IDS.flatMap((id) => {
+        const stage = stages?.[id]
+        return stage?.startMs !== undefined && stage.ms !== undefined
+          ? [{ id, start: stage.startMs, end: stage.startMs + stage.ms }]
+          : []
+      }),
+    [stages],
+  )
 
   const last = requests.length - 1
   const onEnd = useCallback(() => {
@@ -248,7 +257,7 @@ export default function InsightsSessionReplay({
 
   const shown: StageId = focus ?? STAGE_IDS[Math.min(stageIndex, STAGE_IDS.length - 1)]
   const atEnd = index >= last && stageIndex >= STAGE_IDS.length
-  const recorded = Boolean(record?.route_diagnostics?.stage_timings?.stages?.length)
+  const recorded = Object.keys(record?.route_diagnostics?.stage_timings ?? {}).length > 0
   const call = request?.call
 
   return (
@@ -410,7 +419,7 @@ export default function InsightsSessionReplay({
                       {call.decision}
                     </span>
                   ) : null}
-                  <ModelChip name={call.model} fallback="no model" className="max-w-56" />
+                  <ReplayModel name={call.model} fallback="no model" className="max-w-56" />
                   {call.effort ? (
                     <span className="font-mono text-[11.5px] text-muted-foreground">
                       {call.effort}
@@ -464,13 +473,14 @@ export default function InsightsSessionReplay({
                   id={shown}
                   following={focus === null}
                   reduced={reduced}
+                  waterfall={waterfall}
                 />
               </div>
-              {stages && !recorded ? (
+              {stages ? (
                 <p className="text-[11.5px] text-subtle-foreground">
-                  Replay records no per-stage times yet, so the Router’s own stages are paced
-                  evenly; the upstream call reads the request’s end-to-end time, or its fallback
-                  attempts’.
+                  {recorded
+                    ? 'Stage times as the Router recorded them, from the record’s timestamp, which it takes after routing. The upstream call waits for its first byte; the response receives the rest.'
+                    : 'This record holds no stage times (a Router from before stage timing), so the Router’s own stages are paced evenly; the upstream call reads the request’s end-to-end time, or its fallback attempts’.'}
                 </p>
               ) : null}
             </>

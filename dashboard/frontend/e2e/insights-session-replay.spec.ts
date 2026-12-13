@@ -81,6 +81,17 @@ test('plays a session’s requests through the Router’s stages and steps them 
   await strip.press('End')
   await expect(strip).toHaveAttribute('aria-valuenow', '11')
   await expect(replay).toHaveAttribute('data-request', '10')
+
+  // a record with stage times paces each stage by them and shows where the time went
+  await page.getByRole('button', { name: /^Upstream call: .*1\.11s to first byte$/ }).click()
+  const timed = page.locator('[data-replay-detail="upstream"]')
+  await expect(timed.locator('[data-waterfall]')).toHaveCount(8)
+  await page
+    .getByRole('button', { name: /^Signals: 6 answered · 2 not asked · 1 cue, 413ms$/ })
+    .click()
+  await expect(
+    page.locator('[data-replay-detail="signals"] [data-question-state="skipped"]'),
+  ).toHaveCount(2)
 })
 
 test('shows no text a person or model wrote, even if a Router sent it', async ({ page }) => {
