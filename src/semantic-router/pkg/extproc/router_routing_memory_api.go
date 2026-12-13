@@ -113,7 +113,8 @@ func (w routingMemoryWindow) at(now time.Time) store.QueryFilters {
 	return filters
 }
 
-// A routing-memory read answers from the last finished scan of its window. A
+// A routing-memory read answers from the last finished scan of its window,
+// whose session views are built once when it finishes. A
 // scan older than routingMemoryScanTTL is replaced in the background, on the
 // Replay store's own read budget, so no read waits on it; only the first read
 // of a window waits, at most routingMemoryColdWait, and then answers 503.
@@ -132,10 +133,11 @@ type routingMemoryScanKey struct {
 	relative time.Duration
 }
 
-// routingMemoryScan is one window's last finished scan and the refresh in
-// progress, if any (closed when it ends). routingMemoryScans' lock guards it.
+// routingMemoryScan is one window's last finished scan, each session's view
+// built once from it, and the refresh in progress, if any (closed when it
+// ends). routingMemoryScans' lock guards it.
 type routingMemoryScan struct {
-	sessions   map[string][]routerreplay.RoutingRecord
+	views      map[string]routerreplay.RoutingMemorySessionView
 	info       routerreplay.RoutingMemoryScanInfo
 	finished   time.Time
 	err        error
@@ -148,10 +150,9 @@ var routingMemoryScans = struct {
 	entries map[routingMemoryScanKey]*routingMemoryScan
 }{entries: map[routingMemoryScanKey]*routingMemoryScan{}}
 
-// routingMemorySessions groups the records the window selects by session, each
-// session's records in time order, from the window's last finished scan.
-// Callers must not change the records.
-func (r *OpenAIRouter) routingMemorySessions(ctx context.Context, window routingMemoryWindow) (map[string][]routerreplay.RoutingRecord, routerreplay.RoutingMemoryScanInfo, error) {
+// routingMemoryViews is the view of each session the window selects, from the
+// window's last finished scan. Callers must not change the views.
+func (r *OpenAIRouter) routingMemoryViews(ctx context.Context, window routingMemoryWindow) (map[string]routerreplay.RoutingMemorySessionView, routerreplay.RoutingMemoryScanInfo, error) {
 	key := routingMemoryScanKey{router: r, filters: window.filters, relative: window.relative}
 	routingMemoryScans.Lock()
 	now := time.Now()
@@ -166,14 +167,14 @@ func (r *OpenAIRouter) routingMemorySessions(ctx context.Context, window routing
 		routingMemoryScans.entries[key] = scan
 	}
 	scan.readAt = now
-	if scan.refreshing == nil && (scan.sessions == nil || now.Sub(scan.finished) >= routingMemoryScanTTL) {
+	if scan.refreshing == nil && (scan.views == nil || now.Sub(scan.finished) >= routingMemoryScanTTL) {
 		scan.refreshing = make(chan struct{})
 		go r.refreshRoutingMemory(context.WithoutCancel(ctx), window, scan)
 	}
-	if scan.sessions != nil {
-		sessions, info := scan.sessions, scan.info
+	if scan.views != nil {
+		views, info := scan.views, scan.info
 		routingMemoryScans.Unlock()
-		return sessions, info, nil
+		return views, info, nil
 	}
 	refreshing := scan.refreshing
 	routingMemoryScans.Unlock()
@@ -186,10 +187,10 @@ func (r *OpenAIRouter) routingMemorySessions(ctx context.Context, window routing
 	}
 	routingMemoryScans.Lock()
 	defer routingMemoryScans.Unlock()
-	if scan.sessions == nil {
+	if scan.views == nil {
 		return nil, routerreplay.RoutingMemoryScanInfo{}, scan.err
 	}
-	return scan.sessions, scan.info, nil
+	return scan.views, scan.info, nil
 }
 
 // refreshRoutingMemory scans the window again, on a context the request that
@@ -197,15 +198,21 @@ func (r *OpenAIRouter) routingMemorySessions(ctx context.Context, window routing
 func (r *OpenAIRouter) refreshRoutingMemory(ctx context.Context, window routingMemoryWindow, scan *routingMemoryScan) {
 	filters := window.at(time.Now())
 	sessions, err := r.scanRoutingMemorySessions(ctx, filters)
-	finished := time.Now()
-	if err != nil {
+	var views map[string]routerreplay.RoutingMemorySessionView
+	if err == nil {
+		views = make(map[string]routerreplay.RoutingMemorySessionView, len(sessions))
+		for id, records := range sessions {
+			views[id] = r.buildRoutingMemoryView(id, records)
+		}
+	} else {
 		logging.ComponentWarnEvent("extproc", "routing_memory_scan_failed", map[string]interface{}{"error": err.Error()})
 	}
+	finished := time.Now()
 	routingMemoryScans.Lock()
 	defer routingMemoryScans.Unlock()
 	scan.err = err
 	if err == nil {
-		scan.sessions, scan.finished = sessions, finished
+		scan.views, scan.finished = views, finished
 		scan.info = routerreplay.RoutingMemoryScanInfo{RefreshedAt: finished.UTC().Format(time.RFC3339)}
 		if !filters.Since.IsZero() {
 			scan.info.Since = filters.Since.UTC().Format(time.RFC3339)
@@ -269,14 +276,13 @@ func (r *OpenAIRouter) routingMemorySessionID(ctx context.Context, filters store
 }
 
 func (r *OpenAIRouter) routingMemorySessionList(ctx context.Context, window routingMemoryWindow, values url.Values) *ext_proc.ProcessingResponse {
-	sessions, info, err := r.routingMemorySessions(ctx, window)
+	views, info, err := r.routingMemoryViews(ctx, window)
 	if err != nil {
 		return r.routingMemoryReadError(err)
 	}
 	minTurns, _ := strconv.Atoi(values.Get("min_turns"))
 	var summaries []routerreplay.RoutingMemorySessionSummary
-	for id, records := range sessions {
-		view := r.buildRoutingMemoryView(id, records)
+	for _, view := range views {
 		if view.Summary.Turns >= minTurns {
 			summaries = append(summaries, view.Summary)
 		}
@@ -337,13 +343,13 @@ func (r *OpenAIRouter) routingMemorySessionView(ctx context.Context, window rout
 		}
 		return r.createJSONResponse(200, r.buildRoutingMemoryView(id, sessions[id]))
 	}
-	sessions, _, err := r.routingMemorySessions(ctx, window)
+	views, _, err := r.routingMemoryViews(ctx, window)
 	if err != nil {
 		return r.routingMemoryReadError(err)
 	}
-	for id, records := range sessions {
+	for id, view := range views {
 		if routingMemorySessionRef(id) == ref {
-			return r.createJSONResponse(200, r.buildRoutingMemoryView(id, records))
+			return r.createJSONResponse(200, view)
 		}
 	}
 	return r.createErrorResponse(404, "session not found")
@@ -648,7 +654,7 @@ func addRoutingMemorySegment(segments map[int]*routerreplay.RoutingMemorySegment
 
 // routingMemoryFleet aggregates the window's sessions by harness or recipe.
 func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, window routingMemoryWindow, groupBy string) *ext_proc.ProcessingResponse {
-	sessions, info, err := r.routingMemorySessions(ctx, window)
+	views, info, err := r.routingMemoryViews(ctx, window)
 	if err != nil {
 		return r.routingMemoryReadError(err)
 	}
@@ -666,8 +672,7 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, window routingMem
 	groups := map[string]*rates{}
 	var calibration [10]struct{ n, negative int }
 	turns, recorded, fallbacks, unavailable := 0, 0, 0, 0
-	for id, records := range sessions {
-		view := r.buildRoutingMemoryView(id, records)
+	for _, view := range views {
 		for index, bin := range bins {
 			if view.Summary.Turns >= bin.low && view.Summary.Turns <= bin.top {
 				savings[index] = append(savings[index], view.Summary.Cache.SavingsUSD)
