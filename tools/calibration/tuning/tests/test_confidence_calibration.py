@@ -234,6 +234,14 @@ def test_manifest_rejects_question_id_overlap(tmp_path: Path):
         load_confidence_inputs(manifest_path)
 
 
+def test_avg_logprob_fixture_artifact_is_unchanged():
+    # The ID hashes the whole artifact. This value was built before margin and
+    # hybrid support; avg_logprob output must not change when methods are added.
+    assert build_artifact(FIXTURE_MANIFEST)["artifact_id"] == (
+        "sha256:08b99e64478ffa7cd10942367a9e302f86719ace824b03b87c4c11c1a4b597e7"
+    )
+
+
 def test_artifact_id_is_deterministic(tmp_path: Path):
     manifest_path = _write_manifest(
         tmp_path,
