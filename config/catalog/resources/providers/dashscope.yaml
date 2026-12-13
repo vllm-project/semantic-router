@@ -29,6 +29,7 @@ conformance:
 # backend endpoint to the caller's workspace host, including /compatible-mode/v1:
 #   Beijing  https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
 #   Singapore https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
+#   Frankfurt https://{WorkspaceId}.eu-central-1.maas.aliyuncs.com/compatible-mode/v1
 #   Virginia https://{WorkspaceId}.us-east-1.maas.aliyuncs.com/compatible-mode/v1
 #   Hong Kong https://{WorkspaceId}.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1
 #   Tokyo    https://{WorkspaceId}.ap-northeast-1.maas.aliyuncs.com/compatible-mode/v1
