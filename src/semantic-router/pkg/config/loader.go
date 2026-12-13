@@ -1,9 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -235,6 +237,9 @@ func parseYAMLBytesWithOptions(
 // A non-nil expand rewrites the raw document before it is decoded; a nil one
 // keeps references as written and reads no external asset, such as a key file.
 func decodeYAMLBytes(data []byte, expand func(map[string]interface{})) (*RouterConfig, error) {
+	if err := rejectMultipleYAMLDocuments(data); err != nil {
+		return nil, err
+	}
 	written := data
 	data, formWarnings, err := applyConfigForms(data, configForms)
 	if err != nil {
@@ -295,6 +300,9 @@ func ValidateRawCanonicalFields(data []byte) error {
 }
 
 func parseValidatedRawFields(data []byte) (map[string]interface{}, error) {
+	if err := rejectMultipleYAMLDocuments(data); err != nil {
+		return nil, err
+	}
 	data, err := CanonicalConfigBytes(data)
 	if err != nil {
 		return nil, err
@@ -328,6 +336,27 @@ func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 		}
 	}
 	return nil
+}
+
+// rejectMultipleYAMLDocuments returns an error when data holds more than one YAML
+// document. The loader decodes a single document, so without this check a file
+// whose second document follows a `---` separator loads the first document and
+// reports success, even when the second document cannot be parsed.
+func rejectMultipleYAMLDocuments(data []byte) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err := decoder.Decode(new(interface{})); err != nil {
+		// A file the decoder cannot read at all is reported by the parse that
+		// reads the config, which names the problem in its own terms.
+		return nil
+	}
+	switch err := decoder.Decode(new(interface{})); err {
+	case io.EOF:
+		return nil
+	case nil:
+		return fmt.Errorf("config file holds more than one YAML document, and the Router reads a single document: remove the document separator or split the file")
+	default:
+		return fmt.Errorf("config file holds more than one YAML document, and the Router reads a single document: the second document cannot be read: %w", err)
+	}
 }
 
 func parseRawConfigMap(data []byte) (map[string]interface{}, error) {
