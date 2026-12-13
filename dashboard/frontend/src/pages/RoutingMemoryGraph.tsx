@@ -9,7 +9,7 @@ import {
   stepKey,
   stepLabel,
 } from './routingMemoryLayout'
-import { ChartFrame, HoverTip, LegendSwatch, TipRow } from './RoutingMemoryChart'
+import { ChartEmpty, ChartFrame, HoverTip, LegendSwatch, TipRow } from './RoutingMemoryChart'
 import { useElementWidth } from './useElementWidth'
 
 type Tip = { x: number; y: number; rows: [string, string][]; title: string }
@@ -225,75 +225,90 @@ export function TransitionSankey({
           role="img"
           aria-label={`${total} moves between model steps`}
         >
-          <g transform="translate(0,16)">
-            {layout.links.map((link) => {
-              const mx = (x0 + nodeWidth + x1) / 2
-              const a = x0 + nodeWidth
-              const d = `M${a},${link.y0}C${mx},${link.y0} ${mx},${link.y1} ${x1},${link.y1}L${x1},${link.y1 + link.width}C${mx},${link.y1 + link.width} ${mx},${link.y0 + link.width} ${a},${link.y0 + link.width}Z`
-              return (
-                <path
-                  key={`${link.from.key}>${link.to.key}`}
-                  d={d}
-                  fill={color(link.from.step.model)}
-                  fillOpacity={stepKey(link.from.step) === stepKey(link.to.step) ? 0.22 : 0.42}
-                  onMouseMove={(event) => {
-                    const p = pointer(event)
-                    setTip({
-                      x: p.x,
-                      y: p.y,
-                      title: `${stepLabel(link.from.step)} → ${stepLabel(link.to.step)}`,
-                      rows: [
-                        ['Moves', String(link.count)],
-                        ['Share', `${((link.count / (total || 1)) * 100).toFixed(1)}%`],
-                      ],
-                    })
-                  }}
-                />
-              )
-            })}
-            {[...layout.left, ...layout.right].map((node) => {
-              const nx = node.side === 'from' ? x0 : x1
-              return (
-                <g key={`${node.side}-${node.key}`}>
-                  <rect
-                    x={nx}
-                    y={node.y}
-                    width={nodeWidth}
-                    height={Math.max(node.height, 1)}
-                    rx={2}
-                    fill={color(node.step.model)}
-                  />
-                  <text
-                    x={node.side === 'from' ? nx - 8 : nx + nodeWidth + 8}
-                    y={node.y + node.height / 2 + 4}
-                    textAnchor={node.side === 'from' ? 'end' : 'start'}
-                    fontSize={11}
-                    fill="var(--foreground)"
-                  >
-                    {stepLabel(node.step)} · {node.value}
-                  </text>
-                </g>
-              )
-            })}
-          </g>
-          <text
-            x={x0 + nodeWidth / 2}
-            y={11}
-            textAnchor="middle"
-            fontSize={10}
-            fill="var(--subtle-foreground)"
-          >
-            from
-          </text>
-          <text
-            x={x1 + nodeWidth / 2}
-            y={11}
-            textAnchor="middle"
-            fontSize={10}
-            fill="var(--subtle-foreground)"
-          >
-            to
-          </text>
+          {total === 0 ? (
+            <ChartEmpty
+              width={width}
+              height={height}
+              title="No moves between steps yet"
+              detail={
+                view.turns.length <= 1
+                  ? 'A move needs two turns; this session has one'
+                  : 'Every turn so far was recorded without a next step'
+              }
+            />
+          ) : (
+            <>
+              <g transform="translate(0,16)">
+                {layout.links.map((link) => {
+                  const mx = (x0 + nodeWidth + x1) / 2
+                  const a = x0 + nodeWidth
+                  const d = `M${a},${link.y0}C${mx},${link.y0} ${mx},${link.y1} ${x1},${link.y1}L${x1},${link.y1 + link.width}C${mx},${link.y1 + link.width} ${mx},${link.y0 + link.width} ${a},${link.y0 + link.width}Z`
+                  return (
+                    <path
+                      key={`${link.from.key}>${link.to.key}`}
+                      d={d}
+                      fill={color(link.from.step.model)}
+                      fillOpacity={stepKey(link.from.step) === stepKey(link.to.step) ? 0.22 : 0.42}
+                      onMouseMove={(event) => {
+                        const p = pointer(event)
+                        setTip({
+                          x: p.x,
+                          y: p.y,
+                          title: `${stepLabel(link.from.step)} → ${stepLabel(link.to.step)}`,
+                          rows: [
+                            ['Moves', String(link.count)],
+                            ['Share', `${((link.count / (total || 1)) * 100).toFixed(1)}%`],
+                          ],
+                        })
+                      }}
+                    />
+                  )
+                })}
+                {[...layout.left, ...layout.right].map((node) => {
+                  const nx = node.side === 'from' ? x0 : x1
+                  return (
+                    <g key={`${node.side}-${node.key}`}>
+                      <rect
+                        x={nx}
+                        y={node.y}
+                        width={nodeWidth}
+                        height={Math.max(node.height, 1)}
+                        rx={2}
+                        fill={color(node.step.model)}
+                      />
+                      <text
+                        x={node.side === 'from' ? nx - 8 : nx + nodeWidth + 8}
+                        y={node.y + node.height / 2 + 4}
+                        textAnchor={node.side === 'from' ? 'end' : 'start'}
+                        fontSize={11}
+                        fill="var(--foreground)"
+                      >
+                        {stepLabel(node.step)} · {node.value}
+                      </text>
+                    </g>
+                  )
+                })}
+              </g>
+              <text
+                x={x0 + nodeWidth / 2}
+                y={11}
+                textAnchor="middle"
+                fontSize={10}
+                fill="var(--subtle-foreground)"
+              >
+                from
+              </text>
+              <text
+                x={x1 + nodeWidth / 2}
+                y={11}
+                textAnchor="middle"
+                fontSize={10}
+                fill="var(--subtle-foreground)"
+              >
+                to
+              </text>
+            </>
+          )}
         </svg>
         {tip ? (
           <HoverTip x={tip.x} y={tip.y} width={width}>

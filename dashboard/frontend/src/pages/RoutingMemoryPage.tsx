@@ -22,15 +22,18 @@ import { SegmentGraph, TransitionSankey } from './RoutingMemoryGraph'
 import RoutingMemoryTimeline from './RoutingMemoryTimeline'
 import {
   RoutingMemoryError,
+  fetchRoutingMemory,
   fleetUrl,
   sessionUrl,
   sessionsUrl,
   useRoutingMemoryResource,
 } from './routingMemoryApi'
 import {
-  formatPercent,
+  deltaLabel,
   formatTokens,
   formatUsd,
+  harnessLabel,
+  harnessOptions,
   initialTurn,
   modelColorsOf,
 } from './routingMemoryLayout'
@@ -105,7 +108,7 @@ function SummaryStrip({ summary }: { summary: SessionSummary }) {
       <StatCard
         label="Turns"
         value={summary.turns}
-        hint={`${summary.harness} · ${summary.recipe} · ${summary.requests.toLocaleString()} requests · ${summary.segments} segments`}
+        hint={`${harnessLabel(summary.harness)} · ${summary.recipe} · ${summary.requests.toLocaleString()} requests · ${summary.segments} ${summary.segments === 1 ? 'segment' : 'segments'}`}
       />
       <CostComparison summary={summary} />
       <StatCard
@@ -127,10 +130,12 @@ function SessionList({
   sessions,
   selected,
   onSelect,
+  more,
 }: {
   sessions: SessionSummary[]
   selected: string | null
   onSelect: (ref: string) => void
+  more: { available: boolean; loading: boolean; error: string | null; load: () => void }
 }) {
   return (
     <Card className="gap-0 py-0">
@@ -165,9 +170,7 @@ function SessionList({
           <tbody>
             {sessions.map((session) => {
               const active = session.session_ref === selected
-              const delta = session.cost_usd.always_best
-                ? session.cost_usd.actual / session.cost_usd.always_best - 1
-                : 0
+              const delta = deltaLabel(session.cost_usd.actual, session.cost_usd.always_best)
               return (
                 <tr
                   key={session.session_ref}
@@ -198,7 +201,11 @@ function SessionList({
                       {session.session_ref}
                     </button>
                   </td>
-                  <td className="px-2 py-2 text-xs">{session.harness}</td>
+                  <td
+                    className={cn('px-2 py-2 text-xs', !session.harness && 'text-muted-foreground')}
+                  >
+                    {harnessLabel(session.harness)}
+                  </td>
                   <td className="px-2 py-2 text-right font-mono text-xs tabular-nums">
                     {session.turns}
                   </td>
@@ -208,11 +215,12 @@ function SessionList({
                   <td
                     className={cn(
                       'px-2 py-2 text-right font-mono text-xs tabular-nums',
-                      delta <= 0 ? 'text-success-foreground' : 'text-warning-foreground',
+                      delta.tone === 'better' && 'text-success-foreground',
+                      delta.tone === 'worse' && 'text-warning-foreground',
+                      delta.tone === 'same' && 'text-muted-foreground',
                     )}
                   >
-                    {delta <= 0 ? '−' : '+'}
-                    {formatPercent(Math.abs(delta))}
+                    {delta.text}
                   </td>
                   <td className="px-2 py-2 text-right font-mono text-xs tabular-nums">
                     {session.switches}
@@ -226,11 +234,38 @@ function SessionList({
           </tbody>
         </table>
       </div>
+      <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-2 text-xs text-muted-foreground">
+        <span>
+          {sessions.length.toLocaleString()} {sessions.length === 1 ? 'session' : 'sessions'}, the
+          latest first
+        </span>
+        {more.error ? <span className="text-danger-foreground">{more.error}</span> : null}
+        {more.available ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={more.loading}
+            onClick={more.load}
+          >
+            {more.loading ? 'Loading…' : 'Load more'}
+          </Button>
+        ) : null}
+      </div>
     </Card>
   )
 }
 
-function SessionDetail({ sessionRef, sample }: { sessionRef: string; sample: boolean }) {
+function SessionDetail({
+  sessionRef,
+  sample,
+  onSettled,
+}: {
+  sessionRef: string
+  sample: boolean
+  /** Called once the session has loaded or failed, so slower reads can wait for it. */
+  onSettled?: (sessionRef: string) => void
+}) {
   const [params, setParams] = useSearchParams()
   const tab = readTab(params.get('tab'))
   const resource = useRoutingMemoryResource<SessionView>(
@@ -238,6 +273,10 @@ function SessionDetail({ sessionRef, sample }: { sessionRef: string; sample: boo
     'the session',
     sample ? SAMPLE_VIEW : null,
   )
+  const settled = !resource.loading
+  useEffect(() => {
+    if (settled) onSettled?.(sessionRef)
+  }, [settled, sessionRef, onSettled])
   const view = resource.data
   const [selected, setSelected] = useState<number | null>(null)
   useEffect(() => {
@@ -371,11 +410,96 @@ export default function RoutingMemoryPage() {
     'the fleet view',
     view === 'fleet' && sample ? SAMPLE_FLEET : null,
   )
+  // The harnesses to filter by come from the whole window's fleet groups, not the first page of sessions.
+  // Every routing-memory read scans the whole window, so the harness options wait until the list and
+  // the session shown have settled rather than competing with them.
+  const [settledSession, setSettledSession] = useState<string | null>(null)
+  const shownSession = params.get('session') ?? list.data?.sessions[0]?.session_ref ?? null
+  const readyForGroups = !!list.data && (shownSession === null || settledSession === shownSession)
+  const groups = useRoutingMemoryResource<FleetView>(
+    view === 'session' && !sample && readyForGroups ? fleetUrl() : null,
+    'the harnesses',
+    view === 'session' && sample ? SAMPLE_FLEET : null,
+  )
+  // Further pages of sessions, kept only while the first page they follow is the one shown.
+  const [extra, setExtra] = useState<{
+    after: SessionListResponse | null
+    sessions: SessionSummary[]
+    cursor: string | null
+    loading: boolean
+    error: string | null
+  }>({ after: null, sessions: [], cursor: null, loading: false, error: null })
+  const more =
+    extra.after === list.data
+      ? extra
+      : { sessions: [], cursor: list.data?.next_cursor ?? null, loading: false, error: null }
+  const loadMore = () => {
+    if (!more.cursor || more.loading) return
+    const after = list.data ?? null
+    const cursor = more.cursor
+    const sofar = more.sessions
+    setExtra({ after, sessions: sofar, cursor, loading: true, error: null })
+    fetchRoutingMemory<SessionListResponse>(
+      sessionsUrl({ harness, minTurns, cursor }),
+      'more sessions',
+    ).then(
+      (page) =>
+        setExtra((current) =>
+          current.after === after
+            ? {
+                after,
+                sessions: [...sofar, ...page.sessions],
+                cursor: page.next_cursor ?? null,
+                loading: false,
+                error: null,
+              }
+            : current,
+        ),
+      (error: unknown) =>
+        setExtra((current) =>
+          current.after === after
+            ? {
+                ...current,
+                loading: false,
+                error: error instanceof Error ? error.message : String(error),
+              }
+            : current,
+        ),
+    )
+  }
   const active = view === 'session' ? list : fleet
   const unavailable = active.error instanceof RoutingMemoryError && active.error.unavailable
-  const sessions = list.data?.sessions ?? []
-  const harnesses = [...new Set(sessions.map((session) => session.harness))]
+  const sessions = [...(list.data?.sessions ?? []), ...more.sessions]
+  const harnesses = harnessOptions(harness, groups.data, sessions)
   const selected = params.get('session') ?? sessions[0]?.session_ref ?? null
+  const filters = (
+    <div className="flex flex-wrap items-center gap-3">
+      <Segmented
+        aria-label="Harness"
+        size="sm"
+        value={harness || 'all'}
+        onValueChange={(value) =>
+          update({ harness: value === 'all' ? null : value, session: null })
+        }
+        options={[
+          { value: 'all', label: 'All harnesses' },
+          ...harnesses.map((name) => ({ value: name, label: name })),
+        ]}
+      />
+      <Segmented
+        aria-label="Minimum turns"
+        size="sm"
+        value={String(minTurns || 1)}
+        onValueChange={(value) =>
+          update({ min_turns: value === '1' ? null : value, session: null })
+        }
+        options={['1', '5', '20'].map((value) => ({
+          value,
+          label: value === '1' ? 'Any length' : `${value}+ turns`,
+        }))}
+      />
+    </div>
+  )
 
   let body
   if (unavailable) {
@@ -406,54 +530,42 @@ export default function RoutingMemoryPage() {
     body = <Skeleton className="h-[640px] rounded-xl" />
   } else if (sessions.length === 0) {
     body = (
-      <EmptyState
-        icon={Waypoints}
-        title="No sessions with routing memory"
-        description={
-          harness || minTurns
-            ? 'No session matches these filters.'
-            : 'Sessions appear here once the Router records session routing decisions.'
-        }
-      />
+      <div className="flex flex-col gap-4">
+        {harness || minTurns ? filters : null}
+        <EmptyState
+          icon={Waypoints}
+          title="No sessions with routing memory"
+          description={
+            harness || minTurns
+              ? 'No session matches these filters.'
+              : 'Sessions appear here once the Router records session routing decisions.'
+          }
+        />
+      </div>
     )
   } else {
     body = (
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <Segmented
-            aria-label="Harness"
-            size="sm"
-            value={harness || 'all'}
-            onValueChange={(value) =>
-              update({ harness: value === 'all' ? null : value, session: null })
-            }
-            options={[
-              { value: 'all', label: 'All harnesses' },
-              ...[...new Set([harness, ...harnesses].filter(Boolean))].map((name) => ({
-                value: name,
-                label: name,
-              })),
-            ]}
-          />
-          <Segmented
-            aria-label="Minimum turns"
-            size="sm"
-            value={String(minTurns || 1)}
-            onValueChange={(value) =>
-              update({ min_turns: value === '1' ? null : value, session: null })
-            }
-            options={['1', '5', '20'].map((value) => ({
-              value,
-              label: value === '1' ? 'Any length' : `${value}+ turns`,
-            }))}
-          />
-        </div>
+        {filters}
         <SessionList
           sessions={sessions}
           selected={selected}
           onSelect={(ref) => update({ session: ref })}
+          more={{
+            available: !!more.cursor,
+            loading: more.loading,
+            error: more.error,
+            load: loadMore,
+          }}
         />
-        {selected ? <SessionDetail key={selected} sessionRef={selected} sample={sample} /> : null}
+        {selected ? (
+          <SessionDetail
+            key={selected}
+            sessionRef={selected}
+            sample={sample}
+            onSettled={setSettledSession}
+          />
+        ) : null}
       </div>
     )
   }

@@ -136,7 +136,7 @@ func storedRoutingMemory(t *testing.T, turn agentTurn) *sessionpolicy.Memory {
 func TestTheRoutingMemoryFollowsAnAgentSession(t *testing.T) {
 	router, decider := sessionMemoryRouter(t, "{enabled: true}",
 		[2]string{"new", "neutral"}, [2]string{"continues", "positive"},
-		[2]string{"new", "neutral"}, [2]string{"returns", "neutral"})
+		[2]string{"new", "neutral"}, [2]string{"returns:1", "neutral"})
 	session := t.Name()
 	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
 	answered(t, router, session, messages, 4000, 0)
@@ -146,7 +146,7 @@ func TestTheRoutingMemoryFollowsAnAgentSession(t *testing.T) {
 
 	messages = append(messages, agentAssistantText("One test still fails."), agentUserText("Good. Continue with the tests."))
 	answered(t, router, session, messages, 8000, 6000)
-	require.Contains(t, decider.states[1], "Session tasks:\nActive task (task 1, 1 instruction): decision=work model=fast\n"+
+	require.Contains(t, decider.states[1], "Session tasks:\nActive task (1 instruction): decision=work model=fast\n"+
 		`  opened with: "Plan a TTL cache module."`+"\n  last outcome: 0 of 1 tool result failed; tests fail\n\nPrevious instruction:")
 
 	messages = append(messages, agentAssistantText("Added the tests."), agentUserText("Unrelated quick question: what does HTTP 429 mean?"))

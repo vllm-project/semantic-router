@@ -37,7 +37,7 @@ recipes:
           question:
             type: choice
             instructions: How does the current instruction relate to the task the previous instruction asked for?
-            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
           input: {history_turns: 1, render: text, max_state_bytes: 8000, session_memory: segment}
         - name: feedback
           question:
@@ -69,19 +69,25 @@ global:
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `enabled` | `false` | 保留记忆。 |
-| `mode` | `observe` | 只记录，不改变路由。 |
+| `mode` | `observe` | `observe` 记录策略的选择，不改变路由；`apply` 还会把每条指令路由到策略选择的步骤；见 [apply 模式](#apply-mode)。 |
 | `memory.ttl_seconds` | `7200` | 空闲会话的记忆保留多久，每次读取都会续期。 |
 | `memory.max_bytes` | `4096` | 编码后记忆的大小上限；最旧的记录最先丢弃。 |
 | `memory.opener_excerpt_bytes` | `120` | 摘要为一次调用引用任务开头指令的最大字节数。 |
 | `questions.continuity`、`feedback`、`pace` | 同名规则 | 记忆记录其答案的 `systemone` 规则。 |
 | `questions.role` | 无 | 另外记录的角色问题。 |
 | `questions.complexity` | 无 | 策略用来打分的 `easy`、`medium` 或 `hard` 选择题；没有它时每条指令都按 `medium` 处理。 |
+| `questions.task_type` | 同名规则 | `code`、`knowledge`、`writing` 或 `other` 的选择题，即指令要求的工作类型；策略的记录以 `task_type` 记下它的各项概率。 |
 | `cues.another_approach` | `approach_cue` | 其匹配表示明确要求换一种方法的关键词规则。 |
-| `cues.satisfied`、`side`、`back`、`wrong` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue` | 在决策模型漏掉连续性或反馈答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
+| `cues.satisfied`、`side`、`back`、`wrong`、`reask`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`reask_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
 | `calibration_id`、`priors_file` | 占位比率 | 策略为每个步骤打分所用的基础成功率，以及文件必须声明的校准。 |
 | `priors` | 无 | 不用文件、直接写在配置里的同一组比率，由 `calibration_id` 命名。 |
 | `value_usd` | `1` | 一条指令一次解决的价值，用来权衡质量与花费。 |
+| `decisions[].session_policy.value_usd` | `value_usd` | 某个决策匹配的指令的同一价值，例如代码比闲聊更高。 |
 | `margin_usd` | `0.02` | 其他动作的得分必须比 keep 高出多少。 |
+| `failover.enabled`、`failover.cooldown_seconds` | `false`、`600` | 在服务端错误后让会话切换到其他厂商，并在这段时间内避开该厂商；见[服务端错误后的故障转移](#failover-after-a-server-error)。 |
+| `fresh_gate.calibration_id`、`score_threshold`、`type_threshold`、`code_harnesses` | 无、无、`0.5`、无 | 起步门槛的标定：让编码工作从门槛模型起步的最低分数、任务类型答案判为 `code` 所需的把握，以及其指令算作编码工作的 harness；见[新任务的起步门槛](#the-fresh-gate)。 |
+| `decisions[].session_policy.mode` | `mode` | 某个决策所匹配指令的策略模式，例如只在一个 A/B 组的决策上用 `apply`，其余决策仍为 observe。 |
+| `decisions[].session_policy.fresh_gate` | 无 | 为某个决策开启起步门槛：它的 `mode`（`observe` 或 `apply`）、门槛通过的新任务起步的 `model`，以及其余新任务起步的 `otherwise` 模型。 |
 
 无论是否有决策读取这些问题，策略都会在 recipe 路由的每条指令上提出它们。与该指令其他问题读取相同输入的问题，会共享它们的那次调用。以下情况配置会被拒绝：
 
@@ -97,7 +103,7 @@ global:
 
 ```text
 Session tasks:
-Active task (task 2, 1 instruction): decision=work model=worker
+Active task (1 instruction): decision=work model=worker
   opened with: "Unrelated quick question: what does HTTP 429 mean?"
 Earlier tasks:
   [1] decision=work model=worker; opened with: "Plan a TTL cache module."
@@ -112,7 +118,7 @@ Current instruction:
 Back to the cache module: add eviction.
 ```
 
-- 先是打开的任务，然后是最多三个更早的任务，最近的在前。每行给出其第一条指令匹配的决策、策略记录的角色答案（如有），以及其最后一个回答所用的模型。
+- 先是打开的任务，然后是最多三个更早的任务，最近的在前，编号 1 到 3：continuity 答案用编号 `returns:1` 到 `returns:3` 指出它回到的任务。每行给出其第一条指令匹配的决策、策略记录的角色答案（如有），以及其最后一个回答所用的模型。
 - `last outcome` 说明当前指令之前的那条指令目前的结果：它的工具结果及其中失败的数量、最后一次测试运行、用户是否打断了它或再次发送了它，以及它得到的反馈。
 - Router 还没有任何记忆的会话（例如它的第一条指令）没有 `Session tasks:` 段。
 
@@ -129,8 +135,9 @@ Back to the cache module: add eviction.
 
 | 事件 | 记忆记录什么 |
 | --- | --- |
-| 一条用户指令，在其决策之后 | 新记录：匹配的决策和各个答案。上一条记录以这条指令的反馈答案、打断和重复结束。指令被放到一个任务上：`continues` 和 `related` 保留打开的任务，`returns` 重新打开最近的更早任务，`new` 打开一个新任务，没有答案时保留打开的任务。 |
+| 一条用户指令，在其决策之后 | 新记录：匹配的决策和各个答案。上一条记录以这条指令的反馈答案、打断和重复结束。指令被放到一个任务上：`continues` 和 `related` 保留打开的任务，`returns:1` 到 `returns:3` 重新打开摘要列表中该编号的更早任务，不带编号的 `returns` 重新打开最近的更早任务，`new` 打开一个新任务，没有答案时保留打开的任务。 |
 | 其工具循环的一轮 | 这一轮到目前为止的工具结果和失败数，以及最后一次测试运行（见[了解本轮进展](../signal/heuristic/conversation#read-how-the-turn-is-going)）。不提出任何问题。 |
+| 开启 `failover` 时，某个厂商上游返回的服务端错误 | 该厂商，在冷却期结束前一直避开。 |
 | 每个响应 | 它的模型、effort、token 和成本，以及该模型温热的提示缓存：最近使用时间、持有的前缀和从缓存读取的比例。 |
 
 - **上限。** 最多 16 条记录、8 个任务和 8 个温热模型。编码超过 `max_bytes` 时，先丢弃最旧的记录，再丢弃最久未用的已关闭任务。没有任何更新会随会话增长。
@@ -152,7 +159,7 @@ Back to the cache module: add eviction.
 | `fresh` | 决策为这条指令选择的模型。 |
 | `return` | 上一次服务该指令所回到任务的步骤。 |
 
-每个动作的效用（以美元计）为 `value_usd · P − tokens − cache − latency − friction − hysteresis`：
+每个动作的效用（以美元计）为 `value_usd · P − tokens − cache − latency − friction − hysteresis`，若匹配的决策设置了 `session_policy.value_usd` 则用它：
 
 - `P` 是这条指令在该步骤上一次成功的概率：先验中对应该步骤在阶梯上的位置（bottom、middle 或 top）和指令复杂度的比率。对于 `keep`，持有步骤的比率会随不利证据变化：否定的回答（完全置信时似然比为 4.7，低于 0.6 时更小）、任务中更早的否定、上一条指令失败的工具结果（一次为 1.6，两次及以上为 3.4）、失败的测试运行、打断和重复。continuity 答案在 `continues` 和 `related` 上的权重把这个比率与基础比率混合。
 - `tokens` 是这条指令按该步骤价格的预期请求成本，会话的提示从缓存读取。
@@ -170,21 +177,26 @@ Back to the cache module: add eviction.
 
 ### 决策模型没有给出答案时 {#when-the-decision-model-gives-no-answer}
 
-策略在每条指令上读取 [`config/fragments/signal/keyword/session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中的会话提示语。当决策模型漏掉连续性或反馈答案时，匹配到的提示语以 0.8 的概率代替该答案，策略和记忆都这样读取：
+策略在每条指令上读取 [`config/fragments/signal/keyword/session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中的会话提示语。当决策模型漏掉连续性、反馈或节奏（`pace`）答案时，匹配到的提示语代替该答案，策略和记忆都这样读取：连续性和反馈以 0.8 的概率代替，节奏则直接作为节奏本身：
 
-| 提示语 | 连续性 | 反馈 |
-| --- | --- | --- |
-| `back` | `returns` | |
-| `side` | `related` | |
-| `satisfied` | `continues` | `positive` |
-| `wrong` | | `negative-explicit` |
+| 提示语 | 连续性 | 反馈 | 节奏 |
+| --- | --- | --- | --- |
+| `back` | `returns` | | |
+| `side` | `related` | | |
+| `satisfied` | `continues` | `positive` | |
+| `wrong` | | `negative-explicit` | |
+| `reask` | | `negative-implicit` | |
+| `faster` | | | `faster` |
+| `deeper` | | | `deeper` |
 
-back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
+back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。re-ask 提示语，即以再要一次上一个回答开头的指令（如 "Can you go through that once more, carefully?"），无论决策模型怎么回答都算作重复，所以被读作 neutral 的再问一遍仍算作对持有步骤不利的证据。节奏提示语就是用户的明确要求，所以选择只限于满足它的动作；同时匹配 faster 和 deeper 提示语的指令两者都不算。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
+
+当每次决策调用都失败或超时时也是如此；在一个不提出策略任何问题的 recipe 上（例如决策模型宕机时网关转发到的 recipe）同样如此：recipe 声明的提示语仍会代替答案，代替了答案的提示语算作回退，工具循环的结果和测试运行仍会结束每条指令并算作证据。
 
 Replay 在 `session_policy.utility` 下记录这个决定，只有标签和数字。有记忆的会话的每条指令都有一条：策略无可打分的指令（例如会话的第一条）只记录其答案和证据，没有动作。对于一个持有阶梯最便宜步骤、第一个回答没有从缓存读取任何内容的会话中的 "That's wrong: the entry never expires."，它记录：
 
 ```json
-{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "instr": 2,
+{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "value_usd": 1, "instr": 2,
  "held": {"model": "fast", "rung": 0},
  "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
  "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},
@@ -233,9 +245,80 @@ global:
 - `ref` 是会话 ID 在 `USER_SCOPE_NAMESPACE_SECRET` 下的 HMAC，16 个十六进制字符；任何响应都不携带会话 ID、指令的哈希或对话中的文本。
 - `live` 表示会话的最近活动在记忆的 TTL 之内。
 - 一个轮次的工具与测试结果是下一条指令的决定所读取的结果，所以会话的最后一个轮次不显示它们。在有策略执行动作之前，`always_best` 重复实际成本。
+- 决策模型作答时轮次的 `source` 为 `system_one`，由确定性回退代替时为 `fallback`。回退的 `fallback_cause` 为 `unavailable`（决策调用超时、被拒绝或遇到断开的熔断器）、`unanswered`（recipe 提出的问题没有得到答案）或 `cue`（在没有提问的地方由提示语代替）。会话策略没有记录任何内容的轮次（例如策略开启之前的轮次）为 `unrecorded`，不算回退。
+- 全局视图的 `fallbacks_rate` 和 `unavailable_rate` 是占其 `recorded_turns` 的比例；`unrecorded_turns` 统计其余轮次。
+
+## 服务端错误后的故障转移 {#failover-after-a-server-error}
+
+网关某条路由后面的一个模型返回空的 500 时，同一请求在这条路由的其他模型上往往也会这样失败。开启 `session_policy.failover.enabled` 后，Router 会为它记住的会话据此处理：
+
+- **请求的回退**先尝试另一个厂商的候选，按与失败步骤的阶梯距离由近到远，然后按决策的顺序尝试其余候选。模型的厂商是其模型卡的发布方（`providers.models[].publisher`，或其目录卡片的发布方），所以一个厂商的错误不会影响同一条网关路由后面的其他厂商。模型卡未写发布方的模型，以其后端（即其熔断器所统计的那个）作为厂商。LoRA 适配器的模型卡是其基础模型的；由于多个基础模型可能声明同名的适配器，一次错误计入实际处理它的模型卡和后端。
+- **会话在 `cooldown_seconds` 内避开该厂商**：落到该厂商的选择会移到决策阶梯上另一厂商、阶梯距离最近的候选；持有在该厂商某个模型上的指令不会被放回去。被硬锁定的选择不会移动。
+- 当回退的回答持有当前步骤时，记忆中的当前步骤记为 `how: failover`。
+- Replay 在 `session_policy.failover` 下记录故障转移做了什么：开始避开的厂商（`avoided`）、是否重排了回退链（`reordered`），以及被移动的选择（`moved`，含 `vendor`、`from` 和 `to`）。
+
+与策略的 observe 模式不同，故障转移会改变路由，所以默认关闭。哪些状态码会触发回退仍由回退策略的 `retryable_status_codes` 决定：故障转移只决定回退尝试候选的顺序，也只有触发了回退的服务端错误才会开始冷却期。要让空的 500 触发故障转移，请把 `500` 列进去。
+
+## apply 模式 {#apply-mode}
+
+在 `apply` 模式下，策略的选择会改变路由。对于 apply 模式的决策（`decisions[].session_policy.mode`，否则为策略的 `mode`）匹配的指令，Router 在选择时从会话持有的步骤出发为策略打分，并选择策略选中的步骤：保持当前步骤、在推理强度或模型上升一级、降一级、换到下一个模型、采用决策自己的选择（`fresh`），或回到更早任务的步骤。它在起步门槛之后、故障转移之前运行，故障转移仍会把选择移出冷却中的厂商。
+
+- 尚未持有步骤的会话保持决策自己的选择。
+- 工具轮次保持其持有的决定。
+- 被硬锁定的选择不变。
+- 请求无法在选中的步骤上得到服务时，选择保持原样。
+
+trace 记为 `mode: apply` 并说明是否 `applied`；未应用时附 `apply_reason`（`not_eligible`、`hard_locked`），选择方法记为 `session_policy`。决策自己的 `mode` 无论哪种都会覆盖策略的模式，所以一个 A/B 组可以 apply，其余的仍然 observe。
+
+## 新任务的起步门槛 {#the-fresh-gate}
+
+新任务从哪个模型起步，决定了会话的大部分开销。当决策模型的回答表明较小的模型足够可能成功时，起步门槛（fresh gate）让新的编码任务从较小的模型起步，其余新任务从较大的模型起步。它的阈值来自一次标定，所以开启它的决策按证据而不是按阶梯顺序决定任务的起步模型。
+
+在设置了 `session_policy.fresh_gate` 的决策上，开始一个任务的指令（会话的第一条，或连续性答案判为 `new` 的指令）依次经过：
+
+- **是否是编码工作？** 它的 harness 属于 `fresh_gate.code_harnesses`（例如 Claude Code 或 Codex）时是；任务类型答案给 `code` 的概率不低于 `type_threshold` 时也是。
+- **它的分数**是 P(complexity: easy) + P(role: ask) − P(complexity: hard)，来自 `questions.complexity` 和 `questions.role` 指定的规则。
+- **它起步的步骤**：分数不低于 `score_threshold` 的编码工作从决策的 `model` 起步，其余从其 `otherwise` 模型起步。
+
+从门槛的 `model` 向上的移动（例如用户说回答错了之后的 retention 移动）会去它的 `otherwise` 模型，而不是下一级阶梯；策略也在那里评估 `model_up`。
+
+`observe` 只记录门槛会怎么做。`apply` 按它路由：当请求能在门槛的步骤上得到服务且选择未被硬锁定时，选择移到该步骤，选择方法记为 `fresh_gate`。延续中的指令、工具轮次和 retention 移动不经过门槛。
+
+Replay 在 `session_policy.fresh_gate` 下记录门槛：
+
+- 它的 `mode` 和 `calibration_id`；
+- 指令是否是编码工作（`code`）以及依据（`type_source`，附 `harness` 或 `p_code`）；
+- `score` 与其 `threshold`，以及 `pass`；
+- 任务起步的 `model`，以及是否 `applied`；apply 模式没有移动选择时附 `reason`。
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        session_policy:
+          enabled: true
+          questions: {complexity: complexity, role: role, task_type: task_type}
+          fresh_gate:
+            calibration_id: example-gate@1
+            score_threshold: -0.8
+            type_threshold: 0.5
+            code_harnesses: [claude_code, codex, opencode, openclaw]
+recipes:
+  - name: default
+    decisions:
+      - name: work
+        modelRefs: [{model: haiku}, {model: sonnet}, {model: opus}]
+        session_policy:
+          fresh_gate: {mode: observe, model: haiku, otherwise: sonnet}
+```
+
+阈值属于经基准标定的决策模型回答：换了决策模型，或改了它的问题措辞，都需要重新标定。
 
 ## 限制 {#limitations}
 
 - 只发送 `previous_response_id` 的 Responses 链不携带更早的指令。只有当 Router 从其响应存储中展开历史时，它的指针才能被解析；否则它的任务只得到标签行。
-- `returns` 重新打开最近的更早任务；答案并不说明指的是哪个更早的任务。
+- 返回用摘要列表中的编号指出任务，只有读取 `session_memory` 的问题能看到这个列表。没有列表时，返回就是 `returns:1`，即最近的更早任务；back 提示语给出的不带编号的 `returns` 也是如此。
 - observe 模式只记录，不路由。记忆的摘要会改变读取它的规则的答案，所以只在希望这些规则的答案看到会话任务的地方给它们加上 `session_memory`。

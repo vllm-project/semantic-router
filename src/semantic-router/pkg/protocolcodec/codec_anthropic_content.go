@@ -527,6 +527,9 @@ func anthropicRequestDiagnostics(request llmprotocol.Request, policy llmprotocol
 	if request.PromptCacheKey != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "prompt_cache_key", "Messages does not use client cache-affinity keys")
 	}
+	if request.PromptCacheRetention != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "prompt_cache_retention", "Messages has no prompt-cache retention setting")
+	}
 	if request.ReasoningSummary != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Messages cannot request a reasoning summary")
 	}

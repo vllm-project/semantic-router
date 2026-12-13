@@ -31,7 +31,8 @@ func rideFailover(ctx context.Context, idempotent bool, op func(context.Context)
 	backoff := failoverFirstBackoff
 	for ctx.Err() == nil {
 		err := op(ctx)
-		if err == nil || !transientRedisError(err, idempotent) || time.Until(deadline) <= backoff {
+		retry := err != nil && (transientRedisError(err, idempotent) || innerTimeout(ctx, err, idempotent))
+		if !retry || time.Until(deadline) <= backoff {
 			return err
 		}
 		select {
@@ -44,20 +45,37 @@ func rideFailover(ctx context.Context, idempotent bool, op func(context.Context)
 	return ctx.Err()
 }
 
+// innerTimeout reports a timeout of an idempotent op that rideFailover's own
+// context didn't cause: go-redis returns a plain context.DeadlineExceeded when
+// a dial, the Sentinel lookup inside it, or a socket runs into its own timeout,
+// as against a node a failover just took away.
+func innerTimeout(ctx context.Context, err error, idempotent bool) bool {
+	return idempotent && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
+}
+
 // transientRedisError reports an error a failover causes: a dial that failed
 // (the command never reached Redis), or a node that refused the command while
-// demoted or starting. For an idempotent op, any connection error.
+// demoted, starting, or waiting for replicas (min-replicas-to-write, as a new
+// primary does until its replicas attach). For an idempotent op, any
+// connection error.
 func transientRedisError(err error, idempotent bool) bool {
-	if err == nil || errors.Is(err, redis.Nil) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	// A dial or socket timeout also matches context.DeadlineExceeded; the
+	// caller's own deadline and cancellation are rideFailover's ctx checks.
+	if err == nil || errors.Is(err, redis.Nil) {
+		return false
+	}
+	var opErr *net.OpError
+	isNetOp := errors.As(err, &opErr)
+	if !isNetOp && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		return false
 	}
 	var redisErr redis.Error
 	if errors.As(err, &redisErr) {
 		msg := redisErr.Error()
-		return strings.HasPrefix(msg, "READONLY") || strings.HasPrefix(msg, "LOADING") || strings.HasPrefix(msg, "MASTERDOWN")
+		return strings.HasPrefix(msg, "READONLY") || strings.HasPrefix(msg, "LOADING") || strings.HasPrefix(msg, "MASTERDOWN") ||
+			strings.HasPrefix(msg, "NOREPLICAS")
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
+	if isNetOp && opErr.Op == "dial" {
 		return true
 	}
 	// go-redis reports failed primary discovery as text, before it sends the command.

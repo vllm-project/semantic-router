@@ -153,3 +153,45 @@ export function TipRow({
     </div>
   )
 }
+
+/**
+ * What a chart with nothing to draw says instead, as SVG text so an export
+ * carries it too.
+ */
+export function ChartEmpty({
+  width,
+  height,
+  title,
+  detail,
+}: {
+  width: number
+  height: number
+  title: string
+  detail?: string
+}) {
+  return (
+    <g>
+      <text
+        x={width / 2}
+        y={height / 2 - (detail ? 8 : 0)}
+        textAnchor="middle"
+        fontSize={13}
+        fontWeight={500}
+        fill="var(--muted-foreground)"
+      >
+        {title}
+      </text>
+      {detail ? (
+        <text
+          x={width / 2}
+          y={height / 2 + 12}
+          textAnchor="middle"
+          fontSize={11}
+          fill="var(--subtle-foreground)"
+        >
+          {detail}
+        </text>
+      ) : null}
+    </g>
+  )
+}

@@ -18,9 +18,9 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 	policy := protection.EffectiveSessionPolicy()
 	if session := protection.SessionPolicy; session != nil {
 		switch session.Mode {
-		case "", SessionPolicyModeObserve:
+		case "", SessionPolicyModeObserve, SessionPolicyModeApply:
 		default:
-			return fmt.Errorf("%s.mode must be %q, got %q", sessionPolicyField, SessionPolicyModeObserve, session.Mode)
+			return fmt.Errorf("%s.mode must be %q or %q, got %q", sessionPolicyField, SessionPolicyModeObserve, SessionPolicyModeApply, session.Mode)
 		}
 		if session.PriorsFile != "" && session.CalibrationID == "" {
 			return fmt.Errorf("%s.priors_file needs the calibration_id the file names", sessionPolicyField)
@@ -56,10 +56,39 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"memory.ttl_seconds", session.Memory.TTLSeconds, 60, 86400},
 			{"memory.max_bytes", session.Memory.MaxBytes, 1024, 16384},
 			{"memory.opener_excerpt_bytes", session.Memory.OpenerExcerptBytes, 16, 400},
+			{"failover.cooldown_seconds", session.Failover.CooldownSeconds, 0, 86400},
 		} {
 			if bound.value != nil && (*bound.value < bound.min || *bound.value > bound.max) {
 				return fmt.Errorf("%s.%s must be within [%d, %d], got %d", sessionPolicyField, bound.field, bound.min, bound.max, *bound.value)
 			}
+		}
+		if err := validateFreshGateCalibration(session.FreshGate); err != nil {
+			return err
+		}
+	}
+	for _, decision := range cfg.AllRoutingDecisions() {
+		if err := validateDecisionFreshGate(&decision, policy); err != nil {
+			return err
+		}
+		if decision.SessionPolicy != nil {
+			switch decision.SessionPolicy.Mode {
+			case "", SessionPolicyModeObserve, SessionPolicyModeApply:
+			default:
+				return fmt.Errorf("decision '%s' session_policy.mode must be %q or %q, got %q",
+					decision.Name, SessionPolicyModeObserve, SessionPolicyModeApply, decision.SessionPolicy.Mode)
+			}
+			if decision.SessionPolicy.Mode == SessionPolicyModeApply && !policy.Enabled {
+				logging.Warnf("decision '%s' session_policy: mode apply is read by %s, which is not enabled", decision.Name, sessionPolicyField)
+			}
+		}
+		if decision.SessionPolicy == nil || decision.SessionPolicy.ValueUSD == nil {
+			continue
+		}
+		if *decision.SessionPolicy.ValueUSD < 0 {
+			return fmt.Errorf("decision '%s' session_policy: value_usd cannot be negative, got %v", decision.Name, *decision.SessionPolicy.ValueUSD)
+		}
+		if !policy.Enabled {
+			logging.Warnf("decision '%s' session_policy: value_usd is read by %s, which is not enabled", decision.Name, sessionPolicyField)
 		}
 	}
 	rules := systemOneRuleNames(cfg)
@@ -86,6 +115,7 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"role", session.Questions.Role},
 			{"pace", session.Questions.Pace},
 			{"complexity", session.Questions.Complexity},
+			{"task_type", session.Questions.TaskType},
 		} {
 			if question.name != nil && *question.name != "" && !slices.ContainsFunc(rules, func(rule systemOneRuleName) bool { return rule.name == *question.name }) {
 				logging.Warnf("%s.questions.%s names %q, which no recipe declares as a systemone rule; the memory records no answer for it",
@@ -101,6 +131,9 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"side", session.Cues.Side},
 			{"back", session.Cues.Back},
 			{"wrong", session.Cues.Wrong},
+			{"reask", session.Cues.Reask},
+			{"faster", session.Cues.Faster},
+			{"deeper", session.Cues.Deeper},
 		} {
 			if cue.name != nil && *cue.name != "" && !keywordRuleDeclared(cfg, *cue.name) {
 				logging.Warnf("%s.cues.%s names %q, which no recipe declares as a keyword rule; the policy never reads it as matched",

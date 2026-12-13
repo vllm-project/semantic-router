@@ -308,7 +308,9 @@ export default function DecisionDeployTab() {
               ? 'Saved and applied'
               : model.applyResult.status === 'restart_required'
                 ? 'Saved · restart required to activate'
-                : 'Saved · rollout required to activate'
+                : model.applyResult.status === 'pending'
+                  ? 'Saved · waiting for the ConfigMap sync'
+                  : 'Saved · rollout required to activate'
           }
           actions={
             <Button

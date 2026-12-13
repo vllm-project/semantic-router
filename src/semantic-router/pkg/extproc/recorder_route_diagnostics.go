@@ -180,20 +180,20 @@ func firstNonEmpty(values ...string) string {
 }
 
 func sessionPolicyMapForReplay(ctx *RequestContext) map[string]interface{} {
-	utility := sessionPolicyTraceForReplay(ctx)
-	policy, ok := protectionLearningPolicyForContext(ctx)
-	if !ok {
-		if utility == nil {
-			return nil
-		}
-		return map[string]interface{}{"utility": utility}
+	var mapped map[string]interface{}
+	if policy, ok := protectionLearningPolicyForContext(ctx); ok {
+		mapped = cloneReplayInterfaceMap(policy.ToMap())
 	}
-	mapped := cloneReplayInterfaceMap(policy.ToMap())
-	if utility != nil {
+	for name, entry := range map[string]map[string]interface{}{
+		"utility": sessionPolicyTraceForReplay(ctx), "failover": sessionFailoverForReplay(ctx),
+	} {
+		if entry == nil {
+			continue
+		}
 		if mapped == nil {
 			mapped = map[string]interface{}{}
 		}
-		mapped["utility"] = utility
+		mapped[name] = entry
 	}
 	return mapped
 }

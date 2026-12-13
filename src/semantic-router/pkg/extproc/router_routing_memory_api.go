@@ -248,8 +248,14 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		if turn.Chosen == sessionpolicy.ActionModelUp || turn.Chosen == sessionpolicy.ActionEffortUp {
 			summary.Escalations++
 		}
+		if turn.Source != sessionpolicy.SourceUnrecorded {
+			summary.Recorded++
+		}
 		if turn.Source == sessionpolicy.SourceFallback {
 			summary.Fallbacks++
+			if turn.FallbackCause == sessionpolicy.FallbackUnavailable {
+				summary.Unavailable++
+			}
 		}
 		addRoutingMemorySegment(segments, turn, traces[index], index, view.Turns)
 		view.Turns = append(view.Turns, turn)
@@ -291,7 +297,7 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 	turn := routerreplay.RoutingMemoryTurn{
 		Turn: index + 1, At: first.Timestamp.UTC().Format(time.RFC3339), SegmentID: 1,
 		Continuity: map[string]float64{}, Feedback: map[string]float64{}, Type: first.Decision,
-		Source: sessionpolicy.SourceFallback, Utilities: map[string]routerreplay.RoutingMemoryUtility{},
+		Source: sessionpolicy.SourceUnrecorded, Utilities: map[string]routerreplay.RoutingMemoryUtility{},
 		Step:     routerreplay.RoutingMemoryStep{Model: first.SelectedModel, Effort: first.ReasoningEffort},
 		Requests: len(group), Deterministic: routerreplay.RoutingMemoryDeterministic{Test: "none"},
 		Cache: routerreplay.RoutingMemoryTurnCache{TTLSeconds: routingMemoryCacheTTL, Curve: [][2]float64{}}, ReplayIDs: []string{},
@@ -311,8 +317,9 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 			turn.SegmentID = trace.Segment
 		}
 		turn.Continuity, turn.Feedback = nonNilDistribution(trace.Continuity), nonNilDistribution(trace.Feedback)
-		if !trace.Fallback {
-			turn.Source = sessionpolicy.SourceSystemOne
+		turn.Source = sessionpolicy.SourceSystemOne
+		if trace.Fallback {
+			turn.Source, turn.FallbackCause = sessionpolicy.SourceFallback, trace.FallbackCause
 		}
 		for _, distribution := range []map[string]float64{trace.Continuity, trace.Feedback} {
 			for _, p := range distribution {
@@ -461,7 +468,7 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, filters store.Que
 	type rates struct{ turns, switches, flaps, escalations int }
 	groups := map[string]*rates{}
 	var calibration [10]struct{ n, negative int }
-	turns, fallbacks := 0, 0
+	turns, recorded, fallbacks, unavailable := 0, 0, 0, 0
 	for id, records := range sessions {
 		view := r.buildRoutingMemoryView(id, records)
 		for index, bin := range bins {
@@ -481,7 +488,9 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, filters store.Que
 		groups[group].flaps += view.Summary.Flaps
 		groups[group].escalations += view.Summary.Escalations
 		turns += view.Summary.Turns
+		recorded += view.Summary.Recorded
 		fallbacks += view.Summary.Fallbacks
+		unavailable += view.Summary.Unavailable
 		// A negative answer about a turn, against what its tools showed.
 		for index := 1; index < len(view.Turns); index++ {
 			p := view.Turns[index].Feedback["negative-explicit"] + view.Turns[index].Feedback["negative-implicit"]
@@ -527,8 +536,12 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, filters store.Que
 			BinLo:  float64(bin) / 10, BinHi: float64(bin+1) / 10, N: counts.n, ObservedNegativeRate: float64(counts.negative) / float64(counts.n),
 		})
 	}
-	if turns > 0 {
-		fleet.FallbacksRate = float64(fallbacks) / float64(turns)
+	// The rates are of the turns the session policy recorded: a turn it
+	// recorded nothing for has no answers to fall back from.
+	fleet.RecordedTurns, fleet.UnrecordedTurns = recorded, turns-recorded
+	if recorded > 0 {
+		fleet.FallbacksRate = float64(fallbacks) / float64(recorded)
+		fleet.UnavailableRate = float64(unavailable) / float64(recorded)
 	}
 	return r.createJSONResponse(200, fleet)
 }

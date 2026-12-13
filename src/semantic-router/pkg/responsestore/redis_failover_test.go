@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,6 +48,11 @@ func TestRedisStoreRidesOverAFailover(t *testing.T) {
 	server.SetError("READONLY You can't write against a read only replica.")
 	clearAfter(server, 300*time.Millisecond)
 	require.NoError(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_1", Status: "in_progress"}))
+
+	// A new primary with min-replicas-to-write refuses writes until a replica attaches.
+	server.SetError("NOREPLICAS Not enough good replicas to write.")
+	clearAfter(server, 300*time.Millisecond)
+	require.NoError(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_2", Status: "in_progress"}))
 
 	server.SetError("LOADING Valkey is loading the dataset in memory")
 	clearAfter(server, 300*time.Millisecond)
@@ -132,8 +138,16 @@ func TestRedisStoreBoundsInFlightRead(t *testing.T) {
 	}
 }
 
+// redisReply is an error reply from the server, as go-redis reports one.
+type redisReply string
+
+func (e redisReply) Error() string { return string(e) }
+func (redisReply) RedisError()     {}
+
 func TestTransientRedisError(t *testing.T) {
 	dial := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}
+	// Go's dial timeout also matches context.DeadlineExceeded.
+	dialTimeout := &net.OpError{Op: "dial", Net: "tcp", Err: fmt.Errorf("i/o timeout: %w", context.DeadlineExceeded)}
 	read := &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}
 	discovery := errors.New("redis: all sentinels specified in configuration are unreachable: EOF")
 	for _, tc := range []struct {
@@ -143,15 +157,70 @@ func TestTransientRedisError(t *testing.T) {
 		want       bool
 	}{
 		{"a dial never reached Redis", dial, false, true},
+		{"a dial that timed out never reached Redis", dialTimeout, false, true},
+		{"the caller's own deadline", context.DeadlineExceeded, true, false},
 		{"wrapped discovery error on a read", fmt.Errorf("reading response: %w", discovery), true, true},
 		{"write error only mentioning discovery", errors.New("unknown write outcome after " + discovery.Error()), false, false},
 		{"a read may have been applied", read, false, false},
 		{"an idempotent read retries a broken connection", read, true, true},
 		{"EOF on an idempotent op", io.EOF, true, true},
 		{"EOF on a create", io.EOF, false, false},
+		{"a primary waiting for replicas never applied a create", redisReply("NOREPLICAS Not enough good replicas to write."), false, true},
 		{"not found", redis.Nil, true, false},
 		{"cancelled", context.Canceled, true, false},
 	} {
 		require.Equal(t, tc.want, transientRedisError(tc.err, tc.idempotent), tc.name)
 	}
+}
+
+// A create whose first attempt landed but whose answer was lost in a failover
+// succeeds when it is sent again, since a response ID is never reused; a create
+// that finds its key on the first attempt is still a conflict.
+func TestRedisStoreCreateSurvivesALostAnswer(t *testing.T) {
+	store, primary := failoverStore(t, 5*time.Second)
+	ctx := context.Background()
+	key := store.buildKey(ResponseKeyPrefix + "resp_landed")
+	var first atomic.Bool
+	first.Store(true)
+	primary.Server().SetPreHook(func(peer *server.Peer, cmd string, args ...string) bool {
+		if strings.EqualFold(cmd, "SET") && len(args) > 0 && args[0] == key && first.CompareAndSwap(true, false) {
+			_ = primary.Set(key, "{}")
+			peer.WriteError("READONLY You can't write against a read only replica.")
+			return true
+		}
+		return false
+	})
+	require.NoError(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_landed"}))
+	require.ErrorIs(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_landed"}), ErrAlreadyExists)
+}
+
+// go-redis reports a dial or Sentinel lookup that ran into its own timeout as a
+// plain context.DeadlineExceeded. While rideFailover's budget remains, an
+// idempotent op retries it; the caller's own deadline still stops it, and an op
+// that is not idempotent doesn't retry an unknown outcome.
+func TestRideFailoverRetriesAnInnerTimeout(t *testing.T) {
+	dialTimeout := fmt.Errorf("redis: connection pool: failed to dial after 1 attempts: %w", context.DeadlineExceeded)
+	failOnce := func(calls *int) func(context.Context) error {
+		return func(context.Context) error {
+			*calls++
+			if *calls == 1 {
+				return dialTimeout
+			}
+			return nil
+		}
+	}
+
+	calls := 0
+	require.NoError(t, rideFailover(context.Background(), true, failOnce(&calls)))
+	require.Equal(t, 2, calls)
+
+	calls = 0
+	require.ErrorIs(t, rideFailover(context.Background(), false, failOnce(&calls)), context.DeadlineExceeded)
+	require.Equal(t, 1, calls)
+
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	calls = 0
+	require.Error(t, rideFailover(expired, true, failOnce(&calls)))
+	require.Equal(t, 0, calls)
 }

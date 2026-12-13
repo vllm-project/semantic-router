@@ -389,11 +389,19 @@ func (s *RedisStore) StoreResponse(ctx context.Context, response *responseapi.St
 		return fmt.Errorf("failed to serialize response: %w", err)
 	}
 
+	// A create cut off by a failover is sent again. Response IDs are unique,
+	// so finding the key on a later attempt means an earlier attempt landed;
+	// a conflict on the first attempt is still ErrAlreadyExists.
 	var created bool
-	err = rideFailover(ctx, false, func(ctx context.Context) (err error) {
+	attempts := 0
+	err = rideFailover(ctx, true, func(ctx context.Context) (err error) {
+		attempts++
 		created, err = s.client.SetNX(ctx, key, data, s.ttl).Result()
 		return err
 	})
+	if err == nil && !created && attempts > 1 {
+		created = true
+	}
 	if err != nil {
 		return fmt.Errorf("failed to store response in Redis: %w", err)
 	}
