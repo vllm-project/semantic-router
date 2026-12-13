@@ -44,6 +44,19 @@ func (f *ResponseAPIFilter) storeReady(ctx context.Context) bool {
 	return !ok || redis.StartupReady(ctx)
 }
 
+// readiness returns the Redis store's startup check for /ready, or nil when the
+// filter has no Redis store to wait for.
+func (f *ResponseAPIFilter) readiness() func() bool {
+	if f == nil {
+		return nil
+	}
+	redis, ok := f.store.(*responsestore.RedisStore)
+	if !ok {
+		return nil
+	}
+	return func() bool { return redis.StartupReady(context.Background()) }
+}
+
 // Close releases the response store.
 func (f *ResponseAPIFilter) Close() error {
 	if f == nil || f.store == nil {

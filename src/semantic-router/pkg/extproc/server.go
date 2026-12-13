@@ -838,6 +838,7 @@ func publishSnapshotState(
 			CompressionRecovery:   router.CompressionRecovery,
 			Plugins:               pluginruntime.Capabilities{Guards: router, Retrieval: router, Inspector: router},
 			NativeRouter:          router,
+			ResponseStoreReady:    router.ResponseAPIFilter.readiness(),
 		})
 		return
 	}
