@@ -63,6 +63,7 @@ def test_recovery_is_opt_in_and_replaces_the_old_or_gate():
         (["tool_recovery_stalled"], "swe_hard_strong"),
         (["tool_recovery_argument_stalled"], "swe_hard_strong"),
         (["tool_recovery_timeout"], "swe_hard_strong"),
+        (["tool_recovery_probe"], "swe_hard_strong"),
         (["tool_recovery_test_open"], "fast"),
         (
             ["tool_recovery_stalled", "tool_recovery_exhausted"],
@@ -129,13 +130,17 @@ def test_local_question_preserves_deployment_timeout_and_probability_threshold()
 
 def test_thresholds_are_recipe_parameters_not_hidden_adapter_constants():
     changed = recovery_recipe(
-        parent(), repeat_limit=7, rescue_calls=4, argument_repeat_limit=3
+        parent(), repeat_limit=7, rescue_calls=4, argument_repeat_limit=3, probe_limit=5
     )
     signals = {s["name"]: s for s in changed["recipes"][0]["signals"]["conversation"]}
     assert signals["tool_recovery_stalled"]["predicate"] == {"gte": 7}
     assert signals["tool_recovery_exhausted"]["predicate"] == {"gte": 11}
     assert signals["tool_recovery_argument_stalled"]["predicate"] == {"gte": 3}
     assert signals["tool_recovery_argument_exhausted"]["predicate"] == {"gte": 7}
+    assert signals["tool_recovery_probe"]["predicate"] == {"gte": 5, "lt": 9}
+    assert signals["tool_recovery_probe"]["feature"]["source"]["type"] == (
+        "pre_edit_repeated_output"
+    )
     candidates = propose_thresholds(
         changed, "tool_recovery_stalled", [-1, 1], lo=2, hi=10
     )
@@ -153,6 +158,8 @@ def test_thresholds_are_recipe_parameters_not_hidden_adapter_constants():
         {"task_tool_calls": 33},
         {"argument_repeat_limit": 1},
         {"argument_repeat_limit": True},
+        {"probe_limit": True},
+        {"probe_limit": 1},
     ],
 )
 def test_invalid_budgets_are_rejected(kwargs):

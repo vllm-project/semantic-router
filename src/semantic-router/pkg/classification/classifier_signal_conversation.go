@@ -286,6 +286,8 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.FailureReview
 	case "tool_timeout":
 		return facts.ToolTimeouts
+	case "pre_edit_repeated_output":
+		return facts.PreEditRepeatedOutput
 	case "unresolved_test_failure":
 		return facts.UnresolvedTests
 	case "recent_tool_error":

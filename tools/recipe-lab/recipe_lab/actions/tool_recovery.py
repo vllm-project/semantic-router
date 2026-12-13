@@ -26,6 +26,7 @@ def recovery_recipe(
     rescue_calls=3,
     task_tool_calls=None,
     argument_repeat_limit=2,
+    probe_limit=4,
 ):
     """Build a reviewable copy; never deploy it or silently enable learning.
 
@@ -40,6 +41,8 @@ def recovery_recipe(
         raise ValueError("rescue_calls must be a positive integer")
     if type(argument_repeat_limit) is not int or argument_repeat_limit <= 1:
         raise ValueError("argument_repeat_limit must be an integer >= 2")
+    if type(probe_limit) is not int or probe_limit <= 1:
+        raise ValueError("probe_limit must be an integer >= 2")
     if task_tool_calls is not None:
         if (
             type(task_tool_calls) is not int
@@ -98,6 +101,7 @@ def recovery_recipe(
         ("tool_recovery_exhausted", "repeated_tool_read", repeat_limit + rescue_calls),
         ("tool_recovery_repair_failed", "tool_repair_failure", 1),
         ("tool_recovery_timeout", "tool_timeout", 1),
+        ("tool_recovery_probe", "pre_edit_repeated_output", probe_limit),
         ("tool_recovery_review", "tool_failure_review", 1),
         (
             "tool_recovery_argument_stalled",
@@ -112,17 +116,22 @@ def recovery_recipe(
     ):
         if any(s.get("name") == name for s in conversation):
             raise ValueError(f"recovery signal already exists: {name}")
+        predicate = {"gte": limit}
+        if source_type == "pre_edit_repeated_output":
+            # Equal output across distinct probes is weaker evidence than
+            # repeating an identical read. Offer help without blocking.
+            predicate["lt"] = limit + rescue_calls
         conversation.append(
             {
                 "name": name,
                 "feature": {"type": "count", "source": {"type": source_type}},
-                "predicate": {"gte": limit},
+                "predicate": predicate,
             }
         )
     priority = max(d.get("priority", 0) for d in decisions) + 1
     strong["priority"] = priority
     strong["description"] = (
-        "Escalate stalls and new repair failures; classify only unrecognized local results."
+        "Escalate stalls, timeouts and new repair failures. Review only local ambiguity."
     )
     strong["rules"] = {
         "operator": "OR",
@@ -132,6 +141,7 @@ def recovery_recipe(
             {"type": "conversation", "name": "tool_recovery_argument_stalled"},
             {"type": "conversation", "name": "tool_recovery_repair_failed"},
             {"type": "conversation", "name": "tool_recovery_timeout"},
+            {"type": "conversation", "name": "tool_recovery_probe"},
             {
                 "operator": "AND",
                 "conditions": [

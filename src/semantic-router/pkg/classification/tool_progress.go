@@ -11,16 +11,17 @@ import (
 // ToolProgress contains observations, not a model preference. It is rebuilt
 // from visible history, so routing does not require learning or session locks.
 type ToolProgress struct {
-	CompletedToolCalls  int  `json:"completed_tool_calls"`
-	ToolArgumentRepair  int  `json:"tool_argument_repair"`
-	RepeatedReadResults int  `json:"repeated_read_results"`
-	UnresolvedTests     int  `json:"unresolved_tests"`
-	RecentErrors        int  `json:"recent_errors"`
-	Incomplete          bool `json:"incomplete"`
-	RepairFailures      int  `json:"repair_failures"`
-	RecoveredFailures   int  `json:"recovered_failures"`
-	FailureReview       int  `json:"failure_review"`
-	ToolTimeouts        int  `json:"tool_timeouts"`
+	CompletedToolCalls    int  `json:"completed_tool_calls"`
+	ToolArgumentRepair    int  `json:"tool_argument_repair"`
+	RepeatedReadResults   int  `json:"repeated_read_results"`
+	UnresolvedTests       int  `json:"unresolved_tests"`
+	RecentErrors          int  `json:"recent_errors"`
+	Incomplete            bool `json:"incomplete"`
+	RepairFailures        int  `json:"repair_failures"`
+	RecoveredFailures     int  `json:"recovered_failures"`
+	FailureReview         int  `json:"failure_review"`
+	ToolTimeouts          int  `json:"tool_timeouts"`
+	PreEditRepeatedOutput int  `json:"pre_edit_repeated_output"`
 }
 
 func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
@@ -31,7 +32,7 @@ func readsToolProgress(source string) bool {
 	switch source {
 	case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
 		"completed_tool_call", "tool_argument_repair", "tool_repair_failure", "tool_failure_recovered",
-		"tool_failure_review", "tool_timeout":
+		"tool_failure_review", "tool_timeout", "pre_edit_repeated_output":
 		return true
 	}
 	return false
@@ -77,6 +78,7 @@ func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidenc
 	}
 	var previous [sha256.Size]byte
 	var previousArgumentRepair [sha256.Size]byte
+	var probes probeRun
 	lastCompletion := 0
 	var pending bool
 	for _, item := range calls {
@@ -103,6 +105,7 @@ func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidenc
 		}
 		text, incomplete := visibleToolResult(item.result)
 		text = strings.TrimSpace(text)
+		probes.observe(item, action, text, incomplete, item.issued > lastCompletion)
 		// Only sequential, completed reads count. Parallel observations,
 		// opaque results, polling and commands that may write cannot establish
 		// a no-progress streak merely by printing the same text.
@@ -126,6 +129,8 @@ func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidenc
 	if evidence.unpaired || pending {
 		p.RepeatedReadResults = 0
 		p.ToolArgumentRepair = 0
+	} else {
+		p.PreEditRepeatedOutput = probes.count
 	}
 	return p
 }

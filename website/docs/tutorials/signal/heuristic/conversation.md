@@ -89,6 +89,7 @@ recipes:
 | `unresolved_test_failure` | — | Test scopes that failed and have not subsequently passed the corresponding verification. Unrelated passes do not clear them. |
 | `tool_repair_failure` | — | New repair failures in the latest tool batch: a sequential repeated failure of the same operation/check, or a test failure after a recognized edit. Old unresolved failures and a first baseline failure do not count. |
 | `tool_timeout` | — | Foreground shell deadlines reported in the latest completed tool batch. A configured time limit, a warning or a kill signal alone does not establish a timeout. |
+| `pre_edit_repeated_output` | — | Consecutive foreground probes returning the same nonempty result before a recognized edit. Different inputs remain distinct operations. |
 | `tool_failure_recovered` | — | Previously failed operations/checks cleared by matching verification in the latest tool batch. This is scoped recovery, not task completion. |
 | `tool_failure_review` | — | Returns 1 when exactly one ambiguous local repair result qualifies for the exclusive System One input of the same name. Otherwise 0. |
 | `recent_tool_error` | — | Unrecovered operation errors among the latest two completed calls. Leaving this window is not proof of recovery. |
@@ -158,6 +159,15 @@ status. The optional Recipe Lab Bash observer preserves that evidence in
 the corresponding tool result. A shell exit of zero cannot verify a check
 that timed out. A timeout is local to its batch and clears on the next
 ordinary result. It is a routing hint supplied by the caller.
+
+Use `pre_edit_repeated_output` to offer bounded help when varying probe inputs
+produces no new visible output. It covers simple deadline-wrapped programs
+and inline evaluations using `-c`, `-e` or `--eval`. The executable and working
+context must match. A different result, an intervening read or a verified
+check breaks the streak. A recognized edit disables the counter for the
+rest of the visible user turn. A script can still do work without changing
+its output. Use a bounded range such as `{gte: 4, lt: 7}` for routing and
+avoid blocking on this signal.
 
 For results that native parsers cannot classify, `tool_failure_review` selects
 one completed shell result with explicit failure-like wording after a visible

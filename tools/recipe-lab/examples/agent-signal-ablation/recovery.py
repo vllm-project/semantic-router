@@ -20,6 +20,7 @@ def main():
         help="Deprecated; local recovery does not read task history",
     )
     parser.add_argument("--argument-repeat-limit", type=int, default=2)
+    parser.add_argument("--probe-limit", type=int, default=4)
     args = parser.parse_args()
     result = recovery_recipe(
         yaml.safe_load(args.parent.read_text(encoding="utf-8")),
@@ -28,6 +29,7 @@ def main():
         rescue_calls=args.rescue_calls,
         task_tool_calls=args.task_tool_calls,
         argument_repeat_limit=args.argument_repeat_limit,
+        probe_limit=args.probe_limit,
     )
     # Deliberately refuse to replace a frozen parent or another prepared recipe.
     with args.output.open("x", encoding="utf-8") as stream:

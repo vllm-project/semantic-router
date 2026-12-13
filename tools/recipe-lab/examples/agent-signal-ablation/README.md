@@ -166,6 +166,21 @@ a timeout. Unsupported command syntax, replaced EXIT traps and stripped
 stderr can hide this evidence. The observer cannot recover missing exit
 codes from old recordings.
 
+### Rescue a stalled probe before the first edit
+
+The default `--probe-limit 4 --rescue-calls 3` routes to the strong lane
+at counts 4, 5 and 6 of `pre_edit_repeated_output`. A single new observation
+breaks the streak. A recognized edit ends this pre-edit policy for the user
+turn. This signal alone never blocks a request or clears a failed check.
+
+Eligible probes are simple foreground programs under `timeout` or inline
+evaluations with `-c`, `-e` or `--eval`. The executable, working context and
+full nonempty output must repeat. Varying arguments remain distinct for
+retry, recovery and exact read detection. An unchanged result is only a
+hint. Scripts that change files internally can escape edit detection and
+new but unhelpful output can keep resetting the counter. Review the
+thresholds on recorded prefixes before using the recipe.
+
 ### Repeated read limits
 
 At nine identical sequential reads, the next request escalates. Repeated reads
