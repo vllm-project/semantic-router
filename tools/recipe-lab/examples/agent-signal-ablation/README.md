@@ -86,6 +86,57 @@ Use `python replay_stalls.py session.stdout.jsonl` to screen DSH logs.
 Verify markers on the forwarded chat bodies and rerun episodes to measure
 delivery and cost after the first changed response.
 
+## Prepare bounded recovery without session protection
+
+The older `stall` arm above is a one-turn metadata intervention. For sustained
+recovery, use the Router's native evidence and keep the parent immutable:
+
+```sh
+python recovery.py parent.yaml recovery.yaml --recipe default --repeat-limit 9 --rescue-calls 3
+```
+
+This only writes a new configuration; it does not deploy or evaluate it. The
+selected recipe must have `swe_hard_strong` with backend bindings and the Noul
+question `swe_failure_present`. Existing action/guard decisions require a
+separate precedence review. Session protection must be disabled. No metadata
+adapter is required for this arm.
+
+The prepared strong decision reads `repeated_tool_read`,
+`unresolved_test_failure`, and a revised failure question with paired recent
+calls, active failures and task instructions. Its old difficulty/implement OR
+conditions are replaced. Other decisions and backend settings are preserved.
+Successful corrected operations no longer contribute old error text. Named
+test checks resolve only their own failures; XFail/skip cannot erase an actual
+failed check. Command success alone does not prove correct task behavior.
+
+At nine identical sequential reads, the next request escalates. Repeated reads
+continue matching rather than triggering only once. At twelve, the higher
+priority `tool_recovery_budget_exhausted` decision blocks with HTTP 400. This
+bounds three further *identical-read continuations*, not all strong-model
+calls. A changed observation resets this narrow detector; it does not certify
+task completion. Clients must record the block as an unsuccessful task, not
+retry it indefinitely or count it as a model answer.
+
+Both thresholds are numeric predicates in the recipe. The existing
+`threshold-search` proposer can edit them with an explicit integer range;
+keep the exhaustion threshold above the escalation threshold. Do not change
+the detector outside the recorded candidate configuration during search.
+
+For model-free inspection of recorded prefixes, build the actual Router
+extractor from the Router Go module:
+
+```sh
+make build-replay-tool-progress
+bin/replay-tool-progress < prefixes.jsonl > tool-evidence.jsonl
+```
+
+Each input line is `{"step": 1, "request": {"model": "auto", "messages": [...]}}`.
+Supply only messages visible before that step, with original tool call IDs.
+The output contains bounded recent observations, unresolved failures and
+counts. It invokes no model or task tool. Prefix replay verifies extraction
+and rule behavior; it cannot establish the quality or speed of a continuation
+after changing the selected model. Keep recorded task content private.
+
 ## Include the previous assistant action in a tool loop
 
 The optional offline adapter expects a single-task DSH event log with two

@@ -83,6 +83,10 @@ recipes:
 | `invalid_tool_call` | — | Counts tool calls in the last assistant message whose arguments miss a required property of the named tool's schema, or are not a JSON object at all. |
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
+| `repeated_tool_read` | — | Length of the current streak of identical completed, sequential read operations and identical nonempty results. Different arguments, results, user instructions, writes, polling, incomplete or parallel calls break the streak. |
+| `unresolved_test_failure` | — | Test scopes that failed and have not subsequently passed the corresponding verification. Unrelated passes do not clear them. |
+| `recent_tool_error` | — | Unrecovered operation errors among the latest two completed calls. Leaving this window is not proof of recovery. |
+| `tool_evidence_incomplete` | — | Returns 1 for missing or ambiguous call/result pairing, pending calls, or incomplete active-failure evidence. An incomplete history must not be treated as verified success. |
 | `interrupted_turn` | — | Returns 1 when the user stopped the assistant since it last spoke, as the harness marks it in the conversation. |
 | `repeated_instruction` | — | Returns 1 when the current user instruction repeats the instruction before it. |
 | `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
@@ -90,6 +94,41 @@ recipes:
 
 To route on images in the request, use an [`input_modality`](./input-modality)
 rule with `modality: image`.
+
+### Recover from repeated reads and return after verification
+
+The tool-progress sources reuse the Router's call-ID pairing. They need no
+model inference or session protection. `repeated_tool_read` is a level, not a
+one-request event: after a threshold is crossed, the condition remains true
+while the same read keeps returning the same result. Use a higher-priority
+limit decision with `fast_response.block: true` to stop an exhausted rescue
+with an error, rather than returning a successful canned answer or silently
+dropping back to the cheaper model.
+
+The first implementation recognizes explicit `read`/`read_file` tools and
+bounded `cat`, `head`, `tail`, and numeric `sed -n` reads. It deliberately does
+not infer task progress from arbitrary shell commands or file edits. It is a
+guard against exact repetition, not a general judge of reasoning quality.
+Only sequential completed observations count; command descriptions and timeout
+settings are not operation identity, but working directories and environments
+are. Full visible history is required; compaction can hide a streak.
+
+`unresolved_test_failure` is different from `failed_test_result`: it matches
+failures to their verification scope instead of clearing all failures when any
+test run passes. The paired System One inputs `recent_tool_calls` and
+`active_tool_failures` expose the same evidence. Standard test summaries and
+direct Python test loops with an identifiable imported test module are
+supported. Named PASS results clear only matching tests in the same execution
+environment; expected XFail/skip results do not open a new failure and do not
+clear an earlier unexpected failure. Incomplete runs cannot establish recovery.
+Unknown scripts, successful commands and passing unrelated tests do not prove
+the task is repaired. Semantic mismatches still need task-specific evidence.
+
+The opt-in Recipe Lab preparation script
+`tools/recipe-lab/examples/agent-signal-ablation/recovery.py` builds these rules
+from an existing two-backend recipe. It replaces the old strong-lane trigger,
+preserves the parent, leaves session protection disabled, and does not run an
+experiment. See that example's README for preparation and offline replay.
 
 ### Session-position example
 

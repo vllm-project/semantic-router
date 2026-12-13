@@ -4,7 +4,7 @@
 # These commands have no build-tag variants. The Dashboard WASM adapter
 # selects its js/wasm sources separately in dashboard/wasm/Makefile.
 
-ROUTER_GO_TOOLS := runtime-metrics-collect sr-dsl classifier-operating-point fusioneval memory-coldstart systemone-judge-requests shadow-dataset
+ROUTER_GO_TOOLS := runtime-metrics-collect sr-dsl classifier-operating-point fusioneval memory-coldstart systemone-judge-requests shadow-dataset replay-tool-progress
 
 runtime-metrics-collect_DIR := bench/runtime_metrics
 
@@ -14,6 +14,7 @@ fusioneval_DIR := bench/grounded_fusion/fusioneval
 memory-coldstart_DIR := bench/memory_coldstart
 systemone-judge-requests_DIR := tools/calibration/systemone_auto/judge_requests
 shadow-dataset_DIR := tools/calibration/shadow-dataset
+replay-tool-progress_DIR := tools/recipe-lab/examples/agent-signal-ablation/replay_tool_progress
 $(foreach tool,$(ROUTER_GO_TOOLS),$(eval $(tool)_TEST_EXCLUDE ?=))
 $(foreach tool,$(ROUTER_GO_TOOLS),$(eval $(tool)_TEST_FLAGS ?=))
 

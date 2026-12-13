@@ -89,12 +89,39 @@ recipes:
 | `invalid_tool_call` | — | 统计最后一条 assistant 消息中参数缺少所声明工具 schema 必填属性（或根本不是 JSON 对象）的工具调用数。 |
 | `failed_tool_result` | — | 统计当前用户轮次中、自最近一次连续两个成功结果以来失败的工具结果数。参见[工具调用持续失败时升级](#escalate-when-tool-calls-keep-failing)。 |
 | `failed_test_result` | — | 统计当前用户轮次中、自最近一次摘要未报告失败的运行以来，摘要报告失败的测试运行数。参见[了解本轮进展](#read-how-the-turn-is-going)。 |
+| `repeated_tool_read` | — | 当前连续重复读取的次数：操作参数和非空结果相同，调用已完成且顺序执行。参数、结果或用户指令改变，以及写操作、轮询、未完成或并行调用，都会中断计数。 |
+| `unresolved_test_failure` | — | 尚未通过对应复测的测试范围数。其他测试通过不会清除这些失败。 |
+| `recent_tool_error` | — | 最近两次已完成调用中尚未恢复的操作错误数。离开该窗口不代表错误已经解决。 |
+| `tool_evidence_incomplete` | — | 调用与结果配对缺失或有歧义、调用尚未完成、活动失败证据不完整时返回 1。不能将不完整历史当成验证成功。 |
 | `interrupted_turn` | — | 自助手上次发言以来用户停止了助手（由 harness 在对话中标记）时返回 1。 |
 | `repeated_instruction` | — | 当前用户指令重复了前一条指令时返回 1。 |
 | `turn_index` | — | 会话内从零开始的用户轮次索引。工具延续（工具结果，包括客户端作为用户内容发送的工具结果文本）归入发起它们的用户消息，与 router-replay 的轮次语义一致。看不到用户历史时为 0。 |
 | `session_history_tokens` | — | 请求携带的对话历史（不含当前用户消息）的估计 token 数。看不到历史时为 0。 |
 
 要按请求中的图像路由，请使用 `modality: image` 的 [`input_modality`](./input-modality) 规则。
+
+### 重复读取时升级，验证恢复后降级 {#recover-from-repeated-reads-and-return-after-verification}
+
+这些信号复用 Router 按调用 ID 配对的工具证据，不需要模型推理，也不需要开启会话保护。
+`repeated_tool_read` 达到阈值后，只要相同读取仍返回相同结果，就会持续匹配。
+可以设置优先级更高的预算规则，通过 `fast_response.block: true` 在救援耗尽时返回错误，
+避免生成看似成功的固定答案，或悄悄降回较弱模型继续循环。
+
+首版识别 `read`、`read_file` 和有界的 `cat`、`head`、`tail`、数字范围 `sed -n` 读取。
+它检测确定的重复，不负责判断任意 shell 命令或推理过程是否取得进展。
+描述文字和超时设置不参与操作身份；工作目录、环境和实际参数参与。
+仅统计顺序完成的调用；历史压缩可能隐藏原有重复。
+
+`unresolved_test_failure` 按验证范围跟踪失败，不会因为另一项测试通过就清空全部失败。
+System One 的 `recent_tool_calls`、`active_tool_failures` 读取相同证据。
+除标准测试摘要外，还支持能够识别导入测试模块的 Python 直接调用测试循环。
+具名 PASS 只解除同一执行环境中的对应测试；XFail 或跳过不新增意外失败，也不能解除此前的真实失败。
+不完整运行不能证明恢复，未知脚本、命令成功和无关测试通过也不能证明整题修复完成。
+语义行为与任务要求不符的情况，仍需要结合任务目标判断。
+
+Recipe Lab 的可选准备脚本 `tools/recipe-lab/examples/agent-signal-ablation/recovery.py`
+可基于现有双后端配方生成这些规则。它替换原强模型触发条件，保留父配置，不启用会话保护，也不启动实验。
+准备和离线回放方法见该示例的 README。
 
 ### 会话位置示例 {#session-position-example}
 
