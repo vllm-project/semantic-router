@@ -1,9 +1,12 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -235,6 +238,9 @@ func parseYAMLBytesWithOptions(
 // A non-nil expand rewrites the raw document before it is decoded; a nil one
 // keeps references as written and reads no external asset, such as a key file.
 func decodeYAMLBytes(data []byte, expand func(map[string]interface{})) (*RouterConfig, error) {
+	if err := requireSingleYAMLDocument(data); err != nil {
+		return nil, err
+	}
 	written := data
 	data, formWarnings, err := applyConfigForms(data, configForms)
 	if err != nil {
@@ -326,6 +332,23 @@ func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 		if err := validate(raw); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// requireSingleYAMLDocument refuses a config that holds more than one YAML
+// document. The decoder reads only the first one, so a second document, valid
+// or not, would otherwise be ignored without a word.
+func requireSingleYAMLDocument(data []byte) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var document interface{}
+	if err := decoder.Decode(&document); err != nil {
+		// An empty file or a syntax error in the first document is reported
+		// by the decode that follows.
+		return nil
+	}
+	if err := decoder.Decode(&document); !errors.Is(err, io.EOF) {
+		return errors.New("config file must hold a single YAML document, but another document follows the first one after a '---' separator")
 	}
 	return nil
 }
