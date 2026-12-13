@@ -3962,6 +3962,19 @@ providers:
     status: fixture_verified
     verified_at: '2026-09-04'
   models:
+  - catalog: inclusionai/ling-3.2-flash
+    relationship: self_hosted
+    id: inclusionAI/Ling-3.2-flash
+    protocols:
+    - openai/chat-completions@1
+    restrictions:
+      trust_remote_code: true
+      vllm_revision: 02b583b271eac9d6be28caf7eeaf79b593fe2b7a
+    lifecycle: experimental
+    verification:
+      status: claimed
+      verified_at: '2026-12-13'
+      source: https://github.com/vllm-project/vllm/commit/02b583b271eac9d6be28caf7eeaf79b593fe2b7a
   - catalog: inclusionai/ling-3.0-flash
     relationship: self_hosted
     id: inclusionAI/Ling-3.0-flash
@@ -8223,6 +8236,53 @@ models:
   - agentic
   - efficient
   released_at: '2026-08-25'
+- id: inclusionai/ling-3.2-flash
+  display_name: InclusionAI Ling 3.2 Flash
+  description: Open-weight InclusionAI native multimodal hybrid-linear MoE reasoning model for agents, software engineering,
+    and long-context document work.
+  kind: physical
+  publisher: InclusionAI
+  presentation:
+    logo: monogram
+    monogram: L
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/inclusionAI/Ling-3.2-flash/tree/e3042e5f03c61d012b1574a0956bb03b16f464fc
+    license: MIT
+  family: ling-3.2
+  reasoning_family: ling
+  parameter_size: 560B (25B active)
+  revision: e3042e5f03c61d012b1574a0956bb03b16f464fc
+  released_at: '2026-12-07'
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - vision
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  verification:
+    authority: InclusionAI
+    status: claimed
+    verified_at: '2026-12-13'
+    source: https://huggingface.co/inclusionAI/Ling-3.2-flash/blob/e3042e5f03c61d012b1574a0956bb03b16f464fc/README.md
+  tags:
+  - open_weights
+  - multimodal
+  - moe
+  - reasoning
+  - agentic
 - id: inclusionai/ling-3.1-flash
   display_name: InclusionAI Ling 3.1 Flash
   description: Open-weight InclusionAI hybrid-linear MoE reasoning model for agents, office work and long-horizon software
@@ -12902,6 +12962,23 @@ benchmarks:
   - id: independent-agent
     display_name: Independent agent run
     description: Independently measured full 66-task Terminal-Bench 4.0 pass@1, with the agent, repeat count, and constraints
+      retained on the evaluation record.
+  metrics:
+  - id: resolved
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: harbor/terminal-bench@4.1.0
+  display_name: Terminal-Bench 4.1
+  domain: agentic_systems
+  source: https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0
+  default_profile: independent-agent
+  profiles:
+  - id: independent-agent
+    display_name: Independent agent run
+    description: Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints
       retained on the evaluation record.
   metrics:
   - id: resolved
@@ -25701,6 +25778,160 @@ evaluations:
     provenance: vendor_claimed
     verification: claimed
     source: https://huggingface.co/ibm-granite/granite-4.2-3b
+    redistributable: true
+- id: independent/ling-3-2-flash-gdp-pdf@1.0.0
+  model: inclusionai/ling-3.2-flash
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: Ling 3.2 Flash
+    source_model_slug: ling-3-2-flash
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.248
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ling-3-2-flash
+    redistributable: true
+- id: independent/ling-3-2-flash-terminal-bench@4.1.0
+  model: inclusionai/ling-3.2-flash
+  benchmark: harbor/terminal-bench@4.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: unspecified
+  subject:
+    source_model: Ling 3.2 Flash
+    source_model_slug: ling-3-2-flash
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.353535353535354
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ling-3-2-flash
+    redistributable: true
+- id: independent/ling-3-2-flash-briefcase@1.1.0
+  model: inclusionai/ling-3.2-flash
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: unspecified
+  subject:
+    source_model: Ling 3.2 Flash
+    source_model_slug: ling-3-2-flash
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1533.18
+    elo_lower: 1522.11
+    elo_upper: 1543.66
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ling-3-2-flash
+    redistributable: true
+- id: independent/ling-3-2-flash-omniscience@1.1.0
+  model: inclusionai/ling-3.2-flash
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: Ling 3.2 Flash
+    source_model_slug: ling-3-2-flash
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.318
+    net_score: 8.166666666666666
+    hallucination_rate: 0.3465298142717498
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ling-3-2-flash
+    redistributable: true
+- id: independent/ling-3-2-flash-hle-diamond@1.0.0
+  model: inclusionai/ling-3.2-flash
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: unspecified
+  subject:
+    source_model: Ling 3.2 Flash
+    source_model_slug: ling-3-2-flash
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.185
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ling-3-2-flash
     redistributable: true
 - id: inclusionai/ling-3.1-flash-model-card-terminal-bench-2-1@1.0.0
   model: inclusionai/ling-3.1-flash

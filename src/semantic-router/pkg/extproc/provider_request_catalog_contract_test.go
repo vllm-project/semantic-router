@@ -486,6 +486,14 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 			}},
 		},
 		{
+			name: "vLLM Ling 3.2 Flash thinking disabled", catalog: "inclusionai/ling-3.2-flash", provider: "vllm",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": false,
+			}},
+		},
+		{
 			name: "SGLang Ling 3.1 Flash thinking switch", catalog: "inclusionai/ling-3.1-flash", provider: "sglang",
 			enabled: true, mode: config.ReasoningModeEnabled,
 			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
@@ -573,6 +581,58 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 		},
 	}
 	runCatalogReasoningWireCases(t, tests)
+}
+
+func TestBuiltInCatalogLing32RoutesExactVLLMModelWithThinkingDisabled(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: inclusionai/ling-3.2-flash
+      backend_refs:
+        - name: primary
+          provider: vllm
+          endpoint: 127.0.0.1:8000
+          protocol: http
+          api_key: vllm-fixture-key
+recipes:
+  - name: default
+    decisions:
+      - name: ling_default
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: routed
+            use_reasoning: false
+            reasoning_mode: disabled
+`))
+	require.NoError(t, err)
+	decision := cfg.GetDecisionByName("ling_default")
+	require.NotNil(t, decision)
+	router := &OpenAIRouter{
+		Config:             cfg,
+		CredentialResolver: authz.NewCredentialResolver(authz.NewStaticConfigProvider(cfg)),
+	}
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, nil)
+	ctx.VSRSelectedDecision = decision
+	request, immediate := router.prepareProtocolRequest(
+		[]byte(`{"model":"routed","messages":[{"role":"user","content":"hello"}]}`), ctx)
+	require.Nil(t, immediate)
+	response, err := router.handleEntrypointModelRouting(
+		request, "routed", decision.Name,
+		entropy.ReasoningDecision{UseReasoning: false}, "routed", ctx,
+	)
+	require.NoError(t, err)
+	require.Nil(t, response.GetImmediateResponse())
+	common := response.GetRequestBody().GetResponse()
+	require.NotNil(t, common)
+	wire := unmarshalReasoningRequest(t, common.GetBodyMutation().GetBody())
+	assert.Equal(t, "inclusionAI/Ling-3.2-flash", wire["model"])
+	assert.Equal(t, map[string]interface{}{
+		"chat_template_kwargs": map[string]interface{}{"enable_thinking": false},
+	}, providerReasoningControls(wire))
 }
 
 func runCatalogReasoningWireCases(t *testing.T, tests []catalogReasoningWireCase) {
