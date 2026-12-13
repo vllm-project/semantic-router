@@ -46,6 +46,10 @@ def mount(target: dict, path: str) -> dict:
     return next(m for m in target["volumeMounts"] if m["mountPath"] == path)
 
 
+def mounts(target: dict, path: str) -> list[dict]:
+    return [m for m in target["volumeMounts"] if m["mountPath"] == path]
+
+
 class ConfigLiveReloadTest(unittest.TestCase):
     def test_the_default_render_keeps_the_subpath_mounts_and_rollout(self):
         docs = render({"dashboard": {"enabled": True}})
@@ -138,6 +142,62 @@ class ConfigLiveReloadTest(unittest.TestCase):
         docs = render({"args": ["-config=/app/config/config.yaml"]})
         self.assertIn(
             "-config=/app/config/config.yaml", container(docs, "router")["args"]
+        )
+
+    def test_live_reload_rejects_a_router_extra_volume_mount_at_the_live_config_path(
+        self,
+    ):
+        values = {
+            "configMap": {"liveReload": True},
+            "extraVolumes": [{"name": "custom-config-assets", "emptyDir": {}}],
+            "extraVolumeMounts": [
+                {"name": "custom-config-assets", "mountPath": "/app/config-live"}
+            ],
+        }
+        with self.assertRaises(AssertionError) as failure:
+            render(values)
+        message = str(failure.exception)
+        self.assertIn("/app/config-live", message)
+        self.assertIn("extraVolumeMounts", message)
+
+    def test_a_router_live_config_mount_is_allowed_when_live_reload_is_off(self):
+        values = {
+            "extraVolumes": [{"name": "custom-config-assets", "emptyDir": {}}],
+            "extraVolumeMounts": [
+                {"name": "custom-config-assets", "mountPath": "/app/config-live"}
+            ],
+        }
+        router = container(render(values), "router")
+        self.assertEqual(
+            [entry["name"] for entry in mounts(router, "/app/config-live")],
+            ["custom-config-assets"],
+        )
+
+    def test_live_reload_rejects_dashboard_persistence_at_the_live_config_path(self):
+        values = {
+            "configMap": {"liveReload": True},
+            "dashboard": {
+                "enabled": True,
+                "persistence": {"enabled": True, "mountPath": "/app/config-live"},
+            },
+        }
+        with self.assertRaises(AssertionError) as failure:
+            render(values)
+        message = str(failure.exception)
+        self.assertIn("/app/config-live", message)
+        self.assertIn("dashboard.persistence.mountPath", message)
+
+    def test_dashboard_live_config_mount_is_allowed_when_live_reload_is_off(self):
+        values = {
+            "dashboard": {
+                "enabled": True,
+                "persistence": {"enabled": True, "mountPath": "/app/config-live"},
+            },
+        }
+        dashboard = container(render(values), "dashboard")
+        self.assertEqual(
+            [entry["name"] for entry in mounts(dashboard, "/app/config-live")],
+            ["dashboard-data"],
         )
 
 
