@@ -81,8 +81,9 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 	}
 	backendName := r.primaryBackendForAccounting(ctx, primaryModel)
 	// StartTime tells the breaker whether this request began after the breaker
-	// opened; a late success from an older attempt must not close it.
-	orch.CircuitBreaker().RecordSuccessAt(backendName, ctx.StartTime)
+	// opened; a late success from an older attempt must not close it. The
+	// session ends its own backoff at the same time.
+	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, ctx.SessionID, ctx.StartTime)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
@@ -164,6 +165,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	primaryOutcome := fallback.AttemptOutcome{
 		Model:        primaryModel,
 		Backend:      backendName,
+		Publisher:    r.primaryPublisher(ctx, primaryModel),
 		StatusCode:   ctx.UpstreamStatusCode,
 		Error:        primaryError,
 		ErrorMessage: primaryErrorMsg,
@@ -180,7 +182,11 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
 	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
-	r.noteFailedVendor(ctx, ctx.FallbackRecord)
+	retry := evalResult.CanFallback && bodyRead &&
+		r.sameModelRetry(ctx, orch, ctx.FallbackRecord, attemptFailure{status: ctx.UpstreamStatusCode, body: body})
+	if !retry {
+		r.noteFailedVendor(ctx, ctx.FallbackRecord)
+	}
 	if !evalResult.CanFallback {
 		logging.ComponentDebugEvent("extproc", "fallback_not_allowed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -218,7 +224,24 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 		"candidates":    len(ctx.VSREligibleModelRefs),
 	})
 
-	for {
+	halted := false
+	if retry {
+		if waitSameModelRetry(callCtx) {
+			resp, retryEval, attemptErr := r.executeFallbackCandidate(callCtx, ctx.VSRSelectedCandidate, commit, ctx, orch)
+			if attemptErr == nil && resp != nil {
+				return resp
+			}
+			if !retryEval.CanFallback {
+				if ctx.FallbackRecord.FinalStatus == "" {
+					ctx.FallbackRecord.FinalStatus = fallbackHaltStatus(attemptErr)
+				}
+				halted = true
+			}
+		}
+		r.noteFailedVendor(ctx, ctx.FallbackRecord)
+	}
+
+	for !halted {
 		candIdx, err := r.nextFallbackCandidate(
 			orch,
 			ctx,
@@ -362,11 +385,13 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	attemptOutcome := fallback.AttemptOutcome{
 		Model:            candidateModel,
 		Backend:          dispatch.backendName,
+		Publisher:        r.dispatchPublisher(dispatch),
 		StatusCode:       statusCode,
 		Error:            callErr,
 		Duration:         attemptDuration,
 		Discarded:        callErr != nil || statusCode < 200 || statusCode >= 300,
 		ForwardedHeaders: forwardedFallbackHeaders(ctx, orch),
+		RetrySameModel:   retriesRoutedModel(ctx, candidateModel),
 	}
 
 	if callErr != nil || statusCode < 200 || statusCode >= 300 {
@@ -660,16 +685,36 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 }
 
 // logSkippedFallbackCandidate says why a candidate was dropped before its
-// call. The chain's record lists such a candidate as visited, with no attempt.
+// call. The chain's record lists such a candidate as visited, with no attempt,
+// and keeps the reason in Skipped, so Replay has it after the log rotates.
 func logSkippedFallbackCandidate(
 	ctx *RequestContext, candidateRef *config.ModelRef, prepared fallback.EvaluationResult, err error,
 ) {
+	model := candidateModelIdentity(*candidateRef)
+	reason := fallbackSkipReason(err)
 	logging.ComponentWarnEvent("extproc", "fallback_candidate_skipped", map[string]interface{}{
 		"request_id":      ctx.RequestID,
-		"candidate_model": candidateModelIdentity(*candidateRef),
+		"candidate_model": model,
+		"reason":          reason,
 		"error":           err.Error(),
 		"can_fallback":    prepared.CanFallback,
 	})
+	if ctx.FallbackRecord != nil {
+		ctx.FallbackRecord.Skipped = append(ctx.FallbackRecord.Skipped, fallback.SkippedCandidate{
+			Model: model, Reason: reason, ErrorMessage: err.Error(),
+		})
+	}
+}
+
+func fallbackSkipReason(err error) string {
+	var protocolErr *llmprotocol.ProtocolError
+	if errors.As(err, &protocolErr) && protocolErr.Code != "" {
+		return protocolErr.Code
+	}
+	if status := fallbackHaltStatus(err); status != "fallback_halted" {
+		return status
+	}
+	return "preparation_failed"
 }
 
 // fallbackCandidate is a fallback candidate's request, prepared the way the
@@ -1186,6 +1231,7 @@ func (r *OpenAIRouter) recordFallbackExecution(ctx *RequestContext) {
 		"discarded_total_tokens": strconv.Itoa(record.UsageSummary.DiscardedTotalTokens),
 		"execution_record":       string(executionJSON),
 	}
+	addFailoverOutcomeMetadata(ctx, record, metadata)
 	outcome := routerreplay.Outcome{
 		Timestamp: time.Now().UTC(),
 		Source:    fallbackOutcomeSource,

@@ -55,6 +55,19 @@ type RunReader interface {
 	QueryRun(ctx context.Context, filters QueryFilters) ([]Record, error)
 }
 
+// RoutingMemoryReader optionally reads what the routing-memory views need of
+// the records the filters select, so the API neither selects nor decodes the
+// rest of each record's metadata.
+type RoutingMemoryReader interface {
+	// ScanRoutingMemory visits the records the filters select, in no set
+	// order, with their ID, session, turn index, time, recipe, decision,
+	// selected model, tokens and cost, session policy, agent identity and
+	// reasoning effort filled; their other fields stay empty.
+	ScanRoutingMemory(ctx context.Context, filters QueryFilters, visit func(Record) error) error
+	// SessionIDs lists the distinct sessions of the records the filters select.
+	SessionIDs(ctx context.Context, filters QueryFilters) ([]string, error)
+}
+
 // QueryReader optionally provides database-side pagination and a streaming
 // metadata scan. Implementations must not cap the scan or read captured bodies.
 // Reader remains the compatibility contract for bounded in-memory stores.

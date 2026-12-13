@@ -34,6 +34,15 @@ type routingMemoryRequest struct {
 	harness  string
 	trace    *sessionpolicy.Trace
 	resolved map[int]string
+	// gate is the fresh gate's reading of an instruction that starts a task,
+	// which the matched decision's gate decides on.
+	gate *sessionpolicy.GateTrace
+	// signals and facts are what the instruction's signals and conversation
+	// read, which a decision in apply mode scores the policy with at
+	// selection; decided says the trace was scored there.
+	signals *classification.SignalResults
+	facts   classification.ConversationFacts
+	decided bool
 	// failedOver is whether a fallback served the request, failover what the
 	// session's failover did in it, and failoverNoted how many of the
 	// fallback chain's attempts it has read.
@@ -70,6 +79,7 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 		}
 		request.memory = memory
 	}
+	request.memory.Bound(sessionpolicy.Limits{Records: policy.MaxInstructions, Segments: policy.MaxSegments, Warm: policy.MaxWarmModels})
 	secret, _ := stickyToolIdentitySecret()
 	request.hasher = sessionpolicy.NewOpenerHasher(secret, identity.memoryKey)
 	ctx.routingMemory = request
@@ -99,21 +109,26 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 	}
 	request := ctx.routingMemory
 	answers := sessionAnswersOf(ctx, request.policy, signals)
-	request.trace = r.decideSessionPolicy(ctx, request, ctx.VSRSelectedDecision, selected, signals, facts, answers)
+	if !request.decided {
+		request.trace = r.decideSessionPolicy(ctx, request, ctx.VSRSelectedDecision, selected, signals, facts, answers)
+	}
 	answer := func(rule string) sessionpolicy.Answer { return systemOneChoice(ctx, signals, rule) }
 	if request.trace == nil {
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
-			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace,
-			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
+			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
+			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, FallbackCause: answers.fallbackCause,
 		})
 		request.trace = &trace
+	}
+	if request.gate != nil && request.gate.Mode != "" {
+		request.trace.Gate = request.gate
 	}
 	request.memory.Begin(sessionpolicy.Instruction{
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,
 		Role: answer(request.policy.Role).Label, Pace: answers.pace,
 		Continuity: sessionpolicy.Best(answers.continuity), Feedback: sessionpolicy.Best(answers.feedback),
-		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction, Fallback: answers.fallback,
+		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, Fallback: answers.fallback,
 	})
 	if request.trace.Chosen != "" {
 		request.memory.Chose(request.trace.Chosen)

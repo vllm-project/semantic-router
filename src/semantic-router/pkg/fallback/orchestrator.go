@@ -108,7 +108,7 @@ func (o *Orchestrator) EvaluateAttempt(
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		o.circuitBreaker.RecordSuccessToken(attempt.Backend, token)
+		o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionID, token)
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,
@@ -129,7 +129,7 @@ func (o *Orchestrator) EvaluateAttempt(
 	isPerUserRefusal := o.policy.perUserCredentials &&
 		(attempt.StatusCode == 401 || attempt.StatusCode == 403 || attempt.StatusCode == 429)
 	if !isClientCancellation && !isClientError && !isPerUserRefusal {
-		o.circuitBreaker.RecordFailure(attempt.Backend)
+		o.circuitBreaker.RecordSessionFailure(attempt.Backend, exec.SessionID)
 	}
 	CorrelateExecution(exec)
 
@@ -286,7 +286,7 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 				continue
 			}
 			if backend != "" {
-				allowed, token := o.circuitBreaker.AllowToken(backend)
+				allowed, token := o.circuitBreaker.AllowSessionToken(backend, exec.SessionID)
 				if !allowed {
 					sawCircuitOpen = true
 					continue

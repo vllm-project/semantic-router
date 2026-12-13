@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -67,12 +68,56 @@ func (r *OpenAIRouter) handleRoutingMemoryAPI(ctx context.Context, method, path,
 	return r.createErrorResponse(404, "unknown routing-memory endpoint")
 }
 
-// routingMemorySessions scans the records the filters select and groups
-// them by session, each session's records in time order.
+// routingMemoryScanTTL is how long one scan's grouped sessions answer the
+// routing-memory API for the same filters, so the calls of one page load (the
+// list, a session, the fleet) share it.
+var routingMemoryScanTTL = 30 * time.Second
+
+type routingMemoryScanKey struct {
+	router  *OpenAIRouter
+	filters store.QueryFilters
+}
+
+type routingMemoryScan struct {
+	at       time.Time
+	sessions map[string][]routerreplay.RoutingRecord
+}
+
+// routingMemoryScans holds the recent scans. Its lock is held through a scan,
+// so concurrent calls wait for one scan instead of each running their own.
+var routingMemoryScans = struct {
+	sync.Mutex
+	entries map[routingMemoryScanKey]routingMemoryScan
+}{entries: map[routingMemoryScanKey]routingMemoryScan{}}
+
+// routingMemorySessions groups the records the filters select by session, each
+// session's records in time order, from a scan at most routingMemoryScanTTL
+// old. Callers must not change the records.
 func (r *OpenAIRouter) routingMemorySessions(ctx context.Context, filters store.QueryFilters) (map[string][]routerreplay.RoutingRecord, error) {
+	key := routingMemoryScanKey{router: r, filters: filters}
+	routingMemoryScans.Lock()
+	defer routingMemoryScans.Unlock()
+	now := time.Now()
+	if scan, ok := routingMemoryScans.entries[key]; ok && now.Sub(scan.at) < routingMemoryScanTTL {
+		return scan.sessions, nil
+	}
+	sessions, err := r.scanRoutingMemorySessions(ctx, filters)
+	if err != nil {
+		return nil, err
+	}
+	for cached, scan := range routingMemoryScans.entries {
+		if now.Sub(scan.at) >= routingMemoryScanTTL {
+			delete(routingMemoryScans.entries, cached)
+		}
+	}
+	routingMemoryScans.entries[key] = routingMemoryScan{at: now, sessions: sessions}
+	return sessions, nil
+}
+
+func (r *OpenAIRouter) scanRoutingMemorySessions(ctx context.Context, filters store.QueryFilters) (map[string][]routerreplay.RoutingRecord, error) {
 	sessions := map[string][]routerreplay.RoutingRecord{}
 	for _, reader := range r.routerReplayReaders() {
-		if err := reader.ScanMetadata(ctx, filters, func(record routerreplay.RoutingRecord) error {
+		if err := reader.ScanRoutingMemory(ctx, filters, func(record routerreplay.RoutingRecord) error {
 			if record.SessionID != "" {
 				sessions[record.SessionID] = append(sessions[record.SessionID], record)
 			}
@@ -91,6 +136,27 @@ func (r *OpenAIRouter) routingMemorySessions(ctx context.Context, filters store.
 		})
 	}
 	return sessions, nil
+}
+
+// routingMemorySessionID finds the session a ref names among the sessions the
+// filters select, from the stores' session lists. ok is false when a store
+// can't list its sessions; the caller then scans.
+func (r *OpenAIRouter) routingMemorySessionID(ctx context.Context, filters store.QueryFilters, ref string) (id string, found, ok bool, err error) {
+	for _, reader := range r.routerReplayReaders() {
+		ids, listed, listErr := reader.SessionIDs(ctx, filters)
+		if listErr != nil {
+			return "", false, true, listErr
+		}
+		if !listed {
+			return "", false, false, nil
+		}
+		for _, candidate := range ids {
+			if routingMemorySessionRef(candidate) == ref {
+				return candidate, true, true, nil
+			}
+		}
+	}
+	return "", false, true, nil
 }
 
 func (r *OpenAIRouter) routingMemorySessionList(ctx context.Context, filters store.QueryFilters, values url.Values) *ext_proc.ProcessingResponse {
@@ -145,6 +211,22 @@ func sortRoutingMemorySummaries(summaries []routerreplay.RoutingMemorySessionSum
 }
 
 func (r *OpenAIRouter) routingMemorySessionView(ctx context.Context, filters store.QueryFilters, ref string) *ext_proc.ProcessingResponse {
+	// One session's view reads that session alone when the stores can list
+	// their sessions.
+	if id, found, ok, err := r.routingMemorySessionID(ctx, filters, ref); ok {
+		if err != nil {
+			return r.createErrorResponse(500, "router replay storage query failed")
+		}
+		if !found {
+			return r.createErrorResponse(404, "session not found")
+		}
+		filters.SessionID = id
+		sessions, scanErr := r.scanRoutingMemorySessions(ctx, filters)
+		if scanErr != nil {
+			return r.createErrorResponse(500, "router replay storage query failed")
+		}
+		return r.createJSONResponse(200, r.buildRoutingMemoryView(id, sessions[id]))
+	}
 	sessions, err := r.routingMemorySessions(ctx, filters)
 	if err != nil {
 		return r.createErrorResponse(500, "router replay storage query failed")
@@ -248,8 +330,14 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		if turn.Chosen == sessionpolicy.ActionModelUp || turn.Chosen == sessionpolicy.ActionEffortUp {
 			summary.Escalations++
 		}
+		if turn.Source != sessionpolicy.SourceUnrecorded {
+			summary.Recorded++
+		}
 		if turn.Source == sessionpolicy.SourceFallback {
 			summary.Fallbacks++
+			if turn.FallbackCause == sessionpolicy.FallbackUnavailable {
+				summary.Unavailable++
+			}
 		}
 		addRoutingMemorySegment(segments, turn, traces[index], index, view.Turns)
 		view.Turns = append(view.Turns, turn)
@@ -291,7 +379,7 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 	turn := routerreplay.RoutingMemoryTurn{
 		Turn: index + 1, At: first.Timestamp.UTC().Format(time.RFC3339), SegmentID: 1,
 		Continuity: map[string]float64{}, Feedback: map[string]float64{}, Type: first.Decision,
-		Source: sessionpolicy.SourceFallback, Utilities: map[string]routerreplay.RoutingMemoryUtility{},
+		Source: sessionpolicy.SourceUnrecorded, Utilities: map[string]routerreplay.RoutingMemoryUtility{},
 		Step:     routerreplay.RoutingMemoryStep{Model: first.SelectedModel, Effort: first.ReasoningEffort},
 		Requests: len(group), Deterministic: routerreplay.RoutingMemoryDeterministic{Test: "none"},
 		Cache: routerreplay.RoutingMemoryTurnCache{TTLSeconds: routingMemoryCacheTTL, Curve: [][2]float64{}}, ReplayIDs: []string{},
@@ -311,8 +399,9 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 			turn.SegmentID = trace.Segment
 		}
 		turn.Continuity, turn.Feedback = nonNilDistribution(trace.Continuity), nonNilDistribution(trace.Feedback)
-		if !trace.Fallback {
-			turn.Source = sessionpolicy.SourceSystemOne
+		turn.Source = sessionpolicy.SourceSystemOne
+		if trace.Fallback {
+			turn.Source, turn.FallbackCause = sessionpolicy.SourceFallback, trace.FallbackCause
 		}
 		for _, distribution := range []map[string]float64{trace.Continuity, trace.Feedback} {
 			for _, p := range distribution {
@@ -461,7 +550,7 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, filters store.Que
 	type rates struct{ turns, switches, flaps, escalations int }
 	groups := map[string]*rates{}
 	var calibration [10]struct{ n, negative int }
-	turns, fallbacks := 0, 0
+	turns, recorded, fallbacks, unavailable := 0, 0, 0, 0
 	for id, records := range sessions {
 		view := r.buildRoutingMemoryView(id, records)
 		for index, bin := range bins {
@@ -481,7 +570,9 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, filters store.Que
 		groups[group].flaps += view.Summary.Flaps
 		groups[group].escalations += view.Summary.Escalations
 		turns += view.Summary.Turns
+		recorded += view.Summary.Recorded
 		fallbacks += view.Summary.Fallbacks
+		unavailable += view.Summary.Unavailable
 		// A negative answer about a turn, against what its tools showed.
 		for index := 1; index < len(view.Turns); index++ {
 			p := view.Turns[index].Feedback["negative-explicit"] + view.Turns[index].Feedback["negative-implicit"]
@@ -527,8 +618,12 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, filters store.Que
 			BinLo:  float64(bin) / 10, BinHi: float64(bin+1) / 10, N: counts.n, ObservedNegativeRate: float64(counts.negative) / float64(counts.n),
 		})
 	}
-	if turns > 0 {
-		fleet.FallbacksRate = float64(fallbacks) / float64(turns)
+	// The rates are of the turns the session policy recorded: a turn it
+	// recorded nothing for has no answers to fall back from.
+	fleet.RecordedTurns, fleet.UnrecordedTurns = recorded, turns-recorded
+	if recorded > 0 {
+		fleet.FallbacksRate = float64(fallbacks) / float64(recorded)
+		fleet.UnavailableRate = float64(unavailable) / float64(recorded)
 	}
 	return r.createJSONResponse(200, fleet)
 }
