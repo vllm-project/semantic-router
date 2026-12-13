@@ -125,8 +125,15 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 	switch message.Role {
 	case llmprotocol.RoleUser:
 		result.UserMessageCount++
-		result.LastUserHasText = strings.TrimSpace(text) != ""
 		result.LastUserAfterToolResult = previousWasTool
+		if message.ToolResultMedia {
+			// Its text is the client's label for a tool result's media: the
+			// user wrote nothing, and the turn's tool loop goes on.
+			result.LastUserHasText = false
+			recordUserInputModalities(result, message.Content, "")
+			break
+		}
+		result.LastUserHasText = strings.TrimSpace(text) != ""
 		if !message.WithToolResults {
 			result.ToolFailures = classification.ToolFailureCount{}
 			result.TurnToolResults, result.TurnToolFailures = 0, 0

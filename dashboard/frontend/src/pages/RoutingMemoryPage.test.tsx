@@ -89,7 +89,7 @@ describe('RoutingMemoryPage', () => {
     expect(html).toContain('All harnesses')
   })
 
-  it('offers harnesses from the fleet, names a missing one and pages on', () => {
+  it('names a missing harness, leaves the sign off an unchanged cost and pages on', () => {
     const [first] = sampleSessions()
     state.answers = {
       '/sessions?': {
@@ -117,9 +117,17 @@ describe('RoutingMemoryPage', () => {
     }
     const html = render('/observe/routing-memory')
     state.answers = {}
-    expect(html).toContain('opencode')
     expect(html).toContain('no harness')
     expect(html).toContain('>0%<')
     expect(html).toContain('Load more')
+  })
+
+  it('waits for the list and the session before reading the fleet for harnesses', () => {
+    const [first] = sampleSessions()
+    state.answers = { '/sessions?': { sessions: [first], next_cursor: null } }
+    render('/observe/routing-memory')
+    state.answers = {}
+    expect(state.calls.some((url) => url?.includes('/sessions?'))).toBe(true)
+    expect(state.calls.some((url) => url?.includes('/fleet?'))).toBe(false)
   })
 })

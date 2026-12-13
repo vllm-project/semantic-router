@@ -108,8 +108,8 @@ func TestASessionKeepsOffAFailedVendorForItsCooldown(t *testing.T) {
 	moved := router.moveOffFailedVendor(ctx, &sonnet, ctx.VSREligibleModelRefs)
 	require.Equal(t, "gemini", moved.Model)
 	require.Equal(t, "gemini", ctx.VSRSelectedCandidate.Model)
-	require.True(t, router.heldModelCoolsDown(ctx, "sonnet"))
-	require.False(t, router.heldModelCoolsDown(ctx, "gpt"))
+	require.True(t, router.heldModelCoolsDown(ctx, config.ModelRef{Model: "sonnet"}))
+	require.False(t, router.heldModelCoolsDown(ctx, config.ModelRef{Model: "gpt"}))
 
 	trace := sessionFailoverForReplay(ctx)
 	require.Equal(t, map[string]interface{}{"vendor": "gateway-anthropic", "from": "sonnet", "to": "gemini"}, trace["moved"])
@@ -117,7 +117,7 @@ func TestASessionKeepsOffAFailedVendorForItsCooldown(t *testing.T) {
 
 	ctx.routingMemory.memory.Avoids[0].Until = time.Now().Add(-time.Second).Unix()
 	require.Equal(t, "sonnet", router.moveOffFailedVendor(ctx, &sonnet, ctx.VSREligibleModelRefs).Model)
-	require.False(t, router.heldModelCoolsDown(ctx, "sonnet"))
+	require.False(t, router.heldModelCoolsDown(ctx, config.ModelRef{Model: "sonnet"}))
 }
 
 // The session policy's failover config is checked, and its cool-down
@@ -171,7 +171,9 @@ func TestAServerErrorKeepsTheSessionOffItsPublisherOnly(t *testing.T) {
 		{Model: "sonnet", Rung: 1},
 		{Model: "haiku", Rung: 0},
 	}
-	record := &fallback.ExecutionRecord{Attempts: []fallback.AttemptOutcome{{Model: "gpt", Backend: "gateway", StatusCode: http.StatusInternalServerError, Retryable: true}}}
+	record := &fallback.ExecutionRecord{Attempts: []fallback.AttemptOutcome{
+		{Model: "gpt", Backend: "gateway", Publisher: "OpenAI", StatusCode: http.StatusInternalServerError, Retryable: true},
+	}}
 
 	var order []string
 	for _, index := range router.failoverOrder(ctx, record) {
@@ -207,4 +209,45 @@ func TestAModelWithoutAPublisherCountsItsBackend(t *testing.T) {
 	router.noteFailedVendor(ctx, &fallback.ExecutionRecord{Attempts: []fallback.AttemptOutcome{{Model: "haiku", Backend: "gateway-anthropic", StatusCode: http.StatusBadGateway, Retryable: true}}})
 	require.True(t, ctx.routingMemory.memory.Avoiding("gateway-anthropic", time.Now()))
 	require.False(t, ctx.routingMemory.memory.Avoiding("Anthropic", time.Now()))
+}
+
+// Adapter names are not unique across cards. A 503 from base-b's "shared"
+// adapter keeps the session off base-b's publisher, or, when neither card
+// names one, off base-b's backend, and not off base-a's, which declares an
+// adapter of the same name: base-a's adapter ranks first in the fallback's
+// order, and a selection of base-b's moves to it.
+func TestAnAttemptCountsTheCardThatServedIt(t *testing.T) {
+	for _, publishers := range []bool{true, false} {
+		router := failoverRouter(t, true)
+		for base, from := range map[string]string{"base-a": "sonnet", "base-b": "gpt"} {
+			params := router.Config.ModelConfig[from]
+			params.LoRAs = []config.LoRAAdapter{{Name: "shared"}}
+			if publishers {
+				params.Publisher = "Publisher of " + base
+			}
+			router.Config.ModelConfig[base] = params
+		}
+		ctx := failoverContext(router, t.Name())
+		ctx.RequestModel, ctx.VSRSelectedModel = "shared", "shared"
+		ctx.VSREligibleModelRefs = []config.ModelRef{{Model: "base-b", LoRAName: "shared", Rung: 1}, {Model: "base-a", LoRAName: "shared", Rung: 1}}
+		ctx.VSRSelectedCandidate = &config.ModelRef{Model: "base-b", LoRAName: "shared", Rung: 1}
+		session := &routingSession{router: router, ctx: ctx, clientHeader: routing.Header{
+			{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: "content-type", Value: "application/json"},
+		}}
+		_, err := session.Fallback().Next(context.Background(), routing.Outcome{Route: "shared", Status: http.StatusServiceUnavailable, Duration: time.Millisecond})
+		require.NoError(t, err, "publishers %v", publishers)
+
+		failed, other := "Publisher of base-b", "Publisher of base-a"
+		if !publishers {
+			failed, other = "gateway", "gateway-anthropic"
+		}
+		now := time.Now()
+		require.True(t, ctx.routingMemory.memory.Avoiding(failed, now), "publishers %v", publishers)
+		require.False(t, ctx.routingMemory.memory.Avoiding(other, now), "publishers %v", publishers)
+		require.Equal(t, []int{1, 0}, router.failoverOrder(ctx, ctx.FallbackRecord), "publishers %v", publishers)
+		selected := ctx.VSREligibleModelRefs[0]
+		require.Equal(t, "base-a", router.avoidFailedVendor(ctx, &selected, ctx.VSREligibleModelRefs).Model, "publishers %v", publishers)
+		require.True(t, router.heldModelCoolsDown(ctx, ctx.VSREligibleModelRefs[0]), "publishers %v", publishers)
+		require.False(t, router.heldModelCoolsDown(ctx, ctx.VSREligibleModelRefs[1]), "publishers %v", publishers)
+	}
 }

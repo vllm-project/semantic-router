@@ -209,3 +209,22 @@ func TestConfigMapTargetFromEnv(t *testing.T) {
 		t.Errorf("Key = %q, want the explicit override", target.Key)
 	}
 }
+
+func TestConfigLiveReloadEnabled(t *testing.T) {
+	t.Setenv(ConfigLiveReloadEnv, "")
+	if ConfigLiveReloadEnabled() {
+		t.Fatal("live reload enabled without the opt-in value")
+	}
+	for _, value := range []string{"true", "TRUE", "1", "yes", "on"} {
+		t.Setenv(ConfigLiveReloadEnv, value)
+		if !ConfigLiveReloadEnabled() {
+			t.Errorf("live reload disabled for %q", value)
+		}
+	}
+	for _, value := range []string{"false", "0", "no", "off", "enabled"} {
+		t.Setenv(ConfigLiveReloadEnv, value)
+		if ConfigLiveReloadEnabled() {
+			t.Errorf("live reload enabled for %q", value)
+		}
+	}
+}
