@@ -29,21 +29,28 @@ def list_vector_stores(
 def _fetch_all_vector_stores(client: RouterManagementClient) -> list:
     stores: list = []
     seen: set[str] = set()
+    cursors: set[str] = set()
     params = {"limit": str(PAGE_LIMIT)}
     while True:
         data = client.request("GET", VECTOR_STORES_PATH, params=params).payload
         page = data.get("data") if isinstance(data, dict) else None
         if not isinstance(page, list) or not page:
             return stores
-        ids = [_store_id(store) for store in page]
-        # An unknown cursor makes the Router start over from the first page.
-        if any(store_id in seen for store_id in ids if store_id):
+        # An unknown cursor (for example a store deleted between requests)
+        # makes the Router start over from the first page, so a page can mix
+        # stores already listed with new ones: keep only the unseen entries.
+        for store in page:
+            store_id = _store_id(store)
+            if store_id and store_id in seen:
+                continue
+            stores.append(store)
+            if store_id:
+                seen.add(store_id)
+        cursor = _store_id(page[-1])
+        if len(page) < PAGE_LIMIT or not cursor or cursor in cursors:
             return stores
-        stores.extend(page)
-        seen.update(store_id for store_id in ids if store_id)
-        if len(page) < PAGE_LIMIT or not ids[-1]:
-            return stores
-        params = {"limit": str(PAGE_LIMIT), "after": ids[-1]}
+        cursors.add(cursor)
+        params = {"limit": str(PAGE_LIMIT), "after": cursor}
 
 
 def _store_id(store: object) -> str:

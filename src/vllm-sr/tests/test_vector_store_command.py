@@ -260,3 +260,49 @@ def test_rag_list_stops_when_the_cursor_is_not_honoured(
     assert result.exit_code == 0, result.output
     assert request.call_count == 2
     assert "Vector stores (100)" in result.stdout
+
+
+def test_rag_list_keeps_new_stores_when_the_cursor_store_is_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    stores = _numbered_stores(205)
+    router = _paging_router(stores)
+
+    def _request(method, url, *, params=None, **kwargs):
+        response = router(method, url, params=params, **kwargs)
+        if router.call_count == 1:
+            # The last store of the first page disappears before the next request.
+            stores.remove({"id": "vs_106", "name": "store-106"})
+        return response
+
+    request = MagicMock(side_effect=_request)
+    monkeypatch.setattr(management_client.requests, "request", request)
+
+    result = CliRunner().invoke(main, ["storage", "vector-stores"])
+
+    assert result.exit_code == 0, result.output
+    assert "Vector stores (205)" in result.stdout
+    assert result.stdout.count("store-105") == 1
+    assert "vs_001" in result.stdout
+    afters = [call.kwargs["params"].get("after") for call in request.call_args_list]
+    assert afters == [None, "vs_106", "vs_105", "vs_005"]
+
+
+def test_rag_list_lists_a_store_repeated_within_one_page_once(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    page = [
+        {"id": "vs_a", "name": "alpha"},
+        {"id": "vs_b", "name": "beta"},
+        {"id": "vs_a", "name": "alpha"},
+    ]
+    request = MagicMock(
+        return_value=_fake_response(200, {"object": "list", "data": page})
+    )
+    monkeypatch.setattr(management_client.requests, "request", request)
+
+    result = CliRunner().invoke(main, ["storage", "vector-stores"])
+
+    assert result.exit_code == 0, result.output
+    assert "Vector stores (2)" in result.stdout
+    assert result.stdout.count("alpha") == 1
