@@ -293,6 +293,7 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 	if input.ReadsToolEvidence() && r.toolEvidence != nil {
 		evidence := r.toolEvidence()
 		add("recent_tool_calls", evidence.recent(input.RecentToolCalls))
+		add("task_tool_calls", evidence.taskContext(input.TaskToolCalls))
 		if input.ActiveToolFailures {
 			add("active_tool_failures", evidence.failures())
 		}

@@ -910,6 +910,8 @@ recipes:
           input:
             recent_tool_calls: 2
             active_tool_failures: true
+            # Preserve early reproductions and recent changes/checks across reads.
+            task_tool_calls: 12
             request: false
         # The previous instruction, a short previous answer and the current
         # instruction go as one labelled text, for a deployment whose gateway

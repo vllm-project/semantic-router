@@ -12,6 +12,8 @@ import (
 // ToolProgress contains observations, not a model preference. It is rebuilt
 // from visible history, so routing does not require learning or session locks.
 type ToolProgress struct {
+	CompletedToolCalls  int  `json:"completed_tool_calls"`
+	ToolArgumentRepair  int  `json:"tool_argument_repair"`
 	RepeatedReadResults int  `json:"repeated_read_results"`
 	UnresolvedTests     int  `json:"unresolved_tests"`
 	RecentErrors        int  `json:"recent_errors"`
@@ -27,11 +29,15 @@ func (e *ToolEvidence) MarshalJSON() ([]byte, error) {
 		Progress ToolProgress      `json:"progress"`
 		Recent   []toolObservation `json:"recent_calls"`
 		Active   []toolObservation `json:"active_failures"`
-	}{e.progress, e.last(2), e.active})
+		Task     []toolObservation `json:"task_tool_calls"`
+	}{e.progress, e.last(2), e.active, e.task})
 }
 
-func startsToolEvidenceTurn(msg llmprotocol.Message) bool {
+func startsToolEvidenceTurn(msg llmprotocol.Message, calls []*completedCall) bool {
 	if msg.Role != llmprotocol.RoleUser {
+		return false
+	}
+	if isToolRuntimeMessage(msg, calls) {
 		return false
 	}
 	for _, block := range msg.Content {
@@ -54,6 +60,7 @@ func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidenc
 		p.Incomplete = p.Incomplete || item.incomplete
 	}
 	var previous [sha256.Size]byte
+	var previousArgumentRepair [sha256.Size]byte
 	lastCompletion := 0
 	var pending bool
 	for _, item := range calls {
@@ -66,7 +73,18 @@ func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidenc
 			pending = true
 			continue
 		}
+		p.CompletedToolCalls++
 		action := describeToolCall(item.call)
+		if knownToolArgumentRepair(item) && item.issued > lastCompletion {
+			if p.ToolArgumentRepair > 0 && action.operation == previousArgumentRepair {
+				p.ToolArgumentRepair++
+			} else {
+				p.ToolArgumentRepair = 1
+			}
+			previousArgumentRepair = action.operation
+		} else {
+			p.ToolArgumentRepair = 0
+		}
 		text, incomplete := visibleToolResult(item.result)
 		text = strings.TrimSpace(text)
 		// Only sequential, completed reads count. Parallel observations,
@@ -91,6 +109,7 @@ func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidenc
 	// Those reads alone cannot establish a sequential no-progress episode.
 	if evidence.unpaired || pending {
 		p.RepeatedReadResults = 0
+		p.ToolArgumentRepair = 0
 	}
 	return p
 }

@@ -84,6 +84,8 @@ recipes:
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
 | `repeated_tool_read` | — | Length of the current streak of identical completed, sequential read operations and identical nonempty results. Different arguments, results, user instructions, writes, polling, incomplete or parallel calls break the streak. |
+| `completed_tool_call` | — | Completed, unambiguous tool calls since the current task's user instruction. Use this to keep a task description alone from activating an observation-based rule. |
+| `tool_argument_repair` | — | Counts consecutive completed shell calls rejected solely for a missing descriptive label on the same already specified command. A successful retry or different operation resets the streak. Other missing operands, execution failures, parallel and pending calls do not qualify. |
 | `unresolved_test_failure` | — | Test scopes that failed and have not subsequently passed the corresponding verification. Unrelated passes do not clear them. |
 | `recent_tool_error` | — | Unrecovered operation errors among the latest two completed calls. Leaving this window is not proof of recovery. |
 | `tool_evidence_incomplete` | — | Returns 1 for missing or ambiguous call/result pairing, pending calls, or incomplete active-failure evidence. An incomplete history must not be treated as verified success. |
@@ -112,6 +114,14 @@ guard against exact repetition, not a general judge of reasoning quality.
 Only sequential completed observations count; command descriptions and timeout
 settings are not operation identity, but working directories and environments
 are. Full visible history is required; compaction can hide a streak.
+
+Harness notifications may use the Chat Completions participant name
+`vsr_runtime`. Such a user-role message continues the current task; it does
+not reset tool-progress counts or the task observation window. This name is
+caller-supplied context, not authentication. Unnamed legacy DSH repeat notices
+are recognized only when their exact format, operation and repetition count
+agree with completed identical reads and results. Unknown or quoted notices
+and ordinary user instructions retain the normal reset behavior.
 
 `unresolved_test_failure` is different from `failed_test_result`: it matches
 failures to their verification scope instead of clearing all failures when any

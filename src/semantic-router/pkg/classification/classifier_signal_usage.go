@@ -74,7 +74,7 @@ func (c *Classifier) ReadsToolResults() bool {
 	used := c.getUsedSignals()
 	for _, rule := range c.Config.ConversationRules {
 		switch rule.Feature.Source.Type {
-		case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete":
+		case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete", "completed_tool_call", "tool_argument_repair":
 			if signalRuleUsed(used, config.SignalTypeConversation, rule.Name) {
 				return true
 			}

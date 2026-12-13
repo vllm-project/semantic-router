@@ -197,6 +197,9 @@ func validateSystemOneInput(rule SystemOneRule) error {
 	if input.RecentToolCalls < 0 || input.RecentToolCalls > MaxSystemOneRecentToolCalls {
 		return fmt.Errorf("input.recent_tool_calls must be within [0, %d]", MaxSystemOneRecentToolCalls)
 	}
+	if input.TaskToolCalls < 0 || input.TaskToolCalls > MaxSystemOneRecentToolCalls {
+		return fmt.Errorf("input.task_tool_calls must be within [0, %d]", MaxSystemOneRecentToolCalls)
+	}
 	if input.ReadsToolEvidence() && (rule.EffectiveStage() != SystemOneStageRequest || input.RendersText() || rule.Question.Type == SystemOneQuestionSpan) {
 		return fmt.Errorf("paired tool inputs apply to request-stage non-span questions with parts rendering")
 	}

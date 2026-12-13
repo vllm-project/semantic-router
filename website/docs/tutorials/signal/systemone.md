@@ -259,9 +259,18 @@ recipes:
   two completed calls and outstanding test failures visible in the supplied
   conversation. A successful retry clears the same operation. A passing
   rerun clears the matching test scope. Reading a file, editing code or
-  passing a different test leaves a failed test outstanding. These two
+  passing a different test leaves a failed test outstanding. These
   inputs use compact excerpts and work with request-stage, non-span
   questions rendered as parts.
+- `task_tool_calls: 12` adds bounded early executions and recent changes or
+  checks from the current task (0 to 32, default 0). About a third of the
+  slots retain early observations; the rest retain recent ones, in time
+  order. Simple reads/searches do not displace a reproduction. Actual user
+  instructions reset this window; runtime notifications do not. These are
+  observations for the question to compare, not a stored semantic verdict:
+  a clean exit, unrelated pass, or successful edit does not prove the task
+  defect is fixed. This input has the same stage/render restrictions as the
+  paired tool inputs above.
 - `request: false`: leave the current user turn out, so a request-stage rule
   reads only the earlier user turns or the tool results it names, as its
   request. It needs history or a tool input, takes no `previous_turns`

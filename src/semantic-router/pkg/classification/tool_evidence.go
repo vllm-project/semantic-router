@@ -14,6 +14,7 @@ import (
 type ToolEvidence struct {
 	calls    []toolObservation
 	active   []toolObservation
+	task     []toolObservation
 	unpaired bool
 	progress ToolProgress
 }
@@ -37,6 +38,7 @@ type completedCall struct {
 }
 
 type toolObservation struct {
+	Kind          string         `json:"kind,omitempty"`
 	Tool          string         `json:"tool"`
 	Operation     string         `json:"operation,omitempty"`
 	Target        string         `json:"target,omitempty"`
@@ -55,7 +57,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	position := 0
 	turn := 0
 	for _, msg := range req.Messages {
-		if startsToolEvidenceTurn(msg) {
+		if startsToolEvidenceTurn(msg, calls) {
 			turn++
 		}
 		for _, block := range msg.Content {
@@ -129,6 +131,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	slices.Reverse(out.calls)
 	slices.Reverse(out.active)
 	out.active = append(out.active, named.active()...)
+	out.task = taskToolObservations(calls, turn)
 	out.progress = projectToolProgress(calls, turn, out)
 	return out
 }
@@ -166,7 +169,7 @@ func renderToolObservations(observations []toolObservation) string {
 func (e *ToolEvidence) recent(n int) string { return renderToolObservations(e.last(n)) }
 func (e *ToolEvidence) failures() string    { return renderToolObservations(e.active) }
 func (e *ToolEvidence) has(input config.SystemOneInput) bool {
-	return (input.RecentToolCalls > 0 && len(e.calls) > 0) || (input.ActiveToolFailures && len(e.active) > 0)
+	return (input.RecentToolCalls > 0 && len(e.calls) > 0) || (input.ActiveToolFailures && len(e.active) > 0) || (input.TaskToolCalls > 0 && len(e.task) > 0)
 }
 
 func (e *ToolEvidence) incomplete(input config.SystemOneInput) bool {
@@ -174,6 +177,11 @@ func (e *ToolEvidence) incomplete(input config.SystemOneInput) bool {
 		return true
 	}
 	for _, o := range e.last(input.RecentToolCalls) {
+		if o.incomplete {
+			return true
+		}
+	}
+	for _, o := range e.taskCalls(input.TaskToolCalls) {
 		if o.incomplete {
 			return true
 		}

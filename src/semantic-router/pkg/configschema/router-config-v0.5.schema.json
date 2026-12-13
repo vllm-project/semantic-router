@@ -7442,6 +7442,11 @@
           "maximum": 32,
           "minimum": 0
         },
+        "task_tool_calls": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 0
+        },
         "active_tool_failures": {
           "type": "boolean"
         },

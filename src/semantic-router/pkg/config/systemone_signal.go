@@ -128,6 +128,9 @@ type SystemOneInput struct {
 	ToolResults bool `yaml:"tool_results,omitempty"`
 	// RecentToolCalls adds the last N completed calls with their targets and results.
 	RecentToolCalls int `yaml:"recent_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
+	// TaskToolCalls retains bounded early executions and recent changes/checks
+	// from the current task, across intervening inspections and runtime notices.
+	TaskToolCalls int `yaml:"task_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
 	// ActiveToolFailures reads recent operation errors and still-failing test runs.
 	ActiveToolFailures bool `yaml:"active_tool_failures,omitempty"`
 	// MaxStateBytes caps, tail-first, each conversation-sized part the rule
@@ -189,7 +192,7 @@ func (i SystemOneInput) ReadsHistory() bool {
 
 // ReadsToolEvidence reports whether the rule reads ID-paired tool calls.
 func (i SystemOneInput) ReadsToolEvidence() bool {
-	return i.RecentToolCalls > 0 || i.ActiveToolFailures
+	return i.RecentToolCalls > 0 || i.TaskToolCalls > 0 || i.ActiveToolFailures
 }
 
 // RendersText reports whether a rule's multi-part state goes as one text.
