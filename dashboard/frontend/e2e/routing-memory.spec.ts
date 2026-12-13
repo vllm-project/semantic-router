@@ -61,6 +61,124 @@ test('explains a Router without routing memory and previews it on sample data', 
   ).toBeVisible()
 })
 
+test('marks harnesses, vendors, decisions and on-prem models with their real fields', async ({
+  page,
+}) => {
+  await mockAuthenticatedAppShell(page)
+  await page.goto('/observe/routing-memory?sample=1')
+
+  const sessions = page.getByRole('table', { name: /Sessions with routing memory/ })
+  await expect(sessions.getByText('Claude Code').first()).toBeVisible()
+  await expect(sessions.getByText('Codex').first()).toBeVisible()
+  // A session no harness named came from a plain API client.
+  await expect(sessions.getByText('API client').first()).toBeVisible()
+
+  const hero = page.getByRole('region', { name: 'Session' })
+  await expect(hero.getByRole('img', { name: 'Claude Code' })).toBeVisible()
+  const models = page.getByRole('list', { name: 'Models in this session' })
+  await expect(models.getByRole('listitem')).toHaveCount(5)
+  await expect(models).toContainText('Claude-Opus-5-5')
+  await expect(models).toContainText('Kimi-K3.1-Pro')
+  // The sample's configuration serves its Gemma from vLLM.
+  await expect(models.getByText('On-prem')).toHaveCount(1)
+
+  // The legend names the rules and fallbacks this session has, and nothing else.
+  for (const label of ['Switch budget', 'Minimum dwell', 'Within margin', 'Asked for faster']) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByText('Fallback · call failed', { exact: true })).toBeVisible()
+
+  const timeline = page.getByRole('group', { name: /Turn timeline/ })
+  await timeline.focus()
+  await page.keyboard.press('Home')
+  for (let turn = 1; turn < 12; turn += 1) await page.keyboard.press('ArrowRight')
+  const held = page.getByRole('region', { name: 'Decision at turn 12' })
+  await expect(held).toContainText('rule: max_switches')
+  await expect(held).toContainText('Held: the session used its switches')
+  await expect(held).toContainText('Margin over keep')
+
+  await page.keyboard.press('End')
+  await expect(page.getByRole('region', { name: 'Decision at turn 20' })).toContainText(
+    'Fallback · call failed',
+  )
+})
+
+test('plays a session turn by turn, at the speed chosen, and stops at its end', async ({
+  page,
+}) => {
+  await mockAuthenticatedAppShell(page)
+  await page.goto('/observe/routing-memory?sample=1')
+  await expect(page.getByRole('region', { name: 'Decision at turn 17' })).toBeVisible()
+
+  const playback = page.getByRole('toolbar', { name: 'Session playback' })
+  await playback.getByRole('radio', { name: '4×' }).click()
+  await playback.getByRole('button', { name: 'Play the session' }).click()
+  await expect(playback.getByRole('button', { name: 'Pause playback' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Decision at turn 18' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Decision at turn 20' })).toBeVisible()
+  await expect(playback.getByRole('button', { name: 'Replay the session' })).toBeVisible()
+  await expect(playback.getByRole('slider', { name: 'Turn' })).toHaveAttribute(
+    'aria-valuetext',
+    'Turn 20 of 20',
+  )
+
+  await playback.getByRole('button', { name: 'Previous turn' }).click()
+  await expect(page.getByRole('region', { name: 'Decision at turn 19' })).toBeVisible()
+  await playback.getByRole('slider', { name: 'Turn' }).fill('3')
+  await expect(page.getByRole('region', { name: 'Decision at turn 3' })).toBeVisible()
+
+  // Space in the timeline plays and pauses.
+  await page.getByRole('group', { name: /Turn timeline/ }).focus()
+  await page.keyboard.press(' ')
+  await expect(page.getByRole('region', { name: 'Decision at turn 4' })).toBeVisible()
+  await page.keyboard.press(' ')
+  await expect(playback.getByRole('button', { name: 'Play the session' })).toBeVisible()
+})
+
+test('draws a long session as a window of turns that the mini-map moves', async ({ page }) => {
+  await mockAuthenticatedAppShell(page)
+  await page.goto('/observe/routing-memory?sample=1&session=sample-long-200')
+
+  await expect(
+    page.getByRole('img', { name: 'Routing memory of 200 turns, turns 153 to 200 shown' }),
+  ).toBeVisible()
+  const overview = page.getByRole('slider', { name: 'Turns shown in the timeline' })
+  await expect(overview).toHaveAttribute('aria-valuetext', 'Turns 153 to 200 of 200')
+  await overview.focus()
+  await page.keyboard.press('Home')
+  await expect(overview).toHaveAttribute('aria-valuetext', 'Turns 1 to 48 of 200')
+  await expect(
+    page.getByRole('img', { name: 'Routing memory of 200 turns, turns 1 to 48 shown' }),
+  ).toBeVisible()
+  await page.keyboard.press('PageDown')
+  await expect(overview).toHaveAttribute('aria-valuetext', 'Turns 49 to 96 of 200')
+
+  // Stepping past the window moves it along.
+  await page.getByRole('group', { name: /Turn timeline/ }).focus()
+  await page.keyboard.press('End')
+  await expect(page.getByRole('region', { name: 'Decision at turn 200' })).toBeVisible()
+  await expect(overview).toHaveAttribute('aria-valuetext', /to 200 of 200$/)
+
+  await page.getByRole('button', { name: 'Show every turn' }).click()
+  await expect(
+    page.getByRole('img', { name: 'Routing memory of 200 turns', exact: true }),
+  ).toBeVisible()
+})
+
+test('holds still for reduced motion, and flows otherwise', async ({ page }) => {
+  await mockAuthenticatedAppShell(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/observe/routing-memory?sample=1&tab=graph')
+  await expect(page.locator('[data-motion="reduced"]')).toHaveCount(1)
+  await expect(page.getByRole('img', { name: '19 moves between model steps' })).toBeVisible()
+  await expect(page.locator('path.animate-flow-dash')).toHaveCount(0)
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.reload()
+  await expect(page.locator('[data-motion="full"]')).toHaveCount(1)
+  await expect(page.locator('path.animate-flow-dash').first()).toBeAttached()
+})
+
 test('reads sessions, a session and the fleet from the Router', async ({ page }) => {
   await mockAuthenticatedAppShell(page)
   const asked: URL[] = []
@@ -80,13 +198,29 @@ test('reads sessions, a session and the fleet from the Router', async ({ page })
       await route.fulfill({ status: 404, body: 'not found' })
     }
   })
+  // The configuration serves the session's Gemma from vLLM, so it reads as on-prem.
+  await page.route('**/api/router/config/all', (route) =>
+    route.fulfill({
+      json: {
+        providers: {
+          models: [
+            { name: 'gemma-4-31b-it', backend_refs: [{ provider: 'vllm' }] },
+            { name: 'Claude-Opus-5-5', backend_refs: [{ provider: 'anthropic' }] },
+          ],
+        },
+      },
+    }),
+  )
 
   await page.goto('/observe/routing-memory')
   await expect(page.getByRole('table', { name: /Sessions with routing memory/ })).toBeVisible()
   await expect(page.getByRole('img', { name: 'Routing memory of 20 turns' })).toBeVisible()
   await expect(page.getByText('Sample data')).toHaveCount(0)
+  await expect(
+    page.getByRole('list', { name: 'Models in this session' }).getByText('On-prem'),
+  ).toHaveCount(1)
 
-  await page.getByRole('radio', { name: 'codex', exact: true }).click()
+  await page.getByRole('radio', { name: 'Codex', exact: true }).click()
   await expect
     .poll(() => asked.some((url) => url.searchParams.get('harness') === 'codex'))
     .toBe(true)
