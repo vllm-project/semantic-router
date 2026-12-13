@@ -225,41 +225,73 @@ func TestEmbeddingsCodecResponsesBypassTheNeutralResponse(t *testing.T) {
 	}
 }
 
-func TestEmbeddingsCodecDecodeTransportErrorKeepsBackendMessage(t *testing.T) {
+func TestEmbeddingsCodecDecodeTransportErrorUsesTheOpenAIRules(t *testing.T) {
 	cases := map[string]struct {
-		body    string
-		message string
-		code    string
+		body     string
+		category llmprotocol.ErrorCategory
+		code     string
+		message  string
 	}{
 		"vllm numeric code": {
-			body:    `{"error":{"message":"This model's maximum context length is 512 tokens.","type":"BadRequestError","param":null,"code":400}}`,
-			message: "This model's maximum context length is 512 tokens.",
-			code:    "embeddings_upstream_error",
+			body:     `{"error":{"message":"This model's maximum context length is 512 tokens.","type":"BadRequestError","param":null,"code":400}}`,
+			category: llmprotocol.ErrorInvalidRequest,
+			code:     "400",
+			message:  "This model's maximum context length is 512 tokens.",
 		},
-		"string code": {
-			body:    `{"error":{"message":"rate limited","type":"rate_limit","code":"rate_limit_exceeded"}}`,
-			message: "rate limited",
-			code:    "rate_limit_exceeded",
+		"vllm flat error": {
+			body:     `{"object":"error","message":"too many inputs","type":"BadRequestError","param":null,"code":400}`,
+			category: llmprotocol.ErrorInvalidRequest,
+			code:     "400",
+			message:  "too many inputs",
 		},
-		"empty body": {
-			body:    ``,
-			message: "embeddings service returned an error",
-			code:    "embeddings_upstream_error",
+		"upstream auth": {
+			body:     `{"error":{"message":"Incorrect API key provided.","type":"authentication_error","code":"invalid_api_key"}}`,
+			category: llmprotocol.ErrorAuthentication,
+			code:     "invalid_api_key",
+			message:  "Incorrect API key provided.",
+		},
+		"upstream rate limit": {
+			body:     `{"error":{"message":"Rate limit reached.","type":"rate_limit_error","code":"rate_limit_exceeded"}}`,
+			category: llmprotocol.ErrorRateLimited,
+			code:     "rate_limit_exceeded",
+			message:  "Rate limit reached.",
 		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			transportErr, _, err := EmbeddingsCodec{}.DecodeTransportError([]byte(tc.body), llmprotocol.DefaultPolicy())
+			decoded, _, err := NewBuiltinEngine().DecodeTransportError(llmprotocol.OpenAIEmbeddingsV1, []byte(tc.body))
 			if err != nil {
 				t.Fatalf("DecodeTransportError: %v", err)
 			}
-			if transportErr.Error == nil || transportErr.Error.Message != tc.message || transportErr.Error.Code != tc.code {
-				t.Fatalf("transport error = %+v, want message %q code %q", transportErr.Error, tc.message, tc.code)
+			if decoded.Error == nil || decoded.Error.Category != tc.category ||
+				decoded.Error.Code != tc.code || decoded.Error.Message != tc.message {
+				t.Fatalf("transport error = %+v, want category %q code %q message %q", decoded.Error, tc.category, tc.code, tc.message)
+			}
+			// The client receives the same category in the OpenAI envelope.
+			translated, err := NewBuiltinEngine().TranslateTransportError(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(tc.body), nil)
+			if err != nil {
+				t.Fatalf("TranslateTransportError: %v", err)
+			}
+			roundtrip, _, err := NewBuiltinEngine().DecodeTransportError(llmprotocol.OpenAIEmbeddingsV1, translated.Body)
+			if err != nil || roundtrip.Error.Category != tc.category || roundtrip.Error.Message != tc.message {
+				t.Fatalf("public error %s lost the category: %+v (%v)", translated.Body, roundtrip.Error, err)
 			}
 		})
 	}
-	if _, _, err := (EmbeddingsCodec{}).DecodeTransportError([]byte(`not json`), llmprotocol.DefaultPolicy()); err == nil {
-		t.Fatal("a body that is not JSON must be an invalid upstream response")
+	for _, body := range []string{``, `not json`, `{}`, `{"error":{"type":"BadRequestError","code":true,"message":"m"}}`} {
+		if _, _, err := NewBuiltinEngine().DecodeTransportError(llmprotocol.OpenAIEmbeddingsV1, []byte(body)); err == nil {
+			t.Fatalf("%q was read as an upstream error", body)
+		}
+	}
+}
+
+func TestEmbeddingsCodecDecodeTransportErrorAppliesThePolicy(t *testing.T) {
+	body := []byte(`{"error":{"message":"refused","type":"BadRequestError","code":400,"detail":"x"}}`)
+	if _, diagnostics, err := (EmbeddingsCodec{}).DecodeTransportError(body, llmprotocol.DefaultPolicy()); err != nil || len(diagnostics) != 1 {
+		t.Fatalf("default policy: diagnostics %+v, error %v; want the undeclared member reported", diagnostics, err)
+	}
+	if _, _, err := (EmbeddingsCodec{}).DecodeTransportError(body, conformancePolicy()); err == nil {
+		t.Fatal("the conformance policy must refuse an undeclared member")
 	}
 }
 
