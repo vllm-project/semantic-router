@@ -11942,6 +11942,7 @@ models:
   lifecycle: active
   limits:
     context_window_size: 1000000
+    max_output_tokens: 65536
   capabilities:
   - chat
   - reasoning

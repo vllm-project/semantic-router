@@ -189091,7 +189091,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 1000000
+        "context_window_size": 1000000,
+        "max_output_tokens": 65536
       },
       "modalities": {
         "input": [
