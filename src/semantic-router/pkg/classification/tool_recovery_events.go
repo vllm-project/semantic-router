@@ -84,8 +84,10 @@ func (e *ToolEvidence) projectRecoveryEvents(calls []*completedCall, turn int) {
 	e.progress.FailureReview = len(e.review)
 }
 
-var localFailureMarker = regexp.MustCompile(`(?mi)(?:\b(?:error|exception|failed|failure|traceback|mismatch|unexpected|incorrect)\b|\bexpected\b.*\b(?:got|actual)\b|^FAIL\s)`)
-var explicitPatchCommand = regexp.MustCompile(`^\s*(?:cd [a-zA-Z0-9_./-]+\s*&&\s*)?(?:apply_patch|patch|git apply)\b`)
+var (
+	localFailureMarker   = regexp.MustCompile(`(?mi)(?:\b(?:error|exception|failed|failure|traceback|mismatch|unexpected|incorrect)\b|\bexpected\b.*\b(?:got|actual)\b|^FAIL\s)`)
+	explicitPatchCommand = regexp.MustCompile(`^\s*(?:cd [a-zA-Z0-9_./-]+\s*&&\s*)?(?:apply_patch|patch|git apply)\b`)
+)
 
 func mutationCompleted(item *completedCall, action toolAction, text string, incomplete bool) bool {
 	if incomplete || len(item.failures) != 0 || runsInBackground(item.call.Arguments) || strings.Contains(text, "Process running with session ID ") {
