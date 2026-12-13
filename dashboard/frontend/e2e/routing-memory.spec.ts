@@ -237,3 +237,39 @@ test('reads sessions, a session and the fleet from the Router', async ({ page })
     ),
   ).toBe(true)
 })
+
+test('Refresh in the session view reloads the selected session, not just the list', async ({
+  page,
+}) => {
+  await mockAuthenticatedAppShell(page)
+  const session = sampleSession()
+  const ref = session.summary.session_ref
+  let recorded = false
+  let detailReads = 0
+  await page.route(API, async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/routing-memory/sessions')) {
+      await route.fulfill({ json: { sessions: sampleSessions(), next_cursor: null } })
+    } else if (url.pathname.endsWith(`/sessions/${ref}`)) {
+      detailReads += 1
+      // The Router records one more turn between the first read and the refresh.
+      const turns = recorded ? session.turns : session.turns.slice(0, -1)
+      await route.fulfill({ json: { ...session, turns } })
+    } else {
+      await route.fulfill({ status: 404, body: 'not found' })
+    }
+  })
+
+  await page.goto(`/observe/routing-memory?session=${encodeURIComponent(ref)}`)
+  const turns = session.turns.length
+  await expect(
+    page.getByRole('img', { name: `Routing memory of ${turns - 1} turns` }),
+  ).toBeVisible()
+
+  const readsBefore = detailReads
+  recorded = true
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+
+  await expect(page.getByRole('img', { name: `Routing memory of ${turns} turns` })).toBeVisible()
+  expect(detailReads).toBeGreaterThan(readsBefore)
+})

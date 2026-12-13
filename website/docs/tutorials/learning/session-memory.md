@@ -87,6 +87,9 @@ and
 | `memory.ttl_seconds` | `7200` | How long an idle session's memory lives, refreshed on every read. |
 | `memory.max_bytes` | `4096` | The encoded memory's size limit; the oldest records go first. |
 | `memory.opener_excerpt_bytes` | `120` | How much of a task's opening instruction a summary quotes for one call. |
+| `memory.max_instructions` | `16` | How many of the session's latest instructions the memory keeps a record of (4–64). |
+| `memory.max_segments` | `8` | How many tasks it keeps (2–32). |
+| `memory.max_warm_models` | `8` | How many models it remembers a warm prompt cache on (1–16). |
 | `questions.continuity`, `feedback`, `pace` | the rules of those names | The `systemone` rules whose answers the memory records. |
 | `questions.role` | none | A role question to record as well. |
 | `questions.complexity` | none | A choice of `easy`, `medium` or `hard` the policy scores with; without it every instruction is `medium`. |
@@ -183,9 +186,16 @@ harness compacted it, gets a line with its labels only.
 | A server error from a vendor's upstream, with `failover` on | The vendor, kept off until its cool-down ends. |
 | Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
 
-- **Bounds.** At most 16 records, 8 tasks and 8 warm models. When the encoding
-  exceeds `max_bytes`, the oldest records are dropped first, then the least
-  recently used closed tasks. No update grows with the session.
+- **Bounds.** At most 16 records, 8 tasks and 8 warm models, or the
+  `max_instructions`, `max_segments` and `max_warm_models` set. When the
+  encoding exceeds `max_bytes`, the oldest records are dropped first, then the
+  least recently used closed tasks. No update grows with the session.
+  - A record of an instruction with tool results takes about 290 bytes, so
+    4096 bytes hold about 8 such records beside full tasks and warm models.
+  - A memory set to keep more must also get the bytes for it: validation asks
+    that `max_bytes` be at least the largest of 256 × `max_instructions`,
+    512 × `max_segments` and 512 × `max_warm_models`, which is 4096 for the
+    defaults.
 - **Key.** The memory sits under the session's protection key, so a subagent
   or a side request that protection holds apart keeps a memory of its own. A
   request without a session the client repeats keeps none.

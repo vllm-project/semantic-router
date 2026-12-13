@@ -42,6 +42,7 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
+  clampWindow,
   initialWindow,
   interpolateCurve,
   linear,
@@ -1082,6 +1083,19 @@ export default function RoutingMemoryTimeline({
   const { turns } = view
   const [window, setWindow] = useState<TurnWindow>(() => initialWindow(turns.length, selected))
   const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null)
+
+  // When a refresh brings more turns, a window that showed the session's end follows it there.
+  const counted = useRef(turns.length)
+  useEffect(() => {
+    const before = counted.current
+    if (before === turns.length) return
+    counted.current = turns.length
+    setWindow((current) =>
+      current.end >= before
+        ? initialWindow(turns.length, null)
+        : clampWindow(current.start, current.end - current.start, turns.length),
+    )
+  }, [turns.length])
 
   useEffect(() => {
     if (selected !== null) setWindow((current) => windowShowing(current, selected, turns.length))

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useReducedMotion } from 'framer-motion'
 import {
@@ -341,10 +341,13 @@ function FleetSkeleton() {
 function SessionDetail({
   sessionRef,
   sample,
+  refreshKey,
   onSettled,
 }: {
   sessionRef: string
   sample: boolean
+  /** Changes when the page's Refresh runs, so the open session is read again too. */
+  refreshKey: number
   /** Called once the session has loaded or failed, so slower reads can wait for it. */
   onSettled?: (sessionRef: string) => void
 }) {
@@ -356,6 +359,13 @@ function SessionDetail({
     'the session',
     sample ? sampleView : null,
   )
+  const reload = resource.refresh
+  const seenRefresh = useRef(refreshKey)
+  useEffect(() => {
+    if (seenRefresh.current === refreshKey) return
+    seenRefresh.current = refreshKey
+    reload()
+  }, [refreshKey, reload])
   const settled = !resource.loading
   useEffect(() => {
     if (settled) onSettled?.(sessionRef)
@@ -525,6 +535,7 @@ export default function RoutingMemoryPage() {
   // Every routing-memory read scans the whole window, so the harness options wait until the list and
   // the session shown have settled rather than competing with them.
   const [settledSession, setSettledSession] = useState<string | null>(null)
+  const [detailRefresh, setDetailRefresh] = useState(0)
   const shownSession = params.get('session') ?? list.data?.sessions[0]?.session_ref ?? null
   const readyForGroups = !!list.data && (shownSession === null || settledSession === shownSession)
   const groups = useRoutingMemoryResource<FleetView>(
@@ -579,6 +590,10 @@ export default function RoutingMemoryPage() {
     )
   }
   const active = view === 'session' ? list : fleet
+  const refresh = () => {
+    active.refresh()
+    if (view === 'session') setDetailRefresh((value) => value + 1)
+  }
   const unavailable = active.error instanceof RoutingMemoryError && active.error.unavailable
   const sessions = [...(list.data?.sessions ?? []), ...more.sessions]
   const harnesses = harnessOptions(harness, groups.data, sessions)
@@ -674,6 +689,7 @@ export default function RoutingMemoryPage() {
             key={selected}
             sessionRef={selected}
             sample={sample}
+            refreshKey={detailRefresh}
             onSettled={setSettledSession}
           />
         ) : null}
@@ -723,7 +739,7 @@ export default function RoutingMemoryPage() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={active.refresh}
+                    onClick={refresh}
                     disabled={active.loading}
                   >
                     <RefreshCw

@@ -114,6 +114,14 @@ type SessionMemoryConfig struct {
 	// OpenerExcerptBytes caps the part of a task's opening instruction a
 	// summary quotes for one call (default 120).
 	OpenerExcerptBytes *int `yaml:"opener_excerpt_bytes,omitempty" jsonschema:"minimum=16,maximum=400"`
+	// MaxInstructions is how many of the session's latest instructions the
+	// memory keeps a record of (default 16), MaxSegments how many tasks
+	// (default 8) and MaxWarmModels how many models it remembers a warm
+	// prompt cache on (default 8). MaxBytes must grow with them: 4096 bytes
+	// per 16 instructions, 8 tasks and 8 models.
+	MaxInstructions *int `yaml:"max_instructions,omitempty" jsonschema:"minimum=4,maximum=64"`
+	MaxSegments     *int `yaml:"max_segments,omitempty" jsonschema:"minimum=2,maximum=32"`
+	MaxWarmModels   *int `yaml:"max_warm_models,omitempty" jsonschema:"minimum=1,maximum=16"`
 }
 
 // SessionPolicyQuestions names the systemone rules the memory reads, by name.
@@ -175,6 +183,9 @@ type SessionPolicy struct {
 	TTL             time.Duration
 	MaxBytes        int
 	ExcerptBytes    int
+	MaxInstructions int
+	MaxSegments     int
+	MaxWarmModels   int
 	Continuity      string
 	Feedback        string
 	Role            string
@@ -207,6 +218,7 @@ type SessionPolicy struct {
 func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	policy := SessionPolicy{
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
+		MaxInstructions: 16, MaxSegments: 8, MaxWarmModels: 8,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace", TaskType: "task_type",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
 		ReaskCue: "reask_cue", FasterCue: "faster_cue", DeeperCue: "deeper_cue",
@@ -228,6 +240,15 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	}
 	if cfg.Memory.OpenerExcerptBytes != nil {
 		policy.ExcerptBytes = *cfg.Memory.OpenerExcerptBytes
+	}
+	if cfg.Memory.MaxInstructions != nil {
+		policy.MaxInstructions = *cfg.Memory.MaxInstructions
+	}
+	if cfg.Memory.MaxSegments != nil {
+		policy.MaxSegments = *cfg.Memory.MaxSegments
+	}
+	if cfg.Memory.MaxWarmModels != nil {
+		policy.MaxWarmModels = *cfg.Memory.MaxWarmModels
 	}
 	policy.CalibrationID, policy.PriorsFile = strings.TrimSpace(cfg.CalibrationID), strings.TrimSpace(cfg.PriorsFile)
 	if cfg.Priors != nil {
