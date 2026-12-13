@@ -250,9 +250,14 @@ func TestDiscoverLlamaStackBackendSelectsInferencePort(t *testing.T) {
 			wantProtocol: "http",
 		},
 		"https port preferred": {
-			ports:        []corev1.ServicePort{metrics, httpPort, {Name: "https", Port: 8443}},
+			ports:        []corev1.ServicePort{metrics, {Name: "http", Port: 8321}, {Name: "https", Port: 8443}},
 			wantPort:     8443,
 			wantProtocol: "https",
+		},
+		"appProtocol http beats https inferred from the port name": {
+			ports:        []corev1.ServicePort{metrics, httpPort, {Name: "https", Port: 8443}},
+			wantPort:     8321,
+			wantProtocol: "http",
 		},
 		"udp port skipped": {
 			ports:        []corev1.ServicePort{{Name: "dns", Protocol: corev1.ProtocolUDP, Port: 53}, {Name: "api", Port: 8321}},
@@ -260,6 +265,26 @@ func TestDiscoverLlamaStackBackendSelectsInferencePort(t *testing.T) {
 			wantProtocol: "http",
 		},
 		"unnamed single port": {ports: []corev1.ServicePort{{Port: 8321}}, wantPort: 8321, wantProtocol: "http"},
+		"declared http beats https inferred from 8443": {
+			ports:        []corev1.ServicePort{httpPort, {Name: "metrics", Port: 8443}},
+			wantPort:     8321,
+			wantProtocol: "http",
+		},
+		"declared http beats https inferred from 8443 listed first": {
+			ports:        []corev1.ServicePort{{Name: "metrics", Port: 8443}, httpPort},
+			wantPort:     8321,
+			wantProtocol: "http",
+		},
+		"declared https beats declared http": {
+			ports:        []corev1.ServicePort{httpPort, {Name: "api", Port: 9443, AppProtocol: ptr.To("https")}},
+			wantPort:     9443,
+			wantProtocol: "https",
+		},
+		"inferred https used when nothing is declared": {
+			ports:        []corev1.ServicePort{metrics, {Name: "api", Port: 8443}},
+			wantPort:     8443,
+			wantProtocol: "https",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
