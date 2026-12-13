@@ -7070,6 +7070,21 @@
           "type": "integer",
           "maximum": 400,
           "minimum": 16
+        },
+        "max_instructions": {
+          "type": "integer",
+          "maximum": 64,
+          "minimum": 4
+        },
+        "max_segments": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 2
+        },
+        "max_warm_models": {
+          "type": "integer",
+          "maximum": 16,
+          "minimum": 1
         }
       },
       "additionalProperties": false,

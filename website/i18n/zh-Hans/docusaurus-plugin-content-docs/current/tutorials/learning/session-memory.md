@@ -73,6 +73,9 @@ global:
 | `memory.ttl_seconds` | `7200` | 空闲会话的记忆保留多久，每次读取都会续期。 |
 | `memory.max_bytes` | `4096` | 编码后记忆的大小上限；最旧的记录最先丢弃。 |
 | `memory.opener_excerpt_bytes` | `120` | 摘要为一次调用引用任务开头指令的最大字节数。 |
+| `memory.max_instructions` | `16` | 记忆为会话最近多少条指令保留记录（4–64）。 |
+| `memory.max_segments` | `8` | 记忆保留多少个任务（2–32）。 |
+| `memory.max_warm_models` | `8` | 记忆记住多少个提示缓存温热的模型（1–16）。 |
 | `questions.continuity`、`feedback`、`pace` | 同名规则 | 记忆记录其答案的 `systemone` 规则。 |
 | `questions.role` | 无 | 另外记录的角色问题。 |
 | `questions.complexity` | 无 | 策略用来打分的 `easy`、`medium` 或 `hard` 选择题；没有它时每条指令都按 `medium` 处理。 |
@@ -140,7 +143,9 @@ Back to the cache module: add eviction.
 | 开启 `failover` 时，某个厂商上游返回的服务端错误 | 该厂商，在冷却期结束前一直避开。 |
 | 每个响应 | 它的模型、effort、token 和成本，以及该模型温热的提示缓存：最近使用时间、持有的前缀和从缓存读取的比例。 |
 
-- **上限。** 最多 16 条记录、8 个任务和 8 个温热模型。编码超过 `max_bytes` 时，先丢弃最旧的记录，再丢弃最久未用的已关闭任务。没有任何更新会随会话增长。
+- **上限。** 最多 16 条记录、8 个任务和 8 个温热模型，或者 `max_instructions`、`max_segments` 和 `max_warm_models` 设定的数量。编码超过 `max_bytes` 时，先丢弃最旧的记录，再丢弃最久未用的已关闭任务。没有任何更新会随会话增长。
+  - 一条带工具结果的指令记录约占 290 字节，因此在任务和温热模型都满时，4096 字节大约能放 8 条这样的记录。
+  - 设定保留更多的记忆也必须给足字节：校验要求 `max_bytes` 至少为 256 × `max_instructions`、512 × `max_segments` 和 512 × `max_warm_models` 三者中的最大值，默认值对应 4096。
 - **键。** 记忆保存在会话的保护键之下，所以被保护单独区分的子智能体或旁路请求有自己的记忆。没有客户端重复发送的会话的请求不保留记忆。
 - **副本。** 记忆是一个会话 memo。使用 `global.router.learning.state_store.backend: redis` 或 `global.stores.redis` 时，每个 Router 都能读到另一个 Router 写下的记忆，其键是会话键的哈希。
 - **存储流量。** 每个请求读一次，每条指令和每个响应各写一次。

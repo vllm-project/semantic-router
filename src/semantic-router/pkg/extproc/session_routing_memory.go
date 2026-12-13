@@ -79,6 +79,7 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 		}
 		request.memory = memory
 	}
+	request.memory.Bound(sessionpolicy.Limits{Records: policy.MaxInstructions, Segments: policy.MaxSegments, Warm: policy.MaxWarmModels})
 	secret, _ := stickyToolIdentitySecret()
 	request.hasher = sessionpolicy.NewOpenerHasher(secret, identity.memoryKey)
 	ctx.routingMemory = request
