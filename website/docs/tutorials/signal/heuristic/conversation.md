@@ -88,6 +88,7 @@ recipes:
 | `tool_argument_repair` | — | Counts consecutive completed shell calls rejected solely for a missing descriptive label on the same already specified command. A successful retry or different operation resets the streak. Other missing operands, execution failures, parallel and pending calls do not qualify. |
 | `unresolved_test_failure` | — | Test scopes that failed and have not subsequently passed the corresponding verification. Unrelated passes do not clear them. |
 | `tool_repair_failure` | — | New repair failures in the latest tool batch: a sequential repeated failure of the same operation/check, or a test failure after a recognized edit. Old unresolved failures and a first baseline failure do not count. |
+| `tool_timeout` | — | Foreground shell deadlines reported in the latest completed tool batch. A configured time limit, a warning or a kill signal alone does not establish a timeout. |
 | `tool_failure_recovered` | — | Previously failed operations/checks cleared by matching verification in the latest tool batch. This is scoped recovery, not task completion. |
 | `tool_failure_review` | — | Returns 1 when exactly one ambiguous local repair result qualifies for the exclusive System One input of the same name. Otherwise 0. |
 | `recent_tool_error` | — | Unrecovered operation errors among the latest two completed calls. Leaving this window is not proof of recovery. |
@@ -149,6 +150,14 @@ Events are reconstructed within the current task and describe only the latest
 assistant tool batch. Missing, pending or ambiguously paired calls suppress
 these events; they never establish recovery. Recognized mutations are explicit
 edit/write tools and direct patch commands, not arbitrary shell scripts.
+
+`tool_timeout` accepts a terminal harness deadline marker such as
+`[timed out after 5000ms]` or exit status 124 from a simple leading
+`timeout` command. A downstream filter can hide the first stage's exit
+status. The optional Recipe Lab Bash observer preserves that evidence in
+the corresponding tool result. A shell exit of zero cannot verify a check
+that timed out. A timeout is local to its batch and clears on the next
+ordinary result. It is a routing hint supplied by the caller.
 
 For results that native parsers cannot classify, `tool_failure_review` selects
 one completed shell result with explicit failure-like wording after a visible

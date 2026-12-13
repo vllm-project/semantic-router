@@ -33,6 +33,9 @@ func (e *ToolEvidence) projectRecoveryEvents(calls []*completedCall, turn int) {
 		action := describeToolCall(item.call)
 		text, incomplete := visibleToolResult(item.result)
 		current := item.batch == latest
+		if current && item.view.Timeout != nil {
+			e.progress.ToolTimeouts++
+		}
 		for _, key := range item.recoveries {
 			if current && failures[key] > 0 {
 				e.progress.RecoveredFailures++
@@ -77,8 +80,9 @@ func (e *ToolEvidence) projectRecoveryEvents(calls []*completedCall, turn int) {
 	// needed to choose the recovery lane. Never send a partial review batch.
 	if pending || e.unpaired {
 		e.progress.RepairFailures, e.progress.RecoveredFailures = 0, 0
+		e.progress.ToolTimeouts = 0
 	}
-	if pending || e.unpaired || e.progress.RepairFailures > 0 || len(e.review) != 1 {
+	if pending || e.unpaired || e.progress.RepairFailures > 0 || e.progress.ToolTimeouts > 0 || len(e.review) != 1 {
 		e.review = nil
 	}
 	e.progress.FailureReview = len(e.review)

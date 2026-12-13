@@ -101,7 +101,9 @@ question `swe_failure_present`. Existing action/guard decisions require a
 separate precedence review. Session protection must be disabled. No metadata
 adapter is required for this arm.
 
-The prepared strong decision escalates repeated reads and new repair failures.
+The prepared strong decision escalates repeated reads, reported shell
+timeouts and new repair failures. `tool_timeout` observes only the latest
+completed batch. A timeout can trigger rescue before the first edit.
 `tool_repair_failure` observes the latest tool batch: a sequential repeat of
 the same failed operation/check, or a test failure after a recognized edit.
 A first baseline failure alone does not qualify. An old unresolved failure
@@ -137,6 +139,34 @@ error is not verified recovery; `on_unknown: no_match` leaves the ordinary
 lane eligible while native failure/stall conditions remain independent.
 Review missed events and false escalations on recorded prefixes. Fewer strong
 selections or less Vela time alone does not establish task quality or speedup.
+
+### Capture a timeout hidden by a pipeline
+
+A direct harness timeout marker is sufficient. For pipelines such as
+`timeout 5 build | tail -2`, the last command can succeed after the producer
+hits its limit. For fresh, noninteractive Bash 5+ tools, copy
+`observe_timeout.bash` into the disposable work image and set `BASH_ENV` to
+its absolute in-container path in the tool runner's environment. Keep this
+setting identical across compared arms. Use a fresh shell without an existing
+startup hook. Test the observer independently with
+
+```sh
+BASH_ENV="$PWD/observe_timeout.bash" bash -c 'timeout 0.1s sleep 2 | tail -1'
+```
+
+The observer reads the final pipeline's `PIPESTATUS` at shell exit. It leaves
+stdout, the pipeline exit code and `pipefail` unchanged. Only a first-stage
+status of 124 on a leading deadline wrapper adds a stderr line like
+`[tool execution: first_exit_code=124 exit_code=0 elapsed_ms=102]`.
+Keep that trailer in the tool result with its original `tool_call_id`.
+It is visible to the agent and Router. The Router keeps both codes and the
+elapsed time in the paired observation. Status 124 is a timeout convention
+that a child process can also return. Elapsed time alone never establishes
+a timeout. Unsupported command syntax, replaced EXIT traps and stripped
+stderr can hide this evidence. The observer cannot recover missing exit
+codes from old recordings.
+
+### Repeated read limits
 
 At nine identical sequential reads, the next request escalates. Repeated reads
 continue matching rather than triggering only once. At twelve, the higher

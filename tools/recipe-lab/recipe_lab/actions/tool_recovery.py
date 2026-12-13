@@ -97,6 +97,7 @@ def recovery_recipe(
         ("tool_recovery_stalled", "repeated_tool_read", repeat_limit),
         ("tool_recovery_exhausted", "repeated_tool_read", repeat_limit + rescue_calls),
         ("tool_recovery_repair_failed", "tool_repair_failure", 1),
+        ("tool_recovery_timeout", "tool_timeout", 1),
         ("tool_recovery_review", "tool_failure_review", 1),
         (
             "tool_recovery_argument_stalled",
@@ -130,6 +131,7 @@ def recovery_recipe(
             {"type": "conversation", "name": "tool_recovery_stalled"},
             {"type": "conversation", "name": "tool_recovery_argument_stalled"},
             {"type": "conversation", "name": "tool_recovery_repair_failed"},
+            {"type": "conversation", "name": "tool_recovery_timeout"},
             {
                 "operator": "AND",
                 "conditions": [

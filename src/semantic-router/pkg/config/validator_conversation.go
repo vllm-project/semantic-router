@@ -34,6 +34,7 @@ var validConversationSourceTypes = map[string]bool{
 	"tool_repair_failure":      true,
 	"tool_failure_recovered":   true,
 	"tool_failure_review":      true,
+	"tool_timeout":             true,
 	"unresolved_test_failure":  true,
 	"recent_tool_error":        true,
 	"tool_evidence_incomplete": true,

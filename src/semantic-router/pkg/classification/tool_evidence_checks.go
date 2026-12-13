@@ -91,7 +91,7 @@ func (p namedToolFailures) observe(format llmprotocol.WireFormat, item *complete
 	item.view.Checks, item.view.CheckCounts, item.view.OmittedChecks = boundedToolChecks(checks)
 	item.view.incomplete = item.view.incomplete || item.view.OmittedChecks > 0
 	status := ToolResultStatusOf(format, item.call, item.result.IsError, text)
-	complete := !incomplete && !operationError(item.call, text, status) &&
+	complete := !incomplete && item.view.Timeout == nil && !operationError(item.call, text, status) &&
 		!runsInBackground(item.call.Arguments) && !strings.Contains(text, "Process running with session ID ")
 	passed, expected, failed := 0, 0, 0
 	scope := namedCheckScope(item.call, action.command)

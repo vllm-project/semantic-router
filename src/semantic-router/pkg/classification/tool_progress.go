@@ -20,9 +20,22 @@ type ToolProgress struct {
 	RepairFailures      int  `json:"repair_failures"`
 	RecoveredFailures   int  `json:"recovered_failures"`
 	FailureReview       int  `json:"failure_review"`
+	ToolTimeouts        int  `json:"tool_timeouts"`
 }
 
 func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
+
+// The lazy extractor and the held-decision shortcut must agree on every
+// conversation source that depends on paired tool results.
+func readsToolProgress(source string) bool {
+	switch source {
+	case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
+		"completed_tool_call", "tool_argument_repair", "tool_repair_failure", "tool_failure_recovered",
+		"tool_failure_review", "tool_timeout":
+		return true
+	}
+	return false
+}
 
 // MarshalJSON exposes the same bounded, visible evidence used for routing.
 // Offline prefix replay can audit it without invoking a semantic model.

@@ -49,6 +49,7 @@ type toolObservation struct {
 	Target        string         `json:"target,omitempty"`
 	Result        string         `json:"result,omitempty"`
 	Outcome       string         `json:"outcome,omitempty"`
+	Timeout       *toolTimeout   `json:"timeout,omitempty"`
 	Checks        []toolCheck    `json:"checks,omitempty"`
 	CheckCounts   map[string]int `json:"check_counts,omitempty"`
 	OmittedChecks int            `json:"omitted_checks,omitempty"`
@@ -111,6 +112,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 		item.view = toolObservation{
 			Tool: action.name, Target: routingView(action.target, 420, .25),
 			Operation: routingView(action.description, 200, .25), Result: routingView(text, 780, .25),
+			Timeout: observedToolTimeout(item, action, text, incomplete),
 		}
 		item.view.incomplete = incomplete || item.view.Target != action.target ||
 			item.view.Result != text || item.view.Operation != action.description

@@ -25,7 +25,7 @@ func TestValidateConversationRuleContract_ValidRule(t *testing.T) {
 }
 
 func TestValidateConversationRuleContract_ToolProgressSources(t *testing.T) {
-	for _, source := range []string{"repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete"} {
+	for _, source := range []string{"repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete", "tool_timeout"} {
 		rule := validConversationRule()
 		rule.Feature.Source = ConversationSource{Type: source}
 		if err := ValidateConversationRuleContract(rule); err != nil {

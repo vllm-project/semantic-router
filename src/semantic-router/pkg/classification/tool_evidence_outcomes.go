@@ -223,7 +223,7 @@ func (p toolFailures) clear(key toolFailureKey, retry *completedCall) {
 // In particular a shell pipeline can exit successfully after a failing test.
 func (p toolFailures) observe(format llmprotocol.WireFormat, item *completedCall, action toolAction, text string, incomplete bool) {
 	status := ToolResultStatusOf(format, item.call, item.result.IsError, text)
-	failed := operationError(item.call, text, status)
+	failed := item.view.Timeout != nil || operationError(item.call, text, status)
 	running := runsInBackground(item.call.Arguments) || strings.Contains(text, "Process running with session ID ")
 	op := toolFailureKey{target: action.operation}
 	test := toolFailureKey{target: action.test, test: true}

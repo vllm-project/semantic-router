@@ -62,6 +62,7 @@ def test_recovery_is_opt_in_and_replaces_the_old_or_gate():
     for matches, expected in (
         (["tool_recovery_stalled"], "swe_hard_strong"),
         (["tool_recovery_argument_stalled"], "swe_hard_strong"),
+        (["tool_recovery_timeout"], "swe_hard_strong"),
         (["tool_recovery_test_open"], "fast"),
         (
             ["tool_recovery_stalled", "tool_recovery_exhausted"],
