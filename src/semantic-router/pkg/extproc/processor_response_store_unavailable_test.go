@@ -50,5 +50,5 @@ func TestABufferedResponseWhoseWriteFailsIsAnswered503(t *testing.T) {
 	router, ctx = storeUnavailableTurn(t, memory)
 	reply = router.handleNonStreamingResponseBody(incompleteResponseFixture(t, "completed", "", false), ctx, 0, false)
 	require.Nil(t, reply.GetImmediateResponse())
-	require.Nil(t, ctx.ResponseObjectState.PersistenceErr)
+	require.NoError(t, ctx.ResponseObjectState.PersistenceErr)
 }
