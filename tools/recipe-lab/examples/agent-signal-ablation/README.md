@@ -101,10 +101,11 @@ question `swe_failure_present`. Existing action/guard decisions require a
 separate precedence review. Session protection must be disabled. No metadata
 adapter is required for this arm.
 
-The prepared strong decision always escalates `repeated_tool_read`. Otherwise
-it requires a completed observation, an unresolved task defect or test, and
-a separate answer that the next step needs a new diagnosis or repair design.
-An open task alone does not send every intervening operation to strong. A
+The prepared strong decision escalates repeated reads and new repair failures.
+`tool_repair_failure` observes the latest tool batch: a sequential repeat of
+the same failed operation/check, or a test failure after a recognized edit.
+A first baseline failure alone does not qualify. An old unresolved failure
+remains recorded but does not escalate intervening reads. A
 known missing-description repair on an already specified command stays on
 the ordinary lane once. A second consecutive rejection for the same command
 escalates, with three rescue continuations before blocking. These thresholds
@@ -113,21 +114,29 @@ retry clears the streak. Other missing operands do not get this exception. The
 old difficulty/implement OR conditions are replaced. Other decisions and
 backend settings are preserved.
 
-Both questions read paired recent calls, active failures, task instructions
-and `task_tool_calls` (default 12, configurable with `--task-tool-calls`). The
-bounded task window keeps early executions and recent changes/checks across
-intervening reads. It supplies observations, not an assumed recovery verdict.
-Successful corrected operations no longer contribute old error text. Named
-test checks resolve only their own failures; XFail/skip cannot erase an actual
-failed check. Command success alone does not prove correct task behavior.
+The Router pairs calls and results by ID, tracks failed checks by scope, and
+clears them only after matching verification. XFail/skip and unrelated passes
+cannot erase a failed check. The default lane resumes when no new escalation
+event or stall remains; that routing choice does not certify task completion.
 
-These two semantic answers are hypotheses to calibrate, not proof of backend
-capability. A low decision score can still miss a substantive repair, while
-early inspections can score too high. More task observations and a second
-question also increase inference cost, especially without shared-context
-execution. Review both missed repairs and unnecessary escalations on recorded
-prefixes before evaluating this candidate on complete tasks. Neither the
-bounded window nor a lower count of strong selections establishes a speedup.
+One short Noul question asks only whether an unclassified local result reports
+an actual failure. Its exclusive input is
+`{request: false, tool_failure_review: true}`: one operation and a bounded
+excerpt, with no task instructions or task history. The Router supplies it
+only after an observed edit or a sequential repeated ambiguous report. It
+skips inference entirely for ordinary reads, recognized failures/recoveries,
+known metadata repairs, missing evidence and ambiguous multi-result batches.
+Putting a cheap condition beside a semantic signal in an AND rule alone
+does **not** provide this execution gate. `--task-tool-calls` is deprecated;
+an explicit valid value warns and no longer widens this input.
+
+This policy reacts to observed repair feedback. It cannot predict the first
+difficult design step, recognize every custom shell mutation, or infer a
+semantic defect with no explicit failure evidence. A low probability or model
+error is not verified recovery; `on_unknown: no_match` leaves the ordinary
+lane eligible while native failure/stall conditions remain independent.
+Review missed events and false escalations on recorded prefixes. Fewer strong
+selections or less Vela time alone does not establish task quality or speedup.
 
 At nine identical sequential reads, the next request escalates. Repeated reads
 continue matching rather than triggering only once. At twelve, the higher

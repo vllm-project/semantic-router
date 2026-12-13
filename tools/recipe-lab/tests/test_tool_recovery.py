@@ -79,25 +79,25 @@ def test_recovery_is_opt_in_and_replaces_the_old_or_gate():
     assert blocked["block"] is True
 
 
-def test_open_task_and_next_decision_are_independent():
+def test_only_new_repair_events_can_use_the_local_semantic_answer():
     recipe = recovery_recipe(parent())["recipes"][0]
     for conversation, semantic, expected in (
-        ([], ["swe_failure_present", "tool_recovery_decision_needed"], "fast"),
-        (["tool_recovery_observed"], ["swe_failure_present"], "fast"),
-        (["tool_recovery_observed"], ["tool_recovery_decision_needed"], "fast"),
+        ([], ["swe_failure_present"], "fast"),
+        (["tool_recovery_test_open"], ["swe_failure_present"], "fast"),
+        (["tool_recovery_repair_failed"], [], "swe_hard_strong"),
         (
-            ["tool_recovery_observed"],
-            ["swe_failure_present", "tool_recovery_decision_needed"],
+            ["tool_recovery_review"],
+            ["swe_failure_present"],
             "swe_hard_strong",
         ),
         (
-            ["tool_recovery_observed", "tool_recovery_test_open"],
-            ["tool_recovery_decision_needed"],
-            "swe_hard_strong",
+            ["tool_recovery_review"],
+            [],
+            "fast",
         ),
         (
-            ["tool_recovery_observed", "tool_recovery_argument_fix"],
-            ["swe_failure_present", "tool_recovery_decision_needed"],
+            ["tool_recovery_argument_fix"],
+            ["swe_failure_present"],
             "fast",
         ),
         (
@@ -110,17 +110,20 @@ def test_open_task_and_next_decision_are_independent():
         assert select(recipe, row, require_decidable=True)["name"] == expected
 
 
-def test_decision_question_preserves_deployment_and_timeout():
+def test_local_question_preserves_deployment_timeout_and_probability_threshold():
     source = parent()
     failure = source["recipes"][0]["signals"]["systemone"][0]
     failure.update(deployment="external", timeout_ms=6000)
-    changed = recovery_recipe(source, task_tool_calls=8)
+    failure["predicate"] = {"gte": 0.65}
+    with pytest.warns(DeprecationWarning, match="local tool event"):
+        changed = recovery_recipe(source, task_tool_calls=8)
     questions = changed["recipes"][0]["signals"]["systemone"]
-    assert len(questions) == 2
+    assert len(questions) == 1
     assert all(
         q["deployment"] == "external" and q["timeout_ms"] == 6000 for q in questions
     )
-    assert all(q["input"]["task_tool_calls"] == 8 for q in questions)
+    assert questions[0]["input"] == {"request": False, "tool_failure_review": True}
+    assert questions[0]["predicate"] == {"gte": 0.65}
 
 
 def test_thresholds_are_recipe_parameters_not_hidden_adapter_constants():

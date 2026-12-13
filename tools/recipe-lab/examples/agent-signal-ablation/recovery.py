@@ -14,7 +14,11 @@ def main():
     parser.add_argument("--recipe")
     parser.add_argument("--repeat-limit", type=int, default=9)
     parser.add_argument("--rescue-calls", type=int, default=3)
-    parser.add_argument("--task-tool-calls", type=int, default=12)
+    parser.add_argument(
+        "--task-tool-calls",
+        type=int,
+        help="Deprecated; local recovery does not read task history",
+    )
     parser.add_argument("--argument-repeat-limit", type=int, default=2)
     args = parser.parse_args()
     result = recovery_recipe(
