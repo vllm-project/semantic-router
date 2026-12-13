@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -28,7 +29,7 @@ func TestToolEvidencePairsCompletedCallsInIssueOrder(t *testing.T) {
 	result := RequestToolEvidence(&llmprotocol.Request{Messages: msgs})()
 	calls := result.last(2)
 	if len(calls) != 2 || calls[0].Target != "alpha" || calls[0].Result != "contents of alpha" ||
-		calls[1].Target != "beta" || calls[1].Result != "contents of beta" || len(result.last(1)) != 1 || result.last(1)[0] != calls[1] {
+		calls[1].Target != "beta" || calls[1].Result != "contents of beta" || len(result.last(1)) != 1 || !reflect.DeepEqual(result.last(1)[0], calls[1]) {
 		t.Fatalf("paired calls: %+v", calls)
 	}
 	if !result.incomplete(config.SystemOneInput{RecentToolCalls: 2}) {

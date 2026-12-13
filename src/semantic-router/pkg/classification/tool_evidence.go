@@ -37,12 +37,15 @@ type completedCall struct {
 }
 
 type toolObservation struct {
-	Tool       string `json:"tool"`
-	Operation  string `json:"operation,omitempty"`
-	Target     string `json:"target,omitempty"`
-	Result     string `json:"result,omitempty"`
-	Outcome    string `json:"outcome,omitempty"`
-	incomplete bool
+	Tool          string         `json:"tool"`
+	Operation     string         `json:"operation,omitempty"`
+	Target        string         `json:"target,omitempty"`
+	Result        string         `json:"result,omitempty"`
+	Outcome       string         `json:"outcome,omitempty"`
+	Checks        []toolCheck    `json:"checks,omitempty"`
+	CheckCounts   map[string]int `json:"check_counts,omitempty"`
+	OmittedChecks int            `json:"omitted_checks,omitempty"`
+	incomplete    bool
 }
 
 func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
@@ -91,6 +94,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 		}
 	}
 	pending := make(toolFailures)
+	named := make(namedToolFailures)
 	for _, item := range completions {
 		if item.ambiguous {
 			continue
@@ -104,6 +108,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 		item.view.incomplete = incomplete || item.view.Target != action.target ||
 			item.view.Result != text || item.view.Operation != action.description
 		pending.observe(req.Trusted.SourceFormat, item, action, text, incomplete)
+		named.observe(req.Trusted.SourceFormat, item, action, text, incomplete)
 	}
 	// Both the recent view and its operational errors follow issue order.
 	// Test failures remain visible through unrelated reads, edits and passes.
@@ -123,6 +128,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	}
 	slices.Reverse(out.calls)
 	slices.Reverse(out.active)
+	out.active = append(out.active, named.active()...)
 	out.progress = projectToolProgress(calls, turn, out)
 	return out
 }
@@ -152,7 +158,7 @@ func renderToolObservations(observations []toolObservation) string {
 	if len(observations) == 0 {
 		return ""
 	}
-	// The exported fields are all strings.
+	// Observations contain only JSON-safe evidence fields.
 	b, _ := json.Marshal(observations)
 	return string(b)
 }

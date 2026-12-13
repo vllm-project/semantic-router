@@ -226,9 +226,12 @@ func (p toolFailures) observe(format llmprotocol.WireFormat, item *completedCall
 			return
 		case TestRunPassed:
 			if !incomplete && !failed {
+				item.view.Outcome = "verified"
 				p.clear(op, item)
 				if !partialVerification.MatchString(text) {
 					p.clear(test, item)
+				} else {
+					item.view.Outcome = "partial_verification"
 				}
 				return
 			}
@@ -239,6 +242,7 @@ func (p toolFailures) observe(format llmprotocol.WireFormat, item *completedCall
 			(strings.TrimSpace(text) == "" || strings.TrimSpace(text) == "(no output)") &&
 			(status == ToolResultSucceeded || (item.result.IsError != nil && !*item.result.IsError) || (item.call.Name == "bash" && action.description != "")) {
 			p.clear(test, item)
+			item.view.Outcome = "verified"
 		}
 	}
 	if failed {
