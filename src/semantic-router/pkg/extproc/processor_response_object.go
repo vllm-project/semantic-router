@@ -132,7 +132,8 @@ func (r *OpenAIRouter) persistResponse(ctx *RequestContext, answer *llmprotocol.
 		Input:             cloneResponseInputItems(state.Input), Output: response.Output,
 		OutputText: response.OutputText, PreviousResponseID: response.PreviousResponseID,
 		ConversationID: response.ConversationID, Usage: response.Usage,
-		Instructions: response.Instructions, Metadata: response.Metadata, Error: response.Error,
+		Instructions: response.Instructions, RequestEcho: state.RequestEcho,
+		Metadata: response.Metadata, Error: response.Error,
 	}
 	if err := r.ResponseAPIFilter.store.StoreResponse(ctx.TraceContext, stored); err != nil {
 		logResponseObjectPersistenceFailure(ctx, err)

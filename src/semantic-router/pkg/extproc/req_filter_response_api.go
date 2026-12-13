@@ -12,6 +12,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
 )
@@ -90,6 +91,12 @@ type ResponseObjectState struct {
 	// retention. Later routing and plugin mutations must not alter stored input.
 	Input        []responseapi.InputItem
 	Instructions string
+
+	// RequestEcho is the ingress request echo the Responses object repeats,
+	// captured before routing mutation so a stored response returns the settings
+	// the client sent. It is the retrieval-side counterpart of the live
+	// response-object defaults.
+	RequestEcho json.RawMessage
 
 	// Presence distinguishes an empty top-level instruction from input items.
 	HasTopLevelInstructions bool
@@ -213,12 +220,11 @@ func (r *OpenAIRouter) getStoredResponse(ctx *RequestContext, responseID string)
 	if refused != nil {
 		return refused, nil
 	}
-	resp := r.ResponseAPIFilter.storedToResponseAPIResponse(stored)
-
-	// Marshal response
-	body, err := json.Marshal(resp)
+	// Encode through the Responses wire codec so the retrieved object repeats
+	// the response-object defaults and the settings echoed at creation.
+	body, err := protocolcodec.EncodeStoredResponse(stored)
 	if err != nil {
-		logging.Errorf("Response API: Error marshaling response: %v", err)
+		logging.Errorf("Response API: Error encoding stored response: %v", err)
 		return createResponseAPIError(500, "Error serializing response"), nil
 	}
 
@@ -404,25 +410,6 @@ func (f *ResponseAPIFilter) buildInputItemsList(stored *responseapi.StoredRespon
 	items = append(items, stored.Input...)
 
 	return items
-}
-
-// storedToResponseAPIResponse converts a StoredResponse back to ResponseAPIResponse.
-func (f *ResponseAPIFilter) storedToResponseAPIResponse(stored *responseapi.StoredResponse) *responseapi.ResponseAPIResponse {
-	return &responseapi.ResponseAPIResponse{
-		ID:                 stored.ID,
-		Object:             "response",
-		CreatedAt:          stored.CreatedAt,
-		Model:              stored.Model,
-		Status:             stored.Status,
-		IncompleteDetails:  stored.IncompleteDetails,
-		Output:             stored.Output,
-		OutputText:         stored.OutputText,
-		PreviousResponseID: stored.PreviousResponseID,
-		ConversationID:     stored.ConversationID,
-		Usage:              stored.Usage,
-		Instructions:       stored.Instructions,
-		Metadata:           stored.Metadata,
-	}
 }
 
 // Namespace prefixes for SessionTrackingID. Kept distinct from the
