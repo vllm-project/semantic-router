@@ -3724,6 +3724,17 @@ providers:
   conformance:
     status: unverified
   models:
+  - catalog: stepfun/step-5
+    relationship: first_party
+    id: step-5
+    protocols:
+    - openai/chat-completions@1
+    reasoning_transport: top_level_effort
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-13'
+      source: https://platform.stepfun.ai/docs/en/guides/models/step-5
   - catalog: stepfun/step-5-preview
     relationship: first_party
     id: step-5-preview
@@ -5834,6 +5845,19 @@ reasoning_families:
   - low
   - medium
   - high
+  default: medium
+  modes:
+  - enabled
+  default_mode: enabled
+- id: step-5
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels:
+  - low
+  - medium
+  - high
+  - xhigh
+  - max
   default: medium
   modes:
   - enabled
@@ -11901,6 +11925,49 @@ models:
   - moe
   - reasoning
   - agentic
+- id: stepfun/step-5
+  display_name: Step 5
+  description: StepFun flagship multimodal model for agentic software engineering, knowledge work, and long-running tool use.
+  kind: physical
+  publisher: StepFun
+  presentation:
+    logo: package:stepfun
+    monogram: S
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://platform.stepfun.ai/docs/en/guides/models/step-5
+  family: step-5
+  reasoning_family: step-5
+  lifecycle: active
+  limits:
+    context_window_size: 1000000
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  verification:
+    authority: StepFun
+    status: claimed
+    verified_at: '2026-12-13'
+    source: https://platform.stepfun.ai/docs/en/guides/models/step-5
+  tags:
+  - proprietary
+  - reasoning
+  - multimodal
+  - agentic
+  - flagship
+  released_at: '2026-11-30'
 - id: stepfun/step-5-preview
   display_name: Step 5 Preview
   description: StepFun flagship multimodal MoE preview for agentic software engineering and knowledge work.
@@ -46258,6 +46325,160 @@ evaluations:
     provenance: vendor_claimed
     verification: claimed
     source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/README.md
+    redistributable: true
+- id: independent/step-5-enabled-gdp-pdf@1.0.0
+  model: stepfun/step-5
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: enabled
+  subject:
+    source_model: Step 5
+    source_model_slug: step-5
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.178
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/step-5
+    redistributable: true
+- id: independent/step-5-enabled-terminal-bench@4.1.0
+  model: stepfun/step-5
+  benchmark: harbor/terminal-bench@4.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: enabled
+  subject:
+    source_model: Step 5
+    source_model_slug: step-5
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/terminalbench-4-1
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.444444444444444
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/step-5
+    redistributable: true
+- id: independent/step-5-enabled-briefcase@1.1.0
+  model: stepfun/step-5
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: enabled
+  subject:
+    source_model: Step 5
+    source_model_slug: step-5
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1475.66
+    elo_lower: 1465.17
+    elo_upper: 1487.74
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/step-5
+    redistributable: true
+- id: independent/step-5-enabled-omniscience@1.1.0
+  model: stepfun/step-5
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: enabled
+  subject:
+    source_model: Step 5
+    source_model_slug: step-5
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.5013333333333333
+    net_score: 32.13333333333333
+    hallucination_rate: 0.3609625668449198
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/step-5
+    redistributable: true
+- id: independent/step-5-enabled-hle-diamond@1.0.0
+  model: stepfun/step-5
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: enabled
+  subject:
+    source_model: Step 5
+    source_model_slug: step-5
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.435
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/step-5
     redistributable: true
 - id: independent/step-5-preview-humanitys-last-exam@1.0.0
   model: stepfun/step-5-preview
