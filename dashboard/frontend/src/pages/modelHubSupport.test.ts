@@ -191,6 +191,7 @@ describe('model hub benchmark evidence', () => {
   })
 
   it.each([
+    ['gpt-6.3-astra', 'xhigh', 0.332],
     ['gpt-6.2-astra', 'xhigh', 0.28],
     ['gpt-6.2-sol', 'xhigh', 0.284],
     ['gpt-6.1-terra', 'high', 0.28],
