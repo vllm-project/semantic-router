@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react'
+import { memo, useId, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import {
   BookMarked,
@@ -10,12 +10,12 @@ import {
   Shuffle,
 } from 'lucide-react'
 
-import { Card, CopyButton, IconTile, Sparkline, cn, type Tone } from '../ui'
+import { Card, CopyButton, IconTile, cn, type Tone } from '../ui'
 import type { SessionView } from './routingMemoryTypes'
 import { deltaLabel, formatPercent, formatTokens, formatUsd, runsOf } from './routingMemoryLayout'
-import { harnessName } from './routingMemoryBrands'
-import { HarnessMark, LiveDot, ModelLabel } from './RoutingMemoryMarks'
-import { MotionNumber } from './RoutingMemoryMotion'
+import { harnessName } from '../components/marks/brandMarks'
+import { HarnessMark, LiveDot, ModelLabel } from '../components/marks/BrandMarks'
+import { MotionNumber } from '../components/marks/MotionNumber'
 
 export function KpiCard({
   icon,
@@ -63,6 +63,53 @@ export function KpiCard({
         </div>
       ) : null}
     </Card>
+  )
+}
+
+/**
+ * A per-turn series on a fixed scale, so its swings read true: 0–1 for a
+ * probability, zero to the series' largest value for a count or a cost.
+ */
+function Spark({ data, color, max }: { data: number[]; color: string; max: number }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, '')
+  const width = 120
+  const height = 38
+  const scale = max > 0 ? max : 1
+  const points = data.map(
+    (value, index) =>
+      [
+        (index / Math.max(1, data.length - 1)) * width,
+        height - 2 - (Math.max(0, value) / scale) * (height - 5),
+      ] as const,
+  )
+  const line = points
+    .map(([x, y], index) => `${index === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`)
+    .join(' ')
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className="block w-full"
+      style={{ height }}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`spark-${id}`} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity={0.24} />
+          <stop offset="100%" stopColor={color} stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <path d={`${line} L${width},${height} L0,${height} Z`} fill={`url(#spark-${id})`} />
+      <path
+        d={line}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
   )
 }
 
@@ -143,6 +190,8 @@ export const SessionKpis = memo(function SessionKpis({
     summary.unavailable_fallbacks ??
     turns.filter((turn) => turn.fallback_cause === 'unavailable').length
   const delta = deltaLabel(summary.cost_usd.actual, summary.cost_usd.always_best)
+  const maxRequests = Math.max(...turns.map((turn) => turn.requests), 0)
+  const maxCost = Math.max(...turns.map((turn) => turn.cost.total), 0)
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <KpiCard
@@ -153,12 +202,12 @@ export const SessionKpis = memo(function SessionKpis({
         format={(v) => Math.round(v).toLocaleString()}
         hint={`${summary.requests.toLocaleString()} requests · ${summary.segments} ${summary.segments === 1 ? 'segment' : 'segments'}`}
         series={{
-          label: 'Requests per turn',
+          label: `Requests per turn · 0–${maxRequests}`,
           chart: (
-            <Sparkline
+            <Spark
               data={turns.map((turn) => turn.requests)}
               color="var(--chart-3)"
-              height={38}
+              max={maxRequests}
             />
           ),
         }}
@@ -180,12 +229,12 @@ export const SessionKpis = memo(function SessionKpis({
           </span>
         }
         series={{
-          label: 'Cost per turn',
+          label: `Cost per turn · 0–${formatUsd(maxCost)}`,
           chart: (
-            <Sparkline
+            <Spark
               data={turns.map((turn) => turn.cost.total)}
               color="var(--chart-1)"
-              height={38}
+              max={maxCost}
             />
           ),
         }}
@@ -200,12 +249,12 @@ export const SessionKpis = memo(function SessionKpis({
         format={formatUsd}
         hint={`${formatTokens(summary.cache.read_tokens)} read · ${formatTokens(summary.cache.write_tokens)} written`}
         series={{
-          label: 'P(warm) per turn',
+          label: 'P(warm) per turn · 0–1',
           chart: (
-            <Sparkline
+            <Spark
               data={turns.map((turn) => turn.cache.p_warm_at_turn)}
               color="var(--chart-7)"
-              height={38}
+              max={1}
             />
           ),
         }}
@@ -234,13 +283,9 @@ export const SessionKpis = memo(function SessionKpis({
             : 'The session policy recorded no turn'
         }
         series={{
-          label: 'Answer confidence per turn',
+          label: 'Answer confidence per turn · 0–1',
           chart: (
-            <Sparkline
-              data={turns.map((turn) => turn.confidence)}
-              color="var(--chart-4)"
-              height={38}
-            />
+            <Spark data={turns.map((turn) => turn.confidence)} color="var(--chart-4)" max={1} />
           ),
         }}
       />

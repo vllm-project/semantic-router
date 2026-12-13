@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'framer-motion'
 
-import { cn } from '../ui'
+import { cn } from '../../ui'
 
 export const EASE_OUT = [0.16, 1, 0.3, 1] as const
 

@@ -7,9 +7,9 @@ import {
   type ReactNode,
 } from 'react'
 
-import { buildModelProviders, type ConfigDocument } from './insightsConfigFacts'
-import { fetchAbortableInsightsJSON } from './insightsPageRequestSupport'
-import { isOnPrem } from './routingMemoryBrands'
+import { buildModelProviders, type ConfigDocument } from '../../pages/insightsConfigFacts'
+import { fetchAbortableInsightsJSON } from '../../pages/insightsPageRequestSupport'
+import { isOnPrem } from './brandMarks'
 
 const ModelProvidersContext = createContext<Record<string, string>>({})
 

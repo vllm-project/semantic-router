@@ -15,11 +15,11 @@ import {
 import type { Tone } from '../ui'
 import type { FleetView } from './routingMemoryTypes'
 import { formatPercent, formatUsd, linear, niceTicks } from './routingMemoryLayout'
-import { harnessName } from './routingMemoryBrands'
-import { HarnessMark } from './RoutingMemoryMarks'
+import { harnessName } from '../components/marks/brandMarks'
+import { HarnessMark } from '../components/marks/BrandMarks'
 import { KpiCard } from './RoutingMemoryKpis'
 import { ChartEmpty, ChartFrame, HoverTip, LegendSwatch, TipRow } from './RoutingMemoryChart'
-import { EASE_OUT } from './RoutingMemoryMotion'
+import { EASE_OUT } from '../components/marks/MotionNumber'
 import { useElementWidth } from './useElementWidth'
 
 const HEIGHT = 260

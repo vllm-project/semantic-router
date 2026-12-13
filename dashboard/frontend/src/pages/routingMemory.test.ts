@@ -36,7 +36,7 @@ import {
   MIN_WINDOW_TURNS,
   WINDOW_TURNS,
 } from './routingMemoryLayout'
-import { harnessName } from './routingMemoryBrands'
+import { harnessName } from '../components/marks/brandMarks'
 import {
   SAMPLE_LONG_SESSION_REF,
   sampleFleet,

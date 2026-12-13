@@ -1,27 +1,78 @@
 Third-party notices for the vLLM Semantic Router dashboard
 ==========================================================
 
-Brand marks
------------
+The dashboard bundles brand marks and icons from the packages below. On
+pages that export charts, such as Memory, the marks also travel inside the
+exported SVG and PNG files. Their paths and colours are the packages' own.
 
-The dashboard draws harness and model-vendor marks from the npm package
-@lobehub/icons-static-svg (https://github.com/lobehub/lobe-icons), under the
-MIT License below. The routing-memory page inlines these files from it, with
-their paths and colours as published: anthropic.svg, claude-color.svg,
-claudecode-color.svg, codex-color.svg, gemini-color.svg, gemma-color.svg,
-kimi-color.svg, moonshot.svg, openai.svg, openclaw-color.svg and opencode.svg.
-Other pages load further marks from the same package.
+Product names, logos and brands are trademarks of their owners: among them
+Anthropic (Anthropic, Claude, Claude Code), OpenAI (OpenAI, Codex), Google
+(Gemini, Gemma), Moonshot AI (Kimi, Moonshot) and the OpenCode and OpenClaw
+projects. They identify the harnesses, model vendors and providers the
+dashboard shows; their use implies no endorsement or partnership. Monochrome
+marks are drawn in black or white only. The vLLM Semantic Router mark is the
+project's own.
 
-The marks are trademarks of their owners: Anthropic (Anthropic, Claude, Claude
-Code), OpenAI (OpenAI, Codex), Google (Gemini, Gemma), Moonshot AI (Kimi,
-Moonshot) and the OpenCode and OpenClaw projects. They identify the products a
-Router serves or recognises; their use implies no endorsement or partnership.
-Monochrome marks are drawn in black or white only. The vLLM Semantic Router
-mark is the project's own.
+
+@lobehub/icons-static-svg (LobeHub Icons)
+https://github.com/lobehub/lobe-icons
+-------------------------------------------------------------------------
+
+The Memory page inlines these files from the package, as published:
+anthropic.svg, claude-color.svg, claudecode-color.svg, codex-color.svg,
+gemini-color.svg, gemma-color.svg, kimi-color.svg, moonshot.svg, openai.svg,
+openclaw-color.svg and opencode.svg. Other pages load further marks from the
+same package.
 
 MIT License
 
 Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+lucide-react (Lucide Icons)
+https://github.com/lucide-icons/lucide
+-------------------------------------------------------------------------
+
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Some Lucide icons are derived from the Feather project
+(https://github.com/feathericons/feather), under this licence:
+
+The MIT License (MIT)
+
+Copyright (c) 2013-present Cole Bemis
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

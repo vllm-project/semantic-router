@@ -1,8 +1,8 @@
 import { createElement, useId, type ReactNode } from 'react'
 import { Braces, Server } from 'lucide-react'
 
-import { cn } from '../ui'
-import { harnessInfo } from './insightsHarness'
+import { cn } from '../../ui'
+import { harnessInfo } from '../../pages/insightsHarness'
 import {
   MARKS,
   MARK_TILE,
@@ -14,8 +14,8 @@ import {
   vendorTitle,
   type MarkId,
   type MarkNode,
-} from './routingMemoryBrands'
-import { useOnPrem } from './routingMemoryProviders'
+} from './brandMarks'
+import { useOnPrem } from './modelProviders'
 
 function drawNodes(nodes: MarkNode[], suffix: string): ReactNode[] {
   return nodes.map((node, index) =>

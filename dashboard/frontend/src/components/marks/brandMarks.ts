@@ -14,7 +14,7 @@ import openAiSvg from '@lobehub/icons-static-svg/icons/openai.svg?raw'
 import openClawSvg from '@lobehub/icons-static-svg/icons/openclaw-color.svg?raw'
 import openCodeSvg from '@lobehub/icons-static-svg/icons/opencode.svg?raw'
 
-import { API_CLIENT_LABEL, harnessInfo, normalizeHarnessId } from './insightsHarness'
+import { API_CLIENT_LABEL, harnessInfo, normalizeHarnessId } from '../../pages/insightsHarness'
 
 export interface MarkNode {
   tag: string

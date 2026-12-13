@@ -32,9 +32,9 @@ import {
   waterfallDomain,
 } from './routingMemoryLayout'
 import { FEEDBACK_ICONS, actionIcon, ruleInfo, sourceInfo, warmth } from './routingMemoryIcons'
-import { HarnessLabel, ModelLabel } from './RoutingMemoryMarks'
+import { HarnessLabel, ModelLabel } from '../components/marks/BrandMarks'
 import { ChartFrame, HoverTip, TipRow } from './RoutingMemoryChart'
-import { EASE_OUT } from './RoutingMemoryMotion'
+import { EASE_OUT } from '../components/marks/MotionNumber'
 import { useElementWidth } from './useElementWidth'
 
 function ProbabilityBars({

@@ -56,12 +56,12 @@ import {
   type TurnWindow,
 } from './routingMemoryLayout'
 import { actionIcon, ruleInfo, sourceInfo, warmth } from './routingMemoryIcons'
-import { isOnPrem } from './routingMemoryBrands'
-import { ModelLabel, ModelMark } from './RoutingMemoryMarks'
-import { useModelProviders } from './routingMemoryProviders'
+import { isOnPrem } from '../components/marks/brandMarks'
+import { ModelLabel, ModelMark } from '../components/marks/BrandMarks'
+import { useModelProviders } from '../components/marks/modelProviders'
 import { ChartFrame, HoverTip, LegendGroup, LegendSwatch, TipRow } from './RoutingMemoryChart'
 import RoutingMemoryMinimap from './RoutingMemoryMinimap'
-import { EASE_OUT } from './RoutingMemoryMotion'
+import { EASE_OUT } from '../components/marks/MotionNumber'
 import { useElementWidth } from './useElementWidth'
 
 const LEFT = 158

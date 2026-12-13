@@ -11,9 +11,9 @@ import {
   stepKey,
   stepLabel,
 } from './routingMemoryLayout'
-import { ModelLabel, ModelMark } from './RoutingMemoryMarks'
+import { ModelLabel, ModelMark } from '../components/marks/BrandMarks'
 import { ChartEmpty, ChartFrame, HoverTip, LegendSwatch, TipRow } from './RoutingMemoryChart'
-import { EASE_OUT } from './RoutingMemoryMotion'
+import { EASE_OUT } from '../components/marks/MotionNumber'
 import { useElementWidth } from './useElementWidth'
 
 type Tip = { x: number; y: number; rows: [string, string][]; title: string }

@@ -30,8 +30,8 @@ import RoutingMemoryAnatomy from './RoutingMemoryAnatomy'
 import RoutingMemoryFleet from './RoutingMemoryFleet'
 import { SegmentGraph, TransitionSankey } from './RoutingMemoryGraph'
 import { SessionHero, SessionKpis } from './RoutingMemoryKpis'
-import { HarnessLabel, HarnessMark, LiveDot } from './RoutingMemoryMarks'
-import { ModelProvidersProvider } from './routingMemoryProviders'
+import { HarnessLabel, HarnessMark, LiveDot } from '../components/marks/BrandMarks'
+import { ModelProvidersProvider } from '../components/marks/modelProviders'
 import RoutingMemoryPlayback from './RoutingMemoryPlayback'
 import RoutingMemoryTimeline from './RoutingMemoryTimeline'
 import {
@@ -42,7 +42,7 @@ import {
   sessionsUrl,
   useRoutingMemoryResource,
 } from './routingMemoryApi'
-import { harnessName } from './routingMemoryBrands'
+import { harnessName } from '../components/marks/brandMarks'
 import {
   deltaLabel,
   formatUsd,
@@ -687,7 +687,7 @@ export default function RoutingMemoryPage() {
         <div data-motion={reduced ? 'reduced' : 'full'}>
           <PageHeader
             icon={<IconTile icon={Waypoints} tone="violet" size="lg" />}
-            title="Routing memory"
+            title="Memory"
             description="How each session's memory shapes its routing: task segments, feedback, cache and the decision at every turn. Labels and numbers only, never conversation text."
             meta={sample ? <Badge tone="warning">Sample data</Badge> : null}
             actions={
