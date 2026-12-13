@@ -13,25 +13,21 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
-func (m *MilvusStore) Update(ctx context.Context, id string, memory *Memory) error {
+func (m *MilvusStore) Update(ctx context.Context, id string, memory *Memory) (err error) {
 	startTime := time.Now()
-	backend := "milvus"
-	operation := "update"
-	status := "success"
-
-	// Defer metrics recording
 	defer func() {
-		duration := time.Since(startTime).Seconds()
-		RecordMemoryStoreOperation(backend, operation, status, duration)
+		status := "success"
+		if err != nil {
+			status = "error"
+		}
+		RecordMemoryStoreOperation("milvus", "update", status, time.Since(startTime).Seconds())
 	}()
 
 	if !m.enabled {
-		status = "error"
 		return fmt.Errorf("milvus store is not enabled")
 	}
 
 	if id == "" {
-		status = "error"
 		return fmt.Errorf("memory ID is required")
 	}
 
@@ -40,25 +36,38 @@ func (m *MilvusStore) Update(ctx context.Context, id string, memory *Memory) err
 	m.mutationMu.Lock()
 	defer m.mutationMu.Unlock()
 
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = m.ensureUpdateClaims(ctx); err != nil {
+		return fmt.Errorf("prepare Milvus memory update claims: %w", err)
+	}
+	claim := newMilvusUpdateClaim()
+	defer func() {
+		if errors.Is(err, errMilvusUpdateUnconfirmed) {
+			logging.Warnf("MilvusStore.Update: retaining claim %s in %s after unconfirmed upsert", claim.Data()[0], m.updateClaims)
+			return
+		}
+		m.releaseUpdateClaim(ctx, claim)
+	}()
+	if err = m.claimUpdate(ctx, id, claim); err != nil {
+		return err
+	}
+
 	// Upsert can insert a new row. Read with strong consistency so even a
 	// just-committed update or deletion is visible to this merge.
 	existing, err := m.get(ctx, id, client.WithSearchQueryConsistencyLevel(entity.ClStrong))
 	if err != nil {
-		status = "error"
 		return err
 	}
 	merged, err := mergeMemoryUpdate(ctx, existing, memory, m.embeddingConfig)
 	if err != nil {
-		status = "error"
+		return err
+	}
+	if err = m.upsert(ctx, merged); err != nil {
 		return err
 	}
 	setMemoryUpdateResult(memory, merged)
-
-	err = m.upsert(ctx, merged)
-	if err != nil {
-		status = "error"
-		return err
-	}
 	return nil
 }
 

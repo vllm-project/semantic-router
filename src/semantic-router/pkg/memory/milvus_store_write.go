@@ -2,8 +2,12 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
@@ -80,7 +84,15 @@ func (m *MilvusStore) upsert(ctx context.Context, memory *Memory) error {
 
 	cols := newMemoryRowColumns(memory, memory.Embedding, string(metadataJSON))
 	err = m.retryWithBackoff(ctx, func() error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		_, upsertErr := m.client.Upsert(ctx, m.collectionName, "", cols.insertArgs()...)
+		// A lost reply can leave the original RPC in flight. Replaying it and
+		// releasing the claim could let it land after the next writer.
+		if milvusUpsertUnconfirmed(upsertErr) {
+			return fmt.Errorf("%w: %w", errMilvusUpdateUnconfirmed, upsertErr)
+		}
 		return upsertErr
 	})
 	if err != nil {
@@ -89,6 +101,18 @@ func (m *MilvusStore) upsert(ctx context.Context, memory *Memory) error {
 
 	logging.Debugf("MilvusStore.upsert: successfully upserted memory id=%s", memory.ID)
 	return nil
+}
+
+func milvusUpsertUnconfirmed(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	switch status.Code(err) {
+	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable:
+		return true
+	default:
+		return false
+	}
 }
 
 func memoryEmbedding(ctx context.Context, memory *Memory, cfg EmbeddingConfig) ([]float32, error) {

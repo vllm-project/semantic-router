@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -23,9 +24,10 @@ const (
 
 // MilvusStore provides memory retrieval from Milvus with similarity threshold filtering
 type MilvusStore struct {
-	// Milvus upserts replace the whole row. Serialize read-modify-write and
-	// deletes through this store so updates cannot overwrite each other.
-	mutationMu sync.Mutex
+	// Serialize local updates and deletes. Remote updates coordinate through
+	// the claims collection, initialized lazily under the same mutex.
+	mutationMu   sync.Mutex
+	updateClaims string
 
 	client          client.Client
 	collectionName  string
@@ -155,7 +157,7 @@ func (m *MilvusStore) Close() error {
 }
 
 func isTransientError(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, errMilvusUpdateUnconfirmed) {
 		return false
 	}
 
