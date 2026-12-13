@@ -134,11 +134,12 @@ recipes:
 
 ## Muse Wonder 和 Muse Ember
 
-将 `meta/muse-wonder-1.0` 或 `meta/muse-ember-1.0` 绑定到 `meta` Provider。
-Wonder 处于预览阶段。两个 API 模型 ID 都使用 Meta 的 Standard 服务模式。
-目录为每个模型收录了五项独立评测，Wonder 的实测推理级别为 `max`，Ember 为 `xhigh`。[Meta 模型文档](https://dev.meta.ai/docs/models)
+将 `meta/muse-wonder-1.0`、`meta/muse-ember-1.1` 或 `meta/muse-ember-1.0` 绑定到 `meta` Provider。
+Wonder 处于预览阶段。三个 API 模型 ID 都使用 Meta 的 Standard 服务模式。Meta 推荐新工作负载使用 Ember 1.1；Ember 1.0 模型卡仍可供现有工作负载使用。[Meta Muse Ember 文档](https://dev.meta.ai/docs/muse-ember)
 
-两个模型的推理均始终启用，默认级别为 `max`。在决策的模型引用中设置 `use_reasoning: true`，再将 `reasoning_effort`
+目录为每个模型收录了五项独立评测，Wonder 和 Ember 1.1 的实测推理级别为 `max`，Ember 1.0 为 `xhigh`。Ember 1.1 的记录来自 [Artificial Analysis](https://artificialanalysis.ai/models/muse-ember-1-1)，包括 GDP.pdf、Terminal-Bench 4.1、AA-Briefcase v1.1、AA-Omniscience v1.1 和 HLE-Diamond。
+
+三个模型的推理均始终启用，默认级别为 `max`。在决策的模型引用中设置 `use_reasoning: true`，再将 `reasoning_effort`
 设为 `minimal`、`low`、`medium`、`high`、`xhigh` 或 `max` 即可调整。
 Router 在 Chat Completions 请求中发送顶层字段 `reasoning_effort`，在 Responses 请求中发送嵌套字段
 `reasoning.effort`。[Meta 推理文档](https://dev.meta.ai/docs/reasoning)
