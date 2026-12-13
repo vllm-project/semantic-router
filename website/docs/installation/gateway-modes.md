@@ -236,10 +236,12 @@ Give the pod a grace period of at least preStop + drain + 5 s, with some
 margin: when it runs out, Kubernetes kills the Router whatever it is doing.
 The Helm chart's defaults, a 5 s preStop sleep, the 25 s drain and a 40 s
 grace period, leave 5 s of margin; a `lifecycle` set in its values replaces
-that preStop, and `{}` removes it. With no preStop, the 25 s drain fits
-Kubernetes' 30 s with no margin. For requests that run longer, such as long
-generations or agent sessions, raise the drain and the grace period together.
-With requests of up to about 100 s, for example:
+that preStop, and `{}` removes it. Pods created by an older chart have no
+preStop hook, so the first upgrade to this chart can still refuse connections
+while those pods are replaced; later upgrades are covered. With no preStop,
+the 25 s drain fits Kubernetes' 30 s with no margin. For requests that run
+longer, such as long generations or agent sessions, raise the drain and the
+grace period together. With requests of up to about 100 s, for example:
 
 ```yaml
 global:
