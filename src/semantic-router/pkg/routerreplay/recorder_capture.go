@@ -128,6 +128,9 @@ func omitUncapturedReplies(outcome Outcome, policy recorderPolicy) Outcome {
 			execution.Attempts[i].ErrorMessage = fmt.Sprintf("upstream returned status %d", execution.Attempts[i].StatusCode)
 		}
 	}
+	for i := range execution.Skipped {
+		execution.Skipped[i].ErrorMessage = ""
+	}
 	if encoded, err := json.Marshal(execution); err == nil {
 		outcome.Metadata[fallbackExecutionRecordKey] = string(encoded)
 	}

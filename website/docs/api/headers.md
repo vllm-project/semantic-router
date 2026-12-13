@@ -49,7 +49,7 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | `x-codex-promo-message` | v0.5 | The message of an out-of-budget refusal on the Responses API, which Codex shows with the usage limit error it ends the turn on. |
 | `anthropic-ratelimit-unified-overage-disabled-reason` | v0.5 | `budget_exceeded` on an out-of-budget refusal on the Messages API, as Anthropic marks a spend limit refusal: Claude Code on a Claude login or a gateway login then shows the message as it is, rather than as a temporary limit that is not the user's. |
 | `x-ratelimit-limit` | v0.2 | Limit of the rate-limit window that rejected the request. |
-| `x-ratelimit-remaining` | v0.2 | Requests left in that window. |
+| `x-ratelimit-remaining` | v0.2 | Requests or tokens left in that window. A local token window reports `0` when usage reaches or exceeds its limit. |
 | `x-ratelimit-reset` | v0.2 | Unix time the window resets at. |
 | `x-request-id` | v0.1 | Request correlation id, forwarded to providers; the native gateway adds one when absent, and the management API echoes it. |
 | `x-content-type-options` | v0.4 | `nosniff` on Router Replay management responses. |
@@ -181,6 +181,7 @@ Clients send these to steer or identify a request. See [Session identification](
 | `x-vsr-session-id` | no | v0.5 | Session id the client pins; without it the Router reads the headers `global.router.headers.session_id_headers` names, in order. |
 | `x-session-id` | yes | v0.3 | Client session id `session_id_headers` accepts by default, which OpenCode sends on every call; providers receive it. |
 | `x-claude-code-session-id` | yes | v0.3 | Conversation id Claude Code sends, which `session_id_headers` accepts by default after `x-session-id`; providers receive it. |
+| `x-litellm-session-id` | yes | v0.5 | Conversation id LiteLLM-compatible clients send, which `session_id_headers` accepts by default after `x-claude-code-session-id`; providers receive it. |
 | `x-claude-code-agent-id` | yes | v0.5 | Subagent id Claude Code sends on a subagent's calls, which protection and Router Replay read as the agent when `identity.headers.agent` is unset; providers receive it. |
 | `x-claude-code-agent-type` | yes | v0.5 | Subagent type Claude Code sends on a subagent's own turns when `CLAUDE_CODE_GATEWAY_HINT_HEADERS` is set: a built-in agent's name such as `Explore`, `Plan` or `general-purpose`, or `custom`, `teammate` or `fork`; `agent` signal rules match it as a type, and providers receive it. |
 | `x-claude-code-request-class` | yes | v0.5 | Class Claude Code gives every request when `CLAUDE_CODE_GATEWAY_HINT_HEADERS` is set: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`; `agent` signal rules match it as a request class, protection holds a request of any class but `main`, `subagent` and `workflow` under a key of its class beside its agent's, Router Replay reads an `auxiliary` call asking for a JSON object of one `title` field as the session's title request and names its run with the answer, and providers receive it. |

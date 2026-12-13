@@ -228,6 +228,12 @@ Messages 没有图像详细程度，也没有文档文件名。发往 `anthropic
 
 Responses 请求的 `service_tier` 和 `safety_identifier` 遵循同样的规则。它的其他 Router 无法携带的顶层字段，即 `background`、`context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt`、`prompt_cache_options`、`prompt_cache_retention` 和 `top_logprobs`，会以 `unsupported_<field>` 失败。
 
+### 推理之后的答案 {#the-answer-after-reasoning}
+
+推理解析器（例如 vLLM 的 `qwen3` 解析器）会在结束思考标签处拆分模型输出，并把模型在其后写下的空行留在答案开头。Router 会去掉带推理的回复中第一段答案文本前面的空白，因此 Chat Completions、Responses 和 Messages 客户端读到的是 `Red`，而不是空行加 `Red`，缓冲和流式都一样。没有推理的回复保留原文，包括开头的空白；推理内容和工具调用不会被改动。
+
+Messages 客户端经由 `anthropic` 后端流式读取推理时，仍按后端原样收到帧，答案前的分隔空白会保留。
+
 ### 使用其他后端的 Anthropic Messages 客户端 {#anthropic-messages-clients-on-other-backends}
 
 对于使用 Chat Completions 或 Responses 后端的 Anthropic Messages 客户端：

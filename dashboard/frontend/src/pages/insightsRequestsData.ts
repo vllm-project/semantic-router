@@ -25,18 +25,24 @@ import type {
 } from './insightsPageTypes'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
 
-export type InsightsTab = 'requests' | 'runs' | 'reviews'
+export type InsightsTab = 'requests' | 'sessions' | 'reviews'
 
 export const INSIGHTS_TABS: { value: InsightsTab; label: string }[] = [
   { value: 'requests', label: 'Requests' },
-  { value: 'runs', label: 'Agent runs' },
+  { value: 'sessions', label: 'Sessions' },
   { value: 'reviews', label: 'Reviews' },
 ]
 
-/** The tab a URL opens: `tab`, or `view` as links from before the redesign name it. */
+/**
+ * The tab a URL opens: `tab`, or `view` as links from before the redesign name
+ * it. The Sessions tab was Agent runs, so `tab=runs` still opens it; `view=sessions`
+ * is the Requests tab's own grouping, not this tab.
+ */
 export function readInsightsTab(params: URLSearchParams): InsightsTab {
-  const value = params.get('tab') ?? params.get('view')
-  return value === 'runs' || value === 'reviews' ? value : 'requests'
+  const tab = params.get('tab')
+  const value = tab ?? params.get('view')
+  if (value === 'runs' || tab === 'sessions') return 'sessions'
+  return value === 'reviews' ? value : 'requests'
 }
 
 export const REQUESTS_PAGE_SIZE = DEFAULT_PAGE_SIZE
@@ -491,9 +497,9 @@ export function useRequestsData({
 }
 
 /**
- * The recent runs by session: their titles and harnesses label the rows of
- * their requests. since bounds the runs to those with calls after it, which
- * spares the router a scan of its whole history.
+ * The recent sessions: their titles and harnesses label the rows of their
+ * requests. since bounds them to those with calls after it, which spares the
+ * router a scan of its whole history.
  */
 export function useRecentRuns(
   enabled: boolean,

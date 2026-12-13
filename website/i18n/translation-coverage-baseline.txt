@@ -183,6 +183,7 @@ zh-Hans	tutorials/learning/experience.md
 zh-Hans	tutorials/learning/memory-and-replay.md
 zh-Hans	tutorials/learning/overview.md
 zh-Hans	tutorials/learning/protection.md
+zh-Hans	tutorials/learning/session-memory.md
 zh-Hans	tutorials/plugin/content-safety.md
 zh-Hans	tutorials/plugin/context.md
 zh-Hans	tutorials/plugin/fast-response.md

@@ -16,6 +16,7 @@ export const loadModelHubPage = () => import('../pages/ModelHubPage')
 export const loadInsightsPage = () => import('../pages/InsightsPage')
 export const loadInsightsRecordPage = () => import('../pages/InsightsRecordPage')
 export const loadAgentRunPage = () => import('../pages/InsightsRunPage')
+export const loadRoutingMemoryPage = () => import('../pages/RoutingMemoryPage')
 export const loadEvaluationPage = () => import('../pages/EvaluationPage')
 export const loadStatusPage = () => import('../pages/StatusPage')
 export const loadLogsPage = () => import('../pages/LogsPage')
@@ -58,6 +59,10 @@ const routeLoaders: Array<{ matches: (pathname: string) => boolean; load: RouteL
   },
   { matches: (pathname) => pathname.startsWith('/observe/requests'), load: loadInsightsPage },
   { matches: (pathname) => pathname.startsWith('/observe/runs'), load: loadAgentRunPage },
+  {
+    matches: (pathname) => pathname.startsWith('/observe/routing-memory'),
+    load: loadRoutingMemoryPage,
+  },
   { matches: (pathname) => pathname.startsWith('/observe/evaluations'), load: loadEvaluationPage },
   { matches: (pathname) => pathname.startsWith('/observe/status'), load: loadStatusPage },
   { matches: (pathname) => pathname.startsWith('/observe/logs'), load: loadLogsPage },
