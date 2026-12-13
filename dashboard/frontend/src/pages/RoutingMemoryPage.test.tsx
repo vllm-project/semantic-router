@@ -117,7 +117,7 @@ describe('RoutingMemoryPage', () => {
     }
     const html = render('/observe/routing-memory')
     state.answers = {}
-    expect(html).toContain('no harness')
+    expect(html).toContain('API client')
     expect(html).toContain('>0%<')
     expect(html).toContain('Load more')
   })

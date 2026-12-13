@@ -1,0 +1,42 @@
+Third-party notices for the vLLM Semantic Router dashboard
+==========================================================
+
+Brand marks
+-----------
+
+The dashboard draws harness and model-vendor marks from the npm package
+@lobehub/icons-static-svg (https://github.com/lobehub/lobe-icons), under the
+MIT License below. The routing-memory page inlines these files from it, with
+their paths and colours as published: anthropic.svg, claude-color.svg,
+claudecode-color.svg, codex-color.svg, gemini-color.svg, gemma-color.svg,
+kimi-color.svg, moonshot.svg, openai.svg, openclaw-color.svg and opencode.svg.
+Other pages load further marks from the same package.
+
+The marks are trademarks of their owners: Anthropic (Anthropic, Claude, Claude
+Code), OpenAI (OpenAI, Codex), Google (Gemini, Gemma), Moonshot AI (Kimi,
+Moonshot) and the OpenCode and OpenClaw projects. They identify the products a
+Router serves or recognises; their use implies no endorsement or partnership.
+Monochrome marks are drawn in black or white only. The vLLM Semantic Router
+mark is the project's own.
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

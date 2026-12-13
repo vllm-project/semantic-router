@@ -31,6 +31,10 @@ export interface SessionSummary {
   escalations: number
   flaps: number
   fallbacks: number
+  /** The turns the session policy recorded, which `fallbacks` count among; absent from older Routers. */
+  recorded_turns?: number
+  /** The fallbacks whose decision call failed. */
+  unavailable_fallbacks?: number
 }
 
 export interface SessionListResponse {
@@ -85,7 +89,9 @@ export interface TurnTrace {
   type: string
   complexity: string
   pace: string
-  source: 'system_one' | 'fallback' | string
+  source: 'system_one' | 'fallback' | 'unrecorded' | string
+  /** Why a fallback turn fell back: `unavailable`, `unanswered` or `cue`. */
+  fallback_cause?: string
   deterministic: {
     tool_results: number
     tool_failures: number
@@ -160,4 +166,10 @@ export interface FleetView {
   regret: { bin_usd: number; turns: number }[]
   fallbacks_rate: number
   memory_errors_rate: number
+  /** The rates' denominator: the turns the session policy recorded. Absent from older Routers. */
+  recorded_turns?: number
+  /** Turns it recorded nothing for, such as those before the policy was on. */
+  unrecorded_turns?: number
+  /** The share of recorded turns whose decision call failed. */
+  unavailable_rate?: number
 }
