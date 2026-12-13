@@ -61,7 +61,6 @@ def _attention_kernel(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     CAUSAL: tl.constexpr,
-    BOOLEAN_MASK: tl.constexpr,
     ADDITIVE_MASK: tl.constexpr,
     VARLEN: tl.constexpr,
     IEEE: tl.constexpr,
@@ -116,13 +115,10 @@ def _attention_kernel(
             valid = keys[None, :] < k_len
             if CAUSAL:
                 valid = valid & (keys[None, :] <= queries[:, None])
-            inside = (queries[:, None] < q_len) & (keys[None, :] < k_len)
-            m_offsets = queries[:, None] * stride_mq + keys[None, :] * stride_mk
-            if BOOLEAN_MASK:
-                allowed = tl.load(m_base + m_offsets, mask=inside, other=0)
-                valid = valid & (allowed != 0)
             s = tl.where(valid, s, float("-inf"))
             if ADDITIVE_MASK:
+                inside = (queries[:, None] < q_len) & (keys[None, :] < k_len)
+                m_offsets = queries[:, None] * stride_mq + keys[None, :] * stride_mk
                 s = s + tl.load(m_base + m_offsets, mask=inside, other=0.0).to(
                     tl.float32
                 )
@@ -199,8 +195,7 @@ def _attend(
         BLOCK_M=BLOCK_M,
         BLOCK_N=BLOCK_N,
         CAUSAL=causal,
-        BOOLEAN_MASK=mask is not None and mask.dtype == torch.bool,
-        ADDITIVE_MASK=mask is not None and mask.dtype != torch.bool,
+        ADDITIVE_MASK=mask is not None,
         VARLEN=varlen,
         IEEE=query.dtype == torch.float32,
         num_warps=4 if block_d <= 64 else 8,
@@ -223,7 +218,9 @@ def sdpa(
     """``sdpa_ref`` over ``[B, H, T, D]`` inputs (keys with ``H / groups`` heads), batch-invariant.
 
     ``attn_mask`` is boolean (True attends) or additive, broadcast to
-    ``[B, H, T, S]``; ``is_causal`` masks keys past each query.
+    ``[B, H, T, S]``; ``is_causal`` masks keys past each query. A boolean mask
+    runs as its additive form (0 or -inf): loaded as booleans in the kernel, it
+    moved padded rows by one bf16 ulp on sm_89.
     """
     query, key, value = (_last_dim_contiguous(x) for x in (query, key, value))
     batch, heads, length, _ = query.shape
@@ -231,6 +228,10 @@ def sdpa(
     out = torch.empty_like(query, memory_format=torch.contiguous_format)
     mask_strides: tuple[int, ...] = (0, 0, 0, 0)
     if attn_mask is not None:
+        if attn_mask.dtype == torch.bool:
+            attn_mask = torch.zeros_like(attn_mask, dtype=query.dtype).masked_fill_(
+                ~attn_mask, float("-inf")
+            )
         attn_mask = attn_mask.expand(batch, heads, length, keys)
         mask_strides = attn_mask.stride()
     return _attend(
