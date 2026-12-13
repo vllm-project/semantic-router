@@ -2651,6 +2651,11 @@ global:
             ttl_seconds: 7200
             max_bytes: 4096
             opener_excerpt_bytes: 120
+            # The latest instructions, tasks and warm models the memory keeps.
+            # max_bytes grows with them: 4096 per 16, 8 and 8.
+            max_instructions: 16
+            max_segments: 8
+            max_warm_models: 8
           # The systemone rules whose answers the memory records; empty
           # records none. complexity is a choice of easy, medium or hard, and
           # task_type of code, knowledge, writing or other.
