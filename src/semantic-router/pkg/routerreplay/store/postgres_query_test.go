@@ -25,6 +25,24 @@ func TestPostgresReplayWhereParameters(t *testing.T) {
 	}
 }
 
+// The routing-memory scan filters its window on the indexed timestamp in SQL
+// and selects only the session policy's utility trace.
+func TestPostgresRoutingMemoryQueryWindow(t *testing.T) {
+	since := time.Date(2026, 12, 13, 2, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	query, args := postgresRoutingMemoryQuery("replay", QueryFilters{HasSession: true, Since: since})
+	for _, expression := range []string{"FROM replay WHERE", "COALESCE(session_id, '') <> ''", "timestamp >= $1", "session_policy->'utility'"} {
+		if !strings.Contains(query, expression) {
+			t.Fatalf("missing %s in %s", expression, query)
+		}
+	}
+	if strings.Contains(query, "currency, session_policy,") {
+		t.Fatalf("the scan selects the whole session policy: %s", query)
+	}
+	if !reflect.DeepEqual(args, []interface{}{since.UTC()}) {
+		t.Fatalf("args = %#v, want the window's start in UTC", args)
+	}
+}
+
 // has_session keeps the records with a session id, with no parameter.
 func TestPostgresReplayWhereHasSession(t *testing.T) {
 	where, args := postgresReplayWhere(QueryFilters{HasSession: true})

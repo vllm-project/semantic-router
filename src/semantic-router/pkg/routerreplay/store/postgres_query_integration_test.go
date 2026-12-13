@@ -319,10 +319,16 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 		if !ok {
 			return fmt.Errorf("routing-memory scan visited %s, which the metadata scan didn't", narrow.ID)
 		}
+		// The narrow scan keeps only the utility trace, undecoded.
+		var utility any
+		if raw, isRaw := narrow.SessionPolicy["utility"].(json.RawMessage); !isRaw || json.Unmarshal(raw, &utility) != nil {
+			return fmt.Errorf("record %s: session policy %#v, want the raw utility trace", narrow.ID, narrow.SessionPolicy)
+		}
 		got := []any{
 			narrow.SessionID, narrow.TurnIndex, narrow.Timestamp, narrow.Recipe, narrow.Decision, narrow.SelectedModel,
 			narrow.PromptTokens, narrow.CachedPromptTokens, narrow.CacheWriteTokens, narrow.CompletionTokens, narrow.ActualCost,
-			narrow.SessionPolicy, narrow.Agent, narrow.ReasoningEffort,
+			map[string]interface{}{"utility": utility},
+			narrow.Agent, narrow.ReasoningEffort,
 		}
 		expected := []any{
 			want.SessionID, want.TurnIndex, want.Timestamp, want.Recipe, want.Decision, want.SelectedModel,
