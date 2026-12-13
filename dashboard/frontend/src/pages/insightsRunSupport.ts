@@ -99,6 +99,13 @@ export function getRunPath(sessionId: string, step?: string) {
   return `/observe/runs?${query.toString()}`
 }
 
+/** A session's page opened on its routing replay, which starts playing. */
+export function getReplayPath(sessionId: string, step?: string) {
+  const query = new URLSearchParams({ session: sessionParam(sessionId), replay: '1' })
+  if (step) query.set('step', step)
+  return `/observe/runs?${query.toString()}`
+}
+
 const isCurrency = (currency?: string) =>
   Boolean(currency?.trim()) && !isInsightsNoCurrency(currency)
 
