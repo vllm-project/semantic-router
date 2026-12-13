@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -64,12 +65,12 @@ REPO = Path("/repo")
 MODULE = "example/router"
 
 
-def record(name: str, **fields) -> dict:
+def record(name: str, *, root: Path = REPO, **fields) -> dict:
     """A go list -json record for the Router package at src/semantic-router/<name>."""
     return {
         "ImportPath": f"{MODULE}/{name}",
-        "Dir": str(REPO / "src/semantic-router" / name),
-        "Module": {"Path": MODULE, "Dir": str(REPO / "src/semantic-router")},
+        "Dir": str(root / "src/semantic-router" / name),
+        "Module": {"Path": MODULE, "Dir": str(root / "src/semantic-router")},
         **fields,
     }
 
@@ -136,6 +137,43 @@ class GoGraphRecordTests(unittest.TestCase):
         )
         self.assertEqual(list(built.embed_patterns), [unit("pkg/config")])
         self.assertEqual(len(built.embed_patterns[unit("pkg/config")]), 2)
+
+    def test_imports_of_files_go_list_left_out_join_the_graph(self) -> None:
+        # Review on #8422: go list builds without the tags CI sets
+        # (integration, dev, race), so it names such a file in IgnoredGoFiles
+        # without its imports. A main change to a package only that file
+        # imports reached nothing, and the PR was FRESH.
+        built = stale_base.GoGraph.from_records(
+            REPO,
+            [
+                record("pkg/d"),
+                record("pkg/a", IgnoredGoFiles=["tagged.go"]),
+                record("pkg/t", IgnoredGoFiles=["x_test.go"]),
+            ],
+            {
+                router("pkg/a/tagged.go"): ["fmt", *imports("pkg/d")],
+                # An external test package: its import of pkg/t is no edge.
+                router("pkg/t/x_test.go"): imports("pkg/d", "pkg/t"),
+            },
+        )
+        self.assertEqual(built.importers, {unit("pkg/d"): {unit("pkg/a")}})
+        self.assertEqual(built.test_importers, {unit("pkg/d"): {unit("pkg/t")}})
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/a/a.go")],
+            BASE,
+            [commit("1", "change d", router("pkg/d/d.go"))],
+            graph=built,
+        )
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/a')} (depends on {unit('pkg/d')})",),
+        )
+
+    def test_a_left_out_file_without_its_imports_raises(self) -> None:
+        # A graph error, so a file left unread cannot make the result FRESH.
+        with self.assertRaises(KeyError):
+            graph(record("pkg/a", IgnoredGoFiles=["tagged.go"]))
 
     def test_a_pattern_go_would_reject_raises(self) -> None:
         # A graph error, so the result is never FRESH for want of a match.
@@ -992,7 +1030,8 @@ class EvaluateWithGraphTests(unittest.TestCase):
 
 
 class ModuleFileTests(unittest.TestCase):
-    """A go.mod or go.sum change counts against every Go file of its module."""
+    """A go.mod or go.sum change counts against every file of its module that
+    Go compiles, a package embeds, or tests read from testdata."""
 
     def states(self, pr_file: str, module_file: str) -> set[str]:
         """The verdict with and without a graph; the rule needs no graph."""
@@ -1010,9 +1049,31 @@ class ModuleFileTests(unittest.TestCase):
                 router("pkg/extproc/a.go"),
                 router("pkg/extproc/a_test.go"),
                 router("pkg/brandnew/a.go"),  # a package main's graph lacks
+                router("pkg/embedding/vecmath/dot_arm64.s"),
             ):
                 with self.subTest(module_file=module_file, pr_file=pr_file):
                     self.assertEqual(self.states(pr_file, module_file), {STALE})
+
+    def test_go_mod_or_go_sum_is_stale_for_testdata_and_embedded_files(self) -> None:
+        # Review on #8422: a PR that only edited testdata, or a file its
+        # package embeds, was FRESH when main bumped go.mod, since the rule
+        # read only .go files.
+        testdata = router("pkg/config/testdata/case.yaml")
+        embedded = router("pkg/config/decision_catalog.generated.json")
+        for module_file in (router("go.mod"), router("go.sum")):
+            with self.subTest(module_file=module_file):
+                self.assertEqual(self.states(testdata, module_file), {STALE})
+                # Only the graph knows that pkg/config embeds it.
+                verdict = stale_base.evaluate(
+                    PR,
+                    [embedded],
+                    BASE,
+                    [commit("1", "bump", module_file)],
+                    graph=ROUTER,
+                )
+                self.assertEqual(
+                    verdict.overlaps[0].units, (f"{embedded} ({module_file} changed)",)
+                )
 
     def test_the_hit_names_the_module_file(self) -> None:
         verdict = stale_base.evaluate(
@@ -1487,6 +1548,24 @@ class CollectTests(unittest.TestCase):
         # Control: deleting a file the glob does not match is FRESH.
         self.assertEqual(collect("data/notes.txt").state, FRESH)
 
+    def test_a_go_mod_bump_is_stale_for_a_pr_editing_an_embedded_file(self) -> None:
+        # The graph loads for a Router PR file and a Router go.mod change, so
+        # the embed is known when the module rule needs it.
+        def collect(pr_file):
+            with contextlib.redirect_stderr(io.StringIO()):
+                return self.collect_router(
+                    mock.Mock(return_value=ROUTER), [router("go.mod")], pr_file
+                )
+
+        embedded = router("pkg/config/decision_catalog.generated.json")
+        verdict = collect(embedded)
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units, (f"{embedded} ({router('go.mod')} changed)",)
+        )
+        # Control: a file nothing builds from is FRESH.
+        self.assertEqual(collect(router("pkg/config/README.md")).state, FRESH)
+
     def test_head_files_are_read_only_once_the_graph_loads(self) -> None:
         # No blobs are given, so any read fails the test.
         listing = [listed_file(router("pkg/api/a.go"))]
@@ -1789,6 +1868,48 @@ class LoadRouterGraphTests(unittest.TestCase):
             self.assertRaises(stale_base.GRAPH_ERRORS),
         ):
             stale_base.load_router_graph()
+
+    def load_checkout(self, sources: dict[str, str], records: list[dict]):
+        """load_router_graph over a checkout holding these Router files."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, source in sources.items():
+                path = root / router(name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding="utf-8")
+            with (
+                mock.patch.object(stale_base, "REPO_ROOT", root),
+                mock.patch.object(
+                    stale_base,
+                    "load_graph",
+                    return_value=[record(**r, root=root) for r in records],
+                ),
+            ):
+                return stale_base.load_router_graph()
+
+    def test_the_files_go_list_left_out_are_read_from_the_checkout(self) -> None:
+        built = self.load_checkout(
+            {
+                "pkg/a/tagged.go": (
+                    "//go:build integration\n\npackage a\n\n"
+                    f'import (\n\t"fmt"\n\n\t"{MODULE}/pkg/d"\n)\n'
+                ),
+                "pkg/t/x_test.go": (
+                    f'//go:build dev\n\npackage t_test\n\nimport "{MODULE}/pkg/d"\n'
+                ),
+            },
+            [
+                {"name": "pkg/d"},
+                {"name": "pkg/a", "IgnoredGoFiles": ["tagged.go"]},
+                {"name": "pkg/t", "IgnoredGoFiles": ["x_test.go"]},
+            ],
+        )
+        self.assertEqual(built.importers, {unit("pkg/d"): {unit("pkg/a")}})
+        self.assertEqual(built.test_importers, {unit("pkg/d"): {unit("pkg/t")}})
+
+    def test_a_left_out_file_that_cannot_be_read_raises_a_graph_error(self) -> None:
+        with self.assertRaises(stale_base.GRAPH_ERRORS):
+            self.load_checkout({}, [{"name": "pkg/a", "IgnoredGoFiles": ["x.go"]}])
 
 
 class TruncationTests(unittest.TestCase):

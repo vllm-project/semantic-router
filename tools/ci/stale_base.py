@@ -10,20 +10,23 @@ request built on current main; a manual merge does not.
 The base comes from the passing Gate itself. A newer run that is queued, failed,
 skipped, or re-run for another event says nothing about what the passing Gate
 tested. When the passing Gate or its base cannot be found, the result is
-PENDING rather than a guess. The PR's files are those the head commit checked
+PENDING rather than a guess. The PR's files are what the checked head commit
 changes since its merge base with the Gate's base, compared commit to commit,
 so a push while they are read cannot swap in another commit's files.
 
 A Go file overlaps by package (its directory); any other file overlaps by path.
 A main commit also overlaps when it changes a Router package that the PR's
 packages import, read from go list on the trusted main checkout, or the go.mod
-or go.sum of a module the PR's Go files belong to. A file a package embeds
-through go:embed changes that package, even one main deleted while the
-pattern that embedded it still matches other files. The imports of each Router
-Go file the PR changes are read from its copy at the PR head, through the API,
-and join that graph; files Go ignores add none. An import of a Router package
-main no longer has, as when main deleted or moved it after the Gate's base,
-joins at that package's directory, so main's change there still overlaps.
+or go.sum of a module with a PR file that Go compiles, a package embeds, or
+tests read from testdata. go list builds without the tags CI sets, so the
+imports of the files it leaves out are read from the files themselves. A file
+a package embeds through go:embed changes that package, even one main deleted
+while the pattern that embedded it still matches other files. The imports of
+each Router Go file the PR changes are read from its copy at the PR head,
+through the API, and join that graph; files Go ignores add none. An import of
+a Router package main no longer has, as when main deleted or moved it after
+the Gate's base, joins at that package's directory, so main's change there
+still overlaps.
 When the graph is needed but cannot be loaded, or the PR head's Go files
 cannot all be read in time, an overlap found anyway is still STALE and no
 overlap is PENDING, never FRESH.
@@ -426,13 +429,25 @@ class GoGraph:
     module_unit: str
 
     @classmethod
-    def from_records(cls, root: Path, records: Iterable[dict]) -> GoGraph:
+    def from_records(
+        cls,
+        root: Path,
+        records: Iterable[dict],
+        left_out_imports: Mapping[str, Iterable[str]] | None = None,
+    ) -> GoGraph:
         """Build the graph from go list -json records.
 
-        Raises KeyError for a record without ImportPath, Dir or Module, and
-        ValueError for a directory outside root, records that do not all
-        name the same module, or a go:embed pattern path.Match rejects.
+        left_out_imports maps each Go file go list left out of the build
+        (IgnoredGoFiles), by repo-relative path, to the import paths it
+        declares (see read_left_out_imports); they join the graph as the
+        record's own imports do.
+
+        Raises KeyError for a record without ImportPath, Dir or Module, or a
+        left-out file whose imports are not given, and ValueError for a
+        directory outside root, records that do not all name the same
+        module, or a go:embed pattern path.Match rejects.
         """
+        left_out = left_out_imports or {}
         records = list(records)
         units = {
             record["ImportPath"]: Path(record["Dir"]).relative_to(root).as_posix() + "/"
@@ -452,18 +467,24 @@ class GoGraph:
         test_importers: dict[str, set[str]] = {}
         embedded: dict[str, set[str]] = {}
         embed_patterns: dict[str, tuple[EmbedPattern, ...]] = {}
+
+        def link(
+            edges: dict[str, set[str]], unit: str, dependencies: Iterable[str]
+        ) -> None:
+            for dependency in dependencies:
+                target = units.get(dependency)
+                # An external test package imports its own package.
+                if target is not None and target != unit:
+                    edges.setdefault(target, set()).add(unit)
+
         for record in records:
             unit = units[record["ImportPath"]]
-            for field, edges in (
-                ("Imports", importers),
-                ("TestImports", test_importers),
-                ("XTestImports", test_importers),
-            ):
-                for dependency in record.get(field) or ():
-                    target = units.get(dependency)
-                    # An external test package imports its own package.
-                    if target is not None and target != unit:
-                        edges.setdefault(target, set()).add(unit)
+            link(importers, unit, record.get("Imports") or ())
+            link(test_importers, unit, record.get("TestImports") or ())
+            link(test_importers, unit, record.get("XTestImports") or ())
+            for name in record.get("IgnoredGoFiles") or ():
+                edges = test_importers if name.endswith("_test.go") else importers
+                link(edges, unit, left_out[f"{unit}{name}"])
             for name in record.get("EmbedFiles") or ():
                 embedded.setdefault(f"{unit}{name}", set()).add(unit)
             if record.get("EmbedPatterns"):
@@ -659,10 +680,24 @@ def _hits(
         directory = PurePosixPath(module_file).parent.as_posix()
         prefix = "" if directory == "." else f"{directory}/"
         for path in pr_files:
-            if path.endswith(".go") and path.startswith(prefix):
+            if path.startswith(prefix) and _module_change_reaches(path, graph):
                 unit = unit_of(path)
                 hits.setdefault(unit, f"{unit} ({module_file} changed)")
     return tuple(hits[unit] for unit in sorted(hits))
+
+
+def _module_change_reaches(path: str, graph: GoGraph | None) -> bool:
+    """Whether a change to its module's go.mod or go.sum reaches this file.
+
+    It does for a file Go compiles, tests included, a file under testdata,
+    which tests read, and a file a package embeds, which takes the graph to
+    know. It does not for another file, such as a README.
+    """
+    return (
+        path.endswith(COMPILED_SUFFIXES)
+        or "testdata" in PurePosixPath(path).parts[:-1]
+        or (graph is not None and bool(graph.embedders(path)))
+    )
 
 
 def evaluate(
@@ -680,9 +715,9 @@ def evaluate(
 
     A main commit overlaps the PR when it changes a unit the PR changes, a Go
     package the PR's packages import (given graph), or the go.mod or go.sum
-    of a module the PR's Go files belong to. The imports of the PR's changed
-    Go files at its head (pr_imports, file -> import paths) join main's graph
-    first.
+    of a module a PR file belongs to (see _module_change_reaches). The
+    imports of the PR's changed Go files at its head (pr_imports, file ->
+    import paths) join main's graph first.
 
     pending_reason says why no overlap cannot mean FRESH: the graph was
     needed but could not be loaded, or the PR head's imports could not all be
@@ -1011,14 +1046,35 @@ def needs_graph(
     )
 
 
+def read_left_out_imports(root: Path, records: list[dict]) -> dict[str, frozenset[str]]:
+    """Read the imports of each Go file go list left out of the build.
+
+    go list builds without the tags CI sets (integration, dev, race), so it
+    names such a file in IgnoredGoFiles without its imports, as it does a
+    file for another platform. They are read from the file, by repo-relative
+    path, as a PR file's are whatever its build constraints; that can only
+    add an edge. Raises OSError for a file that cannot be read.
+    """
+    found: dict[str, frozenset[str]] = {}
+    for record in records:
+        for name in record.get("IgnoredGoFiles") or ():
+            path = Path(record["Dir"], name)
+            source = path.read_text(encoding="utf-8", errors="replace")
+            found[path.relative_to(root).as_posix()] = go_imports(source)
+    return found
+
+
 def load_router_graph() -> GoGraph:
     """Read the Router package graph of the trusted main checkout.
 
     Raises one of GRAPH_ERRORS when go is missing, go list fails or times out,
-    or its output is incomplete or malformed.
+    its output is incomplete or malformed, or a file it left out of the build
+    cannot be read.
     """
     records = load_graph(REPO_ROOT, dict(os.environ), timeout=GRAPH_TIMEOUT_SECONDS)
-    return GoGraph.from_records(REPO_ROOT, records)
+    return GoGraph.from_records(
+        REPO_ROOT, records, read_left_out_imports(REPO_ROOT, records)
+    )
 
 
 def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
