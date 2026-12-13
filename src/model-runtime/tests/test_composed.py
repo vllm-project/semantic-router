@@ -543,3 +543,54 @@ def test_a_track_over_a_state_past_the_request_cap_reads_no_further(
 
     # The request's state block and the track windows' are the same text, each read as far as the cap.
     check_long_states(model, monkeypatch, plan, blocks=2)
+
+
+# ------------------------------------------------------------------ require_full_input in a composed request
+
+STRICT = {**QUESTIONS["plain"], "require_full_input": True}
+
+
+def with_photo_asset(questions):
+    """A decisions body whose state names the photo as an asset."""
+    return {
+        "state": "Look at <photo> now",
+        "questions": questions,
+        "assets": {
+            "<photo>": {"type": "image", "data_base64": PHOTO.partition(",")[2]}
+        },
+    }
+
+
+def test_full_input_is_proved_in_a_request_with_an_asset(model, located):
+    """A ``require_full_input`` question in a request that names an asset carries the proof, and the answer it
+    has without the flag; a question that did not ask carries none, and one that does not fit fails without it.
+    """
+    # Otherwise the asset is one more image in front of the state, and the request is not composed.
+    assert model.reads_resolved()
+    long = {**STRICT, "instructions": SENTENCE * model.question_cap()[0]}
+    answers = decide(
+        model,
+        with_photo_asset({"strict": STRICT, "plain": QUESTIONS["plain"], "long": long}),
+    )
+    assert answers["long"]["error"] == "max_length_exceeded", answers["long"]
+    assert "input_coverage" not in answers["long"]
+    assert "input_coverage" not in answers["plain"]
+    assert answers["strict"].pop("input_coverage") == "complete"
+    permissive = decide(
+        model,
+        with_photo_asset(
+            {"strict": QUESTIONS["plain"], "plain": QUESTIONS["plain"], "long": long}
+        ),
+    )
+    assert answers["strict"] == permissive["strict"]
+
+
+def test_full_input_is_proved_beside_a_box_question(model, located):
+    """The same proof in a request that is composed for its Box question and has no assets."""
+    questions = {"strict": STRICT, "box": QUESTIONS["box"]}
+    answers = decide(
+        model, {"state": "A photo.", "images": [PHOTO], "questions": questions}
+    )
+    assert answers["strict"]["input_coverage"] == "complete", answers
+    assert "error" not in answers["box"], answers
+    assert "input_coverage" not in answers["box"]
