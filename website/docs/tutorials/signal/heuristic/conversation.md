@@ -110,10 +110,13 @@ limit decision with `fast_response.block: true` to stop an exhausted rescue
 with an error, rather than returning a successful canned answer or silently
 dropping back to the cheaper model.
 
-The first implementation recognizes explicit `read`/`read_file` tools and
-bounded `cat`, `head`, `tail`, and numeric `sed -n` reads. It deliberately does
-not infer task progress from arbitrary shell commands or file edits. It is a
-guard against exact repetition, not a general judge of reasoning quality.
+The detector recognizes explicit `read`/`read_file` tools and a limited set of
+shell reads. These include `cat`, bounded `head` and `tail`, numeric `sed -n`,
+directory listings, simple `grep`/`rg` searches and `pip list`. It accepts
+pipelines and sequences joined by `&&` or `;` only when every stage matches
+the read grammar. A leading `cd dir &&` and simple stderr redirects to
+`/dev/null` or stdout are allowed. A write, an unknown stage, a substitution
+or a continuous follow operation such as `tail -f` breaks the streak.
 Only sequential completed observations count; command descriptions and timeout
 settings are not operation identity, but working directories and environments
 are. Full visible history is required; compaction can hide a streak.

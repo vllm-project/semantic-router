@@ -49,6 +49,7 @@ func describeToolCall(call *llmprotocol.ToolCall) toolAction {
 			delete(args, "description")
 			delete(args, "timeout")
 			delete(args, "timeout_ms")
+			delete(args, "timeoutMs")
 		}
 		encoded, _ := json.Marshal(args)
 		raw = string(encoded)

@@ -111,31 +111,10 @@ func failureNeedsReview(item *completedCall, action toolAction, text string, inc
 	if incomplete || len(item.failures) != 0 || len(item.recoveries) != 0 || item.view.Outcome != "" || knownToolArgumentRepair(item) ||
 		!shellTool(item.call.Name) || action.command == "" || runsInBackground(item.call.Arguments) ||
 		strings.Contains(text, "Process running with session ID ") || terminatedShell.MatchString(text) ||
-		readOnlyToolAction(item.call, action) || boundedReadSequence(action.command) || inspectionCommand.MatchString(action.command) {
+		readOnlyToolAction(item.call, action) || inspectionCommand.MatchString(action.command) {
 		return false
 	}
 	return localFailureMarker.MatchString(text)
-}
-
-var simpleChangeDirectory = regexp.MustCompile(`^cd [a-zA-Z0-9_./-]+$`)
-
-// A chain of bounded reads still only quotes source/log text. Keep this
-// separate from the repetition detector: mixed scripts are never excluded.
-func boundedReadSequence(command string) bool {
-	parts := strings.Split(command, "&&")
-	if len(parts) < 2 {
-		return false
-	}
-	if simpleChangeDirectory.MatchString(strings.TrimSpace(parts[0])) {
-		parts = parts[1:]
-	}
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if !boundedShellRead.MatchString(part) || strings.Contains(part, " -f ") || strings.Contains(part, " -F ") {
-			return false
-		}
-	}
-	return true
 }
 
 // Preserve the lines around explicit failure markers, not a long task or source

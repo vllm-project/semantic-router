@@ -111,7 +111,7 @@ func TestToolRecoveryRoutesAndBlocksWithoutLearning(t *testing.T) {
 	appendCall("fixed", "pytest -q tests/a.py", "1 passed in 0.1s")
 	check("fast")
 	for i, id := range []string{"read1", "read2", "read3", "read4", "read5"} {
-		appendCall(id, "sed -n '42,42p' parser.py", "same line")
+		appendCall(id, "cd /work && cat parser.py | grep -n token; ls src", "same line")
 		if i == 2 {
 			messages = append(messages, map[string]any{"role": "user", "name": "vsr_runtime", "content": "Repeated tool calls are not making progress."})
 		}
@@ -124,7 +124,7 @@ func TestToolRecoveryRoutesAndBlocksWithoutLearning(t *testing.T) {
 		}
 		check(want)
 	}
-	appendCall("new-evidence", "sed -n '42,42p' parser.py", "different line")
+	appendCall("new-evidence", "cd /work && cat parser.py | grep -n token; ls src", "different line")
 	check("fast")
 	messages = append(messages, map[string]any{"role": "user", "content": "Inspect this file for another task."})
 	check("fast")

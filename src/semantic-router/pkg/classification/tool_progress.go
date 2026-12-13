@@ -3,7 +3,6 @@ package classification
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"regexp"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -118,11 +117,6 @@ func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidenc
 	return p
 }
 
-// Deliberately narrow: arbitrary shell programs can write or intentionally
-// poll. Do not infer progress from changing a description, or lack of progress
-// from equal stdout of edits and tests. More tools can add explicit readers.
-var boundedShellRead = regexp.MustCompile(`^(?:cd [a-zA-Z0-9_./-]+ && )?(?:cat [a-zA-Z0-9_./ -]+|(?:head|tail) (?:-n [0-9]+ )?[a-zA-Z0-9_./ -]+|sed -n ['"]?[0-9]+(?:,[0-9]+)?p['"]? [a-zA-Z0-9_./-]+)$`)
-
 func readOnlyToolAction(call *llmprotocol.ToolCall, action toolAction) bool {
 	if runsInBackground(call.Arguments) || action.target == "" {
 		return false
@@ -131,6 +125,5 @@ func readOnlyToolAction(call *llmprotocol.ToolCall, action toolAction) bool {
 	case "read", "read_file":
 		return true
 	}
-	return shellTool(call.Name) && boundedShellRead.MatchString(strings.TrimSpace(action.command)) &&
-		!strings.Contains(action.command, " -f ") && !strings.Contains(action.command, " -F ")
+	return shellTool(call.Name) && boundedReadSequence(action.command)
 }
