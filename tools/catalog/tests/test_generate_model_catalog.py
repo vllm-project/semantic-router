@@ -870,6 +870,11 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             ["low", "medium", "high", "xhigh", "max"],
         )
         self.assertEqual(reasoning_families["step-5"]["default"], "medium")
+        models = {model["id"]: model for model in resources["models"]}
+        self.assertEqual(
+            models["stepfun/step-5"]["limits"],
+            {"context_window_size": 1_000_000, "max_output_tokens": 65_536},
+        )
         providers = {provider["id"]: provider for provider in resources["providers"]}
         self.assertEqual(
             providers["stepfun"]["default_base_url"],
