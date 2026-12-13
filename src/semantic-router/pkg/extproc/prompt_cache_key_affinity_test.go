@@ -106,3 +106,53 @@ func withoutJSONField(t *testing.T, body json.RawMessage, field string) json.Raw
 	}
 	return stripped
 }
+
+// Issue #8821: an agent interleaves a large and a small model on one
+// prompt_cache_key, as Claude Code's Haiku side calls sit beside its Opus main
+// loop. After a side call on model-b, the next request must still favor
+// model-a, whose prefix is warm, over a model that never served the key.
+func TestPromptCacheKeyKeepsWarmModelAfterSideCall(t *testing.T) {
+	sessiontelemetry.ResetForTesting()
+	sessiontelemetry.ResetLastModelForTesting()
+	t.Cleanup(sessiontelemetry.ResetForTesting)
+	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+
+	turns := []struct {
+		body  string
+		model string
+		usage responseUsageMetrics
+	}{
+		{`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"system","content":"Long shared instructions."},{"role":"user","content":"Main task"}]}`,
+			"model-a", responseUsageMetrics{promptTokens: 1200, completionTokens: 40}},
+		{`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"user","content":"Summarize this title"}]}`,
+			"model-b", responseUsageMetrics{promptTokens: 30, completionTokens: 5}},
+		{`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"system","content":"Long shared instructions."},{"role":"user","content":"Main task, next step"}]}`,
+			"", responseUsageMetrics{}},
+	}
+	router := &OpenAIRouter{}
+	var ctx *RequestContext
+	for i, turn := range turns {
+		ctx = &RequestContext{SourceFormat: llmprotocol.OpenAIChatV1, RequestID: fmt.Sprintf("turn-%d", i+1), TraceContext: t.Context()}
+		if request, immediate := router.prepareProtocolRequest(json.RawMessage(turn.body), ctx); immediate != nil || request == nil {
+			t.Fatalf("turn %d rejected at ingress: %+v", i+1, ctx.ImmediateProtocolError)
+		}
+		if turn.model != "" {
+			ctx.RequestModel = turn.model
+			recordSessionTurn(ctx, turn.usage, sessiontelemetry.TurnPricing{})
+		}
+	}
+
+	refs := []config.ModelRef{{Model: "model-a"}, {Model: "model-c"}}
+	affinityCtx := router.buildCacheAffinityContext(ctx, refs)
+	if affinityCtx.PreviousModel != "model-b" {
+		t.Fatalf("PreviousModel = %q, want model-b (the switch gate still sees the latest call)", affinityCtx.PreviousModel)
+	}
+	if _, ok := affinityCtx.WarmModels["model-a"]; !ok {
+		t.Fatalf("WarmModels = %v, want model-a among them", affinityCtx.WarmModels)
+	}
+	affinity := selection.ComputeCacheAffinityAdjustments(affinityCtx, refs, map[string]float64{"model-a": 0.5, "model-c": 0.5})
+	t.Logf("after the side call: %+v", affinity)
+	if affinity.Adjustments["model-a"] <= affinity.Adjustments["model-c"] {
+		t.Fatalf("model-a must be favored over model-c after a side call to model-b: %+v", affinity)
+	}
+}
