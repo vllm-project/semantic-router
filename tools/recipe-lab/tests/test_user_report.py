@@ -146,6 +146,118 @@ def test_depth_keep_parent_and_inconclusive_outcomes():
     assert "The depth proposal is inconclusive." in report
 
 
+@pytest.mark.parametrize(
+    "status,kind,word",
+    [
+        ("fixture_pass", "fixture", "passed with fixture backends"),
+        ("real_pass", "real", "passed with real backends"),
+        ("failed", "real", "public probe failed"),
+        ("incomplete", "real", "incomplete evidence"),
+    ],
+)
+def test_gateway_probe_distinguishes_operator_evidence(status, kind, word):
+    plan = {
+        "schema": "recipe-lab-development-plan-v1",
+        "next": {
+            "action": "inspect_backend_limits",
+            "candidate_sha256": CONFIG,
+            "public_probe": {
+                "kind": kind,
+                "status": status,
+                "issues": [],
+                "receipt_sha256": CONFIG,
+                "tool_roundtrip_verified": status.endswith("pass"),
+            },
+        },
+    }
+    report = render_report([plan])
+    assert word in report and CONFIG in report
+    assert "inspect_backend_limits" in report
+    assert "Task quality and latency require graded cases" in report
+
+
+def test_development_comparison_and_holdout_counts_do_not_expose_case_inputs():
+    comparison = {
+        "kind": "comparison",
+        "split": "dev",
+        "baseline": "rec-base",
+        "candidate": "rec-candidate",
+        "wins": ["held-name"],
+        "losses": [],
+        "jointly_correct": {
+            "held-name-2": {"baseline_seconds": 12, "candidate_seconds": 9}
+        },
+        "disposition": "advance-to-holdout",
+        "reason": "raw task body",
+    }
+    decision = {
+        "schema": "recipe-lab-decision-summary-v1",
+        "split": "dev",
+        "decision": "advance",
+        "candidate_sha256": CONFIG,
+        "cost": {"spent_episodes": 2, "budget_episodes": 4, "invalid_attempts": 0},
+    }
+    arms = ["baseline", "direct_strong", "existing_skill", "random", "guided"]
+    holdout = {
+        "schema": "recipe-lab-improver-eval-v1",
+        "freeze_sha256": CONFIG,
+        "holdout": {arm: {"strict_passes": 2, "episodes": 3} for arm in arms},
+        "methods": {
+            arm: {
+                "policy_sha256": CONFIG,
+                "dev_episodes": 4 if arm == "guided" else 2,
+                "reported_proposal_tokens": 12 if arm == "guided" else 8,
+            }
+            for arm in arms[2:]
+        },
+        "versus_controls": {
+            arm: {control: {"same_policy": True} for control in arms[:2]}
+            for arm in arms[2:]
+        },
+        "guided_versus_other_methods": {
+            "existing_skill": {"same_policy": True},
+            "random": {
+                "same_policy": False,
+                "gained_strict_cells": [["held-name", 1]],
+                "lost_strict_cells": [],
+                "joint_successes": 1,
+                "joint_seconds_saved": 3,
+            },
+        },
+        "by_task": {
+            "held-name": {
+                arm: [{"repeat": 1, "strict": arm != "random", "seconds": 20}]
+                for arm in arms
+            }
+        },
+    }
+    holdout["versus_controls"]["guided"]["baseline"] = {
+        "same_policy": False,
+        "gained_strict_cells": [["held-name", 1]],
+        "lost_strict_cells": [],
+        "joint_successes": 0,
+        "joint_seconds_saved": 0,
+    }
+    report = render_report([comparison, decision, holdout])
+    for value in (
+        "advance-to-holdout",
+        "2 of 4 episodes",
+        "2/3",
+        "same policy",
+        "Direct strong",
+        "no joint successes for a timing comparison",
+        "1 independent task",
+        "1 repeat",
+        "guided versus random",
+        "guided versus existing skill",
+        "development episodes and",
+        "proposal tokens",
+    ):
+        assert value in report
+    for private in ("held-name", "raw task body"):
+        assert private not in report
+
+
 def test_inconclusive_error_does_not_export_private_fields_or_errors():
     attempt = {
         **RUN,

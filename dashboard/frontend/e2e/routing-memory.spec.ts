@@ -1,0 +1,275 @@
+import { readFileSync } from 'node:fs'
+import { expect, test } from '@playwright/test'
+
+import { sampleFleet, sampleSession, sampleSessions } from '../src/pages/routingMemorySample'
+import { mockAuthenticatedAppShell } from './support/auth'
+
+const API = '**/api/router/api/v1/observability/routing-memory/**'
+
+test('explains a Router without routing memory and previews it on sample data', async ({
+  page,
+}) => {
+  await mockAuthenticatedAppShell(page)
+  await page.route(API, (route) => route.fulfill({ status: 404, body: 'not found' }))
+
+  await page.goto('/observe/routing-memory')
+  await expect(page.getByText('This Router does not serve routing memory')).toBeVisible()
+  await page.getByRole('button', { name: 'Preview with sample data' }).click()
+
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Nothing here comes from this Router' }),
+  ).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Routing memory of 20 turns' })).toBeVisible()
+  // The session opens on its last decision that was not a plain keep.
+  await expect(page.getByRole('region', { name: 'Decision at turn 17' })).toBeVisible()
+
+  const timeline = page.getByRole('group', { name: /Turn timeline/ })
+  await timeline.focus()
+  await page.keyboard.press('Home')
+  await expect(page.getByRole('region', { name: 'Decision at turn 1' })).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('region', { name: 'Decision at turn 2' })).toBeVisible()
+  await expect(page.getByRole('tooltip')).toContainText('Turn 2')
+
+  const svgDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download Turn timeline as SVG' }).click()
+  const svg = await svgDownload
+  expect(svg.suggestedFilename()).toBe('routing-memory-turn-timeline-sample-6f1c2a.svg')
+  const text = readFileSync((await svg.path()) as string, 'utf8')
+  expect(text).toContain('<svg')
+  expect(text).not.toContain('var(--')
+  expect(text).not.toContain('data-export="skip"')
+
+  const pngDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download Decision anatomy as PNG' }).click()
+  expect((await pngDownload).suggestedFilename()).toBe(
+    'routing-memory-decision-anatomy-sample-6f1c2a-turn-2.png',
+  )
+
+  await page.getByRole('radio', { name: 'Graph', exact: true }).click()
+  await expect(
+    page.getByRole('img', { name: '4 task segments and 4 moves between them' }),
+  ).toBeVisible()
+  await expect(page.getByRole('img', { name: '19 moves between model steps' })).toBeVisible()
+
+  await page.getByRole('radio', { name: 'Fleet', exact: true }).click()
+  await expect(
+    page.getByRole('img', { name: 'Reliability diagram of the feedback and continuity answers' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('img', { name: 'Histogram of per-turn regret in US dollars' }),
+  ).toBeVisible()
+})
+
+test('marks harnesses, vendors, decisions and on-prem models with their real fields', async ({
+  page,
+}) => {
+  await mockAuthenticatedAppShell(page)
+  await page.goto('/observe/routing-memory?sample=1')
+
+  const sessions = page.getByRole('table', { name: /Sessions with routing memory/ })
+  await expect(sessions.getByText('Claude Code').first()).toBeVisible()
+  await expect(sessions.getByText('Codex').first()).toBeVisible()
+  // A session no harness named came from a plain API client.
+  await expect(sessions.getByText('API client').first()).toBeVisible()
+
+  const hero = page.getByRole('region', { name: 'Session' })
+  await expect(hero.getByRole('img', { name: 'Claude Code' })).toBeVisible()
+  const models = page.getByRole('list', { name: 'Models in this session' })
+  await expect(models.getByRole('listitem')).toHaveCount(5)
+  await expect(models).toContainText('Claude-Opus-5-5')
+  await expect(models).toContainText('Kimi-K3.1-Pro')
+  // The sample's configuration serves its Gemma from vLLM.
+  await expect(models.getByText('On-prem')).toHaveCount(1)
+
+  // The legend names the rules and fallbacks this session has, and nothing else.
+  for (const label of ['Switch budget', 'Minimum dwell', 'Within margin', 'Asked for faster']) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByText('Fallback · call failed', { exact: true })).toBeVisible()
+
+  const timeline = page.getByRole('group', { name: /Turn timeline/ })
+  await timeline.focus()
+  await page.keyboard.press('Home')
+  for (let turn = 1; turn < 12; turn += 1) await page.keyboard.press('ArrowRight')
+  const held = page.getByRole('region', { name: 'Decision at turn 12' })
+  await expect(held).toContainText('rule: max_switches')
+  await expect(held).toContainText('Held: the session used its switches')
+  await expect(held).toContainText('Margin over keep')
+
+  await page.keyboard.press('End')
+  await expect(page.getByRole('region', { name: 'Decision at turn 20' })).toContainText(
+    'Fallback · call failed',
+  )
+})
+
+test('plays a session turn by turn, at the speed chosen, and stops at its end', async ({
+  page,
+}) => {
+  await mockAuthenticatedAppShell(page)
+  await page.goto('/observe/routing-memory?sample=1')
+  await expect(page.getByRole('region', { name: 'Decision at turn 17' })).toBeVisible()
+
+  const playback = page.getByRole('toolbar', { name: 'Session playback' })
+  await playback.getByRole('radio', { name: '4×' }).click()
+  await playback.getByRole('button', { name: 'Play the session' }).click()
+  await expect(playback.getByRole('button', { name: 'Pause playback' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Decision at turn 18' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Decision at turn 20' })).toBeVisible()
+  await expect(playback.getByRole('button', { name: 'Replay the session' })).toBeVisible()
+  await expect(playback.getByRole('slider', { name: 'Turn' })).toHaveAttribute(
+    'aria-valuetext',
+    'Turn 20 of 20',
+  )
+
+  await playback.getByRole('button', { name: 'Previous turn' }).click()
+  await expect(page.getByRole('region', { name: 'Decision at turn 19' })).toBeVisible()
+  await playback.getByRole('slider', { name: 'Turn' }).fill('3')
+  await expect(page.getByRole('region', { name: 'Decision at turn 3' })).toBeVisible()
+
+  // Space in the timeline plays and pauses.
+  await page.getByRole('group', { name: /Turn timeline/ }).focus()
+  await page.keyboard.press(' ')
+  await expect(page.getByRole('region', { name: 'Decision at turn 4' })).toBeVisible()
+  await page.keyboard.press(' ')
+  await expect(playback.getByRole('button', { name: 'Play the session' })).toBeVisible()
+})
+
+test('draws a long session as a window of turns that the mini-map moves', async ({ page }) => {
+  await mockAuthenticatedAppShell(page)
+  await page.goto('/observe/routing-memory?sample=1&session=sample-long-200')
+
+  await expect(
+    page.getByRole('img', { name: 'Routing memory of 200 turns, turns 153 to 200 shown' }),
+  ).toBeVisible()
+  const overview = page.getByRole('slider', { name: 'Turns shown in the timeline' })
+  await expect(overview).toHaveAttribute('aria-valuetext', 'Turns 153 to 200 of 200')
+  await overview.focus()
+  await page.keyboard.press('Home')
+  await expect(overview).toHaveAttribute('aria-valuetext', 'Turns 1 to 48 of 200')
+  await expect(
+    page.getByRole('img', { name: 'Routing memory of 200 turns, turns 1 to 48 shown' }),
+  ).toBeVisible()
+  await page.keyboard.press('PageDown')
+  await expect(overview).toHaveAttribute('aria-valuetext', 'Turns 49 to 96 of 200')
+
+  // Stepping past the window moves it along.
+  await page.getByRole('group', { name: /Turn timeline/ }).focus()
+  await page.keyboard.press('End')
+  await expect(page.getByRole('region', { name: 'Decision at turn 200' })).toBeVisible()
+  await expect(overview).toHaveAttribute('aria-valuetext', /to 200 of 200$/)
+
+  await page.getByRole('button', { name: 'Show every turn' }).click()
+  await expect(
+    page.getByRole('img', { name: 'Routing memory of 200 turns', exact: true }),
+  ).toBeVisible()
+})
+
+test('holds still for reduced motion, and flows otherwise', async ({ page }) => {
+  await mockAuthenticatedAppShell(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/observe/routing-memory?sample=1&tab=graph')
+  await expect(page.locator('[data-motion="reduced"]')).toHaveCount(1)
+  await expect(page.getByRole('img', { name: '19 moves between model steps' })).toBeVisible()
+  await expect(page.locator('path.animate-flow-dash')).toHaveCount(0)
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.reload()
+  await expect(page.locator('[data-motion="full"]')).toHaveCount(1)
+  await expect(page.locator('path.animate-flow-dash').first()).toBeAttached()
+})
+
+test('reads sessions, a session and the fleet from the Router', async ({ page }) => {
+  await mockAuthenticatedAppShell(page)
+  const asked: URL[] = []
+  const session = sampleSession()
+  await page.route(API, async (route) => {
+    const url = new URL(route.request().url())
+    asked.push(url)
+    if (url.pathname.endsWith('/routing-memory/sessions')) {
+      const harness = url.searchParams.get('harness')
+      const sessions = sampleSessions().filter((item) => !harness || item.harness === harness)
+      await route.fulfill({ json: { sessions, next_cursor: null } })
+    } else if (url.pathname.endsWith(`/sessions/${session.summary.session_ref}`)) {
+      await route.fulfill({ json: session })
+    } else if (url.pathname.endsWith('/routing-memory/fleet')) {
+      await route.fulfill({ json: sampleFleet() })
+    } else {
+      await route.fulfill({ status: 404, body: 'not found' })
+    }
+  })
+  // The configuration serves the session's Gemma from vLLM, so it reads as on-prem.
+  await page.route('**/api/router/config/all', (route) =>
+    route.fulfill({
+      json: {
+        providers: {
+          models: [
+            { name: 'gemma-4-31b-it', backend_refs: [{ provider: 'vllm' }] },
+            { name: 'Claude-Opus-5-5', backend_refs: [{ provider: 'anthropic' }] },
+          ],
+        },
+      },
+    }),
+  )
+
+  await page.goto('/observe/routing-memory')
+  await expect(page.getByRole('table', { name: /Sessions with routing memory/ })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Routing memory of 20 turns' })).toBeVisible()
+  await expect(page.getByText('Sample data')).toHaveCount(0)
+  await expect(
+    page.getByRole('list', { name: 'Models in this session' }).getByText('On-prem'),
+  ).toHaveCount(1)
+
+  await page.getByRole('radio', { name: 'Codex', exact: true }).click()
+  await expect
+    .poll(() => asked.some((url) => url.searchParams.get('harness') === 'codex'))
+    .toBe(true)
+
+  await page.getByRole('radio', { name: 'Fleet', exact: true }).click()
+  await expect(
+    page.getByRole('img', { name: 'Stickiness savings against session length' }),
+  ).toBeVisible()
+  expect(
+    asked.some(
+      (url) =>
+        url.pathname.endsWith('/routing-memory/fleet') &&
+        url.searchParams.get('group_by') === 'harness',
+    ),
+  ).toBe(true)
+})
+
+test('Refresh in the session view reloads the selected session, not just the list', async ({
+  page,
+}) => {
+  await mockAuthenticatedAppShell(page)
+  const session = sampleSession()
+  const ref = session.summary.session_ref
+  let recorded = false
+  let detailReads = 0
+  await page.route(API, async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/routing-memory/sessions')) {
+      await route.fulfill({ json: { sessions: sampleSessions(), next_cursor: null } })
+    } else if (url.pathname.endsWith(`/sessions/${ref}`)) {
+      detailReads += 1
+      // The Router records one more turn between the first read and the refresh.
+      const turns = recorded ? session.turns : session.turns.slice(0, -1)
+      await route.fulfill({ json: { ...session, turns } })
+    } else {
+      await route.fulfill({ status: 404, body: 'not found' })
+    }
+  })
+
+  await page.goto(`/observe/routing-memory?session=${encodeURIComponent(ref)}`)
+  const turns = session.turns.length
+  await expect(
+    page.getByRole('img', { name: `Routing memory of ${turns - 1} turns` }),
+  ).toBeVisible()
+
+  const readsBefore = detailReads
+  recorded = true
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+
+  await expect(page.getByRole('img', { name: `Routing memory of ${turns} turns` })).toBeVisible()
+  expect(detailReads).toBeGreaterThan(readsBefore)
+})

@@ -319,6 +319,8 @@ type Record struct {
 	SelectedModel            string                 `json:"selected_model,omitempty"`
 	ReasoningMode            string                 `json:"reasoning_mode,omitempty"`
 	ReasoningEffort          string                 `json:"reasoning_effort,omitempty"`
+	ReasoningEffortSource    string                 `json:"reasoning_effort_source,omitempty"`
+	LadderMove               string                 `json:"ladder_move,omitempty"`
 	ConfidenceScore          float64                `json:"confidence_score,omitempty"`
 	SelectionMethod          string                 `json:"selection_method,omitempty"`
 	RouteDiagnostics         *RouteDiagnostics      `json:"route_diagnostics,omitempty"`

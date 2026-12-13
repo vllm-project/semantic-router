@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { DataTable, type Column } from './data-table'
+import { DataTable, togglePageSelection, type Column } from './data-table'
 
 interface Row {
   id: string
@@ -43,5 +43,21 @@ describe('DataTable sorting', () => {
     )
     expect(markup).not.toContain('<button type="button"')
     expect(markup).not.toContain('aria-sort')
+  })
+})
+
+describe('select all on a page', () => {
+  it('keeps the selection of other pages', () => {
+    const fromPageOne = new Set(['a', 'b'])
+    expect([...togglePageSelection(fromPageOne, ['c', 'd'])].sort()).toEqual(['a', 'b', 'c', 'd'])
+    expect([...togglePageSelection(new Set(['a', 'b', 'c', 'd']), ['c', 'd'])].sort()).toEqual([
+      'a',
+      'b',
+    ])
+    expect([...togglePageSelection(new Set(['a', 'c']), ['c', 'd'])].sort()).toEqual([
+      'a',
+      'c',
+      'd',
+    ])
   })
 })

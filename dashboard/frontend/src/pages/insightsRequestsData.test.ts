@@ -8,6 +8,7 @@ import {
   hasAnyFilter,
   hasClientFilters,
   matchesClientFilters,
+  readInsightsTab,
   readRequestFilters,
   requestRangeSince,
   serverQuery,
@@ -16,6 +17,19 @@ import {
 } from './insightsRequestsData'
 
 const read = (query: string) => readRequestFilters(new URLSearchParams(query))
+
+describe('Requests tabs', () => {
+  it('opens the Sessions tab by its name and by the Agent runs name links still carry', () => {
+    const tab = (query: string) => readInsightsTab(new URLSearchParams(query))
+    expect(tab('tab=sessions')).toBe('sessions')
+    expect(tab('tab=runs')).toBe('sessions')
+    expect(tab('view=runs')).toBe('sessions')
+    expect(tab('tab=reviews')).toBe('reviews')
+    // the Requests tab's own grouping by session stays on the Requests tab
+    expect(tab('view=sessions')).toBe('requests')
+    expect(tab('')).toBe('requests')
+  })
+})
 
 describe('request list filters', () => {
   it('opens on the last day, and a session or a Codex turn in full', () => {
