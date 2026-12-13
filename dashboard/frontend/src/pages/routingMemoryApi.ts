@@ -24,10 +24,13 @@ export interface SessionFilters {
   minTurns?: number
   limit?: number
   cursor?: string
+  /** The window's start, RFC 3339: only sessions with records since then. */
+  since?: string
 }
 
 export function sessionsUrl(filters: SessionFilters = {}): string {
   const query = new URLSearchParams()
+  if (filters.since) query.set('since', filters.since)
   if (filters.harness) query.set('harness', filters.harness)
   if (filters.minTurns && filters.minTurns > 1) query.set('min_turns', String(filters.minTurns))
   query.set('sort', 'last_at')
@@ -40,8 +43,10 @@ export function sessionUrl(sessionRef: string): string {
   return `${ROUTING_MEMORY_API}/sessions/${encodeURIComponent(sessionRef)}`
 }
 
-export function fleetUrl(groupBy: 'harness' | 'recipe' = 'harness'): string {
-  return `${ROUTING_MEMORY_API}/fleet?group_by=${groupBy}`
+export function fleetUrl(groupBy: 'harness' | 'recipe' = 'harness', since?: string): string {
+  const query = new URLSearchParams({ group_by: groupBy })
+  if (since) query.set('since', since)
+  return `${ROUTING_MEMORY_API}/fleet?${query.toString()}`
 }
 
 export async function fetchRoutingMemory<T>(

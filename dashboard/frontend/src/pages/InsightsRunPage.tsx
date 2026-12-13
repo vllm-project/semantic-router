@@ -537,6 +537,7 @@ function AgentRun() {
           calls={calls}
           autoplay={replay}
           startAt={step}
+          memoryRef={run.routing_memory_ref}
           onOpenRecord={(recordId) => navigate(getInsightsRecordPath(recordId))}
         />
       </Suspense>

@@ -42,6 +42,15 @@ import {
   sessionsUrl,
   useRoutingMemoryResource,
 } from './routingMemoryApi'
+import { timeAgo, useNow } from './insightsDisplayFormat'
+import {
+  DEFAULT_SESSION_WINDOW,
+  SESSION_WINDOW_TEXT,
+  SESSION_WINDOWS,
+  currentMinute,
+  readSessionWindow,
+  sessionWindowSince,
+} from './sessionWindows'
 import { harnessName } from '../components/marks/brandMarks'
 import {
   deltaLabel,
@@ -501,6 +510,26 @@ function Unavailable({ onSample }: { onSample: () => void }) {
   )
 }
 
+/**
+ * When the answer's scan finished, once the Router reads routing memory from a
+ * scan it refreshes in the background; nothing from a Router that scans per
+ * request.
+ */
+function RefreshedStamp({ at }: { at?: string }) {
+  const now = useNow(30_000)
+  const time = at ? Date.parse(at) : Number.NaN
+  if (!Number.isFinite(time)) return null
+  return (
+    <span
+      className="whitespace-nowrap text-xs text-muted-foreground tabular-nums"
+      title={`The Router's last scan finished at ${new Date(time).toLocaleString()}`}
+      data-refreshed-at={at}
+    >
+      Refreshed {timeAgo(at ?? '', now)}
+    </span>
+  )
+}
+
 export default function RoutingMemoryPage() {
   const [params, setParams] = useSearchParams()
   const reduced = useReducedMotion() ?? false
@@ -508,6 +537,11 @@ export default function RoutingMemoryPage() {
   const sample = params.get('sample') === '1'
   const harness = params.get('harness') ?? ''
   const minTurns = Number(params.get('min_turns') ?? '') || 0
+  const range = readSessionWindow(params.get('range'))
+  // Sessions and the fleet read the window's records only; the minute is kept
+  // until a refresh, so a page load's reads share the Router's scan.
+  const [minute, setMinute] = useState(currentMinute)
+  const since = sessionWindowSince(range, minute)
   const update = (changes: Record<string, string | null>) =>
     setParams(
       (current) => {
@@ -522,12 +556,12 @@ export default function RoutingMemoryPage() {
     )
 
   const list = useRoutingMemoryResource<SessionListResponse>(
-    view === 'session' && !sample ? sessionsUrl({ harness, minTurns }) : null,
+    view === 'session' && !sample ? sessionsUrl({ harness, minTurns, since }) : null,
     'routing-memory sessions',
     view === 'session' && sample ? SAMPLE_LIST : null,
   )
   const fleet = useRoutingMemoryResource<FleetView>(
-    view === 'fleet' && !sample ? fleetUrl() : null,
+    view === 'fleet' && !sample ? fleetUrl('harness', since) : null,
     'the fleet view',
     view === 'fleet' && sample ? SAMPLE_FLEET : null,
   )
@@ -539,7 +573,7 @@ export default function RoutingMemoryPage() {
   const shownSession = params.get('session') ?? list.data?.sessions[0]?.session_ref ?? null
   const readyForGroups = !!list.data && (shownSession === null || settledSession === shownSession)
   const groups = useRoutingMemoryResource<FleetView>(
-    view === 'session' && !sample && readyForGroups ? fleetUrl() : null,
+    view === 'session' && !sample && readyForGroups ? fleetUrl('harness', since) : null,
     'the harnesses',
     view === 'session' && sample ? SAMPLE_FLEET : null,
   )
@@ -562,7 +596,7 @@ export default function RoutingMemoryPage() {
     const sofar = more.sessions
     setExtra({ after, sessions: sofar, cursor, loading: true, error: null })
     fetchRoutingMemory<SessionListResponse>(
-      sessionsUrl({ harness, minTurns, cursor }),
+      sessionsUrl({ harness, minTurns, cursor, since }),
       'more sessions',
     ).then(
       (page) =>
@@ -591,6 +625,7 @@ export default function RoutingMemoryPage() {
   }
   const active = view === 'session' ? list : fleet
   const refresh = () => {
+    setMinute(currentMinute())
     active.refresh()
     if (view === 'session') setDetailRefresh((value) => value + 1)
   }
@@ -663,8 +698,8 @@ export default function RoutingMemoryPage() {
           title="No sessions with routing memory"
           description={
             harness || minTurns
-              ? 'No session matches these filters.'
-              : 'Sessions appear here once the Router records session routing decisions.'
+              ? `No session ${SESSION_WINDOW_TEXT[range]} matches these filters.`
+              : `No session has routing decisions ${SESSION_WINDOW_TEXT[range]}. Older ones are under a longer window.`
           }
         />
       </div>
@@ -708,6 +743,23 @@ export default function RoutingMemoryPage() {
             meta={sample ? <Badge tone="warning">Sample data</Badge> : null}
             actions={
               <>
+                {sample ? null : (
+                  <>
+                    <RefreshedStamp at={active.data?.refreshed_at} />
+                    <Segmented
+                      aria-label="Time window"
+                      value={range}
+                      onValueChange={(value) => {
+                        setMinute(currentMinute())
+                        update({
+                          range: value === DEFAULT_SESSION_WINDOW ? null : value,
+                          session: null,
+                        })
+                      }}
+                      options={SESSION_WINDOWS}
+                    />
+                  </>
+                )}
                 <Segmented
                   aria-label="View"
                   value={view}
