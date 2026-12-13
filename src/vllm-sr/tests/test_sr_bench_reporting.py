@@ -1392,8 +1392,8 @@ def test_metric_falls_back_to_wall_time_for_legacy_rows():
 
 def test_metric_wall_time_percentile_uses_wall_time_only():
     rows = [
-        dict(status="completed", subject_latency_s=1.0, latency_s=7.0),
-        dict(status="completed", subject_latency_s=None),
+        {"status": "completed", "subject_latency_s": 1.0, "latency_s": 7.0},
+        {"status": "completed", "subject_latency_s": None},
     ]
     result = metric("demo", rows, [], len(rows))
     assert result["latency_p50_s"] == 1.0
