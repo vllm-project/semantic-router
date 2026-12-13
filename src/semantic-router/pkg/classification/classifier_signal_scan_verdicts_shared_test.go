@@ -39,6 +39,11 @@ func sharedVerdictTestServer(t *testing.T) (*miniredis.Miniredis, *config.GuardV
 // Model reads and public coverage/decision metrics cross the cache boundary.
 func TestSharedGuardWindowsAcrossReplicas(t *testing.T) {
 	server, storeConfig := sharedVerdictTestServer(t)
+	// This verifies reuse across replicas, not the production Redis latency
+	// budget. Allow a loaded test host to complete its local handshakes; the
+	// dedicated timeout/cooldown test exercises bounded store failures.
+	timeoutMs := 1000
+	storeConfig.TimeoutMs = &timeoutMs
 	configure := func(cfg *config.RouterConfig) { cfg.GuardVerdicts = storeConfig }
 	first, firstModel := refusingGuardClassifier(t, 20*time.Second, "", time.Millisecond, configure)
 	second, secondModel := refusingGuardClassifier(t, 20*time.Second, "", time.Millisecond, configure)
