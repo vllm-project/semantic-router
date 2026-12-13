@@ -541,7 +541,11 @@ file catches up. The existing subPath mounts stay, so relative assets keep
 resolving under `/app/config`. A save that moves a new inline key into the
 chart's key Secret returns a warning: pods load that Secret only when they
 start, so that key still needs a rollout. The checksum rollout for Helm
-upgrades is unchanged.
+upgrades is unchanged. Rendering fails while live reload is enabled if a Router
+`extraVolumeMounts` entry mounts `/app/config-live`, or if
+`dashboard.persistence.enabled` is true and `dashboard.persistence.mountPath` is
+`/app/config-live`: either would duplicate the chart's mount at that path. Move
+the custom mount, or keep live reload disabled.
 Kubernetes CR-managed configuration remains read-only through this API. Helm
 upgrades preserve the live `config.yaml` by default, including Dashboard and
 Router API edits. Chart values seed the first install. To intentionally replace
