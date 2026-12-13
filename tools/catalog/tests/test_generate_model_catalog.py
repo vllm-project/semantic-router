@@ -806,7 +806,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             bindings[("vllm", "inclusionai/ling-3.2-flash")]["restrictions"],
             {
                 "trust_remote_code": True,
-                "vllm_revision": "02b583b271eac9d6be28caf7eeaf79b593fe2b7a",
+                "reference_vllm_revision": "02b583b271eac9d6be28caf7eeaf79b593fe2b7a",
             },
         )
 
