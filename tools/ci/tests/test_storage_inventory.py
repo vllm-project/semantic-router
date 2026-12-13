@@ -69,6 +69,7 @@ class StorageInventoryTests(unittest.TestCase):
                 "TestPostgresReviewMetadataScanIntegration",
                 "TestPostgresReviewQueriesIntegration",
                 "TestPostgresServedModelIntegration",
+                "TestPostgresStageTimingsIntegration",
                 "TestPostgresTimesIgnoreTheSessionTimeZoneIntegration",
                 "TestPostgresTurnQueriesIntegration",
             ],

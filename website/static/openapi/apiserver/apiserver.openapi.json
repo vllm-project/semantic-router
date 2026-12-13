@@ -23356,6 +23356,160 @@
                                 "additionalProperties": {
                                   "type": "string"
                                 }
+                              },
+                              "skipped_questions": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "stage_timings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "decision": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "memory_load": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "memory_update": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "selection": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "session_policy": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "signals": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "upstream": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "first_byte_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "first_token_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  }
+                                }
                               }
                             }
                           },
@@ -31492,6 +31646,160 @@
                           "type": "object",
                           "additionalProperties": {
                             "type": "string"
+                          }
+                        },
+                        "skipped_questions": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "stage_timings": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "decision": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "memory_load": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "memory_update": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "selection": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "session_policy": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "signals": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "upstream": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "first_byte_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "first_token_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            }
                           }
                         }
                       }

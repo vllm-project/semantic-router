@@ -50,6 +50,7 @@ func loadSessionPriors(policy config.SessionPolicy) sessionpolicy.Priors {
 func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routingMemoryRequest, decision *config.Decision, selected string,
 	signals *classification.SignalResults, facts classification.ConversationFacts, answers sessionAnswers,
 ) *sessionpolicy.Trace {
+	defer ctx.timeStage(stageSessionPolicy, time.Now(), "")
 	if decision == nil || len(decision.ModelRefs) == 0 {
 		return nil
 	}
