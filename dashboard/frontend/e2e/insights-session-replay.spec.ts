@@ -142,11 +142,22 @@ test('links a session’s replay to its Memory view once the Router names the se
   page,
 }) => {
   await mockSessionReplay(page, {
-    run: { ...REPLAY_RUN, run: { ...REPLAY_RUN.run, routing_memory_ref: '5be0c3d1a2b4c6d8' } },
+    run: {
+      ...REPLAY_RUN,
+      run: {
+        ...REPLAY_RUN.run,
+        routing_memory_ref: '5be0c3d1a2b4c6d8',
+        ended_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+      },
+    },
   })
   await page.goto(replayPath)
   const link = page.getByRole('link', { name: 'Open this session in Memory' })
-  await expect(link).toHaveAttribute('href', '/observe/routing-memory?session=5be0c3d1a2b4c6d8')
+  // three days old: the shortest window that lists it is the week
+  await expect(link).toHaveAttribute(
+    'href',
+    '/observe/routing-memory?session=5be0c3d1a2b4c6d8&range=7d',
+  )
 })
 
 test('shows no Memory link for a Router that does not name the session there', async ({ page }) => {

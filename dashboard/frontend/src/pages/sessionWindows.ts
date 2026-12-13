@@ -35,16 +35,13 @@ export function readSessionWindow(value: string | null): SessionWindow {
   return isSessionWindow(value) ? value : DEFAULT_SESSION_WINDOW
 }
 
-const MINUTE = 60_000
+// The Router's scan of a window can be a few minutes old, so a time this close
+// to a window's edge reads the next one.
+const EDGE_MS = 3_600_000
 
-/**
- * The start of a window, to the minute: the reads of one page load name the
- * same instant, so the Router answers them from one scan.
- */
-export function sessionWindowSince(window: SessionWindow, minute: number): string {
-  return new Date(minute * MINUTE - SESSION_WINDOW_MS[window]).toISOString()
-}
-
-export function currentMinute(now = Date.now()): number {
-  return Math.floor(now / MINUTE)
+/** The shortest window that holds a time, or the longest for an older or unknown one. */
+export function sessionWindowHolding(at: string, now = Date.now()): SessionWindow {
+  const age = now - Date.parse(at)
+  const holding = SESSION_WINDOWS.find(({ value }) => age + EDGE_MS <= SESSION_WINDOW_MS[value])
+  return holding?.value ?? '30d'
 }

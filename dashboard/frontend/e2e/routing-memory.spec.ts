@@ -274,17 +274,24 @@ test('Refresh in the session view reloads the selected session, not just the lis
   expect(detailReads).toBeGreaterThan(readsBefore)
 })
 
-test('reads sessions and the fleet over the chosen window, and stamps the Router’s last refresh', async ({
+test('reads sessions, a session and the fleet over the chosen window, waits out a cold scan and stamps the Router’s last refresh', async ({
   page,
 }) => {
   await mockAuthenticatedAppShell(page)
   const asked: URL[] = []
   const session = sampleSession()
   const refreshedAt = new Date(Date.now() - 2 * 60_000).toISOString()
+  let coldReads = 2
   await page.route(API, async (route) => {
     const url = new URL(route.request().url())
     asked.push(url)
     if (url.pathname.endsWith('/routing-memory/sessions')) {
+      // a window's first reads answer 503 while the Router scans it
+      if (coldReads > 0) {
+        coldReads -= 1
+        await route.fulfill({ status: 503, body: 'routing memory is still reading Router Replay' })
+        return
+      }
       await route.fulfill({
         json: { sessions: sampleSessions(), next_cursor: null, refreshed_at: refreshedAt },
       })
@@ -296,32 +303,26 @@ test('reads sessions and the fleet over the chosen window, and stamps the Router
       await route.fulfill({ status: 404, body: 'not found' })
     }
   })
-  // How far before now a read's window starts, in hours.
-  const windowHours = (url: URL) =>
-    (Date.now() - Date.parse(url.searchParams.get('since') ?? '')) / 3_600_000
-  const reads = (path: string) => asked.filter((url) => url.pathname.endsWith(path))
+  const windows = (path: string) =>
+    asked.filter((url) => url.pathname.endsWith(path)).map((url) => url.searchParams.get('since'))
 
   await page.goto('/observe/routing-memory')
   const window = page.getByRole('radiogroup', { name: 'Time window' })
   await expect(window.getByRole('radio', { name: '24h' })).toHaveAttribute('aria-checked', 'true')
-  await expect(page.getByText('Refreshed 2m ago')).toBeVisible()
-  await expect.poll(() => reads('/routing-memory/sessions').length).toBeGreaterThan(0)
-  expect(windowHours(reads('/routing-memory/sessions')[0])).toBeCloseTo(24, 0)
-  // a session's own view reads its whole history
+  await expect(page.getByText('Refreshed 2m ago')).toBeVisible({ timeout: 10_000 })
+  expect(windows('/routing-memory/sessions').length).toBeGreaterThan(2)
+  expect(new Set(windows('/routing-memory/sessions'))).toEqual(new Set(['24h']))
+  // the session view is found in the list's window
   await expect
-    .poll(() => reads(`/sessions/${session.summary.session_ref}`).length)
+    .poll(() => windows(`/sessions/${session.summary.session_ref}`).length)
     .toBeGreaterThan(0)
-  expect(reads(`/sessions/${session.summary.session_ref}`)[0].searchParams.has('since')).toBe(false)
+  expect(new Set(windows(`/sessions/${session.summary.session_ref}`))).toEqual(new Set(['24h']))
 
   await window.getByRole('radio', { name: '7d' }).click()
   await expect(page).toHaveURL(/range=7d/)
-  await expect
-    .poll(() =>
-      reads('/routing-memory/sessions').some((url) => Math.round(windowHours(url)) === 168),
-    )
-    .toBe(true)
+  await expect.poll(() => windows('/routing-memory/sessions').at(-1)).toBe('7d')
+  await expect.poll(() => windows(`/sessions/${session.summary.session_ref}`).at(-1)).toBe('7d')
 
   await page.getByRole('radio', { name: 'Fleet', exact: true }).click()
-  await expect.poll(() => reads('/routing-memory/fleet').length).toBeGreaterThan(0)
-  expect(Math.round(windowHours(reads('/routing-memory/fleet').at(-1) as URL))).toBe(168)
+  await expect.poll(() => windows('/routing-memory/fleet').at(-1)).toBe('7d')
 })

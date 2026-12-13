@@ -78,14 +78,14 @@ export default function InsightsSessionReplay({
   calls,
   autoplay = false,
   startAt,
-  memoryRef,
+  memoryPath,
   onOpenRecord,
 }: {
   sessionId: string
   calls: RunCall[]
   autoplay?: boolean
-  /** The session's routing-memory ref, which links its replay to its Memory view. */
-  memoryRef?: string
+  /** The session's Memory view, for a Router that names the session there. */
+  memoryPath?: string
   /** The record the replay opens on; the session's first request otherwise. */
   startAt?: string
   onOpenRecord?: (recordId: string) => void
@@ -361,10 +361,10 @@ export default function InsightsSessionReplay({
               <Keyboard className="size-4" />
             </span>
           </Tooltip>
-          {memoryRef ? (
+          {memoryPath ? (
             <Button variant="outline" size="xs" asChild>
               <Link
-                to={`/observe/routing-memory?${new URLSearchParams({ session: memoryRef })}`}
+                to={memoryPath}
                 aria-label="Open this session in Memory"
                 title="Open this session in Memory"
               >

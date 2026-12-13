@@ -86,6 +86,7 @@ import {
   countText,
   filterRunCalls,
   formatRunDuration,
+  getRoutingMemoryPath,
   runCostView,
   runCurrency,
   runHeadline,
@@ -537,7 +538,7 @@ function AgentRun() {
           calls={calls}
           autoplay={replay}
           startAt={step}
-          memoryRef={run.routing_memory_ref}
+          memoryPath={getRoutingMemoryPath(run)}
           onOpenRecord={(recordId) => navigate(getInsightsRecordPath(recordId))}
         />
       </Suspense>

@@ -46,8 +46,6 @@ function render(path: string) {
 
 const SESSIONS = '/api/router/api/v1/observability/routing-memory/sessions'
 const FLEET = '/api/router/api/v1/observability/routing-memory/fleet'
-// 02:30 on Dec 14: the default window starts a day before that minute.
-const LAST_DAY = encodeURIComponent('2026-12-13T02:30:00.000Z')
 
 describe('RoutingMemoryPage', () => {
   beforeEach(() => {
@@ -73,27 +71,27 @@ describe('RoutingMemoryPage', () => {
     state.error = null
     expect(html).toContain('This Router does not serve routing memory')
     expect(html).toContain('Preview with sample data')
-    expect(state.calls).toContain(`${SESSIONS}?since=${LAST_DAY}&sort=last_at&limit=50`)
+    expect(state.calls).toContain(`${SESSIONS}?since=24h&sort=last_at&limit=50`)
   })
 
   it('passes the harness and length filters to the Router', () => {
     render('/observe/routing-memory?harness=codex&min_turns=20')
     expect(state.calls).toContain(
-      `${SESSIONS}?since=${LAST_DAY}&harness=codex&min_turns=20&sort=last_at&limit=50`,
+      `${SESSIONS}?since=24h&harness=codex&min_turns=20&sort=last_at&limit=50`,
     )
   })
 
-  it('reads sessions and the fleet over the window a URL names, the last day by default', () => {
+  it('reads sessions, a session and the fleet over the window a URL names, the last day by default', () => {
+    const [first] = sampleSessions()
+    state.answers = { '/sessions?': { sessions: [first], next_cursor: null } }
     render('/observe/routing-memory?range=7d')
-    expect(state.calls).toContain(
-      `${SESSIONS}?since=${encodeURIComponent('2026-12-07T02:30:00.000Z')}&sort=last_at&limit=50`,
-    )
+    state.answers = {}
+    expect(state.calls).toContain(`${SESSIONS}?since=7d&sort=last_at&limit=50`)
+    expect(state.calls).toContain(`${SESSIONS}/${first.session_ref}?since=7d`)
     render('/observe/routing-memory?view=fleet&range=30d')
-    expect(state.calls).toContain(
-      `${FLEET}?group_by=harness&since=${encodeURIComponent('2026-11-14T02:30:00.000Z')}`,
-    )
+    expect(state.calls).toContain(`${FLEET}?group_by=harness&since=30d`)
     render('/observe/routing-memory?view=fleet&range=all')
-    expect(state.calls).toContain(`${FLEET}?group_by=harness&since=${LAST_DAY}`)
+    expect(state.calls).toContain(`${FLEET}?group_by=harness&since=24h`)
   })
 
   it('stamps when the Router last refreshed its scan, and nothing for a Router without one', () => {

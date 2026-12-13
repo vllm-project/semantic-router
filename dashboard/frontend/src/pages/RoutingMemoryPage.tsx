@@ -47,9 +47,8 @@ import {
   DEFAULT_SESSION_WINDOW,
   SESSION_WINDOW_TEXT,
   SESSION_WINDOWS,
-  currentMinute,
   readSessionWindow,
-  sessionWindowSince,
+  type SessionWindow,
 } from './sessionWindows'
 import { harnessName } from '../components/marks/brandMarks'
 import {
@@ -349,11 +348,14 @@ function FleetSkeleton() {
 
 function SessionDetail({
   sessionRef,
+  since,
   sample,
   refreshKey,
   onSettled,
 }: {
   sessionRef: string
+  /** The list's window, which the Router finds the session in. */
+  since: SessionWindow
   sample: boolean
   /** Changes when the page's Refresh runs, so the open session is read again too. */
   refreshKey: number
@@ -364,7 +366,7 @@ function SessionDetail({
   const tab = readTab(params.get('tab'))
   const sampleView = useCallback((): SessionView => sampleSessionView(sessionRef), [sessionRef])
   const resource = useRoutingMemoryResource<SessionView>(
-    sample ? null : sessionUrl(sessionRef),
+    sample ? null : sessionUrl(sessionRef, since),
     'the session',
     sample ? sampleView : null,
   )
@@ -538,10 +540,6 @@ export default function RoutingMemoryPage() {
   const harness = params.get('harness') ?? ''
   const minTurns = Number(params.get('min_turns') ?? '') || 0
   const range = readSessionWindow(params.get('range'))
-  // Sessions and the fleet read the window's records only; the minute is kept
-  // until a refresh, so a page load's reads share the Router's scan.
-  const [minute, setMinute] = useState(currentMinute)
-  const since = sessionWindowSince(range, minute)
   const update = (changes: Record<string, string | null>) =>
     setParams(
       (current) => {
@@ -556,12 +554,12 @@ export default function RoutingMemoryPage() {
     )
 
   const list = useRoutingMemoryResource<SessionListResponse>(
-    view === 'session' && !sample ? sessionsUrl({ harness, minTurns, since }) : null,
+    view === 'session' && !sample ? sessionsUrl({ harness, minTurns, since: range }) : null,
     'routing-memory sessions',
     view === 'session' && sample ? SAMPLE_LIST : null,
   )
   const fleet = useRoutingMemoryResource<FleetView>(
-    view === 'fleet' && !sample ? fleetUrl('harness', since) : null,
+    view === 'fleet' && !sample ? fleetUrl('harness', range) : null,
     'the fleet view',
     view === 'fleet' && sample ? SAMPLE_FLEET : null,
   )
@@ -573,7 +571,7 @@ export default function RoutingMemoryPage() {
   const shownSession = params.get('session') ?? list.data?.sessions[0]?.session_ref ?? null
   const readyForGroups = !!list.data && (shownSession === null || settledSession === shownSession)
   const groups = useRoutingMemoryResource<FleetView>(
-    view === 'session' && !sample && readyForGroups ? fleetUrl('harness', since) : null,
+    view === 'session' && !sample && readyForGroups ? fleetUrl('harness', range) : null,
     'the harnesses',
     view === 'session' && sample ? SAMPLE_FLEET : null,
   )
@@ -596,7 +594,7 @@ export default function RoutingMemoryPage() {
     const sofar = more.sessions
     setExtra({ after, sessions: sofar, cursor, loading: true, error: null })
     fetchRoutingMemory<SessionListResponse>(
-      sessionsUrl({ harness, minTurns, cursor, since }),
+      sessionsUrl({ harness, minTurns, cursor, since: range }),
       'more sessions',
     ).then(
       (page) =>
@@ -625,7 +623,6 @@ export default function RoutingMemoryPage() {
   }
   const active = view === 'session' ? list : fleet
   const refresh = () => {
-    setMinute(currentMinute())
     active.refresh()
     if (view === 'session') setDetailRefresh((value) => value + 1)
   }
@@ -723,6 +720,7 @@ export default function RoutingMemoryPage() {
           <SessionDetail
             key={selected}
             sessionRef={selected}
+            since={range}
             sample={sample}
             refreshKey={detailRefresh}
             onSettled={setSettledSession}
@@ -749,13 +747,12 @@ export default function RoutingMemoryPage() {
                     <Segmented
                       aria-label="Time window"
                       value={range}
-                      onValueChange={(value) => {
-                        setMinute(currentMinute())
+                      onValueChange={(value) =>
                         update({
                           range: value === DEFAULT_SESSION_WINDOW ? null : value,
                           session: null,
                         })
-                      }}
+                      }
                       options={SESSION_WINDOWS}
                     />
                   </>

@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { isRequestRange, RANGE_TEXT, REQUEST_RANGES } from './insightsRequestsData'
-import {
-  currentMinute,
-  readSessionWindow,
-  sessionWindowSince,
-  SESSION_WINDOWS,
-} from './sessionWindows'
+import { readSessionWindow, sessionWindowHolding, SESSION_WINDOWS } from './sessionWindows'
 
 describe('session windows', () => {
   it('offers the last day, week and month, and reads anything else as the last day', () => {
@@ -16,10 +11,13 @@ describe('session windows', () => {
     expect(readSessionWindow(null)).toBe('24h')
   })
 
-  it('starts a window on a whole minute, so one page load names one instant', () => {
-    const minute = currentMinute(Date.parse('2026-12-14T02:30:59.900Z'))
-    expect(sessionWindowSince('24h', minute)).toBe('2026-12-13T02:30:00.000Z')
-    expect(sessionWindowSince('30d', minute)).toBe('2026-11-14T02:30:00.000Z')
+  it('picks the shortest window that still holds a time, clear of its edge', () => {
+    const now = Date.parse('2026-12-14T02:30:00Z')
+    expect(sessionWindowHolding('2026-12-14T01:00:00Z', now)).toBe('24h')
+    expect(sessionWindowHolding('2026-12-13T02:00:00Z', now)).toBe('7d')
+    expect(sessionWindowHolding('2026-12-01T00:00:00Z', now)).toBe('30d')
+    expect(sessionWindowHolding('2026-10-01T00:00:00Z', now)).toBe('30d')
+    expect(sessionWindowHolding('', now)).toBe('30d')
   })
 
   it('gives the Requests tab the 30-day window too', () => {
