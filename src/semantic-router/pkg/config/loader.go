@@ -338,19 +338,26 @@ func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 
 // requireSingleYAMLDocument refuses a config that holds more than one YAML
 // document. The decoder reads only the first one, so a second document, valid
-// or not, would otherwise be ignored without a word.
+// or not, would otherwise be ignored without a word. Empty documents after the
+// first one, such as a trailing '---', hold nothing to drop and are allowed.
 func requireSingleYAMLDocument(data []byte) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	var document interface{}
-	if err := decoder.Decode(&document); err != nil {
+	var first interface{}
+	if err := decoder.Decode(&first); err != nil {
 		// An empty file or a syntax error in the first document is reported
 		// by the decode that follows.
 		return nil
 	}
-	if err := decoder.Decode(&document); !errors.Is(err, io.EOF) {
-		return errors.New("config file must hold a single YAML document, but another document follows the first one after a '---' separator")
+	for {
+		var document interface{}
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil || document != nil {
+			return errors.New("config file must hold a single YAML document, but another document follows the first one after a '---' separator")
+		}
 	}
-	return nil
 }
 
 func parseRawConfigMap(data []byte) (map[string]interface{}, error) {

@@ -30,6 +30,7 @@ func TestConfigRejectsAdditionalYAMLDocuments(t *testing.T) {
 		"malformed second document":   singleDocumentConfigA + "---\nglobal: [unclosed\n",
 		"explicit start on both":      "---\n" + singleDocumentConfigA + "---\n" + singleDocumentConfigB,
 		"document end then a new one": singleDocumentConfigA + "...\n---\n" + singleDocumentConfigB,
+		"empty document between":      singleDocumentConfigA + "---\n---\n" + singleDocumentConfigB,
 	}
 	parsers := map[string]func([]byte) (*RouterConfig, error){
 		"ParseYAMLBytes":                    ParseYAMLBytes,
@@ -49,10 +50,13 @@ func TestConfigRejectsAdditionalYAMLDocuments(t *testing.T) {
 
 func TestConfigAcceptsOneYAMLDocument(t *testing.T) {
 	for name, data := range map[string]string{
-		"bare":                singleDocumentConfigA,
-		"explicit start":      "---\n" + singleDocumentConfigA,
-		"explicit start, end": "---\n" + singleDocumentConfigA + "...\n",
-		"trailing comment":    singleDocumentConfigA + "# end of config\n",
+		"bare":                        singleDocumentConfigA,
+		"explicit start":              "---\n" + singleDocumentConfigA,
+		"explicit start, end":         "---\n" + singleDocumentConfigA + "...\n",
+		"trailing comment":            singleDocumentConfigA + "# end of config\n",
+		"trailing separator":          singleDocumentConfigA + "---\n",
+		"trailing separator, comment": singleDocumentConfigA + "---\n# end of config\n",
+		"trailing empty documents":    singleDocumentConfigA + "---\n---\n",
 	} {
 		cfg, err := ParseYAMLBytes([]byte(data))
 		if err != nil {
