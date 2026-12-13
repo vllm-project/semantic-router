@@ -712,6 +712,12 @@ class EngineModel(ABC):
     def close(self) -> None:  # noqa: B027 - optional hook
         """Release device memory."""
 
+    def verify_state_cache(self, check: Callable[[], None]) -> None:
+        """Run the golden probes with a temporary cache before serving."""
+        raise ValueError(
+            "state_cache_bytes requires an engine that verifies state reuse"
+        )
+
     def begin_traffic(self) -> None:  # noqa: B027 - optional hook
         """The startup verification has passed; serving traffic may begin."""
 

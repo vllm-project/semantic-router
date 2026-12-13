@@ -16,6 +16,7 @@ from torch import nn
 from ...accel import onednn, zentorch
 from ...accel.kernels import CONTIGUOUS
 from ...cache import LRUCache
+from ...errors import VerificationError
 from ...plugins.base import (
     Accelerator,
     BackboneSpec,
@@ -536,16 +537,43 @@ class NativeEngineModel(EngineModel):
             prefix_ids.numel() + block_ids.numel(),
         ).clone()
 
+    def _start_state_cache(self) -> None:
+        if any(
+            isinstance(layer, quantized.Float8Linear) and layer.ada
+            for layer in quantized.layers(self.backbone)
+        ):
+            self._start_packed_state_cache()
+        else:
+            self._state_cache = LRUCache(self.spec.state_cache_bytes)
+
+    def verify_state_cache(self, check: Callable[[], None]) -> None:
+        """Allow serving only after the actual cache has seen a miss and a hit."""
+        self._start_state_cache()
+        graphs = self.branch_graphs
+        try:
+            # Ada FP8 only caches eager batches beyond the graph token limit.
+            # Force that dispatch for the short probe, then restore normal replay.
+            if self._packed_state_cache is not None:
+                self.branch_graphs = None
+            cache = self._state_cache or self._packed_state_cache
+            if cache is None:
+                raise VerificationError(
+                    "state_cache_bytes is unsupported on this execution path"
+                )
+            check()
+            if not cache.misses or not cache.hits:
+                raise VerificationError(
+                    "state_cache_bytes did not exercise both a miss and a hit during the golden check"
+                )
+        finally:
+            self.branch_graphs = graphs
+            self._state_cache = None
+            self._packed_state_cache = None
+
     def begin_traffic(self) -> None:
-        """Start serving optimizations after the golden check and calibration."""
-        if self.spec.state_cache_bytes and self._state_cache is None:
-            if any(
-                isinstance(layer, quantized.Float8Linear) and layer.ada
-                for layer in quantized.layers(self.backbone)
-            ):
-                self._start_packed_state_cache()
-            else:
-                self._state_cache = LRUCache(self.spec.state_cache_bytes)
+        """Start with a fresh cache after verification and calibration."""
+        if self.spec.state_cache_bytes:
+            self._start_state_cache()
         if self.threads_resolver is not None:
             self.threads_resolver.start()
 

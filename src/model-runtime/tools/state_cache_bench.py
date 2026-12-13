@@ -18,8 +18,8 @@ from unittest.mock import patch
 
 import torch
 from vllm_srun.config import EngineArgs, ModelConfig, ServeConfig
-from vllm_srun.engines.native.models import branch_cache
 from vllm_srun.runtime import Runtime
+from vllm_srun.supervision.readiness import drift
 from vllm_srun.testing.decision3 import write_fixture
 
 
@@ -33,7 +33,9 @@ def request_pairs(pairs: int, reuse_pairs: int) -> list[tuple[int, int]]:
     return states
 
 
-def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
+def run_trial(
+    package, revision, device, dtype, cache_bytes, workload, words, mixed=False
+):
     runtime = Runtime(
         ServeConfig(
             models=(
@@ -54,7 +56,7 @@ def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
     try:
         model = runtime.lookup(None).model
         eng = model.engine_model
-        encode_samples, question_samples, outcomes = [], [], []
+        miss_samples, question_samples, outcomes = [], [], []
         first_samples, second_samples, new_samples, repeat_samples = [], [], [], []
         sync = (
             (lambda: torch.cuda.synchronize(eng.device))
@@ -64,16 +66,15 @@ def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
         counts = [0, 0]
         states = []
 
-        def measure(fn, times):
-            def wrapped(*args, **kwargs):
-                sync()
-                t = perf_counter()
-                out = fn(*args, **kwargs)
-                sync()
-                times.append(1000 * (perf_counter() - t))
-                return out
-
-            return wrapped
+        def measure(embeds, positions, layout, *args, **kwargs):
+            # A miss now encodes the state and answers its questions together.
+            times = question_samples if layout.past is not None else miss_samples
+            sync()
+            t = perf_counter()
+            out = forward(embeds, positions, layout, *args, **kwargs)
+            sync()
+            times.append(1000 * (perf_counter() - t))
+            return out
 
         def tap_batch(batch):
             states.extend(map(len, batch.states))
@@ -82,31 +83,51 @@ def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
             return original_branch(batch)
 
         def body(i, turn):
+            questions = {
+                f"q{n}": {
+                    "type": "noul",
+                    "instructions": f"Is topic {n + turn * 5} related to this case?",
+                }
+                for n in range(5)
+            }
+            if mixed:
+                questions["q0"] = {
+                    "type": "choice",
+                    "instructions": (
+                        "Choose a domain.",
+                        "Pick the subject of the ticket.",
+                    )[turn],
+                    "criteria": {"code": "Programming", "other": "Other"},
+                }
+                questions["q1"] = {
+                    "type": "score",
+                    "instructions": (
+                        "Rate the difficulty.",
+                        "How much effort does this take?",
+                    )[turn],
+                    "criteria": ["Low", "Medium", "High"],
+                }
             return {
                 "options": {"long_context": True},
                 "state": (
                     ("merge two sorted lists of integers " * words)
                     + f"This is separate case number {i}."
                 ),
-                "questions": {
-                    f"q{n}": {
-                        "type": "noul",
-                        "instructions": f"Is topic {n + turn * 5} related to this case?",
-                    }
-                    for n in range(5)
-                },
+                "questions": questions,
             }
 
         def request(i, turn):
+            payload = body(i, turn)
             t = perf_counter()
-            code, value = asyncio.run(runtime.call("decisions", body(i, turn)))
+            code, value = asyncio.run(runtime.call("decisions", payload))
             ms = (perf_counter() - t) * 1000
             assert code == 200 and len(value["answers"]) == 5, (code, value)
-            assert all(
-                a["type"] == "noul" and "error" not in a
-                for a in value["answers"].values()
-            ), value["answers"]
-            return ms, [value["answers"][f"q{n}"]["noul"] for n in range(5)]
+            scores = {}
+            for name, question in payload["questions"].items():
+                a = value["answers"][name]
+                assert a["type"] == question["type"] and "error" not in a, a
+                scores[name] = a["noul"] if a["type"] == "noul" else a["probabilities"]
+            return ms, scores
 
         # Warm both question shapes while using a separate state from all timed requests.
         request(9000, 0)
@@ -128,7 +149,7 @@ def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
                     repeat_samples.append(second)
                 else:
                     new_samples.append(second)
-                outcomes.extend(output1 + output2)
+                outcomes.extend((output1, output2))
         after_receipt = eng.receipt()
         after = after_receipt.get("state_cache", {})
         cache_mode = after_receipt.get("state_cache_mode")
@@ -146,18 +167,8 @@ def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
             else None
         )
         if after and cache_mode != "packed_attention":
-            with (
-                patch.object(
-                    branch_cache,
-                    "encode_state",
-                    measure(branch_cache.encode_state, encode_samples),
-                ),
-                patch.object(
-                    branch_cache,
-                    "answer_blocks",
-                    measure(branch_cache.answer_blocks, question_samples),
-                ),
-            ):
+            forward = eng.backbone.forward_branches
+            with patch.object(eng.backbone, "forward_branches", measure):
                 for state in range(9500, 9500 + min(3, len(workload))):
                     request(state, 0)
                     request(state, 1)
@@ -182,7 +193,7 @@ def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
             "stored_bytes": after.get("bytes", 0),
             "device_peak_allocated_bytes": peak,
             "device_peak_reserved_bytes": reserved,
-            "encode_ms": median(encode_samples) if encode_samples else None,
+            "miss_forward_ms": median(miss_samples) if miss_samples else None,
             "question_block_ms": median(question_samples) if question_samples else None,
         }, outcomes
     finally:
@@ -204,6 +215,11 @@ def main():
     )
     ap.add_argument("--repeat-words", default=160, type=int)
     ap.add_argument("--cache-first", action="store_true")
+    ap.add_argument(
+        "--mixed-questions",
+        action="store_true",
+        help="Mix choice, score and noul blocks",
+    )
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
     if args.revision and not args.package:
@@ -230,12 +246,14 @@ def main():
                 budget,
                 workload,
                 args.repeat_words,
+                args.mixed_questions,
             )
             for budget in order
         }
         disabled, comparison = result_by_budget[0]
         enabled, actual = result_by_budget[cache_bytes]
-        gap = max(abs(a - b) for a, b in zip(comparison, actual, strict=True))
+        gap = drift(comparison, actual)
+        assert gap is not None, "Different answer shapes or non-finite scores"
         result = {
             "package": args.package or "tiny turbo fixture (seed 31)",
             "revision": args.revision,
@@ -246,6 +264,7 @@ def main():
             "reuse_pairs": reuse_pairs,
             "expected_hit_rate": reuse_pairs / (2 * args.pairs),
             "workload": workload,
+            "mixed_questions": args.mixed_questions,
             "cache_first": args.cache_first,
             "cache_budget_bytes": cache_bytes,
             "off": disabled,

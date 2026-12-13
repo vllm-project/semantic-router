@@ -268,6 +268,13 @@ class Decision3Family(ModelFamily):
         state_cache_bytes = self.options.model_options.get("state_cache_bytes", 0)
         if type(state_cache_bytes) is not int or state_cache_bytes < 0:
             raise ValueError("state_cache_bytes must be a non-negative integer")
+        if (
+            state_cache_bytes
+            and details.decision_config.get("prompt_layout") == pkg.HEADER_V1
+        ):
+            raise ValueError(
+                "state_cache_bytes cannot reuse header-v1 states that include questions"
+            )
         if state_cache_bytes and not pkg.is_state_once(details.decision_config):
             raise ValueError("state_cache_bytes requires a state-once model")
         backbone = BackboneSpec(

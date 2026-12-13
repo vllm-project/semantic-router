@@ -464,12 +464,14 @@ def _branch_gated_delta(
     prep = kernels("gdn_prep")
     args = (p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim)
     segments = getattr(prep, "segments", None)
-    capture = None if is_static(branches) else branches.capture
-    tails = state_tails(branches, mixed, window) if capture is not None else []
-    entries = (
-        None if is_static(branches) or branches.past is None else next(branches.past)
-    )
-    if entries is not None:
+    capture = None
+    tails: list[torch.Tensor] = []
+    if not is_static(branches) and branches.capture is not None:
+        capture = branches.capture
+        tails = state_tails(branches, mixed, window)
+    entries = None
+    if not is_static(branches) and branches.past is not None:
+        entries = next(branches.past)
         # Blocks-only row: each block's lead inputs are its state's cached pre-convolution tail.
         gapped, real = blocks_gapped(branches, entries, [mixed, b, a], window)
         q, k, v, g, beta = (

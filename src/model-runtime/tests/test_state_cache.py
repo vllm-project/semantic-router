@@ -6,10 +6,11 @@ import pytest
 import torch
 from vllm_srun.config import EngineArgs, ModelConfig, ServeConfig
 from vllm_srun.engines.native import engine
-from vllm_srun.engines.native.models import branch_cache
+from vllm_srun.errors import VerificationError
 from vllm_srun.families.decision3 import package as pkg
 from vllm_srun.plugins.base import BranchBatch
 from vllm_srun.runtime import Runtime
+from vllm_srun.scheduler import yielding
 from vllm_srun.testing.decision3 import write_fixture, write_quantized_fixture
 
 from .test_state_once import FP32_TOLERANCE, QUESTIONS, STATE, call
@@ -47,18 +48,20 @@ def test_cross_batch_state_cache_preserves_served_answers(
     uncached, cached = start(package, 0), start(package, 4 << 20)
     try:
 
-        def count_path(module, name):
+        def record_state_rows(runtime):
+            backbone = native_model(runtime).backbone
+            forward = backbone.forward_branches
             observed = []
-            run = getattr(module, name)
 
-            def record(*args, **kwargs):
-                observed.append(1)
-                return run(*args, **kwargs)
+            def record(embeds, positions, branches, *args, **kwargs):
+                observed.append(embeds.shape[1] - sum(branches.blocks))
+                return forward(embeds, positions, branches, *args, **kwargs)
 
-            monkeypatch.setattr(module, name, record)
+            monkeypatch.setattr(backbone, "forward_branches", record)
             return observed
 
-        baseline = count_path(native_model(uncached).backbone, "forward_branches")
+        baseline = record_state_rows(uncached)
+        cached_rows = record_state_rows(cached)
         model = native_model(cached)
         assert model.receipt()["state_cache"]["entries"] == 0
         for names in (("domain", "reasoning"), ("difficulty", "long"), ("single",)):
@@ -85,6 +88,9 @@ def test_cross_batch_state_cache_preserves_served_answers(
                         assert left[key] == value
         stats = model.receipt()["state_cache"]
         assert len(baseline) == 2
+        # One packed miss, then exactly one blocks-only forward per hit.
+        assert baseline[0] > 0
+        assert cached_rows == [baseline[0], 0, 0]
         assert stats == {"entries": 1, "bytes": stats["bytes"], "hits": 2, "misses": 1}
         assert 0 < stats["bytes"] <= 4 << 20
     finally:
@@ -135,10 +141,74 @@ def test_cached_readouts_match_packed_branch(tmp_path, layout):
         uncached.stop()
 
 
+def test_header_v1_refuses_state_cache_only_when_enabled(tmp_path):
+    package = write_fixture(tmp_path / "fixture", "ultra", seed=31)
+    with pytest.raises(ValueError, match="header-v1"):
+        start(package, 4 << 20)
+    start(package, 0).stop()
+
+
+def test_cache_too_small_for_a_golden_hit_is_refused(tmp_path):
+    package = write_fixture(tmp_path / "fixture", "prefix_bidir", seed=31)
+    with pytest.raises(VerificationError, match="miss and a hit"):
+        start(package, 1)
+
+
+@pytest.mark.parametrize("phase", ["cold", "warm"])
+def test_cache_golden_rejects_incorrect_answers(tmp_path, monkeypatch, phase):
+    package = write_fixture(tmp_path / "fixture", "prefix_bidir", seed=31)
+    original = engine.branch_cached
+
+    def corrupt(model, batch, device, cache):
+        hits = cache.hits
+        hidden = original(model, batch, device, cache)
+        if (cache.hits > hits) == (phase == "warm"):
+            return torch.zeros_like(hidden)
+        return hidden
+
+    monkeypatch.setattr(engine, "branch_cached", corrupt)
+    with pytest.raises(VerificationError, match=f"{phase} state cache"):
+        start(package, 4 << 20)
+
+
+def test_cache_can_serve_a_nested_forward_between_layers(tmp_path):
+    package = write_fixture(tmp_path / "fixture", "prefix_bidir", seed=31)
+    runtime = start(package, 4 << 20)
+    try:
+        model = native_model(runtime)
+        outer = BranchBatch([[1, 2, 3, 4]], [[5, 6]], [0])
+        inner = BranchBatch([[4, 3, 2]], [[1]], [0])
+        expected = model.branch(outer)
+        nested = []
+
+        def pause(settle):
+            if nested:
+                return False
+            settle()
+            # Fail promptly instead of hanging if the lock stops being reentrant.
+            assert model._backbone_lock.acquire(blocking=False)
+            model._backbone_lock.release()
+            with yielding.suspended():
+                nested.append(model.branch(inner))
+            return True
+
+        with yielding.yielding(pause):
+            actual = model.branch(outer)
+        torch.testing.assert_close(actual, expected, atol=FP32_TOLERANCE, rtol=0)
+        assert len(nested) == 1
+        torch.testing.assert_close(
+            model.branch(inner), nested[0], atol=FP32_TOLERANCE, rtol=0
+        )
+    finally:
+        runtime.stop()
+
+
 def test_state_cache_enforces_bytes_and_is_empty_after_reload(tmp_path):
     package = write_fixture(tmp_path / "fixture", "prefix_bidir", seed=31)
-    a = BranchBatch([[1, 2, 3, 4]], [[5, 6]], [0])
-    b = BranchBatch([[4, 3, 2, 1]], [[5, 6]], [0])
+    # One entry must also be large enough for the startup golden state.
+    tokens = [1, 2, 3, 4] * 64
+    a = BranchBatch([tokens], [[5, 6]], [0])
+    b = BranchBatch([tokens[::-1]], [[5, 6]], [0])
     probe = start(package, 4 << 20)
     try:
         model = native_model(probe)
@@ -157,7 +227,7 @@ def test_state_cache_enforces_bytes_and_is_empty_after_reload(tmp_path):
         stats = model.receipt()["state_cache"]
         assert stats == {"entries": 1, "bytes": entry_bytes, "hits": 0, "misses": 3}
         # An oversized snapshot can serve this call without evicting the retained one.
-        large = BranchBatch([[4, 3, 2, 1, 7]], [[5, 6]], [0])
+        large = BranchBatch([tokens + [7]], [[5, 6]], [0])
         model.branch(large)
         model.branch(a)
         assert model.receipt()["state_cache"] == {
@@ -197,7 +267,7 @@ def test_ada_fp8_state_cache_preserves_the_native_branch(tmp_path, monkeypatch):
         def fail_encode(*args, **kwargs):
             pytest.fail("Ada FP8 should keep the native packed projections")
 
-        monkeypatch.setattr(branch_cache, "encode_state", fail_encode)
+        monkeypatch.setattr(engine, "branch_cached", fail_encode)
         model = native_model(requested)
         baseline = native_model(native)
         assert model.receipt()["state_cache_mode"] == "packed_attention"

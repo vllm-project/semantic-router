@@ -145,9 +145,17 @@ command-line value. The Router writes this file for the processes it manages.
 
 For state-once Decision 3.0 models, set `options.state_cache_bytes` to a
 positive byte limit to reuse encoded text across batches on one model
-instance. The cache starts empty after model load and evicts least recently
-used states. It defaults to `0`. Use `--result-cache-entries 0` when
-benchmarking state reuse so previously answered questions run again.
+instance. The default is `0`. Packages with `header-v1` include questions in the
+state and reject this option.
+
+At startup, the runtime checks cold and warm answers against the uncached
+golden run and any available reference. Startup fails if the cache cannot
+demonstrate a miss and a hit, including when the budget cannot hold a golden
+state. Serving starts with an empty cache and evicts least recently used
+states. Use `--result-cache-entries 0` when benchmarking so previously
+answered questions run again. The general cache path runs eager branched
+forwards, even for shapes that use CUDA Graphs with caching disabled.
+
 For FP8 weights on NVIDIA Ada, eligible eager text batches reuse full
 attention for one state and retain the ordinary packed projections. A hit
 requires the same state tokens and question lengths. CUDA Graph batches

@@ -957,11 +957,14 @@ def branch_gated_delta(
     z = m.in_proj_z(hidden_states).reshape(1, length, -1, m.head_v_dim)
     b = m.in_proj_b(hidden_states)
     a = m.in_proj_a(hidden_states)
-    capture = None if is_static(branches) else branches.capture
-    tails = state_tails(branches, mixed, window) if capture is not None else []
-    past = None if is_static(branches) else branches.past
-    entries = next(past) if past is not None else None
-    if entries is not None:
+    capture = None
+    tails: list[torch.Tensor] = []
+    if not is_static(branches) and branches.capture is not None:
+        capture = branches.capture
+        tails = state_tails(branches, mixed, window)
+    entries = None
+    if not is_static(branches) and branches.past is not None:
+        entries = next(branches.past)
         (gapped,), real = blocks_gapped(branches, entries, [mixed], window)
         convolved = kernels("causal_conv1d")(
             gapped.transpose(1, 2),

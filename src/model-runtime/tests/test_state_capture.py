@@ -4,13 +4,30 @@ from __future__ import annotations
 
 import pytest
 import torch
-from vllm_srun.engines.native.models import branch_cache
-from vllm_srun.engines.native.models.branch import Branches
+from vllm_srun.engines.native.models.branch import PREFIX_BIDIR, Branches
+from vllm_srun.engines.native.models.common import ALL_KEYS
 from vllm_srun.families.decision3 import package as pkg
 from vllm_srun.testing.decision3 import write_fixture
 
 from .test_state_cache import native_model, start
 from .test_state_once import FP32_TOLERANCE
+
+
+def encode_state(model, tokens, device):
+    """Read just the state, saving each layer's rotary K/V or convolution and delta state."""
+    assert model.kernels is not None
+    ids = torch.tensor([tokens], device=device, dtype=torch.long)
+    hidden = model.embed_tokens(ids)
+    positions = torch.arange(len(tokens), device=device)[None, None].expand(3, 1, -1)
+    rotary = model.rotary_emb(hidden, positions)
+    mask = ALL_KEYS if model.layout == PREFIX_BIDIR else None
+    layers = []
+    for layer in model.layers:
+        hidden, state = layer.forward_cached(
+            hidden, rotary, mask, None, model.kernels, None
+        )
+        layers.append(state)
+    return tuple(layers)
 
 
 @pytest.mark.parametrize("layout", pkg.STATE_ONCE_MODES)
@@ -55,9 +72,7 @@ def test_branched_forward_captures_each_state_as_encode_state(tmp_path, layout):
                 torch.cat(positions, dim=1).to(device),
                 layout_,
             )
-            encoded = [
-                branch_cache.encode_state(backbone, tuple(s), device) for s in states
-            ]
+            encoded = [encode_state(backbone, tuple(s), device) for s in states]
         assert len(layout_.capture) == len(backbone.layers)
         for index, layer in enumerate(layout_.capture):
             assert len(layer) == len(states)
