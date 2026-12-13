@@ -188,6 +188,9 @@ func validateSystemOneInput(rule SystemOneRule) error {
 		return fmt.Errorf("stage must be %s or %s", SystemOneStageRequest, SystemOneStageResponse)
 	}
 	input := rule.Input
+	if input.ToolFailureReview && (input.ReadsRequest() || input.ReadsHistory() || input.PreviousTurns > 0 || input.PreviousAnswer || input.ToolResults || input.RecentToolCalls > 0 || input.TaskToolCalls > 0 || input.ActiveToolFailures || input.Answer || input.Context || input.ReadsSessionMemory() || len(input.Media()) > 0) {
+		return fmt.Errorf("input.tool_failure_review is exclusive: set request: false and leave other inputs unset")
+	}
 	if input.PreviousTurns < 0 || input.PreviousTurns > MaxSystemOnePreviousTurns {
 		return fmt.Errorf("input.previous_turns must be within [0, %d]", MaxSystemOnePreviousTurns)
 	}

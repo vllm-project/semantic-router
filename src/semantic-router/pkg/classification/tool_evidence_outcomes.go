@@ -3,6 +3,7 @@ package classification
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"path"
 	"regexp"
 	"strings"
@@ -20,6 +21,8 @@ type toolFailureKey struct {
 	target [sha256.Size]byte
 	test   bool
 }
+
+func (k toolFailureKey) eventKey() string { return fmt.Sprintf("%t:%x", k.test, k.target) }
 
 func describeToolCall(call *llmprotocol.ToolCall) toolAction {
 	name := call.Name
@@ -200,12 +203,17 @@ func (p toolFailures) fail(key toolFailureKey, item *completedCall, outcome stri
 		prior.view.Outcome = "superseded"
 	}
 	item.view.Outcome = outcome
+	item.failures = append(item.failures, key.eventKey())
 	p[key] = item
 }
 
 func (p toolFailures) clear(key toolFailureKey, retry *completedCall) {
+	if prior := p[key]; prior == nil || retry.issued > prior.completed {
+		retry.successes = append(retry.successes, key.eventKey())
+	}
 	if prior := p[key]; prior != nil && retry.issued > prior.completed {
 		prior.view.Outcome = "recovered"
+		retry.recoveries = append(retry.recoveries, key.eventKey())
 		delete(p, key)
 	}
 }

@@ -103,13 +103,18 @@ func (p namedToolFailures) observe(format llmprotocol.WireFormat, item *complete
 		switch check.Outcome {
 		case "failed":
 			failed++
+			item.failures = append(item.failures, "named:"+key)
 			view := item.view
 			view.Target, view.Outcome, view.Checks = check.Target, "test_failed", []toolCheck{check}
 			view.CheckCounts, view.OmittedChecks = map[string]int{"failed": 1}, 0
 			p[key] = namedToolFailure{view: view, completed: item.completed}
 		case "passed":
 			passed++
+			if prior, ok := p[key]; complete && (!ok || item.issued > prior.completed) {
+				item.successes = append(item.successes, "named:"+key)
+			}
 			if prior, ok := p[key]; ok && complete && item.issued > prior.completed {
+				item.recoveries = append(item.recoveries, "named:"+key)
 				delete(p, key)
 			}
 		case "expected_failure":

@@ -133,6 +133,10 @@ type SystemOneInput struct {
 	TaskToolCalls int `yaml:"task_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
 	// ActiveToolFailures reads recent operation errors and still-failing test runs.
 	ActiveToolFailures bool `yaml:"active_tool_failures,omitempty"`
+	// ToolFailureReview reads one unresolved local result that can support
+	// repair escalation. No eligible event means no model call. This input
+	// is exclusive and requires request: false to keep its read bounded.
+	ToolFailureReview bool `yaml:"tool_failure_review,omitempty"`
 	// MaxStateBytes caps, tail-first, each conversation-sized part the rule
 	// reads - tool results, previous turns, the current turn - so the state
 	// stays within the answering deployment's question budget. 0, the
@@ -192,7 +196,7 @@ func (i SystemOneInput) ReadsHistory() bool {
 
 // ReadsToolEvidence reports whether the rule reads ID-paired tool calls.
 func (i SystemOneInput) ReadsToolEvidence() bool {
-	return i.RecentToolCalls > 0 || i.TaskToolCalls > 0 || i.ActiveToolFailures
+	return i.RecentToolCalls > 0 || i.TaskToolCalls > 0 || i.ActiveToolFailures || i.ToolFailureReview
 }
 
 // RendersText reports whether a rule's multi-part state goes as one text.

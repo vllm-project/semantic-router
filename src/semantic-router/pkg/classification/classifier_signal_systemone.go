@@ -294,6 +294,9 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 		evidence := r.toolEvidence()
 		add("recent_tool_calls", evidence.recent(input.RecentToolCalls))
 		add("task_tool_calls", evidence.taskContext(input.TaskToolCalls))
+		if input.ToolFailureReview {
+			add("tool_failure_review", renderToolObservations(evidence.review))
+		}
 		if input.ActiveToolFailures {
 			add("active_tool_failures", evidence.failures())
 		}

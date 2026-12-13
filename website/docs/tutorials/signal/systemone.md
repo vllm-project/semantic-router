@@ -271,6 +271,17 @@ recipes:
   a clean exit, unrelated pass, or successful edit does not prove the task
   defect is fixed. This input has the same stage/render restrictions as the
   paired tool inputs above.
+- `tool_failure_review: true` reads exactly one eligible local repair result:
+  its operation/target and an excerpt around explicit failure markers (up to
+  1,200 bytes, plus truncation markers). SR selects it only after a recognized
+  edit or a sequential repeated report from the same operation, and only if
+  native outcome parsing cannot classify it. Known failures, reads and
+  incomplete/ambiguous batches need no question. This input is exclusive:
+  set `request: false`, leave all other inputs unset, use request-stage
+  non-span questions and `render: parts`. With no eligible result the Router
+  skips inference, including cached-answer reuse. Ask a narrow question such
+  as “Does this result report an actual failure?”, not task difficulty or
+  whole-task recovery. A false/unknown answer never clears a native failure.
 - `request: false`: leave the current user turn out, so a request-stage rule
   reads only the earlier user turns or the tool results it names, as its
   request. It needs history or a tool input, takes no `previous_turns`

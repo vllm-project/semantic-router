@@ -768,6 +768,16 @@ recipes:
               type: failed_tool_result
           predicate:
             gte: 2
+        - name: new_repair_failure
+          description: The latest tool batch supplies new repair-failure evidence.
+          feature: {type: count, source: {type: tool_repair_failure}}
+          predicate: {gte: 1}
+        - name: matched_verification_recovered
+          description: A previously failed operation or check passed its own verification.
+          feature: {type: exists, source: {type: tool_failure_recovered}}
+        - name: local_failure_review_needed
+          description: One unclassified local repair result needs a narrow semantic question.
+          feature: {type: exists, source: {type: tool_failure_review}}
         - name: has_developer_msg
           description: Request contains a developer message.
           feature:
@@ -913,6 +923,15 @@ recipes:
             # Preserve early reproductions and recent changes/checks across reads.
             task_tool_calls: 12
             request: false
+        # This exclusive input gates inference before dispatch. No eligible
+        # local evidence means no model call, regardless of the task's length.
+        - name: local_tool_failure
+          deployment: decision-kai
+          question:
+            type: noul
+            instructions: Does this result explicitly report an actual execution or check failure, rather than a warning, expected XFail, or quoted error?
+          input: {request: false, tool_failure_review: true}
+          predicate: {gte: 0.5}
         # The previous instruction, a short previous answer and the current
         # instruction go as one labelled text, for a deployment whose gateway
         # takes text states only. Rules asking one deployment with the same

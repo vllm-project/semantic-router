@@ -18,6 +18,9 @@ type ToolProgress struct {
 	UnresolvedTests     int  `json:"unresolved_tests"`
 	RecentErrors        int  `json:"recent_errors"`
 	Incomplete          bool `json:"incomplete"`
+	RepairFailures      int  `json:"repair_failures"`
+	RecoveredFailures   int  `json:"recovered_failures"`
+	FailureReview       int  `json:"failure_review"`
 }
 
 func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
@@ -30,7 +33,8 @@ func (e *ToolEvidence) MarshalJSON() ([]byte, error) {
 		Recent   []toolObservation `json:"recent_calls"`
 		Active   []toolObservation `json:"active_failures"`
 		Task     []toolObservation `json:"task_tool_calls"`
-	}{e.progress, e.last(2), e.active, e.task})
+		Review   []toolObservation `json:"tool_failure_review,omitempty"`
+	}{e.progress, e.last(2), e.active, e.task, e.review})
 }
 
 func startsToolEvidenceTurn(msg llmprotocol.Message, calls []*completedCall) bool {

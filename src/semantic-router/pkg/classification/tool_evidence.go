@@ -17,6 +17,7 @@ type ToolEvidence struct {
 	task     []toolObservation
 	unpaired bool
 	progress ToolProgress
+	review   []toolObservation
 }
 
 // RequestToolEvidence defers the extra walk and argument decoding until a configured
@@ -35,6 +36,10 @@ type completedCall struct {
 	turn              int
 	ambiguous         bool
 	view              toolObservation
+	batch             int
+	failures          []string
+	recoveries        []string
+	successes         []string
 }
 
 type toolObservation struct {
@@ -56,7 +61,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	var calls, completions []*completedCall
 	position := 0
 	turn := 0
-	for _, msg := range req.Messages {
+	for batch, msg := range req.Messages {
 		if startsToolEvidenceTurn(msg, calls) {
 			turn++
 		}
@@ -73,7 +78,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 					prev.ambiguous, out.unpaired = true, true
 					continue
 				}
-				item := &completedCall{call: call, issued: position, turn: turn}
+				item := &completedCall{call: call, issued: position, turn: turn, batch: batch}
 				byID[call.ID] = item
 				calls = append(calls, item)
 			case block.Kind == llmprotocol.ContentToolResult && (msg.Role == llmprotocol.RoleTool || msg.Role == llmprotocol.RoleUser):
@@ -133,6 +138,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	out.active = append(out.active, named.active()...)
 	out.task = taskToolObservations(calls, turn)
 	out.progress = projectToolProgress(calls, turn, out)
+	out.projectRecoveryEvents(calls, turn)
 	return out
 }
 
@@ -147,7 +153,7 @@ func visibleToolResult(result *llmprotocol.ToolResult) (string, bool) {
 			incomplete = true
 		}
 	}
-	return strings.Join(texts, "\n"), incomplete
+	return stripToolFormatting(strings.Join(texts, "\n")), incomplete
 }
 
 func (e *ToolEvidence) last(n int) []toolObservation {
@@ -169,7 +175,7 @@ func renderToolObservations(observations []toolObservation) string {
 func (e *ToolEvidence) recent(n int) string { return renderToolObservations(e.last(n)) }
 func (e *ToolEvidence) failures() string    { return renderToolObservations(e.active) }
 func (e *ToolEvidence) has(input config.SystemOneInput) bool {
-	return (input.RecentToolCalls > 0 && len(e.calls) > 0) || (input.ActiveToolFailures && len(e.active) > 0) || (input.TaskToolCalls > 0 && len(e.task) > 0)
+	return (input.RecentToolCalls > 0 && len(e.calls) > 0) || (input.ActiveToolFailures && len(e.active) > 0) || (input.TaskToolCalls > 0 && len(e.task) > 0) || (input.ToolFailureReview && len(e.review) > 0)
 }
 
 func (e *ToolEvidence) incomplete(input config.SystemOneInput) bool {
@@ -188,6 +194,13 @@ func (e *ToolEvidence) incomplete(input config.SystemOneInput) bool {
 	}
 	if input.ActiveToolFailures {
 		for _, o := range e.active {
+			if o.incomplete {
+				return true
+			}
+		}
+	}
+	if input.ToolFailureReview {
+		for _, o := range e.review {
 			if o.incomplete {
 				return true
 			}

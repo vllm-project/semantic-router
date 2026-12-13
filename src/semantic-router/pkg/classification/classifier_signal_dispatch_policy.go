@@ -62,7 +62,7 @@ func (c *Classifier) withToolProgress(facts ConversationFacts, request RequestFa
 			continue
 		}
 		switch rule.Feature.Source.Type {
-		case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete", "completed_tool_call", "tool_argument_repair":
+		case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete", "completed_tool_call", "tool_argument_repair", "tool_repair_failure", "tool_failure_recovered", "tool_failure_review":
 			if request.ToolEvidence == nil {
 				facts.ToolProgress.Incomplete = true
 			} else if evidence := request.ToolEvidence(); evidence != nil {

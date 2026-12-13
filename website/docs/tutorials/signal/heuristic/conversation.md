@@ -87,6 +87,9 @@ recipes:
 | `completed_tool_call` | — | Completed, unambiguous tool calls since the current task's user instruction. Use this to keep a task description alone from activating an observation-based rule. |
 | `tool_argument_repair` | — | Counts consecutive completed shell calls rejected solely for a missing descriptive label on the same already specified command. A successful retry or different operation resets the streak. Other missing operands, execution failures, parallel and pending calls do not qualify. |
 | `unresolved_test_failure` | — | Test scopes that failed and have not subsequently passed the corresponding verification. Unrelated passes do not clear them. |
+| `tool_repair_failure` | — | New repair failures in the latest tool batch: a sequential repeated failure of the same operation/check, or a test failure after a recognized edit. Old unresolved failures and a first baseline failure do not count. |
+| `tool_failure_recovered` | — | Previously failed operations/checks cleared by matching verification in the latest tool batch. This is scoped recovery, not task completion. |
+| `tool_failure_review` | — | Returns 1 when exactly one ambiguous local repair result qualifies for the exclusive System One input of the same name. Otherwise 0. |
 | `recent_tool_error` | — | Unrecovered operation errors among the latest two completed calls. Leaving this window is not proof of recovery. |
 | `tool_evidence_incomplete` | — | Returns 1 for missing or ambiguous call/result pairing, pending calls, or incomplete active-failure evidence. An incomplete history must not be treated as verified success. |
 | `interrupted_turn` | — | Returns 1 when the user stopped the assistant since it last spoke, as the harness marks it in the conversation. |
@@ -131,8 +134,26 @@ direct Python test loops with an identifiable imported test module are
 supported. Named PASS results clear only matching tests in the same execution
 environment; expected XFail/skip results do not open a new failure and do not
 clear an earlier unexpected failure. Incomplete runs cannot establish recovery.
+Terminal color/bold codes are ignored when parsing summaries and tool evidence.
 Unknown scripts, successful commands and passing unrelated tests do not prove
 the task is repaired. Semantic mismatches still need task-specific evidence.
+
+Use `tool_repair_failure` for a new escalation event instead of routing every
+request with `unresolved_test_failure` to a stronger model. A matching pass
+resets the failed-retry history; an unrelated pass does not. An intervening
+read can return to the normal lane while the failed check remains recorded.
+Events are reconstructed within the current task and describe only the latest
+assistant tool batch. Missing, pending or ambiguously paired calls suppress
+these events; they never establish recovery. Recognized mutations are explicit
+edit/write tools and direct patch commands, not arbitrary shell scripts.
+
+For results that native parsers cannot classify, `tool_failure_review` selects
+one completed shell result with explicit failure-like wording after a visible
+edit or repeated report from the same operation. It excludes reads, known
+metadata corrections, recognized outcomes and multi-result review batches.
+Its [System One input](../systemone) asks a small local question only when this
+evidence exists. It does not ask the model to judge overall task difficulty,
+choose a backend or certify that a repair is complete.
 
 The opt-in Recipe Lab preparation script
 `tools/recipe-lab/examples/agent-signal-ablation/recovery.py` builds these rules
