@@ -99,6 +99,7 @@ the locked chart dependencies.
 | configOverride | object | `null` | Complete canonical Router config supplied by deployment tooling. Unlike `config`, this map atomically replaces chart defaults before Kubernetes integration rewrites. |
 | decisionModel | object | `{}` | Optional exact default judgment deployment reference, e.g. `{deployment: primary}`. Declare artifact, device and revision under `config.global.model_catalog.deployments`. A changed reference is applied to the live config on upgrade; empty preserves its choice. |
 | configMap.applyValuesRevision | string | `""` | Chart values seed the ConfigMap at install. Change this revision on an upgrade to explicitly replace the live config with `config` or `configOverride`; repeating the same revision preserves later API edits. |
+| configMap.liveReload | bool | `false` | Mount the config ConfigMap as a directory at /app/config-live instead of relying on the subPath mounts for config.yaml. The kubelet refreshes a directory mount in place, so a config saved from the Dashboard or the Router API activates without a rollout, after the cluster's kubelet sync (about a minute with the defaults). While the sync is pending, saves report pending and the next save waits for the mounted file to catch up. The subPath mounts and the checksum rollout for Helm upgrades stay; keys a save moves into the key Secret still need a rollout to reach the pods' environment. Off by default. |
 | dashboard.allowOpenBootstrap | bool | `false` | Allow first-admin creation via the public, unauthenticated web-form bootstrap endpoint. Off by default: a fresh, internet-reachable deployment should not be claimable by the first stranger who finds it. Production provisions the admin via the DASHBOARD_ADMIN_* env vars (which create it at startup and close the bootstrap path automatically). Set this to true only for demos where signing up the first admin through the UI is acceptable. |
 | dashboard.enabled | bool | `false` | Enable the vLLM-SR dashboard |
 | dashboard.envFrom | list | `[]` | Extra envFrom sources for the dashboard container (configMapRef / secretRef). Standard core/v1 EnvFromSource list. |
@@ -125,7 +126,7 @@ the locked chart dependencies.
 | dashboard.resources.limits | object | `{"cpu":"500m","memory":"512Mi"}` |  |
 | dashboard.resources.requests | object | `{"cpu":"100m","memory":"128Mi"}` |  |
 | dashboard.service.port | int | `8700` | Dashboard service port |
-| dashboard.service.targetPort | int | `8700` | Dashboard target port |
+| dashboard.service.targetPort | int | `8700` | Port the Dashboard container listens on, always passed to the image as DASHBOARD_PORT (a DASHBOARD_PORT in extraEnv is ignored) |
 | dashboard.service.type | string | `"ClusterIP"` | Dashboard service type |
 | data.persistence.accessMode | string | `"ReadWriteOnce"` | Access mode. Several Router replicas share the data directory only through ReadWriteMany. |
 | data.persistence.annotations | object | `{}` | Annotations for the PVC |
@@ -297,7 +298,7 @@ the locked chart dependencies.
 | service.api.targetPort | int | `8080` | HTTP API target port |
 | service.grpc.port | int | `50051` | gRPC port number (extproc mode only) |
 | service.grpc.protocol | string | `"TCP"` | gRPC protocol |
-| service.grpc.targetPort | int | `50051` | gRPC target port |
+| service.grpc.targetPort | int | `50051` | gRPC target port. In extproc mode the chart passes it to the Router as `-port`, so the Router listens where the Services and probes send traffic. |
 | service.metrics.enabled | bool | `true` | Enable metrics service |
 | service.metrics.port | int | `9190` | Metrics port number |
 | service.metrics.protocol | string | `"TCP"` | Metrics protocol |
@@ -442,15 +443,18 @@ management configuration before Helm removes its credential.
   listener when all use TLS. The Dashboard sends Playground requests to that
   listener with its configured scheme. A listener port that the Router
   API, metrics or ext_proc port (50051) already use fails the render.
-* **`extproc`.** The Router serves Envoy's ext_proc gRPC on
+* **`extproc`.** The Router serves Envoy's ext_proc gRPC behind
   `service.grpc.port` (50051) for a gateway you run: Envoy Gateway, Envoy AI
   Gateway, Istio, KServe or llm-d. The Service and the headless Service expose
-  that port, and `config.listeners` is unused. This is what every release
+  that port, the Router listens on `service.grpc.targetPort`, and
+  `config.listeners` is unused. This is what every release
   before standalone mode deployed.
 
 The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
-the same value.
+the same value. In extproc mode the chart also passes
+`-port=<service.grpc.targetPort>`, so `args` that set a different `-port` fail
+the render: set `service.grpc.targetPort` instead.
 
 The primary Service rejects duplicate port and protocol pairs, including an
 overlap between `service.api.port` and a standalone listener or the ext_proc
@@ -522,6 +526,22 @@ so its configuration pages, model health and topology follow a saved document
 within a few seconds, without a Dashboard restart. A second mutation on a
 stale Pod returns HTTP 409 `CONFIG_ROLLOUT_REQUIRED`, preventing it from
 overwriting the saved change.
+
+With `configMap.liveReload=true`, the chart also mounts the ConfigMap as a
+directory at `/app/config-live` in the Router and the Dashboard, points both at
+`/app/config-live/config.yaml`, and sets `VLLM_SR_K8S_CONFIG_LIVE_RELOAD=true`.
+The kubelet refreshes a directory mount in place, so the Router loads the saved
+document without a rollout after its sync (about a minute with the default
+kubelet settings). A save then returns HTTP 202 with `activation_status:
+pending`, and `PUT /api/v1/config`, rollback and `/api/v1/config/hash` report
+`active`, `failed` or `pending` instead of `persisted`. Poll
+`/api/v1/config/hash` until it is `active`; a save made before the previous
+change reaches the mount still returns HTTP 409, and passes once the synced
+file catches up. The existing subPath mounts stay, so relative assets keep
+resolving under `/app/config`. A save that moves a new inline key into the
+chart's key Secret returns a warning: pods load that Secret only when they
+start, so that key still needs a rollout. The checksum rollout for Helm
+upgrades is unchanged.
 Kubernetes CR-managed configuration remains read-only through this API. Helm
 upgrades preserve the live `config.yaml` by default, including Dashboard and
 Router API edits. Chart values seed the first install. To intentionally replace
@@ -541,6 +561,26 @@ config backups.
 Managed knowledge base assets need a writable, persistent directory in
 addition to the YAML document; their mutation API returns
 `KB_ASSET_STORAGE_READ_ONLY` on ConfigMap-backed deployments.
+
+### Router selector migration
+
+The Router Deployment now includes `app.kubernetes.io/component: router` in
+its selector so autoscaling uses only Router Pods. Kubernetes makes Deployment
+selectors immutable. Upgrading a release with the previous selector requires
+a one-time Deployment replacement. Plan a maintenance window and confirm that
+the release's Router Pods and ReplicaSets already carry the component label.
+Orphan the old Router Deployment and immediately upgrade the same Helm
+release. The new Deployment can adopt the matching ReplicaSets, and the
+Service, Dashboard Deployment, and PVCs retain their names.
+
+```sh
+kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
+helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
+```
+
+After the upgrade, check that the Router Deployment is available, its selector
+includes the component label, and the HPA targets that Deployment. Rolling
+back across the selector change also requires replacing the Router Deployment.
 
 ### Router data directory
 

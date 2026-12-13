@@ -30,6 +30,7 @@ type fakeProcessor struct {
 	closed   []error
 	planFail error
 	models   []routing.ListenerModels
+	hints    routing.Header
 }
 
 func (p *fakeProcessor) Open(ctx context.Context) (routing.Session, error) {
@@ -79,6 +80,12 @@ func (s *fakeSession) ResponseBody(b []byte, _ bool) (*routing.Effect, error) {
 }
 
 func (s *fakeSession) Evidence() routing.Evidence { return routing.Evidence{} }
+
+func (s *fakeSession) EarlyHints() routing.Header {
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	return s.p.hints
+}
 
 func (s *fakeSession) Close(err error) {
 	s.p.mu.Lock()

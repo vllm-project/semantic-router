@@ -41,7 +41,7 @@ vllm-sr serve --target kubernetes --config config.yaml
 
 ## standalone 模式下 Router 做什么
 
-- **listener：** `listeners` 中的每一项都以 HTTP/1.1 和 HTTP/2（明文下为 h2c）提供服务。`timeout` 限制读取请求的时间（客户端停止发送请求体时返回 408）和空闲连接保持的时间，
+- **listener：** `listeners` 中的每一项都以 HTTP/1.1 和基于先验知识的 HTTP/2（明文 `h2c`）提供服务，与 Envoy 的自动编解码行为一致。不再支持 HTTP/1.1 `Upgrade: h2c`（`101 Switching Protocols`），携带 `Upgrade: h2c` 的请求会直接按 HTTP/1.1 处理（需要 HTTP/2 的客户端请使用 prior-knowledge HTTP/2 或基于 TLS ALPN 的 HTTP/2）。`timeout` 限制读取请求的时间（客户端停止发送请求体时返回 408）和空闲连接保持的时间，
   不限制后端仍在流式返回的响应。请求体上限 500 MiB，每个 listener 最多 50,000 个连接，与 Envoy 模板的限制一致。
 - **API key：** 设置 `api_keys` 后，客户端需以 `Authorization: Bearer <key>` 或 `api-key: <key>` 发送其中之一；
   其他请求得到 OpenAI 风格的 401。key 在请求到达 provider 之前被移除。
@@ -66,7 +66,7 @@ vllm-sr serve --target kubernetes --config config.yaml
 
   Router 之后的基于 Envoy 的组件（例如 sidecar 或模型服务前的网关）会听从 Router 发来的这些控制。剥离它们能让 Router 的可靠性策略始终是唯一的重试和超时权威。
 - **探针：** 进程运行时 `GET /health` 就会应答；路由核心可以接收流量后 `GET /ready` 才应答。Prometheus 指标仍在
-  Router 的指标端口（9190）。
+  Router 的指标端口（9190，`-metrics-port`），监听所有网络接口，除非 `-metrics-bind` 指定了一个地址，例如只允许同一主机抓取时的 `127.0.0.1`。
 - **重新加载：** Router 原地重新加载配置。修改 listener 的地址、端口、超时或 `tls` 路径，或者新增、删除 listener，
   都会以 `restart_required` 被拒绝，直到 Router 重启；API key、`apis` 及其模型白名单和身份信任可原地重新加载。
 - **关闭：** 收到 SIGTERM 后，`GET /ready` 返回 503，listener 停止接受连接，每个 HTTP/2 连接（包括 h2c）都会收到

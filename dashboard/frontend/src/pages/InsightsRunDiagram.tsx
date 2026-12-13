@@ -935,7 +935,7 @@ const statusTone = (call: RunCall) =>
 export function RunCallDetails({ call, currency }: { call: RunCall; currency?: string }) {
   const labels = useModelLabels()
   const method = [call.selection_method, call.session_action].filter(Boolean).join(' · ')
-  const reason = call.reason === '' ? 'Hidden from this viewer' : call.reason
+  const reason = call.reason === '' ? 'Content hidden' : call.reason
   const events = callEvents(call)
   const cost = callCostText(call, currency)
   return (

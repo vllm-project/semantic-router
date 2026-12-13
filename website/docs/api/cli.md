@@ -96,7 +96,7 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr recipe plan`](#vllm-sr-recipe-plan) | Validate a recipe and bind the plan to the current config ETag. |
 | [`vllm-sr recipe validate`](#vllm-sr-recipe-validate) | Validate a recipe against the running Router without changing config. |
 | [`vllm-sr request`](#vllm-sr-request) | Send requests through the stack's listener. |
-| [`vllm-sr request chat`](#vllm-sr-request-chat) | Send a one-shot chat completion through the Envoy-routed HTTP API. |
+| [`vllm-sr request chat`](#vllm-sr-request-chat) | Send a one-shot chat completion through the routed HTTP API. |
 | [`vllm-sr route`](#vllm-sr-route) | Preview routing decisions or probe the routed inference path. |
 | [`vllm-sr route preview`](#vllm-sr-route-preview) | Preview signals and model selection without generating an answer. |
 | [`vllm-sr route probe`](#vllm-sr-route-probe) | Probe a real route and assert complete assistant delivery for expected 2xx. |
@@ -760,8 +760,9 @@ Usage: vllm-sr config apply [OPTIONS]
 
 Plan, compare-and-swap, persist, and hot-reload a configuration.
 
-A change the running Router can't take without a restart is saved for the
-next `vllm-sr serve` of a local stack, as the Dashboard saves one.
+For a change that requires a restart, a local stack can stage a complete
+configuration for the next `vllm-sr serve`. Apply merge patches to the
+complete source configuration first, then use `--mode replace`.
 
 | Parameter | Description |
 | --- | --- |
@@ -1454,7 +1455,7 @@ Send requests through the stack's listener.
 Usage: vllm-sr request chat [OPTIONS] [MESSAGE]...
 ```
 
-Send a one-shot chat completion through the Envoy-routed HTTP API.
+Send a one-shot chat completion through the routed HTTP API.
 
 Uses the first listener port in config.yaml plus the stack port offset,
 over https when that listener has tls.
@@ -1474,6 +1475,10 @@ vllm-sr request chat --model vllm-sr/auto --prompt "Explain mixture of models"
 vllm-sr request chat --json "hello"
 ```
 
+```text
+vllm-sr request chat --api-key-env VSR_GATEWAY_KEY "hello"
+```
+
 | Parameter | Description |
 | --- | --- |
 | `[MESSAGE]...` | Optional argument. Type: text. Accepts multiple values. |
@@ -1482,6 +1487,7 @@ vllm-sr request chat --json "hello"
 | `--system TEXT` | Optional system message prepended to the conversation. |
 | `--config TEXT` | Config file used to resolve listener host port (Docker default only).  [default: config.yaml] |
 | `--base-url TEXT` | Explicit routed listener origin or OpenAI /v1 base URL for a remote or port-forwarded stack. |
+| `--api-key-env NAME` | Environment variable containing the routed listener's bearer API key. |
 | `--json` | Print the raw JSON response instead of assistant text. Default: false. |
 | `--timeout FLOAT` | HTTP timeout in seconds for the completion request.  [default: 120.0] |
 | `--temperature FLOAT` | Optional sampling temperature passed through to the API. |

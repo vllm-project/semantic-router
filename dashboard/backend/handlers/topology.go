@@ -120,6 +120,10 @@ func TopologyTestQueryHandler(configPath, routerAPIURL string, credentialProvide
 		if req.Mode == "" {
 			req.Mode = TestQueryModeDryRun
 		}
+		if req.Mode != TestQueryModeDryRun && !mayRunInference(r) {
+			http.Error(w, "Forbidden: only a dry-run preview is allowed without inference.run", http.StatusForbidden)
+			return
+		}
 
 		start := time.Now()
 
@@ -150,6 +154,14 @@ func TopologyTestQueryHandler(configPath, routerAPIURL string, credentialProvide
 			log.Printf("Error encoding response: %v", err)
 		}
 	}
+}
+
+// mayRunInference reports whether the caller may make a model answer. A
+// request without an authenticated caller, such as an internal or test call,
+// is not limited here.
+func mayRunInference(r *http.Request) bool {
+	ac, ok := dashboardauth.AuthFromContext(r)
+	return !ok || ac.Perms[dashboardauth.PermInferenceRun]
 }
 
 // RouterIntentRequest forwards the supported routing preview envelope unchanged.

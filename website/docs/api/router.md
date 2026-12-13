@@ -31,6 +31,10 @@ queries. See [Router management API](./apiserver).
 | `POST` | `/v1/systemone`, `/v1/decisions` | Native System One | Direct decision models or explicitly published native recipes on a standalone listener |
 | `GET` | `/v1/systemone/models` | Native model discovery | Lists that listener's published System One models |
 
+Model discovery returns the models visible to the caller. An empty listing
+returns `200` with `data: []` in the OpenAI response format. Catalog responses
+carry `Cache-Control: no-store`.
+
 `GET /v1/responses/{id}/input_items` includes nonempty stored `instructions` as a
 system-message item before the stored input items. Item IDs, `first_id`, and
 `last_id` remain stable across repeated reads of an unchanged stored response.
@@ -52,8 +56,8 @@ request, with each part's image as `data_base64`, to the model. On
 `/v1/systemone` a request with a failed question is answered as a whole with
 `question_failed`, the question's `question_error`, fixed `reason` and ID
 (in a batch, also its entry as `state`), while `/v1/decisions` answers each
-question in place. A model the listener does
-not publish returns `403` `model_not_allowed` with the models it does publish.
+question in place. When a model is outside the listener's grant, it returns
+`403` `model_not_allowed` and includes any model names visible to the caller.
 See [System One compatibility](../model-runtime/reference/http-api.md#system-one-compatibility)
 for assets, Box, track and long context.
 
@@ -226,6 +230,14 @@ names the logical model, the name `x-vsr-selected-model` reports. See
 [VSR routing headers](../api/headers) for the stable
 observability contract.
 
+A client can learn the route before the model answers. With
+`x-vsr-early-hints: 1` on the request, the native gateway sends a
+`103 Early Hints` response once it has routed the request and before it calls
+the provider. That response carries `x-vsr-selected-recipe`,
+`x-vsr-selected-decision` and `x-vsr-selected-model`, and `x-vsr-trace` for a
+caller allowed it. The final response still names the model that served,
+which a fallback can change. Behind Envoy the header changes nothing.
+
 The model names accepted by the Router come from canonical provider entries.
 `name` is the logical alias used by decisions and clients,
 `provider_model_id` is sent to the upstream provider, and
@@ -276,12 +288,17 @@ these fields through routing and request edits:
 
 `cache_salt` selects a backend prefix-cache namespace without changing the
 prompt. Reuse a salt for requests that may share cached prefixes. The Router
-also preserves `chat_template_kwargs`, such as `enable_thinking`. These
-extensions are rejected when the target protocol cannot represent them.
+also preserves `chat_template_kwargs`, such as `enable_thinking`. These two
+are rejected when the target protocol cannot represent them.
 
 `logit_bias`, which maps token IDs to a bias from -100 to 100, reaches Chat
-backends the same way and is rejected for Responses and Messages backends. A
-vLLM backend that runs speculative decoding rejects `min_p` and `logit_bias`;
+backends the same way. `top_k`, `min_p`, `repetition_penalty` and
+`logit_bias`, like `seed` and the frequency and presence penalties, are
+[optional sampling controls](../installation/protocol-compatibility#optional-sampling-controls):
+toward a Responses or Messages backend, which cannot carry them, the Router
+leaves them out and reports each as `dropped` in `x-vsr-warnings` (Messages
+carries `top_k` except `-1`). A vLLM backend that runs speculative decoding
+rejects `min_p` and `logit_bias`;
 [list them in the model's `unsupported_capabilities`](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)
 to send that model requests without them.
 
@@ -759,11 +776,12 @@ as the record's `route_diagnostics` do.
 
 The Dashboard's **Requests** page uses recorded token usage and configured input, cached-input,
 cache-write, and output rates. These are estimates, not invoices or GPU running
-costs; infrastructure charges and billing adjustments are excluded.
+costs; infrastructure charges and billing adjustments are excluded. A call
+whose provider reported its own charge is recorded at that charge instead.
 
 | Field | Meaning |
 | --- | --- |
-| `actual_cost` | Estimated cost of the selected model for the recorded usage. |
+| `actual_cost` | The call's cost: the provider's own charge when its usage reported one, else the selected model's estimate for the recorded usage (`cost_accounting.cost_source`). |
 | `baseline_cost` | The baseline model's estimate for that same usage: `cost_baseline_model` when the request's `router_replay` plugin sets one, else the highest same-currency estimate in the selected recipe's model pool. |
 | `baseline_model` | The model used for that comparison. Equal costs use model-name order. |
 | `cost_savings` | The difference between the baseline and actual estimate. It is negative when the baseline costs less. |
@@ -775,6 +793,7 @@ costs; infrastructure charges and billing adjustments are excluded.
 | Field | Meaning |
 | --- | --- |
 | `pricing_source` | `configured` for the model's `providers.models[].pricing`, or `catalog_list_price` when none is set and the built-in catalog lists a price for the model's provider. A list price is an estimate. |
+| `cost_source` | `billed` when `actual_cost` is what the provider charged for the call, as its usage's `total_cost` reported it, read in the model's pricing currency (USD when the model has no pricing); `priced` when it is the recorded usage at the model's rates. Absent on a response cache hit, which made no call. |
 | `caller_login` | The model's backends take the client's own login (`auth.credential: caller`). Its cost is what the tokens would cost at API prices, not what the client's plan charges. |
 | `unpriced_reason` | Why `actual_cost` is missing: `no_usage`, `pricing_not_configured`, or `counted_in_parent` for a Looper hop's own record. |
 | `partial_usage` | The usage is what a stream reported before it was cut short, by its client or its backend: the prompt in full, as Anthropic counts it in `message_start`, and the output only as far as the stream had counted it. `actual_cost` prices that much, the record counts as priced in `summary.coverage` and in the run view, and a spend budget charges that price (`settlement: partial_usage`). A stream that reported no usage before its end, as an OpenAI stream sends it last, keeps none. |
@@ -987,7 +1006,7 @@ asked to omit.
 
 | `terminal_reason` of a `failed` record | When |
 | --- | --- |
-| `request_rejected` | The Router refused the request after routing it, with a `4xx`: before it sent the request to a backend, such as for a capability the selected model's wire format lacks or a `fast_response` that sets `block: true`, or in place of the answer, such as a `response_guard` block. A stream's refusal, held or of a Looper answer, arrives as its error event and keeps the `200`. A guard overload is a refusal its client retries, whether as `429` or as `529`, and so is a fallback candidate that needs a delegated credential the request does not carry. |
+| `request_rejected` | The Router refused the request after routing it, with a `4xx`: before it sent the request to a backend, such as for a capability the selected model's wire format lacks or a `fast_response` that sets `block: true`, or in place of the answer, such as a `response_guard` block. A block of a streamed request or answer arrives as an answer whose text is the block's message, and another refusal of a held stream or of a Looper answer as its error event, and both keep the `200`. A guard overload is a refusal its client retries, whether as `429` or as `529`, and so is a fallback candidate that needs a delegated credential the request does not carry. |
 | `request_budget_exceeded` | The request does not fit the [request budget](#request-budget-errors) of any candidate. |
 | `budget_exceeded`, `budget_unpriced` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) refused the call before it was sent. |
 | `request_processing_failed` | The Router failed after routing. It answered with its own `5xx`, such as for a failed RAG retrieval, context compression that fails closed, a cached answer it cannot serve, a fast response it cannot encode, or a failed context recovery follow-up, or the request failed with an internal error. In standalone mode the record of such an error keeps the gateway's `500`. Behind Envoy, the ext_proc filter's `failure_mode_allow` decides what the client gets, so the record has no status. |

@@ -93,7 +93,7 @@ export type UsersPagePayload = {
   privileged?: number
 }
 
-export const DASHBOARD_ROLES = ['admin', 'write', 'read'] as const
+export const DASHBOARD_ROLES = ['admin', 'write', 'read', 'viewer'] as const
 
 export type DashboardRoleTone = 'brand' | 'violet' | 'neutral'
 
@@ -110,7 +110,12 @@ export const ROLE_META: Record<
   write: { label: 'Builder', description: 'Create, tune and deploy routing work.', tone: 'violet' },
   read: {
     label: 'Read',
-    description: 'Explore configuration, requests and results.',
+    description: 'Explore configuration, requests and results; try routes in the Playground.',
+    tone: 'neutral',
+  },
+  viewer: {
+    label: 'Viewer',
+    description: 'See configuration, routing and aggregate results; never request content.',
     tone: 'neutral',
   },
 }

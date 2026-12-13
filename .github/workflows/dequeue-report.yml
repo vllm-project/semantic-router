@@ -2,7 +2,7 @@ name: Dequeue Report
 
 # Mergify edits its queue comment in place when a pull request leaves the merge
 # queue. When the reason is one where a manual merge is the way out, post the
-# reason and the Stale Base result on the pull request. The event is always
+# reason and the Stale Base result on the pull request. Dequeue events are
 # logged; nothing is written until the repository variable
 # STALE_BASE_DEQUEUE_REPORT is set to true.
 on:
@@ -16,10 +16,15 @@ jobs:
   report:
     name: Report a pull request that left the queue
     # The Mergify bot's immutable account ID, as in tools/ci/manual_ci.py. The
-    # script checks it again before it trusts the comment body.
+    # script checks it again and validates the payload before using it.
+    # Skip routine queue comment edits before reserving a runner.
+    # Keep ASCII-escaped JSON eligible for the script to parse.
     if: >-
       github.event.issue.pull_request != null
       && github.event.comment.user.id == 37929162
+      && contains(github.event.comment.body, '-*- Mergify Payload -*-')
+      && (contains(github.event.comment.body, '"dequeue_reason"')
+      || contains(github.event.comment.body, '\u00'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:

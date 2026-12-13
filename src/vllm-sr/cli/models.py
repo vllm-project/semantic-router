@@ -678,7 +678,7 @@ class InputModalityRule(BaseModel):
 
     name: str
     description: Optional[str] = None
-    modality: Literal["text", "image", "audio", "video"]
+    modality: Literal["text", "image", "audio", "video", "file"]
 
     @model_validator(mode="after")
     def validate_canonical_names(self):
@@ -1270,6 +1270,9 @@ class ResponseGuardPluginConfig(BaseModel):
     Each rule reads named signals over the answer (and the request); a rule
     whose response-stage signal could not be read takes on_unknown.
     enabled: false turns off the guard a decision inherits.
+    hold_stream holds a streamed answer until the guard has read all of it so
+    annotate-only rules' codes reach x-vsr-warnings, at the cost of time to
+    first token; mirrors the Go-side ResponseGuardPluginConfig.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1277,6 +1280,7 @@ class ResponseGuardPluginConfig(BaseModel):
     enabled: bool = True
     rules: List[ResponseGuardRule] = Field(default_factory=list)
     on_unknown: Optional[ResponseGuardAction] = None
+    hold_stream: bool = False
 
     @model_validator(mode="after")
     def rules_when_enabled(self):
@@ -1727,6 +1731,12 @@ class RouterLearningIdentityConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     headers: Optional[RouterLearningIdentityHeadersConfig] = None
+    # trust (default) or ignore the session, thread and turn ids a request
+    # carries in its body and in Codex's turn metadata header.
+    body: Optional[Literal["trust", "ignore"]] = None
+    # Key a request that names no session on its conversation, marked
+    # synthesized.
+    synthesize: Optional[Literal["none", "conversation_start"]] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):
@@ -1750,6 +1760,107 @@ class RouterLearningProtectionReleaseConfig(BaseModel):
     min_user_turns_between: Optional[int] = Field(default=None, ge=0)
 
 
+class RouterLearningSessionMemoryConfig(BaseModel):
+    """Bounds of a session's routing memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
+    max_bytes: Optional[int] = Field(default=None, ge=1024, le=16384)
+    opener_excerpt_bytes: Optional[int] = Field(default=None, ge=16, le=400)
+
+
+class RouterLearningSessionPolicyQuestions(BaseModel):
+    """The systemone rules whose answers the routing memory records."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    continuity: Optional[StrictStr] = None
+    feedback: Optional[StrictStr] = None
+    role: Optional[StrictStr] = None
+    pace: Optional[StrictStr] = None
+    complexity: Optional[StrictStr] = None
+    task_type: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPolicyCues(BaseModel):
+    """The keyword rules the session policy reads: an explicit ask for another
+    approach, and the cues that stand in for a missing continuity or feedback
+    answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    another_approach: Optional[StrictStr] = None
+    satisfied: Optional[StrictStr] = None
+    side: Optional[StrictStr] = None
+    back: Optional[StrictStr] = None
+    wrong: Optional[StrictStr] = None
+    reask: Optional[StrictStr] = None
+    faster: Optional[StrictStr] = None
+    deeper: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPriorRates(BaseModel):
+    """One ladder place's first-time success rates by complexity."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    easy: float = Field(gt=0, lt=1)
+    medium: float = Field(gt=0, lt=1)
+    hard: float = Field(gt=0, lt=1)
+
+
+class RouterLearningSessionPriors(BaseModel):
+    """The session policy's base success rates inline, by ladder place."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bottom: RouterLearningSessionPriorRates
+    middle: RouterLearningSessionPriorRates
+    top: RouterLearningSessionPriorRates
+
+
+class RouterLearningSessionFailover(BaseModel):
+    """A session's failover after a vendor's server error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[StrictBool] = None
+    cooldown_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
+
+
+class RouterLearningSessionFreshGate(BaseModel):
+    """The calibration of the gate on the step an agent session's new task
+    starts on, which decisions turn on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    calibration_id: Optional[StrictStr] = None
+    score_threshold: Optional[float] = Field(default=None, ge=-1, le=2)
+    type_threshold: Optional[float] = Field(default=None, ge=0, le=1)
+    code_harnesses: Optional[List[StrictStr]] = None
+
+
+class RouterLearningSessionPolicyConfig(BaseModel):
+    """Protection's session policy: a routing memory of each agent session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[StrictBool] = None
+    mode: Optional[Literal["observe", "apply"]] = None
+    memory: Optional[RouterLearningSessionMemoryConfig] = None
+    questions: Optional[RouterLearningSessionPolicyQuestions] = None
+    cues: Optional[RouterLearningSessionPolicyCues] = None
+    # The base success rates the policy scores each step with.
+    calibration_id: Optional[StrictStr] = None
+    priors_file: Optional[StrictStr] = None
+    priors: Optional[RouterLearningSessionPriors] = None
+    value_usd: Optional[float] = Field(default=None, ge=0)
+    margin_usd: Optional[float] = Field(default=None, ge=0)
+    failover: Optional[RouterLearningSessionFailover] = None
+    fresh_gate: Optional[RouterLearningSessionFreshGate] = None
+
+
 class RouterLearningProtectionConfig(BaseModel):
     """Global Router Learning protection controls."""
 
@@ -1760,6 +1871,11 @@ class RouterLearningProtectionConfig(BaseModel):
     identity: Optional[RouterLearningIdentityConfig] = None
     tuning: Optional[RouterLearningProtectionTuningConfig] = None
     release: Optional[RouterLearningProtectionReleaseConfig] = None
+    # A tool-loop continuation reuses its instruction's decision and model
+    # without evaluating routing signals; tool-result guards still run.
+    hold_decision_on_tool_turns: Optional[StrictBool] = None
+    # A routing memory of each agent session, under its protection key.
+    session_policy: Optional[RouterLearningSessionPolicyConfig] = None
 
 
 class RouterLearningRedisStateStoreConfig(BaseModel):
@@ -1893,7 +2009,8 @@ class DecisionRetention(BaseModel):
 
     Mirrors the Go-side `config.DecisionRetention`: drop suppresses response
     cache, memory and Responses-object writes; ttl_turns bounds cache entries;
-    keep_current_model and prefer_prefix_retention are retention hints.
+    keep_current_model and move route from the model protection holds;
+    prefer_prefix_retention is a retention hint.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1902,6 +2019,9 @@ class DecisionRetention(BaseModel):
     ttl_turns: Optional[int] = Field(default=None, ge=0)
     keep_current_model: Optional[StrictBool] = None
     prefer_prefix_retention: Optional[StrictBool] = None
+    # Routes from the step protection holds along the decision's modelRefs
+    # rungs: a step up or down, the held step, or the next model.
+    move: Optional[Literal["up", "down", "keep", "next_model"]] = None
 
     @model_validator(mode="after")
     def reject_drop_with_ttl(self):
@@ -1909,10 +2029,36 @@ class DecisionRetention(BaseModel):
             raise ValueError(
                 f"retention: drop=true conflicts with ttl_turns={self.ttl_turns}"
             )
+        if self.move and self.keep_current_model:
+            raise ValueError(
+                "retention: keep_current_model and move both route from the model "
+                "protection holds; use move: keep"
+            )
         return self
 
 
 OUTPUT_KINDS = ("text", "image", "audio", "video")
+
+
+class DecisionFreshGate(BaseModel):
+    """A decision's fresh gate: the model a new task the gate passes starts
+    on, and the one every other new task starts on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "apply"]
+    model: StrictStr
+    otherwise: StrictStr
+
+
+class DecisionSessionPolicy(BaseModel):
+    """A decision's override of protection's session policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value_usd: Optional[float] = Field(default=None, ge=0)
+    fresh_gate: Optional[DecisionFreshGate] = None
+    mode: Optional[Literal["observe", "apply"]] = None
 
 
 class DecisionOutput(BaseModel):
@@ -2245,6 +2391,7 @@ class Decision(BaseModel):
     fallback: Optional[FallbackOverride] = None
     plugins: Optional[List[PluginConfig]] = []
     retention: Optional[DecisionRetention] = None
+    session_policy: Optional[DecisionSessionPolicy] = None
     output: Optional[DecisionOutput] = None
     annotations: Optional[Dict[str, Any]] = None
 
@@ -2856,9 +3003,10 @@ class Model(ModelFacts):
     external_model_ids: Optional[Dict[str, str]] = None
     unsupported_capabilities: Optional[List[str]] = Field(
         default=None,
-        description="Request capabilities the model's backends reject, "
-        "sampling_min_p or sampling_logit_bias; the Router sends this model "
-        "requests without those fields.",
+        description="Request capabilities the model's backends reject: optional "
+        "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
+        "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
+        "Router leaves out of this model's requests, or developer_role.",
     )
     tokenizer: Optional[str] = Field(
         default=None,

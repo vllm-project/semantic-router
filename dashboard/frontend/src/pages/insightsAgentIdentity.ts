@@ -218,7 +218,7 @@ export function sessionActionLabel(action?: string): string | undefined {
 /** A recorded reason as words; redaction empties one it keeps. */
 export function sessionReasonText(reason?: string): string | undefined {
   if (reason === undefined) return undefined
-  if (reason === '') return 'Hidden from this viewer'
+  if (reason === '') return 'Content hidden'
   return SESSION_REASON_TEXT[reason] ?? reason.replace(/_/g, ' ')
 }
 

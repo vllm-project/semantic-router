@@ -631,6 +631,18 @@ def bootstrap_authorizations(
     return approved
 
 
+def receipt_handoff_source(record: dict) -> dict:
+    return {
+        key: record[key]
+        for key in (
+            "controller_run_id",
+            "controller_run_attempt",
+            "comment_id",
+            "plan_sha256",
+        )
+    }
+
+
 def resolve(client, event: dict, *, source: str, base: str) -> dict:
     if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
         return dict(NO_AUTHORIZATION)
@@ -657,6 +669,8 @@ def resolve(client, event: dict, *, source: str, base: str) -> dict:
     if trusted_queue_pull(client.request(f"repos/{repo}/pulls/{number}"), repo):
         return {"authorized": True, "scopes": ["affected"], "full": False}
     approved = bootstrap_authorizations(client, repo, number, run, identity)
+    receipt_sources = []
+    is_rerun = int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")) > 1
     name = f"ci-manual-authorization-{run_id}"
     artifacts = client.request(
         f"repos/{repo}/actions/artifacts?name={name}&per_page={PAGE_SIZE}"
@@ -675,12 +689,16 @@ def resolve(client, event: dict, *, source: str, base: str) -> dict:
                 and trusted_controller(client, repo, record, artifact)
             ):
                 approved.append(record)
+                # Bootstrap approvals do not have a verified controller artifact.
+                if is_rerun and "plan_sha256" in record:
+                    receipt_sources.append(receipt_handoff_source(record))
         except (ManualCIError, KeyError, TypeError, ValueError):
             continue  # Malformed or obsolete authorization never permits execution.
     return {
         "authorized": bool(approved),
         "scopes": sorted({scope for record in approved for scope in record["scopes"]}),
         "full": any(record["full"] for record in approved),
+        **({"receipt_sources": receipt_sources} if receipt_sources else {}),
     }
 
 
@@ -764,6 +782,18 @@ def latest_qualification_status(client, repo: str, head: str) -> dict:
     raise ManualCIError(
         "Could not establish the latest PR Qualification commit status."
     )
+
+
+def qualification_attempt_ready(
+    client, repo: str, head: str, run_id: int, attempt: int
+) -> bool:
+    status = latest_qualification_status(client, repo, head)
+    if not status:
+        # A new head cannot satisfy qualification until its publisher runs.
+        return attempt == 1
+    return status.get("state") == "pending" and status.get(
+        "target_url"
+    ) == qualification_status_url(repo, run_id, attempt)
 
 
 def write_qualification_status(client, repo: str, head: str, payload: dict) -> None:

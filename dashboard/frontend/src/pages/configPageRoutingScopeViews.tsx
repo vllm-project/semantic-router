@@ -338,8 +338,8 @@ export function TryPromptPanel({
             transition={{ duration: 0.3, ease }}
           >
             <Alert tone="warning" title="The Router is not answering">
-              {result?.warning || 'Live preview could not complete.'} Start the Router with{' '}
-              <span className="font-mono">vllm-sr serve</span>, then run the prompt again.
+              {result?.warning || 'Live preview could not complete.'} Run the prompt again once the
+              Router answers.
             </Alert>
           </motion.div>
         ) : result ? (

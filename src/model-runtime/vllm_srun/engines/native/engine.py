@@ -34,6 +34,7 @@ from ...plugins.base import (
     TreeBatch,
     TreeOutput,
 )
+from ...scheduler import yielding
 from ...scheduler.planner import padded
 from . import fast, models, quantized
 from . import threads as adaptive_threads
@@ -50,6 +51,7 @@ from .models.branch import (
     static_layout,
 )
 from .models.branch_cache import EncodedState, PackedAttention, branch_cached
+from .models.common import RMS_NORMS
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
@@ -167,7 +169,8 @@ class NativeEngineModel(EngineModel):
         self.gate = Gate()
         self.lm_head = language_model_head(backbone, spec)
         # generate runs on the request thread, forwards on the worker. One lock, so they never share the backbone.
-        self._backbone_lock = threading.Lock()
+        # A layer yield may reenter branch() on this same worker thread.
+        self._backbone_lock = threading.RLock()
         self.gated = (
             attach_gated(backbone, spec.backbone.gated, self.gate, self.device)
             if spec.backbone.gated
@@ -245,12 +248,16 @@ class NativeEngineModel(EngineModel):
             and self.kernels.select("geglu").variant == CONTIGUOUS
             and self._packed_invariant()
         )
+        normalize = self.kernels("rms_norm")
         for module in (
             *self.stacks().values(),
             *self.reduced.values(),
             *self.towers.values(),
         ):
             cast(models.Backbone, module).kernels = self.kernels
+            for norm in module.modules():
+                if isinstance(norm, RMS_NORMS):
+                    norm.normalize = normalize
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
@@ -797,6 +804,17 @@ class NativeEngineModel(EngineModel):
             exact=graphs is None,
             merged=one_mask,
         )
+        # A forward that may yield between layers runs eagerly, since a replay cannot stop
+        # (``scheduler.yielding``), on the bucket's layout, so it answers as the replay would;
+        # but where captures take FlashInfer's NVFP4 product, which rounds otherwise than the
+        # eager one (a last layer of few readout rows takes it too), a forward the graphs
+        # cover keeps its graph and does not pause.
+        flashinfer = "graphs" in self.fast.get("nvfp4_product", {})
+        pausing = yielding.active() and (
+            graphs is None or not flashinfer or shape.rows > graphs.max_tokens
+        )
+        if pausing:
+            graphs = None
         # The readout rows in the batch's order, so the forward's output needs no reordering.
         last = values["last"][:]
         for index, position in enumerate(order):
@@ -817,7 +835,8 @@ class NativeEngineModel(EngineModel):
         prefix_bytes = shape.state_rows * self._packed_bytes_per_row
         with torch.inference_mode(), self.autocast():
             if graphs is not None:
-                out = graphs.run(("branch", shape), inputs, forward, shape.rows)
+                with yielding.suspended():
+                    out = graphs.run(("branch", shape), inputs, forward, shape.rows)
             elif (
                 packed_cache is not None
                 and shape.merged
@@ -1442,6 +1461,17 @@ class NativeEngineModel(EngineModel):
         if self._lays_out_linears:
             lay_out_linears(module, self.linear.fn)
         return module
+
+    def stop_points(self) -> list[nn.Module]:
+        """Every layer of the stacks, towers and reduced copies: the children of their layer lists."""
+        layers = {
+            id(layer): layer
+            for stack in (*self._modules(), *self.reduced.values())
+            for module in stack.modules()
+            if isinstance(module, nn.ModuleList)
+            for layer in module
+        }
+        return list(layers.values())
 
     def close(self) -> None:
         self._state_cache = None

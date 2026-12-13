@@ -58,6 +58,8 @@ import {
   runHeadline,
 } from './insightsRunSupport'
 import type { RunSummary } from './insightsRunTypes'
+import { useAuthUser } from '../contexts/AuthContext'
+import { isViewOnly } from '../utils/accessControl'
 
 export function RunStatus({ run }: { run: Pick<RunSummary, 'outcome'> }) {
   const status = run.outcome.status
@@ -97,6 +99,7 @@ function taskHint(run: RunSummary): string | undefined {
 // when this tab opens, a page at a time, bounded by the time range.
 export default function InsightsRunsView() {
   const navigate = useNavigate()
+  const viewOnly = isViewOnly(useAuthUser())
   const [params, setParams] = useSearchParams()
   const labels = useModelLabels()
   const now = useNow(30_000)
@@ -424,6 +427,8 @@ export default function InsightsRunsView() {
                   </Button>
                 }
               />
+            ) : quiet && viewOnly ? (
+              <EmptyState compact icon={Bot} tone="blue" title="No agent runs yet" />
             ) : quiet ? (
               <EmptyState
                 compact

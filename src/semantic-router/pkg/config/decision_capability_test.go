@@ -9,7 +9,8 @@ import (
 // capabilityConfig is a configuration whose one systemone rule, probe, asks
 // question of deployment ("" asks the decision model, primary: vela3-fast).
 // remote is a systemone deployment that declares remoteTypes; kai serves
-// Decision 2.0 Kai, which answers choice, noul and score.
+// Decision 2.0 Kai, which answers choice, noul and score; vision serves
+// vela3-fast-vision, which answers choice and noul.
 func capabilityConfig(deployment, question, extra, label, remoteTypes string) string {
 	if deployment != "" {
 		deployment = "deployment: " + deployment
@@ -50,6 +51,10 @@ global:
         provider: model_runtime
         artifact: vllm-sr/Decision-2.0-Kai-0.6B
         device: cpu
+      vision:
+        provider: model_runtime
+        artifact: vllm-sr/vela3-fast-vision
+        device: cpu
 `, deployment, question, extra, label, remoteTypes)
 }
 
@@ -86,6 +91,10 @@ func TestQuestionTheDeploymentCannotAnswerFailsAtLoad(t *testing.T) {
 			path + `span_required: resolves to deployment "kai", which cannot answer span questions`,
 		},
 		{
+			"score on vela3-fast-vision", SystemOneQuestionScore, "vision", "choice, noul, score",
+			path + `question_type_unsupported: resolves to deployment "vision", which answers choice, noul questions and cannot answer score questions`,
+		},
+		{
 			"set on a deployment that answers neither set nor noul", SystemOneQuestionSet, "remote", "choice, score",
 			path + `question_type_unsupported: resolves to deployment "remote", which answers choice, score questions and cannot answer set questions`,
 		},
@@ -118,6 +127,9 @@ func TestQuestionTheDeploymentAnswersLoads(t *testing.T) {
 		{"score on Decision 2.0", SystemOneQuestionScore, "kai", "choice, noul"},
 		{"span on vela3-fast", SystemOneQuestionSpan, "", "choice, noul"},
 		{"set on vela3-fast, asked as nouls", SystemOneQuestionSet, "", "choice, noul"},
+		{"choice on vela3-fast-vision", SystemOneQuestionChoice, "vision", "choice, noul"},
+		{"noul on vela3-fast-vision", SystemOneQuestionNoul, "vision", "choice, noul"},
+		{"set on vela3-fast-vision, asked as nouls", SystemOneQuestionSet, "vision", "choice, noul"},
 		{"set on a remote deployment that answers noul", SystemOneQuestionSet, "remote", "choice, noul, score"},
 		{"choice on a remote deployment that declares it", SystemOneQuestionChoice, "remote", "choice"},
 	} {
