@@ -53,6 +53,7 @@ _NORMALIZATION_DESCRIPTIONS = {
     "hybrid": "linear_clamped logprob and one_minus_exp margin",
 }
 _HYBRID_WEIGHT_FIELDS = ("logprob_weight", "margin_weight")
+_WEIGHT_SUM_TOLERANCE = 1e-9
 
 
 def runtime_normalization(method: str) -> dict[str, Any]:
@@ -471,7 +472,7 @@ def _validate_hybrid_weights(weights: Any, method: str) -> None:
                 "the runtime treats 0 as the 0.5 default"
             )
     total = float(weights["logprob_weight"]) + float(weights["margin_weight"])
-    if abs(total - 1.0) > 1e-9:
+    if abs(total - 1.0) > _WEIGHT_SUM_TOLERANCE:
         raise ConfidenceCalibrationError(f"hybrid_weights must sum to 1, got {total:g}")
 
 

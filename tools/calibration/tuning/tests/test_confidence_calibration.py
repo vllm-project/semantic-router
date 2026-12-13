@@ -478,7 +478,7 @@ def test_margin_method_requires_avg_margin(tmp_path: Path):
     small_path.write_text(json.dumps(small), encoding="utf-8")
 
     with pytest.raises(
-        ConfidenceCalibrationError, match="c1.avg_margin must be numeric"
+        ConfidenceCalibrationError, match=r"c1\.avg_margin must be numeric"
     ):
         load_confidence_inputs(manifest_path)
 

@@ -40,6 +40,8 @@ ANSWER_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SPLITS = ("train", "calibration", "held_out")
+# A margin compares the first two alternatives of each token.
+MARGIN_TOP_LOGPROBS = 2
 ERROR_SNIPPET_HALF = 120
 ERROR_SNIPPET_LIMIT = ERROR_SNIPPET_HALF * 2
 
@@ -146,7 +148,8 @@ def _call_model(
     if include_logprobs:
         # The margin methods compare each token with its nearest alternative,
         # so they need the top two candidates, as the runtime requests.
-        payload.update({"logprobs": True, "top_logprobs": 2 if include_margin else 0})
+        top_logprobs = MARGIN_TOP_LOGPROBS if include_margin else 0
+        payload.update({"logprobs": True, "top_logprobs": top_logprobs})
 
     last_error: Exception | None = None
     for attempt in range(retries + 1):
@@ -265,11 +268,11 @@ def _extract_avg_margin(choice: Mapping[str, Any], message: Mapping[str, Any]) -
             )
             if (
                 not isinstance(alternatives, list)
-                or len(alternatives) < 2
+                or len(alternatives) < MARGIN_TOP_LOGPROBS
                 or not all(
                     isinstance(alternative, Mapping)
                     and isinstance(alternative.get("logprob"), (int, float))
-                    for alternative in alternatives[:2]
+                    for alternative in alternatives[:MARGIN_TOP_LOGPROBS]
                 )
             ):
                 raise ValueError(
@@ -600,7 +603,9 @@ def _build_manifest(
             "enable_thinking": False,
             "small_logprobs": {
                 "enabled": True,
-                "top_logprobs": 2 if args.method in METHODS_WITH_MARGIN else 0,
+                "top_logprobs": (
+                    MARGIN_TOP_LOGPROBS if args.method in METHODS_WITH_MARGIN else 0
+                ),
             },
             "retries": args.retries,
             "max_concurrency": args.max_concurrency,
