@@ -13,8 +13,8 @@ from .api_registry import (
     DEFAULT_LISTENER_APIS,
     LISTENER_SCHEMAS,
     SCHEMAS,
-    UPSTREAM_ONLY,
     canonical_api,
+    canonical_listener_api,
     upstream_schema,
 )
 from .api_registry import SETTINGS as API_SETTINGS
@@ -369,12 +369,10 @@ class Listener(BaseModel):
         resolved: dict[str, ListenerAPI] = {}
         named: dict[str, str] = {}
         for key in sorted(apis):
-            name = canonical_api(key)
-            if name in UPSTREAM_ONLY:
-                raise ValueError(
-                    f"apis.{key}: the {name} API is upstream-only: name it in "
-                    "providers.models[].api_format, not in listeners[].apis"
-                )
+            try:
+                name = canonical_listener_api(key)
+            except ValueError as error:
+                raise ValueError(f"apis.{key}: {error}") from None
             if name in named:
                 first, second = named[name], key
                 if first == name:

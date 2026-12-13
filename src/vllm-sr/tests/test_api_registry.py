@@ -16,6 +16,7 @@ from cli.api_registry import (  # noqa: E402
     SCHEMAS,
     accepted_names,
     canonical_api,
+    listener_api_names,
     listener_names,
     upstream_schema,
 )
@@ -91,3 +92,26 @@ def test_embeddings_is_an_api_format_but_not_a_listener_api():
     with pytest.raises(ValidationError, match="the embeddings API is upstream-only"):
         Listener(name="public", port=8000, apis={"embeddings": {}})
     assert "embeddings" not in Listener(name="public", port=8000).served_apis()
+
+
+def test_an_unknown_listener_api_lists_only_listener_apis():
+    # The Go validator lists the same names: every API a listener can serve.
+    with pytest.raises(ValidationError) as error:
+        Listener(name="public", port=8000, apis={"realtime": {}})
+    message = str(error.value)
+    assert (
+        "apis.realtime: api 'realtime' is not supported; the apis are "
+        "chat_completions, responses, messages, images, speech, systemone "
+        "(openai and anthropic are aliases of chat_completions and messages)" in message
+    )
+    assert listener_api_names() == (
+        "chat_completions",
+        "responses",
+        "messages",
+        "images",
+        "speech",
+        "systemone",
+    )
+    # A provider model's api_format still lists every API, embeddings included.
+    with pytest.raises(ValidationError, match="speech, embeddings, systemone"):
+        Model.model_validate({"name": "m", "api_format": "realtime"})

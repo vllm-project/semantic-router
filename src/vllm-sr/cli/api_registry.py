@@ -59,6 +59,11 @@ def listener_names() -> tuple[str, ...]:
     return tuple(name for name in accepted_names() if name not in UPSTREAM_ONLY)
 
 
+def listener_api_names() -> tuple[str, ...]:
+    """The APIs a listener can serve, by name (no aliases), as the Go validator lists them."""
+    return tuple(name for name in API_NAMES if name not in UPSTREAM_ONLY)
+
+
 def canonical_api(name: str) -> str:
     """The API a name or alias names; ValueError for neither."""
     if name in API_NAMES:
@@ -69,6 +74,23 @@ def canonical_api(name: str) -> str:
         f"api {name!r} is not supported; the apis are {', '.join(API_NAMES)} "
         f"(openai and anthropic are aliases of chat_completions and messages)"
     )
+
+
+def canonical_listener_api(name: str) -> str:
+    """The API a listeners[].apis key names; ValueError, listing only the APIs a listener serves, for a name
+    that is no API (as the Go validator does), and a dedicated one for an upstream-only API.
+    """
+    if name not in listener_names() and name not in UPSTREAM_ONLY:
+        raise ValueError(
+            f"api {name!r} is not supported; the apis are {', '.join(listener_api_names())} "
+            f"(openai and anthropic are aliases of chat_completions and messages)"
+        )
+    api = ALIASES.get(name, name)
+    if api in UPSTREAM_ONLY:
+        raise ValueError(
+            f"the {api} API is upstream-only: name it in providers.models[].api_format, not in listeners[].apis"
+        )
+    return api
 
 
 def upstream_schema(api: str, schema: str | None) -> str:

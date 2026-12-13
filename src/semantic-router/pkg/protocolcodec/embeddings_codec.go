@@ -244,41 +244,20 @@ func embeddingsResponseBypassError() error {
 	return unsupportedDownstreamTranslation(fmt.Errorf("embeddings responses bypass the neutral response"))
 }
 
-// DecodeTransportError reads the OpenAI error envelope. vLLM sends the HTTP
-// status as a numeric code, so code is read raw and only a string code is
-// kept; the backend's message is kept either way.
-func (EmbeddingsCodec) DecodeTransportError(body []byte, _ llmprotocol.Policy) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
-	var wire struct {
-		Error *struct {
-			Message string          `json:"message"`
-			Code    json.RawMessage `json:"code"`
-		} `json:"error"`
-	}
-	if len(bytes.TrimSpace(body)) > 0 {
-		if err := json.Unmarshal(body, &wire); err != nil {
-			return llmprotocol.TransportError{}, nil, invalidUpstreamResponse(err)
-		}
-	}
-	message := "embeddings service returned an error"
-	code := "embeddings_upstream_error"
-	if wire.Error != nil {
-		if wire.Error.Message != "" {
-			message = wire.Error.Message
-		}
-		var stringCode string
-		if json.Unmarshal(wire.Error.Code, &stringCode) == nil && stringCode != "" {
-			code = stringCode
-		}
-	}
-	return llmprotocol.TransportError{
-		Error: llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, message, nil),
-	}, nil, nil
+// DecodeTransportError reads the OpenAI error envelope with the same
+// helper as the Chat and Responses codecs, so policy checks, numeric HTTP
+// status codes (vLLM) and auth or rate-limit categories are handled alike.
+func (EmbeddingsCodec) DecodeTransportError(
+	body []byte,
+	policy llmprotocol.Policy,
+) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
+	return decodeOpenAITransportError(body, policy, llmprotocol.OpenAIEmbeddingsV1)
 }
 
 // EncodeTransportError uses the OpenAI error envelope, which is what
 // Embeddings API clients expect.
-func (EmbeddingsCodec) EncodeTransportError(err llmprotocol.TransportError) []byte {
-	return ImagesCodec{}.EncodeTransportError(err)
+func (EmbeddingsCodec) EncodeTransportError(transportError llmprotocol.TransportError) []byte {
+	return encodeOpenAITransportError(transportError)
 }
 
 // Embeddings responses are never streamed; the stubs satisfy the codec
