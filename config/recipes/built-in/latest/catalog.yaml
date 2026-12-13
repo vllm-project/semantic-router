@@ -2313,6 +2313,52 @@ providers:
     status: fixture_verified
     verified_at: '2026-09-04'
   models:
+  - catalog: openai/gpt-6.3-astra
+    relationship: first_party
+    id: gpt-6.3-astra
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    reasoning_modes:
+    - enabled
+    reasoning_efforts:
+    - low
+    - medium
+    - high
+    - xhigh
+    - max
+    pricing:
+      currency: USD
+      prompt_per_1m: 8.0
+      cached_input_per_1m: 0.4
+      cache_write_per_1m: 10.0
+      completion_per_1m: 40.0
+    restrictions:
+      tools_protocols:
+      - openai/responses@1
+      long_context_pricing:
+        input_threshold_tokens: 272000
+        prompt_multiplier: 2.0
+        cached_input_multiplier: 2.0
+        cache_write_multiplier: 2.0
+        completion_multiplier: 1.5
+      unsupported_request_fields:
+        openai/chat-completions@1:
+        - temperature
+        - top_p
+        - top_logprobs
+        - logprobs
+        openai/responses@1:
+        - temperature
+        - top_p
+        - top_logprobs
+      unsupported_include_values:
+      - message.output_text.logprobs
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-13'
+      source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
   - catalog: openai/gpt-6.2-astra
     relationship: first_party
     id: gpt-6.2-astra
@@ -10018,6 +10064,50 @@ models:
   - dense
   - efficient
   released_at: '2025-12-08'
+- id: openai/gpt-6.3-astra
+  display_name: GPT-6.3 Astra
+  description: OpenAI flagship reasoning model for complex coding, visual design, and research.
+  kind: physical
+  publisher: OpenAI
+  presentation:
+    logo: package:openai
+    monogram: O
+    monochrome: true
+  distribution:
+    type: proprietary_api
+    source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  family: gpt-6.3
+  lifecycle: active
+  limits:
+    context_window_size: 1050000
+    max_output_tokens: 128000
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    output:
+    - text
+  reasoning_family: gpt-6-astra
+  verification:
+    authority: OpenAI
+    status: claimed
+    verified_at: '2026-12-13'
+    source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  tags:
+  - frontier
+  - proprietary
+  - agentic
+  released_at: '2026-12-11'
+  knowledge_cutoff: '2026-05-18'
 - id: openai/gpt-6.2-astra
   display_name: GPT-6.2 Astra
   description: Multimodal reasoning model for complex software, computer-use, and document tasks.
@@ -12902,6 +12992,23 @@ benchmarks:
   - id: independent-agent
     display_name: Independent agent run
     description: Independently measured full 66-task Terminal-Bench 4.0 pass@1, with the agent, repeat count, and constraints
+      retained on the evaluation record.
+  metrics:
+  - id: resolved
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: harbor/terminal-bench@4.1.0
+  display_name: Terminal-Bench 4.1
+  domain: agentic_systems
+  source: https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0
+  default_profile: independent-agent
+  profiles:
+  - id: independent-agent
+    display_name: Independent agent run
+    description: Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints
       retained on the evaluation record.
   metrics:
   - id: resolved
@@ -33708,6 +33815,160 @@ evaluations:
     provenance: vendor_claimed
     verification: claimed
     source: https://huggingface.co/nvidia/Nemotron-Cascade-8B/blob/276a779fe0c1fe2d63a68fd573fec7b4b0a1907e/README.md
+    redistributable: true
+- id: independent/gpt-6-3-astra-xhigh-gdp-pdf@1.0.0
+  model: openai/gpt-6.3-astra
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: GPT-6.3 Astra (Xhigh)
+    source_model_slug: gpt-6-3-astra-xhigh
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.332
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gpt-6-3-astra
+    redistributable: true
+- id: independent/gpt-6-3-astra-xhigh-terminal-bench@4.1.0
+  model: openai/gpt-6.3-astra
+  benchmark: harbor/terminal-bench@4.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: GPT-6.3 Astra (Xhigh)
+    source_model_slug: gpt-6-3-astra-xhigh
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/terminalbench-4-1
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.666666666666667
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gpt-6-3-astra
+    redistributable: true
+- id: independent/gpt-6-3-astra-xhigh-briefcase@1.1.0
+  model: openai/gpt-6.3-astra
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: GPT-6.3 Astra (Xhigh)
+    source_model_slug: gpt-6-3-astra-xhigh
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1690.92
+    elo_lower: 1680.46
+    elo_upper: 1701.39
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gpt-6-3-astra
+    redistributable: true
+- id: independent/gpt-6-3-astra-xhigh-omniscience@1.1.0
+  model: openai/gpt-6.3-astra
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: GPT-6.3 Astra (Xhigh)
+    source_model_slug: gpt-6-3-astra-xhigh
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.6516666666666666
+    net_score: 44.9
+    hallucination_rate: 0.5818181818181818
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gpt-6-3-astra
+    redistributable: true
+- id: independent/gpt-6-3-astra-xhigh-hle-diamond@1.0.0
+  model: openai/gpt-6.3-astra
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: xhigh
+  subject:
+    source_model: GPT-6.3 Astra (Xhigh)
+    source_model_slug: gpt-6-3-astra-xhigh
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.691
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gpt-6-3-astra
     redistributable: true
 - id: arc-prize/gpt-6-2-astra-xhigh-arc-agi-1@1.0.0
   model: openai/gpt-6.2-astra
