@@ -392,6 +392,7 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 			history.inputModality.ImageContentCount += counts.ImageContentCount
 			history.inputModality.AudioContentCount += counts.AudioContentCount
 			history.inputModality.VideoContentCount += counts.VideoContentCount
+			history.inputModality.FileContentCount += counts.FileContentCount
 			if text != "" {
 				history.inputModality.TextContentCount++
 			}
@@ -420,6 +421,7 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 	}
 	history.routingInput = routing.Outcome()
 	history.conversationFacts.FailedToolResults = toolFailures.count.Failed
+	history.conversationFacts.TurnOutcome = toolFailures.outcomes.Outcome()
 
 	return history
 }
@@ -445,19 +447,22 @@ func observeIntentLastToolCalls(facts *classification.ConversationFacts, newTurn
 	}
 }
 
-// intentToolFailures counts failed tool results as live routing counts them
-// in a Chat Completions request: a user message starts a new turn, and a
-// tool message is read with the call it answers.
+// intentToolFailures counts failed tool results, and reads the turn's
+// outcome, as live routing does in a Chat Completions request: a user message
+// starts a new turn, and a tool message is read with the call it answers.
 type intentToolFailures struct {
-	count classification.ToolFailureCount
-	calls map[string]*llmprotocol.ToolCall
+	count    classification.ToolFailureCount
+	outcomes classification.TurnOutcomeScan
+	calls    map[string]*llmprotocol.ToolCall
 }
 
 func (f *intentToolFailures) observe(role string, msg IntentMessage, text string) {
 	switch role {
 	case "user":
 		f.count = classification.ToolFailureCount{}
+		f.outcomes.User(text, false)
 	case "assistant":
+		f.outcomes.Assistant()
 		for _, raw := range msg.ToolCalls {
 			var call struct {
 				ID       string `json:"id"`
@@ -471,6 +476,7 @@ func (f *intentToolFailures) observe(role string, msg IntentMessage, text string
 		}
 	case "tool":
 		f.count.Observe(classification.ToolResultStatusOf(llmprotocol.OpenAIChatV1, f.calls[msg.ToolCallID], nil, text))
+		f.outcomes.ToolResult(text)
 	}
 }
 
@@ -654,8 +660,8 @@ func intentMessageImages(raw json.RawMessage) []string {
 	return images
 }
 
-// countIntentMessageModalities counts image, audio, and video content parts in
-// a message using the shared part-type table in
+// countIntentMessageModalities counts image, audio, video, and file content
+// parts in a message using the shared part-type table in
 // config.InputModalityForContentPartType. Text presence is tracked by the
 // caller from extracted text so plain string content counts too;
 // TextContentCount is never set here.
@@ -682,6 +688,8 @@ func countIntentMessageModalities(raw json.RawMessage) classification.InputModal
 			counts.AudioContentCount++
 		case config.InputModalityVideo:
 			counts.VideoContentCount++
+		case config.InputModalityFile:
+			counts.FileContentCount++
 		}
 	}
 	return counts

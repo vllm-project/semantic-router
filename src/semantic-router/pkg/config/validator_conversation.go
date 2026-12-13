@@ -2,7 +2,10 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
+	"strings"
 )
 
 var validConversationFeatureTypes = map[string]bool{
@@ -23,7 +26,10 @@ var validConversationSourceTypes = map[string]bool{
 	"session_history_tokens": true,
 	"failed_tool_result":     true,
 	"invalid_tool_call":      true,
+	"failed_test_result":     true,
+	"interrupted_turn":       true,
 	"last_tool_call":         true,
+	"repeated_instruction":   true,
 }
 
 var validConversationSourceRoles = map[string]bool{
@@ -57,7 +63,8 @@ func ValidateConversationRuleContract(rule ConversationRule) error {
 		return fmt.Errorf("unsupported feature.type %q; valid types: count, exists", rule.Feature.Type)
 	}
 	if !validConversationSourceTypes[rule.Feature.Source.Type] {
-		return fmt.Errorf("unsupported feature.source.type %q; valid types: message, tool_definition, tool_choice_required, tool_choice_none, assistant_tool_call, assistant_tool_cycle, active_tool_loop, flow_tool_state, failed_tool_result, invalid_tool_call, last_tool_call", rule.Feature.Source.Type)
+		return fmt.Errorf("unsupported feature.source.type %q; valid types: %s", rule.Feature.Source.Type,
+			strings.Join(slices.Sorted(maps.Keys(validConversationSourceTypes)), ", "))
 	}
 	if err := validateLastToolCallSource(rule.Feature.Source); err != nil {
 		return err

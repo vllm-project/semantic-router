@@ -290,6 +290,73 @@ func TestLiveAndPreviewEstimateWithinTheEffectiveOutputBudget(t *testing.T) {
 	}
 }
 
+// Live selection and Preview price the request's input without its output
+// limit: the window filters count the limit with the input, but the estimate
+// already prices the expected output, so a larger max_tokens leaves the
+// estimated cost of the same prompt unchanged.
+func TestLiveAndPreviewPriceTheInputWithoutTheOutputLimit(t *testing.T) {
+	yaml := strings.ReplaceAll(strings.Replace(budgetEstimatesYAML, "{{plugins}}", "", 1),
+		"completion_per_1m: ", "prompt_per_1m: ")
+	cfg, err := config.ParseYAMLBytes([]byte(yaml))
+	require.NoError(t, err)
+	costs := map[string][]float64{}
+	for _, limit := range []string{"", `"max_tokens":256,`, `"max_tokens":16384,`} {
+		body := `{"model":"vllm-sr/auto",` + limit + `"messages":[{"role":"user","content":"Summarize the plot of Hamlet."}]}`
+		for name, trace := range liveAndPreviewTraces(t, cfg, body) {
+			require.NotNil(t, trace, name)
+			require.NotNil(t, trace.Estimates, name)
+			for _, estimate := range trace.Estimates.Candidates {
+				require.Equal(t, selectiontrace.EstimateAvailable, estimate.Status, "%s: %+v", name, estimate)
+				require.NotNil(t, estimate.EstimatedCost, name)
+				key := name + "/" + estimate.Candidate.Model
+				costs[key] = append(costs[key], *estimate.EstimatedCost)
+			}
+		}
+	}
+	require.Len(t, costs, 4)
+	for key, values := range costs {
+		require.Len(t, values, 3, key)
+		// The prompt is a few dozen tokens at $1,000 or $4,000 per million.
+		require.Greater(t, values[0], 0.0, key)
+		require.Less(t, values[0], 0.5, key)
+		require.InDelta(t, values[0], values[1], 1e-12, key)
+		require.InDelta(t, values[0], values[2], 1e-12, key)
+	}
+}
+
+// liveAndPreviewTraces routes one request body live and through Preview and
+// returns both selection traces after checking that they chose alike.
+func liveAndPreviewTraces(t *testing.T, cfg *config.RouterConfig, body string) map[string]*selectiontrace.MultiFactorObjective {
+	t.Helper()
+	decider := &estimateDecider{success: map[string]float64{"small": .6, "large": .8}}
+	cards, err := prepareDecisionSelectionCards(cfg, decider)
+	require.NoError(t, err)
+	router := &OpenAIRouter{Config: cfg, CredentialResolver: newTestCredentialResolver(cfg), decisionDecider: decider, decisionCards: cards}
+	classifier, err := classification.NewClassifier(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = classifier.Close() })
+	router.Classifier = classifier
+
+	ctx := &RequestContext{Headers: map[string]string{}}
+	require.NoError(t, router.processRequestHeaders(NewMockStream(nil), newRequestHeaders("POST", "/v1/chat/completions"), ctx))
+	stream := NewMockStream(nil)
+	require.NoError(t, router.processRequestBody(stream, &ext_proc.ProcessingRequest_RequestBody{
+		RequestBody: &ext_proc.HttpBody{Body: []byte(body), EndOfStream: true},
+	}, ctx))
+	require.NotEmpty(t, stream.Responses)
+	require.Nil(t, stream.Responses[len(stream.Responses)-1].GetImmediateResponse())
+
+	service := services.NewClassificationService(classifier, cfg)
+	service.SetEvalModelSelector(router)
+	var request services.IntentRequest
+	require.NoError(t, json.Unmarshal([]byte(body), &request))
+	preview, err := service.ClassifyIntentForEval(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
+	require.Equal(t, ctx.VSRSelectedModel, preview.SelectedModel)
+	return map[string]*selectiontrace.MultiFactorObjective{"live": ctx.VSRSelectionTrace, "preview": preview.SelectionTrace}
+}
+
 // In apply mode, live selection and Preview choose with the estimates. The
 // estimating model answers 512 expected tokens for both candidates within a
 // 1,024-token budget, so small costs $0.512 at P(success) 0.6 and large

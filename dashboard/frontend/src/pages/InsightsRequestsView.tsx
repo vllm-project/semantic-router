@@ -128,6 +128,8 @@ import { useSessionRun } from './insightsRunsData'
 import { getRunPath, oneLine, runHeadline } from './insightsRunSupport'
 import { SessionChoice } from './InsightsSessionChoice'
 import { useSessionScope } from './insightsSessionScope'
+import { useAuthUser } from '../contexts/AuthContext'
+import { isViewOnly } from '../utils/accessControl'
 
 const InsightsCharts = lazy(() => import('../components/InsightsCharts'))
 const InsightsSessionsView = lazy(() => import('./InsightsSessionsView'))
@@ -138,8 +140,8 @@ const VIEW_KEY = 'vsr-requests-view'
 type RequestsViewMode = 'requests' | 'sessions'
 
 const VIEW_OPTIONS: { value: RequestsViewMode; label: string }[] = [
-  { value: 'requests', label: 'Requests' },
-  { value: 'sessions', label: 'Sessions' },
+  { value: 'requests', label: 'List' },
+  { value: 'sessions', label: 'By session' },
 ]
 
 function readViewMode(params: URLSearchParams): RequestsViewMode {
@@ -620,6 +622,7 @@ function windowNote(data: {
 
 export default function InsightsRequestsView() {
   const navigate = useNavigate()
+  const viewOnly = isViewOnly(useAuthUser())
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => readRequestFilters(params), [params])
   const page = readPage(params)
@@ -1044,7 +1047,7 @@ export default function InsightsRequestsView() {
                 onClick={() => navigate(getRunPath(scopedFilters.session))}
               >
                 <Bot />
-                Open run
+                Open session
               </Button>
             }
           />
@@ -1151,7 +1154,9 @@ export default function InsightsRequestsView() {
                 </>
               )}
               empty={
-                onboarding ? (
+                onboarding && viewOnly ? (
+                  <EmptyState compact icon={ListTree} tone="blue" title="No requests yet" />
+                ) : onboarding ? (
                   <EmptyState
                     compact
                     icon={ListTree}

@@ -116,12 +116,19 @@ func (d *systemOneDeployment) exchanger() systemonecodec.Exchange {
 		Policy:         systemonecodec.Policy{StripUnsupported: true, Presets: CanonicalPreset},
 		MaxConcurrency: d.maxConcurrency,
 		Send:           d.exchangeCall,
+		BatchDisabled:  &d.batchDisabled,
 		Observer: systemonecodec.Observer{
 			Diagnostics: d.recordDiagnostics,
 			Retried: func(question, questionError string) {
 				systemOneRetries.WithLabelValues(d.name).Inc()
 				logging.ComponentDebugEvent("model_runtime", "systemone_question_retried", map[string]interface{}{
 					"deployment": d.name, "question": question, "question_error": questionError,
+				})
+			},
+			BatchUnavailable: func() {
+				logging.ComponentWarnEvent("model_runtime", "systemone_batch_unavailable", map[string]interface{}{
+					"deployment": d.name, "schema": string(d.schemaID()),
+					"reason": "batch endpoint missing; asking one request per state",
 				})
 			},
 			Replied: func(reply systemonecodec.WireReply, err error, elapsed time.Duration) {

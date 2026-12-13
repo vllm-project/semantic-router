@@ -1,0 +1,23 @@
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIServiceBackend
+metadata:
+  name: vllm-llama3-8b-instruct
+  namespace: default
+spec:
+  schema:
+    name: OpenAI
+  backendRef:
+    name: vllm-llama3-8b-instruct
+    kind: Backend
+    group: gateway.envoyproxy.io
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: vllm-llama3-8b-instruct
+  namespace: default
+spec:
+  endpoints:
+    - fqdn:
+        hostname: looper-provider-mocker.default.svc.cluster.local
+        port: 8000

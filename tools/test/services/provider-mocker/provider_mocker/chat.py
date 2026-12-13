@@ -11,6 +11,8 @@ from . import (
     held_stream,
     ollama_fixture,
     openrouter_fixture,
+    signed_tool_call_fixture,
+    stall_after_role,
     vllm_fixture,
     workflow_chat,
 )
@@ -89,6 +91,24 @@ async def chat_completions(request: Request):
     scenario_response = await respond_to_scenario(request, req, created_ts)
     if scenario_response is not None:
         return scenario_response
+    if stall_after_role.stalls(req):
+        return StreamingResponse(
+            stall_after_role.stalled_reply(req, created_ts),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+    if chat_contains(req, signed_tool_call_fixture.MARKER):
+        if signed_tool_call_fixture.follow_up(
+            req
+        ) and not signed_tool_call_fixture.signatures_intact(req):
+            return signed_tool_call_fixture.missing_signature_response()
+        if req.stream:
+            return StreamingResponse(
+                signed_tool_call_fixture.streamed_reply(req, created_ts),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            )
+        return signed_tool_call_fixture.buffered_reply(req, created_ts)
     if chat_contains(req, openrouter_fixture.MARKER) or chat_contains(
         req, openrouter_fixture.REASONING_MARKER
     ):

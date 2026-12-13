@@ -50,6 +50,7 @@ global:
         provider: model_runtime
         artifact: vllm-sr/vela3-fast
         device: cpu
+        timeout_ms: 3000
 ```
 
 Failover runs after a transport failure, an attempt timeout, HTTP 429 or 5xx,
@@ -61,7 +62,8 @@ cycles prevent the configuration from loading.
 
 The rule's `timeout_ms`, when set, caps the whole chain (the shortest when
 rules share a call). The stage's deadline still applies. Each target has its
-own `timeout_ms` (1000 ms when unset), bounded by the time left. An opted-in
+own `timeout_ms` (1000 ms when unset), bounded by the time left; a worker the
+Router starts takes it for its failover attempts only. An opted-in
 signal tries the next target rather than waiting for capacity on a 429. If the
 chain cannot answer, the rule's normal error policy still applies.
 

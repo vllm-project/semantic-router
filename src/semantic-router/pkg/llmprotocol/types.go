@@ -5,6 +5,7 @@ package llmprotocol
 
 import (
 	"encoding/json"
+	"math"
 	"time"
 )
 
@@ -154,9 +155,16 @@ type Message struct {
 	Name            string // Chat Completions participant name; formats without one drop it.
 	// WithToolResults marks user content the client sent in the same message
 	// as tool results, which decoding splits into a message of its own: text
-	// next to an Anthropic tool_result block. It continues the tool loop
-	// rather than starting a user turn. It is not a wire field.
+	// next to an Anthropic tool_result block. Decoding also sets it on a
+	// ToolResultMedia message. It continues the tool loop rather than
+	// starting a user turn. It is not a wire field.
 	WithToolResults bool `json:",omitempty"`
+	// ToolResultMedia marks a user message that only carries a tool result's
+	// media: a client whose format cannot put an image or a file in a tool
+	// result sends it in a user message right after the tool results
+	// (MarkToolResultMedia). Its text is the client's label for the media,
+	// not the user's, and it opens no turn. It is not a wire field.
+	ToolResultMedia bool `json:",omitempty"`
 	// SourcePosition is the client message this one was decoded from, counted
 	// from one, so a refusal can name the client's own field. Only Anthropic
 	// Messages decoding sets it; zero means unknown, as for a message the
@@ -381,6 +389,9 @@ type Request struct {
 	// PromptCacheKey is an OpenAI cache-routing hint. It never changes model
 	// output, but targets that cannot carry it must reject it, not drop it.
 	PromptCacheKey string
+	// PromptCacheRetention is an OpenAI prompt-cache retention hint, in_memory
+	// or 24h. Like PromptCacheKey it never changes model output.
+	PromptCacheRetention string
 	// ExtensionFields holds operator-whitelisted top-level request members
 	// the wire format does not declare (Policy.AllowedRequestExtensions),
 	// captured opaquely at ingress. Same-format dispatch merges them back;
@@ -442,6 +453,21 @@ type Usage struct {
 	InputTotal        TokenCount
 	OutputTotal       TokenCount
 	Total             TokenCount
+	// BilledCost is what the provider charged for the call, as a gateway that
+	// bills per call reports it beside the token counts, in the currency it
+	// bills in. It is never derived from the token counts; nil when none was
+	// reported.
+	BilledCost *float64
+}
+
+// ProviderBilledCost reads a provider's reported charge for a call. A
+// negative or non-finite amount is no charge the Router can use.
+func ProviderBilledCost(amount *float64) *float64 {
+	if amount == nil || *amount < 0 || math.IsNaN(*amount) || math.IsInf(*amount, 0) {
+		return nil
+	}
+	value := *amount
+	return &value
 }
 
 type UsageState string
@@ -460,7 +486,11 @@ type Response struct {
 	// Alternatives preserves additional, ordered model choices when a source
 	// format supports them. A target that cannot represent alternatives must
 	// apply the configured lossy policy; it may never silently pick one.
-	Alternatives        [][]OutputItem
+	Alternatives [][]OutputItem
+	// AlternativeStopReasons follows Alternatives in order. Chat encoding uses
+	// StopReason for any missing or empty entry.
+	AlternativeStopReasons []StopReason
+
 	StopReason          StopReason
 	SourceStopReason    string
 	MatchedStopSequence string

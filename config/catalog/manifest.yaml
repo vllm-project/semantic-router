@@ -5,10 +5,10 @@ release: unreleased
 compatibility:
   cli:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   router:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   config_schema: v0.5
   required_features:
     - entrypoints

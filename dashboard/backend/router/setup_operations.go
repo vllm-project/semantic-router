@@ -112,7 +112,9 @@ var setupActivateOperation = apicontract.Operation{
 			"Config saved and activation recorded. message says whether an attached `vllm-sr serve` is starting the stack " +
 				"or the user must run `vllm-sr serve`; Envoy starts only in stacks that run it",
 		),
-		http.StatusAccepted:   apicontract.JSONResponse[handlers.SetupActivateResponse]("Config saved to the Kubernetes ConfigMap; a rollout applies it"),
+		http.StatusAccepted: apicontract.JSONResponse[handlers.SetupActivateResponse](
+			"Config saved to the Kubernetes ConfigMap; a rollout, or the kubelet sync with configMap.liveReload, applies it",
+		),
 		http.StatusBadRequest: apicontract.TextResponse("The setup config is unavailable or the candidate is invalid"),
 		http.StatusForbidden: apicontract.EitherResponse(
 			"JSON when the Dashboard is read-only (error readonly_mode); text when the caller lacks the permission, "+

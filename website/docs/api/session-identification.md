@@ -29,10 +29,22 @@ main thread and its side calls, such as a title request, keep separate models.
 Send `x-conversation-id` when your harness tracks its conversations: it
 replaces the fingerprint and survives a change to the conversation's opening,
 such as compaction. Replay reports a fingerprinted conversation with the
-identity source `message_hash`.
+identity source `message_hash`. Codex names its conversations: its `thread-id`
+replaces the fingerprint the same way. On `/v1/responses` a request that
+carries its whole conversation, with no `previous_response_id` and
+`store: false` as Codex sends it, or `store` left unset, is named the same
+way. A request whose turns are tied by stored responses is named by the root
+of that lineage instead: a request with `store: true` by the response it
+creates, and a `previous_response_id` continuation by the first response of
+the stored chain the Router reads for it. Every request of a chain then shares
+the chain's key, keyed with `USER_SCOPE_NAMESPACE_SECRET` as the fingerprint
+is, and never stands in for a session id. Replay reports it with the identity
+source `response_chain`.
 
 Without the session header the request still routes, but protection does not
-retain a model.
+retain a model, unless `identity.synthesize: conversation_start` keys it on
+its conversation (see
+[Protection](../tutorials/learning/protection#keep-a-sessionless-conversation)).
 
 An agent harness that delegates work to subagents can also name each agent.
 Protection then holds each named agent on its own model inside the session,
@@ -46,9 +58,16 @@ configured, because protection reads what they send:
 | Codex CLI | `session-id` | `thread-id`; on a root thread it equals `session-id` |
 | OpenCode | `x-session-id`, a `session_id_headers` default; on a subagent's calls `x-parent-session-id` | on a subagent's calls, its own session in `x-session-id` |
 | Pi, with the provider `vllm-sr connect pi` writes, and the VS Code extension | `x-session-id`, a `session_id_headers` default | none |
+| LiteLLM session convention (for example, OpenHands SDK) | `x-litellm-session-id`, a `session_id_headers` default | none |
 | DeepSeek Harness | none | none |
 | Cursor, with a custom OpenAI base URL | none | none |
 | OpenClaw | none | none |
+
+LiteLLM-compatible clients can send `x-litellm-session-id` with the caller's
+conversation ID on each request. The Router accepts it through its existing
+session header list. LiteLLM also uses `x-litellm-trace-id` for tracing.
+That header does not pin a Router session by default, and this convention
+does not supply a separate Router agent identity.
 
 - **Session.** With `identity.headers.session` unset, protection reads the
   session the request pins, `x-vsr-session-id` or a `session_id_headers`
@@ -56,6 +75,13 @@ configured, because protection reads what they send:
   a child session of its own and sends the session that spawned it in
   `x-parent-session-id`; unless the request pins a session in
   `x-vsr-session-id`, protection keys the call by that parent session.
+- **Conversation.** Under `scope: conversation`, for a request without a
+  conversation header (`x-conversation-id`, or the one
+  `identity.headers.conversation` names), protection reads Codex's
+  `thread-id`, or the `thread_id` of its turn metadata, as the conversation,
+  and without one the conversation's start. Codex's compaction, a tool-less
+  call whose last user message is its checkpoint prompt, and its title thread
+  are held under a key of their own class beside the thread they serve.
 - **Agent.** With `identity.headers.agent` unset, protection reads
   `x-claude-code-agent-id`, then `thread-id`. A `thread-id` equal to the
   request's `session-id` marks Codex's root thread, the main agent, and names no
@@ -94,12 +120,12 @@ Replay records the session and conversation protection reads, from the
 configured headers or the defaults above, when that identity is available.
 When protection cannot key a call, Replay still files it under the session
 the harness names: the configured session header, the pinned session, or
-Codex's `session-id`. A Codex Responses call under `scope: conversation`
-without `x-conversation-id`, which has no conversation start to name its
-conversation by, or under an `identity.headers.session` Codex does not send,
-is filed under its `session-id` that way, so a run is one session rather than
-one per call. An OpenCode subagent's calls are filed under the session that
-spawned it. Replay also records the agent of each call from the harness
+Codex's `session-id`. A Codex Responses call that continues stored state,
+under `scope: conversation` without `x-conversation-id`, or a call under an
+`identity.headers.session` Codex does not send, is filed under its
+`session-id` that way, so a run is one session rather than one per call. An
+OpenCode subagent's calls are filed under the session that spawned it.
+Replay also records the agent of each call from the harness
 defaults above, whichever agent header protection reads, and the agent that
 spawned it, Codex's `x-codex-parent-thread-id`: see
 [Agent runs](../tutorials/plugin/router-replay#agent-runs). Recording a
@@ -113,16 +139,19 @@ Router keeps no Conversations objects and refuses a request that names a
 `previous_response_id` retrieves retained history and provides an internal
 lineage tracking key, without joining or creating a conversation. Without it,
 the router generates an internal tracking identity. These telemetry identities
-do not replace the configured identity headers required by Router Learning
-protection.
+do not replace the session header Router Learning protection requires; under
+`scope: conversation` protection names the chain's conversation by its root,
+as above.
 
 ## Chat and Messages API priority
 
 When the request is not a Responses API request, the first available source in
 this order becomes the router session id:
 
-1. `x-session-id` supplied by the agent harness, another client, or a trusted gateway.
-2. `x-claude-code-session-id` on Anthropic Messages requests.
+1. An explicit `x-vsr-session-id` pin.
+2. The first present header in `session_id_headers`. The default order is
+   `x-session-id`, `x-claude-code-session-id`, then `x-litellm-session-id`.
+   An explicit list replaces these client header defaults.
 3. Anthropic `metadata.user_id`, stored with an `ant-md-` prefix.
 4. A fingerprint of the first user message and the authenticated user identity.
 5. Without an authenticated user, a fingerprint of how the conversation
@@ -152,9 +181,9 @@ one.
 
 ## Privacy and stability
 
-`x-session-id` and `x-claude-code-session-id` pass through after whitespace is
-trimmed; the router does not hash or namespace them. Do not send secrets or raw
-personal data in either header.
+Accepted session header values are trimmed and used as supplied. The Router
+does not hash or namespace them. Do not send secrets or raw personal data in
+these headers.
 
 If identifiers must be tenant-scoped or pseudonymous, transform them in the
 client or trusted gateway and write the result to `x-session-id`. Because that

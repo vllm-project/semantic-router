@@ -575,6 +575,7 @@ test.describe('Shell navigation', () => {
       'Decision models',
       'Model Hub',
       'Requests',
+      'Memory',
       'Evaluations',
       'Status',
       'Logs',
@@ -1064,7 +1065,7 @@ test.describe('Shell navigation', () => {
     await accountMenu.getByRole('menuitem', { name: 'Sign out' }).click()
 
     await expect(page).toHaveURL(/\/login$/)
-    await expect(page.getByRole('heading', { name: 'Sign in to Semantic Router' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible()
   })
 
   test('sends /config to router settings and loads the effective global YAML', async ({ page }) => {
