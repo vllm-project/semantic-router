@@ -32377,7 +32377,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 time.",
+            "description": "Keep the records of a window back from now (24h, 90m, 7d) or at or after an RFC 3339 time; the list and the fleet default to 24h.",
             "schema": {
               "type": "string"
             }
@@ -32465,6 +32465,9 @@
                     "recorded_turns": {
                       "type": "integer"
                     },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
                     "regret": {
                       "nullable": true,
                       "type": "array",
@@ -32483,6 +32486,9 @@
                           "turns"
                         ]
                       }
+                    },
+                    "since": {
+                      "type": "string"
                     },
                     "stickiness": {
                       "nullable": true,
@@ -32787,6 +32793,50 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "x-vllm-sr-permission": "replay.read",
@@ -32871,6 +32921,9 @@
                         "recorded_turns": {
                           "type": "integer"
                         },
+                        "refreshed_at": {
+                          "type": "string"
+                        },
                         "regret": {
                           "nullable": true,
                           "type": "array",
@@ -32889,6 +32942,9 @@
                               "turns"
                             ]
                           }
+                        },
+                        "since": {
+                          "type": "string"
                         },
                         "stickiness": {
                           "nullable": true,
@@ -33551,6 +33607,9 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "refreshed_at": {
+                          "type": "string"
+                        },
                         "sessions": {
                           "nullable": true,
                           "type": "array",
@@ -33665,6 +33724,9 @@
                               "unavailable_fallbacks"
                             ]
                           }
+                        },
+                        "since": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -33896,7 +33958,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 time.",
+            "description": "Keep the records of a window back from now (24h, 90m, 7d) or at or after an RFC 3339 time; the list and the fleet default to 24h.",
             "schema": {
               "type": "string"
             }
@@ -33971,6 +34033,9 @@
                   "properties": {
                     "next_cursor": {
                       "nullable": true,
+                      "type": "string"
+                    },
+                    "refreshed_at": {
                       "type": "string"
                     },
                     "sessions": {
@@ -34087,6 +34152,9 @@
                           "unavailable_fallbacks"
                         ]
                       }
+                    },
+                    "since": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -34324,6 +34392,50 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "x-vllm-sr-permission": "replay.read",
@@ -34364,7 +34476,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 time.",
+            "description": "Keep the records of a window back from now (24h, 90m, 7d) or at or after an RFC 3339 time; the list and the fleet default to 24h.",
             "schema": {
               "type": "string"
             }
@@ -35167,6 +35279,50 @@
           },
           "500": {
             "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/json": {
                 "schema": {
