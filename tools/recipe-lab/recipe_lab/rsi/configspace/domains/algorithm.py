@@ -8,7 +8,7 @@ from typing import Any
 from recipe_lab.rsi.configspace.docutil import algo_type, decisions, recipes
 from recipe_lab.rsi.configspace.params import Param
 
-TYPES = ("static", "multi_factor", "escalate")
+TYPES = ("static", "multi_factor", "escalate", "systemone", "ratings", "random")
 
 
 def default_block(kind: str) -> dict[str, Any]:
@@ -22,6 +22,12 @@ def default_block(kind: str) -> dict[str, Any]:
             "type": kind,
             "escalate": {"order": "cost", "accept": {"systemone": {"gte": 0.7}}},
         }
+    if kind == "systemone":
+        return {"type": kind, "systemone": {"accept": {"gte": 0.55}}}
+    if kind == "ratings":
+        return {"type": kind, "ratings": {"margin": 0.0}}
+    if kind == "random":
+        return {"type": kind}
     return {"type": "static"}
 
 
@@ -55,6 +61,28 @@ class AlgorithmDomain:
                             0.7,
                             0.3,
                             0.95,
+                        )
+                    )
+                elif t == "systemone":
+                    out.append(
+                        Param(
+                            f"{dp}.algorithm.systemone.accept.gte",
+                            "float",
+                            self.name,
+                            0.55,
+                            0.2,
+                            0.95,
+                        )
+                    )
+                elif t == "ratings":
+                    out.append(
+                        Param(
+                            f"{dp}.algorithm.ratings.margin",
+                            "float",
+                            self.name,
+                            0.0,
+                            -0.3,
+                            0.5,
                         )
                     )
         return out

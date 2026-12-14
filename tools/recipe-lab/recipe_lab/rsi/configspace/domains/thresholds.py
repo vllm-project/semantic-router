@@ -19,29 +19,50 @@ class SignalThresholds:
                 for s in items if isinstance(items, list) else []:
                     if not isinstance(s, dict) or not s.get("name"):
                         continue
-                    gte = (s.get("predicate") or {}).get("gte")
-                    if group == "domains" or gte is not None:
-                        out.append(
-                            Param(
-                                f"{rp}.signals.{group}[name={s['name']}].predicate.gte",
-                                "float",
-                                self.name,
-                                0.5 if gte is None else float(gte),
-                                0.1,
-                                0.95,
+                    pred = s.get("predicate") or {}
+                    for key in ("gte", "gt", "lte", "lt"):
+                        if key in pred or (group == "domains" and key == "gte"):
+                            cur = pred.get(key)
+                            out.append(
+                                Param(
+                                    f"{rp}.signals.{group}[name={s['name']}].predicate.{key}",
+                                    "float",
+                                    self.name,
+                                    0.5 if cur is None else float(cur),
+                                    0.05,
+                                    0.99,
+                                )
                             )
-                        )
+                            break
+                    for key in ("threshold", "bm25_threshold", "ngram_threshold", "min_coverage", "timeout_ms"):
+                        if key in s and isinstance(s[key], (int, float)) and not isinstance(s[key], bool):
+                            kind = "int" if isinstance(s[key], int) and "timeout" in key else (
+                                "int" if isinstance(s[key], int) else "float"
+                            )
+                            lo, hi = (50.0, 5000.0) if "timeout" in key else (0.0, 1.0)
+                            out.append(
+                                Param(
+                                    f"{rp}.signals.{group}[name={s['name']}].{key}",
+                                    kind,
+                                    self.name,
+                                    s[key],
+                                    lo,
+                                    hi,
+                                )
+                            )
             for dp, d in decisions(r, rp):
                 for i, c in enumerate(conditions(d)):
-                    if c.get("type") in ("domain", "complexity") and "predicate" in c:
-                        out.append(
-                            Param(
-                                f"{dp}.rules.conditions[{i}].predicate.gte",
-                                "float",
-                                self.name,
-                                0.5,
-                                0.15,
-                                0.9,
+                    pred = c.get("predicate") or {}
+                    for key in ("gte", "gt", "lte", "lt"):
+                        if key in pred:
+                            out.append(
+                                Param(
+                                    f"{dp}.rules.conditions[{i}].predicate.{key}",
+                                    "float",
+                                    self.name,
+                                    float(pred[key]),
+                                    0.05,
+                                    0.99,
+                                )
                             )
-                        )
         return out

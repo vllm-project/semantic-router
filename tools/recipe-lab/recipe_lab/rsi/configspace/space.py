@@ -101,10 +101,11 @@ class ConfigSpace:
         params = self.params(doc, ctx)
         movers = [d for d in self.domains if hasattr(d, "mutate")]
         w_param = 2.0 if params else 0.0
-        choice = rng.choices(
-            ["param"] + [d.name for d in movers],
-            [w_param] + [1.0] * len(movers),
-        )[0]
+        options = (["param"] if w_param > 0 else []) + [d.name for d in movers]
+        weights = ([w_param] if w_param > 0 else []) + [1.0] * len(movers)
+        if not options:
+            return None
+        choice = rng.choices(options, weights)[0]
         out = copy.deepcopy(doc)
         if choice == "param":
             p = rng.choice(params)
@@ -126,8 +127,10 @@ def default_space(
     capabilities: Iterable[str] = ("single_turn",),
 ) -> ConfigSpace:
     from recipe_lab.rsi.configspace.domains.algorithm import AlgorithmDomain
+    from recipe_lab.rsi.configspace.domains.generic import GenericKnobs
     from recipe_lab.rsi.configspace.domains.learning import Learning, Protection
     from recipe_lab.rsi.configspace.domains.modelsets import ModelSets
+    from recipe_lab.rsi.configspace.domains.plugins import Plugins
     from recipe_lab.rsi.configspace.domains.rules import Rules
     from recipe_lab.rsi.configspace.domains.scores import ModelScores
     from recipe_lab.rsi.configspace.domains.thresholds import SignalThresholds
@@ -141,6 +144,8 @@ def default_space(
             Rules(),
             Learning(),
             Protection(),
+            Plugins(),
+            GenericKnobs(),
         ],
         enabled=enabled,
         capabilities=capabilities,

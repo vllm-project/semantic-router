@@ -22,6 +22,11 @@ class ModelSets:
             return False
         d = rng.choice(ds)
         cur = models_of(d)
+        pool0 = [m for m in ctx.models if m not in ctx.never_route]
+        if not cur and pool0:
+            # Never search from an empty model set: seed then mutate.
+            d["modelRefs"] = [{"model": pool0[0]}]
+            cur = models_of(d)
         if ctx.stats and rng.random() < 0.4:
             dom = next(
                 (c.get("name") for c in conditions(d) if c.get("type") == "domain"),

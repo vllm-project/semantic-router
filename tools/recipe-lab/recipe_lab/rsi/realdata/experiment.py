@@ -31,8 +31,7 @@ from recipe_lab.rsi.d3 import (
 )
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
-from recipe_lab.rsi.evolve.ladder import BayesianLadderProposer
-from recipe_lab.rsi.evolve.space_proposers import SpaceBOProposer, SpaceEvolveProposer
+from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
 from recipe_lab.rsi.meta.policy import ImproverPolicy
 from recipe_lab.rsi.models import IntentSpec, Version, _stable_digest
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
@@ -98,25 +97,25 @@ ARMS: tuple[Arm, ...] = (
         "passthrough",
         note="PR defaults",
     ),
-    Arm("R1_ladder", "rsi", ("bayes_ladder",), note="posterior ladder + stat gate"),
+    Arm("R1_sae", "rsi", ("space_sae",), note="unified SAE + stat gate"),
     Arm(
         "D1_modelsets",
         "rsi",
-        ("space_bo", "space_evolve"),
+        ("space_sae",),
         domains=("modelsets",),
         note="config domain: model sets",
     ),
     Arm(
         "D2_+algorithm",
         "rsi",
-        ("space_bo", "space_evolve"),
+        ("space_sae",),
         domains=("modelsets", "algorithm"),
         note="+ selection algorithm",
     ),
     Arm(
         "D3_+rules",
         "rsi",
-        ("space_bo", "space_evolve"),
+        ("space_sae",),
         topology=True,
         domains=("modelsets", "algorithm", "rules"),
         note="+ decision rules (topology)",
@@ -124,7 +123,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "D4_all",
         "rsi",
-        ("bayes_ladder", "space_bo", "space_evolve"),
+        ("space_sae",),
         topology=True,
         domains=ALL_DOMAIN_NAMES,
         note="+ thresholds, model_scores",
@@ -132,7 +131,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "D4x_no_gate",
         "rsi",
-        ("bayes_ladder", "space_bo", "space_evolve"),
+        ("space_sae",),
         gate="point",
         topology=True,
         domains=ALL_DOMAIN_NAMES,
@@ -144,8 +143,8 @@ ARMS: tuple[Arm, ...] = (
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="random ConfigSpace edits",
     ),
     Arm(
-        "X1_evolve", "rsi", ("space_evolve",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="evolution, capped evals",
+        "X1_sae", "rsi", ("space_sae",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="unified SAE, capped evals",
     ),
     Arm(
         "X2_random_items", "rsi", ("d3_items",), topology=True,
@@ -158,9 +157,9 @@ ARMS: tuple[Arm, ...] = (
         note="d3 judges items",
     ),
     Arm(
-        "X5_bo_evolve", "rsi", ("d3_items",), topology=True,
+        "X5_sae_refine", "rsi", ("d3_items",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="null",
-        note="BO then evolution, no d3 (same pipeline)",
+        note="SAE refine path, no d3 answers",
     ),
     Arm(
         "X7_hybrid_noparams", "rsi", ("d3_items",), topology=True,
@@ -175,7 +174,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "X4_hybrid", "rsi", ("d3_items",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
-        note="d3, then BO, then evolution",
+        note="d3 then SAE refine",
     ),
     Arm(
         "X8_local", "rsi", ("d3_items",), topology=True,
@@ -298,18 +297,16 @@ def _build(
     budget = (opts.get("budget") or arm.budget) if arm.budget else 0
     evolve_cap = budget or 1200
     extra: dict[str, Any] = {
-        "bayes_ladder": BayesianLadderProposer(cb, rng=random.Random(seed + 1)),
-        "space_bo": SpaceBOProposer(
-            cb, space, evidence, domain_labels=labels, rng=random.Random(seed + 2)
-        ),
-        "space_evolve": SpaceEvolveProposer(
+        "space_sae": SpaceSAEProposer(
             cb,
             space,
             evidence,
             domain_labels=labels,
             rng=random.Random(seed + 3),
+            state_path=workdir / f"sae_state{tag}.json",
             max_evaluations=evolve_cap,
-            **({"pop_size": 8, "offspring": 8} if budget else {}),
+            pool_size=24 if budget else 48,
+            true_evals=8 if budget else 12,
         ),
         "random_space": RandomSpaceProposer(
             cb,

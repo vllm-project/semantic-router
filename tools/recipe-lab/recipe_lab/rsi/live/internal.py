@@ -23,6 +23,9 @@ _PROBES = [
     ("What is 2+2? Reply with only the number.", re.compile(r"\b4\b")),
     ("Spell the word cat backwards. Reply with only that word.", re.compile(r"\btac\b", re.I)),
     ("Is 9 a prime number? Reply yes or no.", re.compile(r"\bno\b", re.I)),
+    ("What is 10-7? Reply with only the number.", re.compile(r"\b3\b")),
+    ("Is water a liquid at room temperature? Reply yes or no.", re.compile(r"\byes\b", re.I)),
+    ("How many days in a week? Reply with only the number.", re.compile(r"\b7\b")),
 ]
 
 
@@ -62,20 +65,31 @@ class InternalLoop:
         have = [n for n, _ in self.store.active() if n.startswith("agent_")]
         if len(have) >= want:
             return {"wrote": False, "reason": "full", "active": len(have)}
-        writer = PluginWriter(self.llm, lambda src: self.bench(src, True), intake=self.intake)
+        from recipe_lab.rsi.extend.sandbox import isolation_wrapper
+        from recipe_lab.rsi.extend.seed_plugin import SEED_PROPOSER
+
+        strict = bool(getattr(self.settings, "agent_strict_isolation", False)) and bool(isolation_wrapper())
+        writer = PluginWriter(self.llm, lambda src: self.bench(src, strict), intake=self.intake)
         brief = (
             "Write a proposer for an LLM router. Goal: cut cost while keeping answer quality; "
-            "the document lists decisions with modelRefs and algorithm thresholds. Prefer small, "
-            "local changes that the admission benchmark can measure."
+            "the document lists decisions with modelRefs, signal thresholds, algorithm weights, "
+            "and plugin configuration. Prefer small local changes the admission benchmark can measure. "
+            "Use copy.deepcopy; return [] if nothing useful."
         )
-        src, hist = writer.write(brief)
+        src, hist = writer.write(brief, seed_example=SEED_PROPOSER)
+        # If the LLM drafts fail admission, try the seed itself once (still gated).
+        if not src:
+            seed_rep = self.bench(SEED_PROPOSER, strict)
+            hist.append({"round": "seed", "admitted": seed_rep.admitted, "report": seed_rep.to_dict()})
+            if seed_rep.admitted:
+                src = SEED_PROPOSER
         out: dict[str, Any] = {"wrote": bool(src), "history": hist, "selected_model": self.llm.last_model}
         if src:
             name = f"agent_{len(have)}"
-            self.store.save(name, src, self.bench(src, True).to_dict())
+            self.store.save(name, src, self.bench(src, strict).to_dict())
             from recipe_lab.rsi.extend import PluginProposer
 
-            prop = PluginProposer(name, src, self.orch.telemetry["backend"], require_isolation=True)
+            prop = PluginProposer(name, src, self.orch.telemetry["backend"], require_isolation=strict)
             self.orch.registry.update({name: prop})
             if name not in self.orch.intent.long_loop.proposers:
                 self.orch.intent.long_loop.proposers.append(name)
@@ -84,21 +98,26 @@ class InternalLoop:
         return out
 
     # --------------------------------------------------------------- probes
-    def probe(self) -> dict[str, Any] | None:
-        """One known-answer call through the alias; label the served model."""
-        q, pat = _PROBES[self.probe_i % len(_PROBES)]
-        self.probe_i += 1
-        try:
-            text = self.llm.chat([{"role": "user", "content": q}], max_tokens=16)
-        except Exception as e:  # noqa: BLE001 - a probe must never break the round
-            return {"ok": False, "error": f"{type(e).__name__}: {e}"[:160]}
-        rid, model = self.llm.last_replay_id, self.llm.last_model
-        ok = bool(pat.search(text or ""))
-        if self.intake and rid and model:
-            self.intake.submit(rid, model, "good_fit" if ok else "underpowered", source="internal_probe")
-        out = {"ok": True, "correct": ok, "model": model, "replay_id": rid}
-        self.log.append({"kind": "probe", **out})
-        return out
+    def probe(self, n: int | None = None) -> list[dict[str, Any]]:
+        """Known-answer calls through the alias; label the served model."""
+        n = int(n if n is not None else getattr(self.settings, "internal_probes_per_round", 3) or 3)
+        outs: list[dict[str, Any]] = []
+        for _ in range(max(1, n)):
+            q, pat = _PROBES[self.probe_i % len(_PROBES)]
+            self.probe_i += 1
+            try:
+                text = self.llm.chat([{"role": "user", "content": q}], max_tokens=16)
+            except Exception as e:  # noqa: BLE001 - a probe must never break the round
+                outs.append({"ok": False, "error": f"{type(e).__name__}: {e}"[:160]})
+                continue
+            rid, model = self.llm.last_replay_id, self.llm.last_model
+            ok = bool(pat.search(text or ""))
+            if self.intake and rid and model:
+                self.intake.submit(rid, model, "good_fit" if ok else "underpowered", source="internal_probe")
+            out = {"ok": True, "correct": ok, "model": model, "replay_id": rid}
+            self.log.append({"kind": "probe", **out})
+            outs.append(out)
+        return outs
 
     # -------------------------------------------------------------- refresh
     def refresh_order(self) -> dict[str, Any] | None:

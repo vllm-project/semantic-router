@@ -2,7 +2,7 @@
 
 Arms on unseen worlds (seeds not used for training), same budget:
   S0_strongest   always the strongest model (cost reference)
-  X5_bo_evolve   BO then evolution, no d3
+  X5_sae_refine  SAE refine path, no d3
   X4_hybrid      d3 judges the items, then BO, then evolution; run once per d3 given
   X8_local       the sklearn judge (previous stand-in)
 Reported: cost saving against S0 at the quality floor, SLO met, paired
@@ -26,7 +26,7 @@ def job_set(datasets, seeds, rounds, budget, d3s: dict[str, dict], judge: str | 
         for sc in SCENARIOS:
             for seed in seeds:
                 jobs.append(("S0", (sc, "S0_strongest", seed, rounds, ds, {"budget": budget})))
-                jobs.append(("X5_noD3", (sc, "X5_bo_evolve", seed, rounds, ds, {"budget": budget})))
+                jobs.append(("X5_noD3", (sc, "X5_sae_refine", seed, rounds, ds, {"budget": budget})))
                 if judge:
                     jobs.append(("X8_sklearn", (sc, "X8_local", seed, rounds, ds, {"budget": budget, "judge_path": judge})))
                 for tag, o in d3s.items():

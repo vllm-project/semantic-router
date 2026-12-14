@@ -21,7 +21,7 @@ INTERNAL_ALIAS = "vllm-sr/rsi-internal"
 
 
 def rank_internal(
-    models: list[str], records: list[dict[str, Any]], *, min_n: int = 12, floor: float = 0.7
+    models: list[str], records: list[dict[str, Any]], *, min_n: int = 4, floor: float = 0.6
 ) -> list[str]:
     """Preference order for the internal recipe, learned from its own labeled calls.
 

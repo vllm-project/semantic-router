@@ -7,6 +7,34 @@ from typing import Any
 from recipe_lab.rsi.evolve import recipe as R
 from recipe_lab.rsi.models import Candidate, IntentSpec, path_matches_never_change
 
+# Rule condition ``type`` → signals group key in the recipe.
+_RULE_TYPE_TO_SIGNAL = {
+    "domain": "domains",
+    "complexity": "complexity",
+    "keyword": "keywords",
+    "keywords": "keywords",
+    "fact_check": "fact_check",
+    "systemone": "systemone",
+    "jailbreak": "jailbreak",
+    "language": "language",
+    "context": "context",
+    "agent": "agent",
+    "pii": "pii",
+    "user_feedback": "user_feedbacks",
+    "user_feedbacks": "user_feedbacks",
+    "turn_relation": "turn_relation",
+    "modality": "modality",
+    "input_modality": "input_modality",
+    "hallucination": "hallucination",
+    "refusal": "refusal",
+    "safety": "safety",
+    "conversation": "conversation",
+    "metadata": "metadata",
+    "role_bindings": "role_bindings",
+}
+# Router builtins that may appear without a dedicated signals[] entry.
+_RULE_TYPES_EXTRA = {"projection", "authz"}
+
 
 def schema_errors(doc: dict[str, Any]) -> list[str]:
     errs: list[str] = []
@@ -25,19 +53,19 @@ def schema_errors(doc: dict[str, Any]) -> list[str]:
 def real_schema_errors(doc: dict[str, Any]) -> list[str]:
     """Shape checks for the real vllm-sr recipe schema (rules tree, signals, algorithm).
 
-    Rejects placeholder or malformed rules so they never reach the router.
+    Aligns with production signal groups (not only domain/complexity), so a
+    fullblood starting config can be searched without false rejects.
     """
     errs: list[str] = []
     rec = (doc.get("recipes") or [{}])[0]
     sig = rec.get("signals") or {}
-    declared = {
-        "domain": {
-            s.get("name") for s in sig.get("domains") or [] if isinstance(s, dict)
-        },
-        "complexity": {
-            s.get("name") for s in sig.get("complexity") or [] if isinstance(s, dict)
-        },
-    }
+    named_by_group: dict[str, set[Any]] = {}
+    for group, items in sig.items():
+        names: set[Any] = set()
+        for s in items if isinstance(items, list) else []:
+            if isinstance(s, dict) and s.get("name") is not None:
+                names.add(s.get("name"))
+        named_by_group[str(group)] = names
 
     for group, items in sig.items():
         for s in items if isinstance(items, list) else []:
@@ -67,10 +95,26 @@ def real_schema_errors(doc: dict[str, Any]) -> list[str]:
                 walk(c, f"{where}.conditions[{i}]")
             return
         t = node.get("type")
-        if t in declared and node.get("name") not in declared[t]:
-            errs.append(f"{where}: undeclared {t} signal {node.get('name')!r}")
-        elif t not in declared:
+        if t is None:
+            errs.append(f"{where}: condition missing type")
+            return
+        t = str(t)
+        if t in _RULE_TYPES_EXTRA:
+            return
+        group = _RULE_TYPE_TO_SIGNAL.get(t, t)
+        names = named_by_group.get(group) or named_by_group.get(t) or set()
+        known = (
+            t in _RULE_TYPE_TO_SIGNAL
+            or group in named_by_group
+            or t in named_by_group
+        )
+        if not known:
             errs.append(f"{where}: unsupported condition type {t!r}")
+            return
+        nm = node.get("name")
+        # Known type but missing/undeclared signal name (incl. empty signals{}).
+        if nm is not None and nm not in names:
+            errs.append(f"{where}: undeclared {t} signal {nm!r}")
 
     for d in R.decisions(doc):
         rules = d.get("rules")
@@ -80,6 +124,30 @@ def real_schema_errors(doc: dict[str, Any]) -> list[str]:
         if algo is not None and (not isinstance(algo, dict) or "type" not in algo):
             errs.append(f"decision {d.get('name')}: algorithm needs a type")
     return errs
+
+
+def doc_validation_errors(doc: dict[str, Any]) -> list[str]:
+    """Same checks live CandidateValidator runs on the document body."""
+    return schema_errors(doc) + real_schema_errors(doc)
+
+
+def ensure_decision_models(
+    doc: dict[str, Any],
+    models: list[str] | tuple[str, ...] | None,
+    *,
+    never_route: set[str] | frozenset[str] | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """Fill empty modelRefs so every decision is routable. Returns (doc, changed)."""
+    blocked = set(never_route or ())
+    fallback = [m for m in (models or []) if m not in blocked]
+    if not fallback:
+        return doc, False
+    changed = False
+    for d in R.decisions(doc):
+        if not R.model_names(d):
+            R.set_models(d, [fallback[0]])
+            changed = True
+    return doc, changed
 
 
 class CandidateValidator:

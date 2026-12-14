@@ -42,7 +42,16 @@ def ensure_exploration(
         shadow["budget"] = budget
     if capture:
         shadow["capture"] = {"enabled": True}
+    # Management API: router_replay shadow only on single-model provider dispatch.
+    # Executor algorithms (escalate, remom, ...) reject the plugin at validate time.
+    _SHADOW_OK = {"", "static"}
     for dec in recs[0].get("decisions") or []:
+        algo = dec.get("algorithm") or {}
+        atype = str(algo.get("type") or "")
+        if atype and atype not in _SHADOW_OK:
+            # Drop any prior incompatible shadow so management validation passes.
+            dec["plugins"] = [p for p in dec.get("plugins") or [] if p.get("type") != "router_replay"]
+            continue
         plugins = [p for p in dec.get("plugins") or [] if p.get("type") != "router_replay"]
         cfg: dict[str, Any] = {"enabled": True, "shadow": shadow}
         if capture:

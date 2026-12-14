@@ -140,14 +140,43 @@ def lora_modules(model):
     return {n: m for n, m in model.named_modules() if hasattr(m, "lora_A") and hasattr(m, "base_layer")}
 
 
+def save_adapter(dst: str, lora, readout, note: dict, *, rank: int, alpha: int) -> Path:
+    """Write the LoRA adapter (+ readout) as the portable training artifact."""
+    from safetensors.torch import save_file
+
+    ad = Path(dst) / "adapter"
+    ad.mkdir(parents=True, exist_ok=True)
+    tensors = {}
+    for n, m in lora.items():
+        tensors[f"{n}.lora_A.weight"] = m.lora_A["default"].weight.detach().cpu().contiguous()
+        tensors[f"{n}.lora_B.weight"] = m.lora_B["default"].weight.detach().cpu().contiguous()
+    tensors["readout.weight"] = readout.detach().cpu().contiguous()
+    save_file(tensors, str(ad / "adapter_model.safetensors"), metadata={"format": "pt"})
+    (ad / "adapter_config.json").write_text(json.dumps({
+        "peft_type": "LORA",
+        "r": rank,
+        "lora_alpha": alpha,
+        "lora_dropout": 0.05,
+        "target_modules": list(TARGETS),
+        "base_model_name_or_path": note.get("base"),
+        "format": "d3-lora-adapter/1",
+    }, indent=1))
+    (ad / "ft_note.json").write_text(json.dumps(note, indent=1))
+    return ad
+
+
 def save_package(d3, src: str, dst: str, lora, readout, note: dict):
-    """Merged weights and readout into a new package directory."""
+    """Merge LoRA into a serveable package (d3_server loads full packages).
+
+    Also writes ``dst/adapter/`` so versions travel as small adapters; the merged
+    package is what the stock server serves today.
+    """
     import torch
     from safetensors.torch import load_file, save_file
 
     dst_p, src_p = Path(dst), Path(src)
     dst_p.mkdir(parents=True, exist_ok=True)
-    skip = {"model.safetensors.index.json", "readout.safetensors", "MODEL_MANIFEST.json"}
+    skip = {"model.safetensors.index.json", "readout.safetensors", "MODEL_MANIFEST.json", "adapter", "ft_note.json"}
     for f in src_p.iterdir():
         if f.name in skip or f.name.startswith("model-") or f.name.startswith("."):
             continue
@@ -172,6 +201,7 @@ def save_package(d3, src: str, dst: str, lora, readout, note: dict):
     old = load_file(str(src_p / "readout.safetensors"))["weight"]
     save_file({"weight": readout.detach().cpu().to(old.dtype).contiguous()}, str(dst_p / "readout.safetensors"), metadata={"format": "pt"})
     (dst_p / "ft_note.json").write_text(json.dumps(note))
+    save_adapter(dst, lora, readout, note, rank=int(note.get("rank") or 16), alpha=int(note.get("lora_alpha") or 32))
 
 
 def cmd_train(a):
@@ -251,8 +281,13 @@ def cmd_train(a):
     for n, m in lora.items():
         m.lora_A["default"].weight.data.copy_(best["lora"][n][0])
         m.lora_B["default"].weight.data.copy_(best["lora"][n][1])
-    save_package(d3, a.base, a.out, lora, best["readout"], {"base": a.base, "epoch": best["epoch"], "val_loss": best["loss"], "val_loss0": v0[0], "n_train": len(seqs), "seconds": time.time() - t0})
-    print(f"saved {a.out} (epoch {best['epoch']}) in {time.time()-t0:.0f}s", flush=True)
+    note = {
+        "base": a.base, "epoch": best["epoch"], "val_loss": best["loss"], "val_loss0": v0[0],
+        "n_train": len(seqs), "seconds": time.time() - t0, "rank": a.rank, "lora_alpha": 2 * a.rank,
+        "artifact": "lora_adapter+merged_package",
+    }
+    save_package(d3, a.base, a.out, lora, best["readout"], note)
+    print(f"saved {a.out} (+ adapter/) epoch {best['epoch']} in {time.time()-t0:.0f}s", flush=True)
 
 
 def main():
@@ -267,7 +302,7 @@ def main():
     t.add_argument("--data", required=True)
     t.add_argument("--out", required=True)
     t.add_argument("--epochs", type=int, default=3)
-    t.add_argument("--bs", type=int, default=8)
+    t.add_argument("--bs", type=int, default=2)  # shared-GPU safe default; raise when alone on a card
     t.add_argument("--rank", type=int, default=16)
     t.add_argument("--lr", type=float, default=1e-4)
     t.add_argument("--lr-readout", dest="lr_readout", type=float, default=2e-5)

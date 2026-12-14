@@ -254,7 +254,15 @@ class ScopedCanary:
         if lo <= -goal.non_inferior_delta:
             return (VerdictResult.FAIL if adj + self.z * math.sqrt(var) < -goal.non_inferior_delta else VerdictResult.INCONCLUSIVE,
                     metrics, detail)
-        if dc < 0 and goal.profile not in {"quality_first", "agent_stable"}:
+        # Below an absolute quality SLO, paying more to restore quality is allowed.
+        from recipe_lab.rsi.evolve.objective import in_recovery
+
+        recovering = in_recovery(goal, float(metrics.get("base_quality") or 0.0))
+        if (
+            dc < 0
+            and goal.profile not in {"quality_first", "agent_stable"}
+            and not recovering
+        ):
             return VerdictResult.FAIL, metrics, detail + " costlier"
         return VerdictResult.PASS, metrics, detail
 

@@ -28,29 +28,34 @@ from pathlib import Path
 from typing import Any, Callable
 
 from recipe_lab.rsi.configspace import default_space
-from recipe_lab.rsi.d3 import (
-    CountingBackend,
-    D3Client,
-    D3ItemProposer,
-    NullClient,
-    TrustBook,
-)
+from recipe_lab.rsi.d3 import CountingBackend
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
-from recipe_lab.rsi.evolve.ladder import BayesianLadderProposer
-from recipe_lab.rsi.evolve.space_proposers import SpaceBOProposer, SpaceEvolveProposer
+from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
 from recipe_lab.rsi.live.actuator import FileActuator
 from recipe_lab.rsi.live.backend import LiveReplayBackend
+from recipe_lab.rsi.live.outcomes import join_outcomes
 from recipe_lab.rsi.live.renderer import load_base, render_router_config
 from recipe_lab.rsi.models import IntentSpec, InventorySnapshot
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.registry import build_registry
 from recipe_lab.rsi.replay_evidence import ReplayEvidence
-from recipe_lab.rsi.store import FileLedger
 from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
 
 _COST_RANK = {"low": 0, "mid_low": 1, "mid": 2, "mid_high": 3, "high": 4}
-PROPOSER_ALIASES = {"d3": "d3_items", "bo": "space_bo", "evolve": "space_evolve"}
+PROPOSER_ALIASES = {
+    "d3": "space_sae",
+    "d3_items": "space_sae",
+    "bo": "space_sae",
+    "evolve": "space_sae",
+    "space_bo": "space_sae",
+    "space_evolve": "space_sae",
+    "bayes_ladder": "space_sae",
+    "prune": "space_sae",
+    "sae": "space_sae",
+}
+# Strict live RSI: single config-search entry (SAE owns mutate + prune).
+LIVE_PROPOSERS = ("space_sae",)
 
 
 @dataclass
@@ -68,7 +73,7 @@ class LiveSettings:
     actuator: str = "file"
     d3_model: str = "vllm-sr/d3-flash"
     d3_local_url: str | None = None  # the real d3 served on this machine (no hosted key needed)
-    d3_retrain: bool = False  # learn from replay truth and retrain the local d3 when the data says so
+    d3_retrain: bool = False  # off: config search no longer uses d3 proposals
     d3_dir: str = "/mnt/scratch/ben"  # weights, checkpoints and training items
     d3_container: str = "d3-local"
     budget: int = 64
@@ -82,14 +87,19 @@ class LiveSettings:
     live_canary: bool = False  # canary tier = real scoped canary on the router, not a replay draw
     canary_min_n: int = 60
     canary_timeout_s: float = 1800.0
+    canary_poll_s: float = 15.0
+    mgmt_token_env: str = "VSR_MGMT_TOKEN"  # bearer for management / replay_api
     agent_plugins: int = 1  # agent writes proposers via rsi-internal; admission still applies (0 disables)
+    agent_strict_isolation: bool = False  # True refuses agent code without bwrap/unshare
     router_url: str = "http://127.0.0.1:8899"
     plugin_dir: str | None = None  # user-written proposer plugins, admitted automatically
     internal_llm: bool = True  # RSI's own LLM calls go through this router (alias vllm-sr/rsi-internal)
     internal_models: list[str] | None = None
+    internal_rank_min_n: int = 4  # labeled internal calls before a cheaper model may lead
+    internal_probes_per_round: int = 3  # known-answer probes each round for rank_internal
     capture_answers: bool = False  # keep answer text in replay so graders can read it
     estimator: str = "legacy"  # legacy | shrink | dr: how unseen outcomes are estimated
-    explore_rate: float = 0.1  # share of requests the router also runs on another model
+    explore_rate: float = 0.3  # share of requests the router also runs on another model
     explore_max_cost: float | None = None  # per-sampled-request budget for those extra runs
     meta_every: int = 8  # rounds between meta tuning of the improver itself; 0 = off
     meta_seeds: int = 4
@@ -107,7 +117,59 @@ def _replay_api(s: LiveSettings) -> ReplayEvidence:
     from recipe_lab.rsi.live.replay_api import fetch_records
 
     url = s.router_mgmt_url or "http://127.0.0.1:8080"
+    token = os.environ.get(s.mgmt_token_env) or os.environ.get("VLLM_SR_API_KEY")
+    if token:
+        os.environ.setdefault("VSR_MGMT_TOKEN", token)
     return ReplayEvidence(lambda: fetch_records(url))
+
+
+def _file_actuator(s: LiveSettings) -> FileActuator:
+    base = load_base(s.base_config)
+
+    def internal_order() -> list[str]:
+        from recipe_lab.rsi.live.renderer import rank_internal
+
+        recs = getattr(s, "_internal_records", lambda: [])()
+        return rank_internal(
+            list(s.internal_models or []),
+            recs,
+            min_n=int(getattr(s, "internal_rank_min_n", 4) or 4),
+        )
+
+    render = (
+        (lambda doc: render_router_config(
+            base, doc, internal_order if s.internal_llm else None, explore=s.explore_rate))
+        if base is not None else None
+    )
+    return FileActuator(s.config_path, reload_command=s.reload_command, render=render)
+
+
+def _mgmt_actuator(s: LiveSettings):
+    from recipe_lab.rsi.live.mgmt_actuator import ManagementActuator
+
+    base = load_base(s.base_config)
+
+    def internal_order() -> list[str]:
+        from recipe_lab.rsi.live.renderer import rank_internal
+
+        recs = getattr(s, "_internal_records", lambda: [])()
+        return rank_internal(
+            list(s.internal_models or []),
+            recs,
+            min_n=int(getattr(s, "internal_rank_min_n", 4) or 4),
+        )
+
+    render = (
+        (lambda doc: render_router_config(
+            base, doc, internal_order if s.internal_llm else None, explore=s.explore_rate))
+        if base is not None else None
+    )
+    token = os.environ.get(s.mgmt_token_env) or os.environ.get("VLLM_SR_API_KEY")
+    return ManagementActuator(
+        s.router_mgmt_url or "http://127.0.0.1:8080",
+        token=token,
+        render=render,
+    )
 
 
 def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, workdir: Path, s: LiveSettings) -> None:
@@ -116,7 +178,7 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
 
     store = PluginStore(workdir / "plugins")
 
-    def bench(src: str, strict: bool = False) -> Any:
+    def bench(src: str, strict: bool | None = None) -> Any:
         from recipe_lab.rsi.evolve.space_proposers import build_context
         from recipe_lab.rsi.resolve import resolve_goal
 
@@ -125,7 +187,15 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
         active_v = orch.versions.get_active()
         ctx = build_context(inv, orch.intent, orch.evidence, goal, domain_labels=())
         scen = perturbed_scenarios(active_v.document, space, ctx, random.Random(s.seed), n=6)
-        return admit(src, backend, goal, scen, require_isolation=strict)
+        use_strict = s.agent_strict_isolation if strict is None else strict
+
+        def _stats(_doc: dict) -> dict:
+            return {
+                "cost_order": list(inv.cost_order or inv.models),
+                "never_route": list(orch.intent.redlines.never_route),
+            }
+
+        return admit(src, backend, goal, scen, require_isolation=use_strict, stats=_stats)
 
     if s.plugin_dir and Path(s.plugin_dir).is_dir() and orch.versions.get_active() is not None:
         for f in sorted(Path(s.plugin_dir).glob("*.py")):
@@ -149,40 +219,22 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
         orch.telemetry = {**getattr(orch, "telemetry", {}), "internal": loop}
 
 
-def _prune_proposer(backend: Any, s: LiveSettings) -> dict[str, Any]:
-    if not s.prune:
-        return {}
-    from recipe_lab.rsi.prune import PruneConfig, PrunerProposer, default_protection
-
+def _prune_protection(s: LiveSettings):
     from recipe_lab.rsi.live.coverage import DEFAULT_DOMAINS
+    from recipe_lab.rsi.prune import default_protection
 
-    prot = default_protection(s.domains or DEFAULT_DOMAINS, s.protect or [])
-    cfg = PruneConfig(alpha=s.prune_alpha, cost_tol=s.prune_cost_tol)
-    return {"prune": PrunerProposer(backend, cfg=cfg, protected=prot, every=s.prune_every)}
-
-
-def _file_actuator(s: LiveSettings) -> FileActuator:
-    base = load_base(s.base_config)
-
-    def internal_order() -> list[str]:
-        from recipe_lab.rsi.live.renderer import rank_internal
-
-        recs = getattr(s, "_internal_records", lambda: [])()
-        return rank_internal(list(s.internal_models or []), recs)
-
-    render = (
-        (lambda doc: render_router_config(
-            base, doc, internal_order if s.internal_llm else None, explore=s.explore_rate))
-        if base is not None else None
-    )
-    return FileActuator(s.config_path, reload_command=s.reload_command, render=render)
+    return default_protection(s.domains or DEFAULT_DOMAINS, s.protect or [])
 
 
 EVIDENCE: dict[str, Callable[[LiveSettings], Any]] = {
     "replay_file": lambda s: ReplayEvidence.from_file(s.replay_path),
     "replay_api": _replay_api,
 }
-ACTUATORS: dict[str, Callable[[LiveSettings], Any]] = {"file": _file_actuator}
+ACTUATORS: dict[str, Callable[[LiveSettings], Any]] = {
+    "file": _file_actuator,
+    "management": _mgmt_actuator,
+    "mgmt": _mgmt_actuator,
+}
 
 
 class ReplayInventory:
@@ -214,53 +266,22 @@ class ReplayInventory:
         )
 
 
-def _probe_local_d3(url: str) -> bool:
-    try:
-        with urllib.request.urlopen(url.rsplit("/v1/", 1)[0] + "/health", timeout=2) as r:
-            return json.loads(r.read()).get("status") == "ready"
-    except Exception:  # noqa: BLE001
-        return False
 
-
-def _d3_client(s: LiveSettings, workdir: Path):
-    """Prefer a local d3, then the hosted API, then continue without d3."""
-    from recipe_lab.rsi.d3.local import LOCAL_URL, LocalD3Client
-
-    url = s.d3_local_url or (LOCAL_URL if _probe_local_d3(LOCAL_URL) else None)
-    if url:
-        s.d3_local_url = url
-        return LocalD3Client("base", url=url, cache_dir=workdir / "d3cache"), True
-    if os.environ.get("VLLM_SR_API_KEY"):
-        return D3Client(s.d3_model, cache_dir=workdir / "d3cache"), True
-    return NullClient(), False  # BO and evolution still run
-
-
-def _attach_d3_lifecycle(orch: Any, proposer: Any, client: Any, workdir: Path, s: LiveSettings) -> None:
-    from recipe_lab.rsi.d3.dataset import ItemStore
-    from recipe_lab.rsi.d3.docker_d3 import DockerD3
-    from recipe_lab.rsi.d3.lifecycle import D3Lifecycle
-    from recipe_lab.rsi.d3.retrain import Registry, RetrainController
-
-    root = Path(s.d3_dir)
-    store = ItemStore(root / "d3data" / "live_items.jsonl")
-    reg = Registry(workdir / "d3_registry.json")
-    trainer = DockerD3(s.d3_container, host_root=str(root))
-    cur = reg.current()
-    trainer.serving = cur.pkg if cur else str(root / "d3-flash")
-    ctl = RetrainController(
-        store, reg, trainer,
-        base_pkg=str(root / "d3-flash"), ckpt_dir=str(root / "d3ckpt" / "live"),
-    )
-    life = D3Lifecycle(ctl, store, proposer, client)
-    orch.round_hooks = [*getattr(orch, "round_hooks", []), life]
-    orch.telemetry["d3_lifecycle"] = life  # type: ignore[attr-defined]
 
 
 def _proposer_names(intent: IntentSpec) -> list[str]:
     spec = (intent.raw.get("spec") if "spec" in intent.raw else intent.raw) or {}
     given = (spec.get("long_loop") or {}).get("proposers")
-    names = given or ["d3_items"]
-    return [PROPOSER_ALIASES.get(n, n) for n in names]
+    names = [PROPOSER_ALIASES.get(n, n) for n in (given or list(LIVE_PROPOSERS))]
+    for n in LIVE_PROPOSERS:
+        if n not in names:
+            names.append(n)
+    collapsed: list[str] = []
+    for n in names:
+        n = PROPOSER_ALIASES.get(n, n)
+        if n == "space_sae" and n not in collapsed:
+            collapsed.append(n)
+    return collapsed or ["space_sae"]
 
 
 def build_orchestrator(
@@ -281,9 +302,7 @@ def build_orchestrator(
         long_loop=dataclasses.replace(
             intent.long_loop,
             topology_enabled=True,
-            proposers=_proposer_names(intent) + (
-                ["prune"] if s.prune and "prune" not in _proposer_names(intent) else []
-            ),
+            proposers=_proposer_names(intent),
         ),
     )
 
@@ -301,19 +320,19 @@ def build_orchestrator(
 
     # the router's store is a rolling window: keep what leaves it
     archive = ReplayArchive(evidence.records, workdir / "replay-archive.jsonl")
-    from recipe_lab.rsi.live.renderer import INTERNAL_RECIPE
+    from recipe_lab.rsi.live.renderer import INTERNAL_ALIAS, INTERNAL_RECIPE
 
     # the router's own internal calls (judge, writer) are not user traffic: keep them out of learning
-    evidence = ReplayEvidence(lambda: [r for r in archive.records() if r.get("recipe") != INTERNAL_RECIPE])
-    internal_records = lambda: [r for r in archive.records() if r.get("recipe") == INTERNAL_RECIPE]  # noqa: E731
-    if s.outcomes_path:
-        from recipe_lab.rsi.live.outcomes import join_outcomes
+    def _is_internal(r: dict) -> bool:
+        if r.get("recipe") == INTERNAL_RECIPE:
+            return True
+        orig = str(r.get("original_model") or r.get("requested_model") or "")
+        return INTERNAL_ALIAS in orig or orig.endswith("rsi-internal")
 
-        internal_records = join_outcomes(internal_records, s.outcomes_path)
+    evidence = ReplayEvidence(lambda: [r for r in archive.records() if not _is_internal(r)])
+    internal_records = lambda: [r for r in archive.records() if _is_internal(r)]  # noqa: E731
     s._internal_records = internal_records  # type: ignore[attr-defined]
     if s.outcomes_path:
-        from recipe_lab.rsi.live.outcomes import join_outcomes
-
         evidence = ReplayEvidence(join_outcomes(evidence.records, s.outcomes_path))
 
     def items() -> list[dict]:
@@ -329,27 +348,28 @@ def build_orchestrator(
         propensity=(s.explore_rate / max(len(eligible()) - 1, 1)) if s.explore_rate else None,
     )
     counted = CountingBackend(backend)
-    space = default_space(capabilities=backend.capabilities)
-    d3_client, d3_on = (client, True) if client is not None else _d3_client(s, workdir)
-    trust = TrustBook(state_path=workdir / "d3_trust.json")
+    space = default_space(
+        enabled=s.domains,
+        capabilities=tuple(backend.capabilities) or ("single_turn",),
+    )
     from recipe_lab.rsi.meta import ImproverPolicy
 
     policy = ImproverPolicy.load(workdir / "improver_policy.json")
-    rng = random.Random(s.seed)
     extra: dict[str, Any] = {
-        "bayes_ladder": BayesianLadderProposer(counted, rng=random.Random(s.seed + 1)),
-        "space_bo": SpaceBOProposer(counted, space, evidence, rng=random.Random(s.seed + 2)),
-        "space_evolve": SpaceEvolveProposer(
-            counted, space, evidence, rng=random.Random(s.seed + 3),
-            max_evaluations=s.budget, pop_size=policy.ga_pop, offspring=policy.ga_offspring,
-        ),
-        **_prune_proposer(counted, s),
-        "d3_items": D3ItemProposer(
-            counted, space, evidence, d3_client,
-            budget=s.budget, refine=True, policy=policy,
-            ledger=FileLedger(workdir / "ledger.jsonl"), trust=trust,
-            rng=random.Random(rng.random()),
-            oracle=s.d3_retrain,
+        "space_sae": SpaceSAEProposer(
+            counted,
+            space,
+            evidence,
+            rng=random.Random(s.seed + 3),
+            state_path=workdir / "sae_state.json",
+            max_evaluations=s.budget or None,
+            pool_size=max(24, policy.ga_pop * 2),
+            true_evals=max(8, policy.ga_offspring),
+            prune=s.prune,
+            prune_every=s.prune_every,
+            prune_alpha=s.prune_alpha,
+            prune_cost_tol=s.prune_cost_tol,
+            prune_protected=_prune_protection(s) if s.prune else None,
         ),
     }
     orch = RSIOrchestrator(
@@ -365,19 +385,22 @@ def build_orchestrator(
         registry=build_registry(extra),
         validator=CandidateValidator((real_schema_errors,)),
     )
-    orch.telemetry = {"backend": counted, "d3": extra["d3_items"], "d3_enabled": d3_on}  # type: ignore[attr-defined]
-    if s.d3_retrain and d3_on:
-        _attach_d3_lifecycle(orch, extra["d3_items"], d3_client, workdir, s)
+    orch.telemetry = {"backend": counted, "d3_enabled": False, "search": "space_sae"}  # type: ignore[attr-defined]
     _adopt_existing_config(orch, s.domains, s)
     _attach_plugins(orch, extra, counted, space, workdir, s)
     if s.live_canary:
         from recipe_lab.rsi.live.canary import LiveCanaryEvaluator, ScopedCanary
 
+        tick = getattr(s, "_canary_tick", None) or (lambda: None)
         orch.evaluator = LiveCanaryEvaluator(
             orch.evaluator,
             ScopedCanary(
                 apply=lambda d: orch.actuator.apply(d, mode="full", traffic_percent=100),
-                records=evidence.records, min_n=s.canary_min_n, timeout_s=s.canary_timeout_s,
+                records=evidence.records,
+                tick=tick,
+                min_n=s.canary_min_n,
+                timeout_s=s.canary_timeout_s,
+                poll_s=s.canary_poll_s,
             ),
         )
     return orch

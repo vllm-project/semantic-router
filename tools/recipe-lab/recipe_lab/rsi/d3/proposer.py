@@ -31,11 +31,8 @@ from recipe_lab.rsi.d3.policy import (
 )
 from recipe_lab.rsi.evolve.candidates import build_candidate
 from recipe_lab.rsi.evolve.objective import make_objective, summarize
-from recipe_lab.rsi.evolve.space_proposers import (
-    SpaceBOProposer,
-    SpaceEvolveProposer,
-    build_context,
-)
+from recipe_lab.rsi.evolve.space_proposers import build_context
+from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
 from recipe_lab.rsi.models import (
     Candidate,
     Finding,
@@ -817,40 +814,29 @@ class D3ItemProposer:
         out = uniq[: self.top_k]
         remaining = self.budget - (self._now() - start_evals)
         if self.refine and remaining >= 8:
-            # d3 chose the structure; BO then tunes numeric knobs and evolution
-            # explores the rest, both from d3's best config (or the parent when
-            # d3 found nothing better), on the budget d3 left over.
+            # d3 chose structure; unified SAE tunes knobs + topology on leftover budget.
             cur_doc = (uniq[0][2] if isinstance(uniq[0][2], dict) else doc_of(uniq[0][2])) if uniq else version.document
             cur_s = uniq[0][0] if uniq else base
 
             def seeded() -> Version:
                 return dataclasses.replace(version, document=cur_doc)
 
-            bo = SpaceBOProposer(
-                self.backend, self.space, self.evidence,
+            sae = SpaceSAEProposer(
+                self.backend,
+                self.space,
+                self.evidence,
                 domain_labels=self.domain_labels,
                 rng=random.Random(self.rng.random()),
-                n_init=self.policy.bo_n_init, n_iter=self.policy.bo_n_iter,
-                max_params=max(1, remaining // 10),
+                pool_size=max(16, self.policy.ga_pop),
+                true_evals=max(4, min(remaining, self.policy.ga_offspring)),
+                generations=max(2, remaining // 8),
+                top_k=2,
+                max_evaluations=remaining,
             )
-            for c in bo.propose(findings, seeded(), goal, inventory, intent):
+            for c in sae.propose(findings, seeded(), goal, inventory, intent):
                 s = objective(summarize(self.backend.run(c.document, "calib")))
                 if s > cur_s + 1e-9:
-                    out.append((s, "bo", c.document))
+                    out.append((s, "sae", c.document))
                     cur_doc, cur_s = c.document, s
-            remaining = self.budget - (self._now() - start_evals)
-            if remaining >= 8:
-                ev = SpaceEvolveProposer(
-                    self.backend, self.space, self.evidence,
-                    domain_labels=self.domain_labels,
-                    rng=random.Random(self.rng.random()),
-                    pop_size=self.policy.ga_pop, offspring=self.policy.ga_offspring,
-                    generations=64, top_k=2,
-                    max_evaluations=remaining,
-                )
-                for c in ev.propose(findings, seeded(), goal, inventory, intent):
-                    s = objective(summarize(self.backend.run(c.document, "calib")))
-                    if s > cur_s + 1e-9:
-                        out.append((s, "evolve", c.document))
             out = sorted(out, key=lambda t: -t[0])[: self.top_k]
         return out

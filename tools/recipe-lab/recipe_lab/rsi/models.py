@@ -120,10 +120,10 @@ class ShortLoopConfig:
 class LongLoopConfig:
     enabled: bool = True
     proposers: list[str] = field(
-        default_factory=lambda: ["d3"]  # d3 + BO + evolve; prune is added by the live factory
+        default_factory=lambda: ["space_sae"]
     )
     max_candidates_per_round: int = 32
-    topology_enabled: bool = False
+    topology_enabled: bool = True
     # Bounded numeric parameters the long loop may tune on every decision:
     # [{"param": "selection.margin", "lo": -0.3, "hi": 0.5, "init": 0.0}]
     tunables: list[dict[str, Any]] = field(default_factory=list)
@@ -131,12 +131,12 @@ class LongLoopConfig:
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None) -> "LongLoopConfig":
         data = data or {}
-        proposers = list(data.get("proposers") or ["d3"])
+        proposers = list(data.get("proposers") or ["space_sae"])
         return cls(
             enabled=bool(data.get("enabled", True)),
             proposers=proposers,
             max_candidates_per_round=int(data.get("max_candidates_per_round", 32)),
-            topology_enabled=bool(data.get("topology_enabled", False))
+            topology_enabled=bool(data.get("topology_enabled", True))
             or ("topology" in proposers),
             tunables=[dict(t) for t in (data.get("tunables") or [])],
         )

@@ -163,10 +163,11 @@ class StatisticalReplayEvaluator:
         if dsize < 0 and cost_ci.lo > -self.simplify_cost_tol * base_cost:
             gain_ok = True  # fewer components at no meaningful cost is an improvement
         metrics = summarize(cand)
+        base_sum = summarize(base)
         metrics.update(
             {
-                "base_quality": summarize(base)["quality"],
-                "base_cost": summarize(base)["cost"],
+                "base_quality": base_sum["quality"],
+                "base_cost": base_sum["cost"],
                 "dq": q_ci.mean,
                 "dq_lo": q_ci.lo,
                 "cost_gain": cost_ci.mean,
@@ -175,6 +176,23 @@ class StatisticalReplayEvaluator:
             }
         )
         detail = f"non_inferiority={res} dq={q_ci.mean:+.4f}[{q_ci.lo:+.4f}] cost_gain={cost_ci.mean:+.5f}[{cost_ci.lo:+.5f}]"
+        # Absolute SLO from intent (same metric space as this evaluator).
+        if goal.min_quality is not None:
+            mq = float(goal.min_quality)
+            cq = float(metrics["quality"])
+            bq = float(base_sum["quality"])
+            if bq + 1e-12 >= mq and cq + 1e-12 < mq:
+                return (
+                    VerdictResult.FAIL,
+                    metrics,
+                    detail + f" below_min_quality={mq:.4f}",
+                )
+            if bq + 1e-12 < mq and cq + 1e-12 < bq:
+                return (
+                    VerdictResult.FAIL,
+                    metrics,
+                    detail + " recovery_quality_regression",
+                )
         if res == "PASS" and anchor is not None:
             # Cumulative guard: chained "within delta" steps must not erode quality
             # below ``anchor_budget * delta`` of the first deployed recipe.

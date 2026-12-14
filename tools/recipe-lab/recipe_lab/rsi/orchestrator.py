@@ -22,6 +22,7 @@ from recipe_lab.rsi.models import (
     AutonomyMode,
     Candidate,
     CandidateSite,
+    Finding,
     IntentSpec,
     IterationResult,
     ResolvedGoal,
@@ -223,10 +224,30 @@ class RSIOrchestrator:
         for f in findings:
             self.ledger.append("finding", f.to_dict())
 
+        # Ungated search proposers (e.g. space_sae) must still run when stats
+        # find nothing: empty diagnose must not freeze long-loop evolution.
         if not findings:
-            # Still allow short-loop graduation attempt.
-            self._maybe_graduate_short_loop(active, goal)
-            return IterationResult(status="no_findings", findings=[])
+            ungated = [
+                n
+                for n in self.intent.long_loop.proposers
+                if getattr(self.registry.get(n), "ungated", False)
+            ]
+            if ungated:
+                synth = Finding(
+                    id=new_id("fnd"),
+                    class_name="optimize",
+                    severity="low",
+                    scope={"reason": "no_stat_findings"},
+                    support=max(1, len(bundle.items)),
+                    evidence_refs=[f"evidence:{bundle.window}"],
+                    recommended_proposer=ungated[0],
+                    metric_delta={"n_items": float(len(bundle.items))},
+                )
+                findings = [synth]
+                self.ledger.append("finding", synth.to_dict())
+            else:
+                self._maybe_graduate_short_loop(active, goal)
+                return IterationResult(status="no_findings", findings=[])
 
         if all(f.handoff for f in findings):
             return IterationResult(

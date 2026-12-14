@@ -23,6 +23,7 @@ def slim(rec: dict[str, Any]) -> dict[str, Any]:
         "category": rec.get("category"),
         "signals": {"domain": sig.get("domain")} if sig.get("domain") is not None else {},
         "selected_model": rec.get("selected_model"),
+        "original_model": rec.get("original_model"),
         "actual_cost": rec.get("actual_cost"),
         "prompt_tokens": rec.get("prompt_tokens"),
         "completion_tokens": rec.get("completion_tokens"),

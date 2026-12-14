@@ -19,9 +19,8 @@ from typing import Any
 from recipe_lab.rsi.adapters_builtin import HeuristicDiagnoser, PassThroughEvaluator
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
-from recipe_lab.rsi.evolve.ladder import BayesianLadderProposer
-from recipe_lab.rsi.evolve.search import EvolutionaryRecipeProposer
-from recipe_lab.rsi.evolve.threshold_bo import ThresholdBOProposer
+from recipe_lab.rsi.configspace import default_space
+from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
 from recipe_lab.rsi.models import IntentSpec
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.registry import build_registry
@@ -66,29 +65,21 @@ ARMS: tuple[Arm, ...] = (
         note="heuristic ladder + real replay, point-estimate gate",
     ),
     Arm(
-        "A4_bayes_ladder",
+        "A4_sae",
         "rsi",
-        ("bayes_ladder",),
+        ("space_sae",),
         "stats",
         "stat",
-        note="posterior-ranked ladder + non-inferiority gate",
+        note="unified SAE + non-inferiority gate",
     ),
     Arm(
-        "A5_plus_bo",
+        "A6_sae_topo",
         "rsi",
-        ("bayes_ladder", "threshold_bo"),
-        "stats",
-        "stat",
-        note="A4 + Bayesian optimization of tunables",
-    ),
-    Arm(
-        "A6_plus_evolve",
-        "rsi",
-        ("bayes_ladder", "threshold_bo", "evolve"),
+        ("space_sae",),
         "stats",
         "stat",
         True,
-        "A5 + Pareto evolution incl. topology",
+        "SAE with topology domains unlocked",
     ),
     Arm(
         "A8_ceiling",
@@ -98,11 +89,11 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "A6x_no_gate",
         "rsi",
-        ("bayes_ladder", "threshold_bo", "evolve"),
+        ("space_sae",),
         "stats",
         "point",
         True,
-        "ablation: A6 with point-estimate gate",
+        "ablation: SAE with point-estimate gate",
     ),
 )
 
@@ -197,11 +188,18 @@ def _build_orchestrator(
             backend, alpha=alpha, min_n=1 if alpha >= 0.5 else 30, seed=seed
         )
     )
+    space = default_space(capabilities=("single_turn",))
     extra: dict[str, Any] = {
-        "bayes_ladder": BayesianLadderProposer(backend, rng=random.Random(seed + 1)),
-        "threshold_bo": ThresholdBOProposer(backend, rng=random.Random(seed + 2)),
-        "evolve": EvolutionaryRecipeProposer(
-            backend, evidence, rng=random.Random(seed + 3)
+        "space_sae": SpaceSAEProposer(
+            backend,
+            space,
+            evidence,
+            rng=random.Random(seed + 3),
+            state_path=workdir / "sae_state.json",
+            max_evaluations=64,
+            pool_size=24,
+            true_evals=8,
+            generations=4,
         ),
     }
     orch = RSIOrchestrator(
