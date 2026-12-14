@@ -18,9 +18,9 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 	policy := protection.EffectiveSessionPolicy()
 	if session := protection.SessionPolicy; session != nil {
 		switch session.Mode {
-		case "", SessionPolicyModeObserve:
+		case "", SessionPolicyModeObserve, SessionPolicyModeApply:
 		default:
-			return fmt.Errorf("%s.mode must be %q, got %q", sessionPolicyField, SessionPolicyModeObserve, session.Mode)
+			return fmt.Errorf("%s.mode must be %q or %q, got %q", sessionPolicyField, SessionPolicyModeObserve, SessionPolicyModeApply, session.Mode)
 		}
 		if session.PriorsFile != "" && session.CalibrationID == "" {
 			return fmt.Errorf("%s.priors_file needs the calibration_id the file names", sessionPolicyField)
@@ -56,14 +56,37 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"memory.ttl_seconds", session.Memory.TTLSeconds, 60, 86400},
 			{"memory.max_bytes", session.Memory.MaxBytes, 1024, 16384},
 			{"memory.opener_excerpt_bytes", session.Memory.OpenerExcerptBytes, 16, 400},
+			{"memory.max_instructions", session.Memory.MaxInstructions, 4, 64},
+			{"memory.max_segments", session.Memory.MaxSegments, 2, 32},
+			{"memory.max_warm_models", session.Memory.MaxWarmModels, 1, 16},
 			{"failover.cooldown_seconds", session.Failover.CooldownSeconds, 0, 86400},
 		} {
 			if bound.value != nil && (*bound.value < bound.min || *bound.value > bound.max) {
 				return fmt.Errorf("%s.%s must be within [%d, %d], got %d", sessionPolicyField, bound.field, bound.min, bound.max, *bound.value)
 			}
 		}
+		if err := validateSessionMemoryBytes(session.Memory, policy); err != nil {
+			return err
+		}
+		if err := validateFreshGateCalibration(session.FreshGate); err != nil {
+			return err
+		}
 	}
 	for _, decision := range cfg.AllRoutingDecisions() {
+		if err := validateDecisionFreshGate(&decision, policy); err != nil {
+			return err
+		}
+		if decision.SessionPolicy != nil {
+			switch decision.SessionPolicy.Mode {
+			case "", SessionPolicyModeObserve, SessionPolicyModeApply:
+			default:
+				return fmt.Errorf("decision '%s' session_policy.mode must be %q or %q, got %q",
+					decision.Name, SessionPolicyModeObserve, SessionPolicyModeApply, decision.SessionPolicy.Mode)
+			}
+			if decision.SessionPolicy.Mode == SessionPolicyModeApply && !policy.Enabled {
+				logging.Warnf("decision '%s' session_policy: mode apply is read by %s, which is not enabled", decision.Name, sessionPolicyField)
+			}
+		}
 		if decision.SessionPolicy == nil || decision.SessionPolicy.ValueUSD == nil {
 			continue
 		}
@@ -114,6 +137,7 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"side", session.Cues.Side},
 			{"back", session.Cues.Back},
 			{"wrong", session.Cues.Wrong},
+			{"reask", session.Cues.Reask},
 			{"faster", session.Cues.Faster},
 			{"deeper", session.Cues.Deeper},
 		} {
@@ -152,4 +176,21 @@ func systemOneRuleNames(cfg *RouterConfig) []systemOneRuleName {
 		}
 	}
 	return names
+}
+
+// validateSessionMemoryBytes checks that a memory set to keep more than the
+// default instructions, tasks or warm models also gets the bytes to keep
+// them: 256 per instruction and 512 per task or model, the default 4096 for
+// 16, 8 and 8. Otherwise max_bytes, not the counts, would decide what the
+// memory keeps, since encoding drops the oldest records to fit it.
+func validateSessionMemoryBytes(memory SessionMemoryConfig, policy SessionPolicy) error {
+	if memory.MaxInstructions == nil && memory.MaxSegments == nil && memory.MaxWarmModels == nil {
+		return nil
+	}
+	need := max(256*policy.MaxInstructions, 512*policy.MaxSegments, 512*policy.MaxWarmModels)
+	if policy.MaxBytes < need {
+		return fmt.Errorf("%s.memory.max_bytes %d cannot hold max_instructions %d, max_segments %d and max_warm_models %d; set it to at least %d",
+			sessionPolicyField, policy.MaxBytes, policy.MaxInstructions, policy.MaxSegments, policy.MaxWarmModels, need)
+	}
+	return nil
 }

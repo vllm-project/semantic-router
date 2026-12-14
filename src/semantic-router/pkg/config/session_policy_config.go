@@ -12,7 +12,7 @@ import (
 // user wrote.
 type SessionPolicyConfig struct {
 	Enabled *bool  `yaml:"enabled,omitempty"`
-	Mode    string `yaml:"mode,omitempty" jsonschema:"enum=observe"`
+	Mode    string `yaml:"mode,omitempty" jsonschema:"enum=observe,enum=apply"`
 	// Memory bounds what the Router keeps of each session.
 	Memory SessionMemoryConfig `yaml:"memory,omitempty"`
 	// Questions names the systemone rules whose answers the memory records.
@@ -35,17 +35,51 @@ type SessionPolicyConfig struct {
 	// Failover moves a session off a vendor whose upstream answered one of
 	// its requests with a server error.
 	Failover SessionFailoverConfig `yaml:"failover,omitempty"`
+	// FreshGate calibrates the gate on the step a new task starts on, which
+	// the decisions that name its models turn on.
+	FreshGate SessionFreshGateConfig `yaml:"fresh_gate,omitempty"`
+}
+
+// SessionFreshGateConfig calibrates the fresh gate. On a decision that turns
+// it on, a new task that is coding work, by its harness or by the task-type
+// answer, and whose complexity and role answers score at least
+// ScoreThreshold starts on the decision's gated model; every other new task
+// starts on its otherwise model. The score is P(complexity:easy) +
+// P(role:ask) - P(complexity:hard).
+type SessionFreshGateConfig struct {
+	// CalibrationID names the calibration the thresholds come from.
+	CalibrationID string `yaml:"calibration_id,omitempty"`
+	// ScoreThreshold is the least score that passes coding work; a decision
+	// can turn the gate on only once it is set.
+	ScoreThreshold *float64 `yaml:"score_threshold,omitempty" jsonschema:"minimum=-1,maximum=2"`
+	// TypeThreshold is how sure the task-type answer must be that the
+	// instruction is code (default 0.5).
+	TypeThreshold *float64 `yaml:"type_threshold,omitempty" jsonschema:"minimum=0,maximum=1"`
+	// CodeHarnesses are the agent harnesses whose instructions are coding
+	// work whatever the task-type answer says.
+	CodeHarnesses []string `yaml:"code_harnesses,omitempty"`
+}
+
+// SessionFreshGate is the fresh gate's resolved calibration.
+type SessionFreshGate struct {
+	CalibrationID  string
+	ScoreThreshold *float64
+	TypeThreshold  float64
+	CodeHarnesses  []string
 }
 
 // SessionFailoverConfig is a session's failover after a vendor's server
-// error: the request's fallback tries the candidates on other vendors first,
+// error: the routed model is retried once when it failed before any answer
+// byte, the request's fallback tries the candidates on other vendors first,
 // nearest in rung to the step that failed, and the session keeps off the
 // vendor for a cool-down. A model's vendor is its primary backend. Unlike
 // the policy's observe mode, it routes.
 type SessionFailoverConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty"`
-	// CooldownSeconds is how long the session keeps off the vendor (default
-	// 600); 0 orders the request's fallback and keeps the session on.
+	// CooldownSeconds is how long the session keeps off a vendor that failed
+	// it again within ten minutes (default 600); after a first error it keeps
+	// off for at most a minute. 0 orders the request's fallback and keeps
+	// the session on.
 	CooldownSeconds *int `yaml:"cooldown_seconds,omitempty" jsonschema:"minimum=0,maximum=86400"`
 }
 
@@ -83,6 +117,14 @@ type SessionMemoryConfig struct {
 	// OpenerExcerptBytes caps the part of a task's opening instruction a
 	// summary quotes for one call (default 120).
 	OpenerExcerptBytes *int `yaml:"opener_excerpt_bytes,omitempty" jsonschema:"minimum=16,maximum=400"`
+	// MaxInstructions is how many of the session's latest instructions the
+	// memory keeps a record of (default 16), MaxSegments how many tasks
+	// (default 8) and MaxWarmModels how many models it remembers a warm
+	// prompt cache on (default 8). MaxBytes must grow with them: 4096 bytes
+	// per 16 instructions, 8 tasks and 8 models.
+	MaxInstructions *int `yaml:"max_instructions,omitempty" jsonschema:"minimum=4,maximum=64"`
+	MaxSegments     *int `yaml:"max_segments,omitempty" jsonschema:"minimum=2,maximum=32"`
+	MaxWarmModels   *int `yaml:"max_warm_models,omitempty" jsonschema:"minimum=1,maximum=16"`
 }
 
 // SessionPolicyQuestions names the systemone rules the memory reads, by name.
@@ -118,6 +160,11 @@ type SessionPolicyCues struct {
 	Side      *string `yaml:"side,omitempty"`
 	Back      *string `yaml:"back,omitempty"`
 	Wrong     *string `yaml:"wrong,omitempty"`
+	// Reask is an instruction that only asks for the last answer again: it
+	// stands in for a missing feedback answer as negative-implicit and
+	// counts as a repeated instruction whatever the answer (default
+	// reask_cue).
+	Reask *string `yaml:"reask,omitempty"`
 	// Faster and Deeper stand in for a pace answer the decision model did
 	// not give: an ask for speed or for more careful reasoning (defaults
 	// faster_cue and deeper_cue).
@@ -125,8 +172,12 @@ type SessionPolicyCues struct {
 	Deeper *string `yaml:"deeper,omitempty"`
 }
 
-// The session policy's modes.
-const SessionPolicyModeObserve = "observe"
+// The session policy's modes: observe records the policy's choice; apply
+// also routes an instruction to the step it chooses.
+const (
+	SessionPolicyModeObserve = "observe"
+	SessionPolicyModeApply   = "apply"
+)
 
 // SessionPolicy is the resolved session policy.
 type SessionPolicy struct {
@@ -135,6 +186,9 @@ type SessionPolicy struct {
 	TTL             time.Duration
 	MaxBytes        int
 	ExcerptBytes    int
+	MaxInstructions int
+	MaxSegments     int
+	MaxWarmModels   int
 	Continuity      string
 	Feedback        string
 	Role            string
@@ -146,6 +200,7 @@ type SessionPolicy struct {
 	SideCue         string
 	BackCue         string
 	WrongCue        string
+	ReaskCue        string
 	FasterCue       string
 	DeeperCue       string
 	CalibrationID   string
@@ -158,6 +213,7 @@ type SessionPolicy struct {
 	// server error, and FailoverCooldown how long it keeps off the vendor.
 	Failover         bool
 	FailoverCooldown time.Duration
+	FreshGate        SessionFreshGate
 }
 
 // EffectiveSessionPolicy resolves the session policy's defaults. A policy that
@@ -165,10 +221,11 @@ type SessionPolicy struct {
 func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	policy := SessionPolicy{
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
+		MaxInstructions: 16, MaxSegments: 8, MaxWarmModels: 8,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace", TaskType: "task_type",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
-		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
-		ValueUSD: 1, MarginUSD: 0.02,
+		ReaskCue: "reask_cue", FasterCue: "faster_cue", DeeperCue: "deeper_cue",
+		ValueUSD: 1, MarginUSD: 0.02, FreshGate: SessionFreshGate{TypeThreshold: 0.5},
 	}
 	cfg := c.SessionPolicy
 	if cfg == nil {
@@ -187,6 +244,15 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	if cfg.Memory.OpenerExcerptBytes != nil {
 		policy.ExcerptBytes = *cfg.Memory.OpenerExcerptBytes
 	}
+	if cfg.Memory.MaxInstructions != nil {
+		policy.MaxInstructions = *cfg.Memory.MaxInstructions
+	}
+	if cfg.Memory.MaxSegments != nil {
+		policy.MaxSegments = *cfg.Memory.MaxSegments
+	}
+	if cfg.Memory.MaxWarmModels != nil {
+		policy.MaxWarmModels = *cfg.Memory.MaxWarmModels
+	}
 	policy.CalibrationID, policy.PriorsFile = strings.TrimSpace(cfg.CalibrationID), strings.TrimSpace(cfg.PriorsFile)
 	if cfg.Priors != nil {
 		policy.Priors = cfg.Priors.Rates()
@@ -201,6 +267,12 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	policy.FailoverCooldown = 10 * time.Minute
 	if cfg.Failover.CooldownSeconds != nil {
 		policy.FailoverCooldown = time.Duration(*cfg.Failover.CooldownSeconds) * time.Second
+	}
+	gate := cfg.FreshGate
+	policy.FreshGate.CalibrationID = strings.TrimSpace(gate.CalibrationID)
+	policy.FreshGate.ScoreThreshold, policy.FreshGate.CodeHarnesses = gate.ScoreThreshold, gate.CodeHarnesses
+	if gate.TypeThreshold != nil {
+		policy.FreshGate.TypeThreshold = *gate.TypeThreshold
 	}
 	for _, question := range []struct {
 		name  *string
@@ -217,6 +289,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		{cfg.Cues.Side, &policy.SideCue},
 		{cfg.Cues.Back, &policy.BackCue},
 		{cfg.Cues.Wrong, &policy.WrongCue},
+		{cfg.Cues.Reask, &policy.ReaskCue},
 		{cfg.Cues.Faster, &policy.FasterCue},
 		{cfg.Cues.Deeper, &policy.DeeperCue},
 	} {

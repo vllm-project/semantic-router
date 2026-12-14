@@ -485,9 +485,9 @@ conversation. The [`conversation`](heuristic/conversation#read-how-the-turn-is-g
 facts count failing tool results and test runs, an interrupt and a repeated
 instruction. The anchored cues of
 [`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml)
-read approval, a side question, a return to an earlier task, a complaint, an
-ask for another approach, and an ask for speed or for more careful reasoning,
-in English and Chinese. Its `wrong_cue` refers to
+read approval, a side question, a return to an earlier task, a complaint, a
+bare re-ask, an ask for another approach, and an ask for speed or for more
+careful reasoning, in English and Chinese. Its `wrong_cue` refers to
 the last answer, as in "that's wrong" or "still fails", so a task that
 mentions failures does not match it. A decision that keeps the session's model
 on a continuation can read the answer, and the cue only when there is no

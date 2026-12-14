@@ -1,7 +1,21 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { motion, useReducedMotion } from 'framer-motion'
+import type { LucideIcon } from 'lucide-react'
+import {
+  Database,
+  ExternalLink,
+  FlaskConical,
+  Gauge,
+  Microscope,
+  RotateCcw,
+  Scale,
+  Tags,
+  Timer,
+  Wrench,
+} from 'lucide-react'
 
-import { Badge, Card, CardContent, CardHeader, CardTitle, Segmented } from '../ui'
+import { Card, CardContent, CardHeader, CardTitle, Segmented, cn } from '../ui'
 import type { Probabilities, TurnTrace } from './routingMemoryTypes'
 import {
   FEEDBACK_COLORS,
@@ -14,62 +28,120 @@ import {
   linear,
   niceTicks,
   rankedActions,
-  stepLabel,
   utilityWaterfall,
   waterfallDomain,
 } from './routingMemoryLayout'
+import { FEEDBACK_ICONS, actionIcon, ruleInfo, sourceInfo, warmth } from './routingMemoryIcons'
+import { HarnessLabel, ModelLabel } from '../components/marks/BrandMarks'
 import { ChartFrame, HoverTip, TipRow } from './RoutingMemoryChart'
+import { EASE_OUT } from '../components/marks/MotionNumber'
 import { useElementWidth } from './useElementWidth'
 
 function ProbabilityBars({
   title,
   values,
   colors,
+  icons,
+  empty,
 }: {
   title: string
   values: Probabilities
   colors?: Record<string, string>
+  icons?: Record<string, LucideIcon>
+  empty: string
 }) {
   const entries = Object.entries(values).sort((a, b) => b[1] - a[1])
   return (
-    <div className="flex flex-col gap-1">
-      <div className="text-xs font-medium text-muted-foreground">{title}</div>
-      {entries.length === 0 ? (
-        <div className="text-xs text-subtle-foreground">
-          No answer: the deterministic fallback decided.
-        </div>
-      ) : null}
-      {entries.map(([key, value]) => (
-        <div key={key} className="grid grid-cols-[7.5rem_1fr_3rem] items-center gap-2 text-xs">
-          <span className="truncate text-foreground">{key}</span>
-          <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            <span
-              className="block h-full rounded-full"
-              style={{
-                width: formatPercent(value, 1),
-                background: colors?.[key] ?? 'var(--primary)',
-              }}
-            />
-          </span>
-          <span className="text-right font-mono tabular-nums">{formatPercent(value)}</span>
-        </div>
-      ))}
+    <div className="flex flex-col gap-1.5">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-subtle-foreground">
+        {title}
+      </div>
+      {entries.length === 0 ? <div className="text-xs text-subtle-foreground">{empty}</div> : null}
+      {entries.map(([key, value], index) => {
+        const Icon = icons?.[key]
+        return (
+          <div key={key} className="grid grid-cols-[8rem_1fr_3rem] items-center gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+              {Icon ? (
+                <Icon
+                  aria-hidden="true"
+                  className="size-3 shrink-0"
+                  strokeWidth={2.2}
+                  style={{ color: colors?.[key] }}
+                />
+              ) : null}
+              <span className={cn('truncate', index === 0 && 'font-medium')}>{key}</span>
+            </span>
+            <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <span
+                className="block h-full origin-left rounded-full transition-transform duration-500 ease-out"
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(1, value))})`,
+                  background: colors?.[key] ?? 'var(--primary)',
+                }}
+              />
+            </span>
+            <span className="text-right font-mono tabular-nums">{formatPercent(value)}</span>
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-function Fact({ label, value }: { label: string; value: React.ReactNode }) {
+function Fact({
+  label,
+  icon: Icon,
+  value,
+}: {
+  label: string
+  icon?: LucideIcon
+  value: ReactNode
+}) {
   return (
-    <div className="flex justify-between gap-3 border-b border-border/60 py-1 text-xs last:border-0">
-      <span className="text-muted-foreground">{label}</span>
+    <div className="flex items-center justify-between gap-3 border-b border-border/60 py-1.5 text-xs last:border-0">
+      <span className="flex items-center gap-1.5 text-muted-foreground">
+        {Icon ? <Icon aria-hidden="true" className="size-3.5" strokeWidth={2} /> : null}
+        {label}
+      </span>
       <span className="text-right font-mono tabular-nums text-foreground">{value}</span>
     </div>
   )
 }
 
+function Pill({
+  icon: Icon,
+  children,
+  color,
+  title,
+}: {
+  icon: LucideIcon
+  children: ReactNode
+  color?: string
+  title?: string
+}) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium leading-4',
+        color
+          ? 'text-white shadow-xs'
+          : 'border border-border-strong bg-surface-subtle text-foreground/85',
+      )}
+      style={color ? { background: color } : undefined}
+    >
+      <Icon aria-hidden="true" className="size-3" strokeWidth={2.4} />
+      {children}
+    </span>
+  )
+}
+
 function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
+  const reduced = useReducedMotion() ?? false
   const ranked = rankedActions(turn)
-  const [action, setAction] = useState(turn.chosen)
+  const [pick, setPick] = useState<{ turn: number; action: string } | null>(null)
+  const action = pick?.turn === turn.turn ? pick.action : turn.chosen
   const shown = turn.utilities[action]
     ? action
     : turn.utilities[turn.chosen]
@@ -93,12 +165,25 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
   const xOf = (index: number) => left + slot * index + slot / 2
   const ticks = niceTicks(floor, ceil, 4)
   const clip = (value: number) => Math.max(value, floor)
+  const base = y(clip(0))
   const breakMark = (index: number) => {
     const x0 = xOf(index) - barWidth / 2
     const yb = height - bottom - 7
     const q = barWidth / 4
     return `M${x0},${yb}l${q},-4l${q},4l${q},-4l${q},4`
   }
+  const grow = (top: number, size: number, order: number) =>
+    reduced
+      ? {
+          initial: false as const,
+          animate: { attrY: top, height: size },
+          transition: { duration: 0 },
+        }
+      : {
+          initial: { attrY: base, height: 0 },
+          animate: { attrY: top, height: size },
+          transition: { duration: 0.4, ease: EASE_OUT, delay: order * 0.03 },
+        }
   const valueLabel = (index: number, value: number, top: number, bottomY: number) => (
     <text
       x={xOf(index)}
@@ -111,10 +196,16 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
       {Math.abs(value).toFixed(3)}
     </text>
   )
+  const point = (event: React.MouseEvent<SVGElement>, index: number) => {
+    const box = (event.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect()
+    setHover({ index, x: event.clientX - box.left, y: event.clientY - box.top })
+  }
 
   return (
     <ChartFrame
       title="Decision anatomy"
+      icon={Microscope}
+      tone="violet"
       description="The action's utility built up term by term; the dashed line is the runner-up, and a zigzag marks an axis that does not start at zero."
       scope={`${scope}-turn-${turn.turn}`}
       svgRef={svgRef}
@@ -122,8 +213,17 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
       <Segmented
         aria-label="Action"
         value={shown}
-        onValueChange={setAction}
-        options={ranked.map(([name]) => ({ value: name, label: actionLabel(name) }))}
+        onValueChange={(value) => setPick({ turn: turn.turn, action: value })}
+        options={ranked.map(([name]) => {
+          const Icon = actionIcon(name)
+          return {
+            value: name,
+            label: actionLabel(name),
+            icon: (
+              <Icon aria-hidden="true" className="size-3.5" style={{ color: actionColor(name) }} />
+            ),
+          }
+        })}
       />
       <div ref={wrapRef} className="relative">
         <svg
@@ -164,19 +264,14 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
             const bottomY = y(clip(Math.min(step.start, step.end)))
             return (
               <g key={step.key}>
-                <rect
+                <motion.rect
                   x={xOf(index) - barWidth / 2}
-                  y={top}
                   width={barWidth}
-                  height={Math.max(bottomY - top, 1)}
+                  rx={2}
                   fill={step.value >= 0 ? '#009E73' : '#D55E00'}
                   fillOpacity={0.9}
-                  onMouseMove={(event) => {
-                    const box = (
-                      event.currentTarget.ownerSVGElement as SVGSVGElement
-                    ).getBoundingClientRect()
-                    setHover({ index, x: event.clientX - box.left, y: event.clientY - box.top })
-                  }}
+                  onMouseMove={(event) => point(event, index)}
+                  {...grow(top, Math.max(bottomY - top, 1), index)}
                 />
                 {valueLabel(index, step.value, top, bottomY)}
                 {broken && Math.min(step.start, step.end) < floor ? (
@@ -213,22 +308,17 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
               </g>
             )
           })}
-          <rect
+          <motion.rect
             x={xOf(steps.length) - barWidth / 2}
-            y={y(Math.max(terms.u, clip(0)))}
             width={barWidth}
-            height={Math.max(Math.abs(y(clip(0)) - y(terms.u)), 1)}
+            rx={2}
             fill={actionColor(shown)}
-            onMouseMove={(event) => {
-              const box = (
-                event.currentTarget.ownerSVGElement as SVGSVGElement
-              ).getBoundingClientRect()
-              setHover({
-                index: steps.length,
-                x: event.clientX - box.left,
-                y: event.clientY - box.top,
-              })
-            }}
+            onMouseMove={(event) => point(event, steps.length)}
+            {...grow(
+              y(Math.max(terms.u, clip(0))),
+              Math.max(Math.abs(y(clip(0)) - y(terms.u)), 1),
+              steps.length,
+            )}
           />
           <text
             x={xOf(steps.length)}
@@ -290,8 +380,9 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
               <>
                 <TipRow
                   label={`u · ${actionLabel(shown)}`}
+                  icon={actionIcon(shown)}
+                  iconColor={actionColor(shown)}
                   value={terms.u.toFixed(4)}
-                  color={actionColor(shown)}
                 />
                 {runnerUp ? (
                   <TipRow
@@ -308,8 +399,56 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
   )
 }
 
-export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace; scope: string }) {
+function CounterfactualBars({ turn }: { turn: TurnTrace }) {
+  const rows = [
+    { label: 'Actual', value: turn.cost.total, color: '#0072B2' },
+    { label: 'Always keep', value: turn.counterfactual.always_keep.cost, color: '#999999' },
+    { label: 'Always best', value: turn.counterfactual.always_best.cost, color: '#E69F00' },
+  ]
+  const max = Math.max(...rows.map((row) => row.value), 1e-9)
+  return (
+    <div className="flex flex-col gap-1" aria-hidden="true">
+      {rows.map((row) => (
+        <div key={row.label} className="grid grid-cols-[5.5rem_1fr] items-center gap-2">
+          <span className="text-[11px] text-muted-foreground">{row.label}</span>
+          <span className="h-2 overflow-hidden rounded-full bg-muted">
+            <span
+              className="block h-full origin-left rounded-full transition-transform duration-500 ease-out"
+              style={{ transform: `scaleX(${row.value / max})`, background: row.color }}
+            />
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function outcomeText(outcome: TurnTrace['outcome']): string {
+  if (!outcome) return 'pending'
+  if (outcome.session_end) return 'session ended'
+  return `${outcome.feedback ?? '—'}${outcome.tool_failures ? `, ${outcome.tool_failures} tool failures` : ''}${outcome.test ? `, test ${outcome.test}` : ''}`
+}
+
+export default function RoutingMemoryAnatomy({
+  turn,
+  scope,
+  harness,
+}: {
+  turn: TurnTrace
+  scope: string
+  /** The session's harness, which sent every turn of it. */
+  harness?: string
+}) {
   const cf = turn.counterfactual
+  const source = sourceInfo(turn)
+  const rule = turn.rule_fired ? ruleInfo(turn.rule_fired) : null
+  const warm = warmth(turn.cache.p_warm_at_turn)
+  const ActionIcon = actionIcon(turn.chosen)
+  const empty =
+    turn.source === 'unrecorded'
+      ? 'Not recorded: the session policy recorded nothing for this turn.'
+      : 'No answer: the deterministic fallback decided.'
+  const outcomeIcon = turn.outcome?.feedback ? FEEDBACK_ICONS[turn.outcome.feedback] : undefined
   return (
     <section
       aria-label={`Decision at turn ${turn.turn}`}
@@ -318,30 +457,66 @@ export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace;
       <Card className="gap-3">
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">
-            Turn {turn.turn}
+            <span className="text-[15px]">Turn {turn.turn}</span>
             {turn.chosen ? (
-              <Badge style={{ background: actionColor(turn.chosen), color: '#fff' }}>
+              <Pill icon={ActionIcon} color={actionColor(turn.chosen)}>
                 {actionLabel(turn.chosen)}
-              </Badge>
+              </Pill>
             ) : (
-              <Badge tone="outline">not scored</Badge>
+              <Pill icon={ActionIcon}>not scored</Pill>
             )}
-            {turn.rule_fired ? <Badge tone="outline">rule: {turn.rule_fired}</Badge> : null}
-            {turn.source === 'fallback' ? <Badge tone="outline">fallback answers</Badge> : null}
+            {rule ? (
+              <Pill icon={rule.icon} title={rule.detail}>
+                rule: {turn.rule_fired}
+              </Pill>
+            ) : null}
+            <Pill icon={source.icon} title={source.detail}>
+              {source.label}
+            </Pill>
           </CardTitle>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {harness !== undefined ? <HarnessLabel harness={harness} size={14} /> : null}
+            <ModelLabel
+              model={turn.step.model}
+              effort={turn.step.effort}
+              size={14}
+              className="text-foreground"
+            />
+          </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <ProbabilityBars title="Continuity" values={turn.continuity} />
-          <ProbabilityBars title="Feedback" values={turn.feedback} colors={FEEDBACK_COLORS} />
+          {rule ? (
+            <p className="flex items-start gap-2 rounded-lg bg-surface-subtle px-2.5 py-2 text-xs text-muted-foreground">
+              <rule.icon
+                aria-hidden="true"
+                className="mt-0.5 size-3.5 shrink-0 text-foreground/70"
+              />
+              {rule.detail}
+            </p>
+          ) : null}
+          <ProbabilityBars title="Continuity" values={turn.continuity} empty={empty} />
+          <ProbabilityBars
+            title="Feedback"
+            values={turn.feedback}
+            colors={FEEDBACK_COLORS}
+            icons={FEEDBACK_ICONS}
+            empty={empty}
+          />
           <div>
-            <Fact label="Role · type" value={`${turn.role} · ${turn.type}`} />
-            <Fact label="Complexity · pace" value={`${turn.complexity} · ${turn.pace}`} />
+            <Fact label="Role · type" icon={Tags} value={`${turn.role} · ${turn.type}`} />
+            <Fact
+              label="Complexity · pace"
+              icon={Gauge}
+              value={`${turn.complexity} · ${turn.pace}`}
+            />
             <Fact
               label="Tool results (failed)"
+              icon={Wrench}
               value={`${turn.deterministic.tool_results} (${turn.deterministic.tool_failures})`}
             />
             <Fact
               label="Test"
+              icon={FlaskConical}
               value={
                 turn.deterministic.test && turn.deterministic.test !== 'none'
                   ? turn.deterministic.test
@@ -350,19 +525,34 @@ export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace;
             />
             <Fact
               label="Retry · interrupt"
+              icon={RotateCcw}
               value={`${turn.deterministic.retry ? 'yes' : 'no'} · ${turn.deterministic.interrupt ? 'yes' : 'no'}`}
             />
-            <Fact label="Cache prefix" value={`${formatTokens(turn.cache.prefix_tokens)} tokens`} />
+            <Fact
+              label="Cache prefix"
+              icon={Database}
+              value={`${formatTokens(turn.cache.prefix_tokens)} tokens`}
+            />
             <Fact
               label="Idle before · TTL"
+              icon={Timer}
               value={`${formatDuration(turn.gap_s)} · ${formatDuration(turn.cache.ttl_s)}`}
             />
-            <Fact label="Warm at turn" value={formatPercent(turn.cache.p_warm_at_turn)} />
+            <Fact
+              label="Warm at turn"
+              icon={warm.icon}
+              value={
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="font-sans text-muted-foreground">{warm.label}</span>
+                  {formatPercent(turn.cache.p_warm_at_turn)}
+                </span>
+              }
+            />
           </div>
         </CardContent>
       </Card>
       {Object.keys(turn.utilities).length > 0 ? (
-        <UtilityWaterfall key={turn.turn} turn={turn} scope={scope} />
+        <UtilityWaterfall turn={turn} scope={scope} />
       ) : (
         <Card className="gap-3">
           <CardHeader>
@@ -376,58 +566,65 @@ export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace;
       )}
       <Card className="gap-3">
         <CardHeader>
-          <CardTitle>Counterfactual</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Scale aria-hidden="true" className="size-4 text-muted-foreground" />
+            Counterfactual
+          </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <table className="w-full text-xs">
+          <table className="w-full table-fixed text-xs">
             <caption className="sr-only">
               This turn's cost against the counterfactual policies
             </caption>
             <thead>
               <tr className="text-muted-foreground">
-                <th scope="col" className="py-1 text-left font-medium">
+                <th scope="col" className="w-[28%] py-1 text-left font-medium">
                   Policy
                 </th>
                 <th scope="col" className="py-1 text-left font-medium">
                   Step
                 </th>
-                <th scope="col" className="py-1 text-right font-medium">
+                <th scope="col" className="w-[22%] py-1 text-right font-medium">
                   Cost
                 </th>
               </tr>
             </thead>
-            <tbody className="font-mono tabular-nums">
-              <tr className="border-t border-border/60">
-                <th scope="row" className="py-1 text-left font-sans font-medium">
-                  Actual
-                </th>
-                <td className="py-1">{stepLabel(turn.step)}</td>
-                <td className="py-1 text-right">{formatUsd(turn.cost.total)}</td>
-              </tr>
-              <tr className="border-t border-border/60">
-                <th
-                  scope="row"
-                  className="py-1 text-left font-sans font-normal text-muted-foreground"
-                >
-                  Always keep
-                </th>
-                <td className="py-1">{stepLabel(cf.always_keep.step)}</td>
-                <td className="py-1 text-right">{formatUsd(cf.always_keep.cost)}</td>
-              </tr>
-              <tr className="border-t border-border/60">
-                <th
-                  scope="row"
-                  className="py-1 text-left font-sans font-normal text-muted-foreground"
-                >
-                  Always best
-                </th>
-                <td className="py-1">{stepLabel(cf.always_best.step)}</td>
-                <td className="py-1 text-right">{formatUsd(cf.always_best.cost)}</td>
-              </tr>
+            <tbody className="tabular-nums">
+              {[
+                { label: 'Actual', step: turn.step, cost: turn.cost.total, strong: true },
+                { label: 'Always keep', step: cf.always_keep.step, cost: cf.always_keep.cost },
+                { label: 'Always best', step: cf.always_best.step, cost: cf.always_best.cost },
+              ].map((row) => (
+                <tr key={row.label} className="border-t border-border/60">
+                  <th
+                    scope="row"
+                    className={cn(
+                      'py-1.5 pr-2 text-left font-sans',
+                      row.strong ? 'font-medium' : 'font-normal text-muted-foreground',
+                    )}
+                  >
+                    {row.label}
+                  </th>
+                  <td className="py-1.5 pr-2">
+                    <ModelLabel
+                      model={row.step.model}
+                      effort={row.step.effort}
+                      size={13}
+                      compact
+                      className="max-w-full"
+                    />
+                  </td>
+                  <td className="py-1.5 text-right font-mono">{formatUsd(row.cost)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
+          <CounterfactualBars turn={turn} />
           <div>
-            <Fact label="Margin over runner-up" value={turn.margin.toFixed(4)} />
+            <Fact
+              label="Margin over keep"
+              value={`${turn.margin >= 0 ? '+' : '−'}${Math.abs(turn.margin).toFixed(4)}`}
+            />
             <Fact label="Requests" value={turn.requests} />
             <Fact
               label="Uncached · read"
@@ -437,28 +634,20 @@ export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace;
               label="Write · output"
               value={`${formatUsd(turn.cost.cache_write)} · ${formatUsd(turn.cost.output)}`}
             />
-            <Fact
-              label="Outcome"
-              value={
-                turn.outcome
-                  ? turn.outcome.session_end
-                    ? 'session ended'
-                    : `${turn.outcome.feedback ?? '—'}${turn.outcome.tool_failures ? `, ${turn.outcome.tool_failures} tool failures` : ''}${turn.outcome.test ? `, test ${turn.outcome.test}` : ''}`
-                  : 'pending'
-              }
-            />
+            <Fact label="Outcome" icon={outcomeIcon} value={outcomeText(turn.outcome)} />
           </div>
           {turn.replay_ids.length ? (
             <div className="flex flex-col gap-1 text-xs">
               <span className="text-muted-foreground">Replay records</span>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
                 {turn.replay_ids.map((id) => (
                   <Link
                     key={id}
                     to={`/observe/requests/${encodeURIComponent(id)}`}
-                    className="font-mono text-primary underline-offset-4 hover:underline"
+                    className="inline-flex items-center gap-1 font-mono text-primary underline-offset-4 hover:underline"
                   >
                     {id}
+                    <ExternalLink aria-hidden="true" className="size-3" />
                   </Link>
                 ))}
               </div>
