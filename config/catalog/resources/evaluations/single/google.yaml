@@ -3158,7 +3158,6 @@
     verification: imported
     source: https://artificialanalysis.ai/models/gemma-3-12b
     redistributable: true
-
 - id: independent/gemini-3.1-pro-daily-omni@1.0.0
   model: google/gemini-3.1-pro
   benchmark: llair/daily-omni@1.0.0
@@ -3214,114 +3213,6 @@
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-30s@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6986
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-60s@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7709
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-av-align@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7382
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-inference@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7867
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.4461
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-audio-only@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-audio-only@1.0.0
-  benchmark_profile: published-audio
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.5405
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
 - id: independent/gemini-2.5-flash-worldsense@1.0.0
   model: google/gemini-2.5-flash
   benchmark: worldsense/worldsense@1.0.0
@@ -3340,131 +3231,57 @@
     verification: imported
     source: https://jaaackhongggg.github.io/WorldSense/
     redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni@1.0.0
+- id: independent/gemini-2.5-flash-omnivideobench@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: omnivideobench/omnivideobench@1.0.0
   benchmark_profile: published-av
   reasoning_effort: minimal
   subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
+    source_model: Gemini-2.5-Flash
+    source_model_slug: gemini-2-5-flash
     run_kind: independent
   metrics:
-    accuracy: 0.619
+    accuracy: 0.524
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2026-11-04
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-30s@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+- id: google/gemini-2.5-flash-mmmu@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
   reasoning_effort: minimal
   subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.6352
+    accuracy: 0.797
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2025-07-01
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-60s@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
+- id: google/gemini-2.5-flash-video-mme@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: minimal
   subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.6
+    accuracy: 0.755
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2025-07-01
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-av-align@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.5756
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-inference@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.7922
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.4311
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-audio-only@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-audio-only@1.0.0
-  benchmark_profile: published-audio
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.518
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
 - id: independent/gemini-2.0-flash-daily-omni@1.0.0
   model: google/gemini-2.0-flash
@@ -3477,96 +3294,6 @@
     run_kind: independent
   metrics:
     accuracy: 0.6784
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-30s@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6723
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-60s@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6855
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-av-align@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6218
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-inference@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7662
-  status: available
-  observed_at: 2026-03-11
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.5606
   status: available
   observed_at: 2026-03-11
   evidence:
@@ -3590,113 +3317,178 @@
   evidence:
     provenance: third_party
     verification: imported
-    source: https://www.sota2.com/research/sota/audio-visual-understanding-on-worldsense
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni@1.0.0
+- id: independent/gemini-2.0-flash-omnivideobench@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: omnivideobench/omnivideobench@1.0.0
   benchmark_profile: published-av
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
+    source_model: Gemini-2.0-Flash
+    source_model_slug: gemini-2-0-flash
     run_kind: independent
   metrics:
-    accuracy: 0.6132
+    accuracy: 0.415
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2026-11-04
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-30s@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+- id: independent/gemini-2.0-flash-lvomnibench@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
+    source_model: Gemini-2.0-Flash
+    source_model_slug: gemini-2-0-flash
     run_kind: independent
   metrics:
-    accuracy: 0.6244
+    accuracy: 0.429
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2026-11-04
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-60s@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
+- id: google/gemini-2.0-flash-video-mme@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.6
+    accuracy: 0.728
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2025-07-01
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-av-align@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
+- id: google/gemini-2.5-flash-activitynet-qa@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.651
+  status: available
+  observed_at: 2025-07-01
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.5-flash-videommmu@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: videommmu/videommmu@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.792
+  status: available
+  observed_at: 2025-07-01
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-mmmu@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.5504
+    accuracy: 0.717
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2025-07-01
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-inference@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
+- id: google/gemini-2.0-flash-activitynet-qa@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.7403
+    accuracy: 0.564
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2025-07-01
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
+- id: google/gemini-2.0-flash-videommmu@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: videommmu/videommmu@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.5238
+    accuracy: 0.685
   status: available
-  observed_at: 2026-03-11
+  observed_at: 2025-07-01
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-perception-test@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.688
+  status: available
+  observed_at: 2025-07-01
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+
+- id: google/gemini-2.5-flash-perception-test@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.751
+  status: available
+  observed_at: 2025-07-01
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true

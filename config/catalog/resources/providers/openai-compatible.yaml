@@ -27,34 +27,3 @@ presentation:
 conformance:
   status: fixture_verified
   verified_at: 2026-09-04
-models:
-- catalog: abot/abot-omni-preview
-  relationship: managed_cloud
-  id: abot-omni-preview
-  protocols:
-  - openai/chat-completions@1
-  lifecycle: experimental
-  verification:
-    status: claimed
-    verified_at: 2026-12-14
-    source: https://lliar-liar.github.io/Daily-Omni/
-- catalog: agibot/wita-omni-1.0
-  relationship: managed_cloud
-  id: wita-omni-1.0
-  protocols:
-  - openai/chat-completions@1
-  lifecycle: experimental
-  verification:
-    status: claimed
-    verified_at: 2026-12-14
-    source: https://lliar-liar.github.io/Daily-Omni/
-- catalog: agibot/wita-omni-preview
-  relationship: managed_cloud
-  id: wita-omni-preview
-  protocols:
-  - openai/chat-completions@1
-  lifecycle: experimental
-  verification:
-    status: claimed
-    verified_at: 2026-12-14
-    source: https://lliar-liar.github.io/Daily-Omni/

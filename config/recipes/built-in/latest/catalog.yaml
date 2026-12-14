@@ -1619,16 +1619,6 @@ providers:
       status: claimed
       verified_at: '2026-12-14'
       source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash
-  - catalog: google/gemini-2.5-flash-lite
-    relationship: first_party
-    id: gemini-2.5-flash-lite
-    protocols:
-    - openai/chat-completions@1
-    lifecycle: active
-    verification:
-      status: claimed
-      verified_at: '2026-12-14'
-      source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite
   - catalog: google/gemini-2.0-flash
     relationship: first_party
     id: gemini-2.0-flash
@@ -1639,16 +1629,6 @@ providers:
       status: claimed
       verified_at: '2026-12-14'
       source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash
-  - catalog: google/gemini-2.0-flash-lite
-    relationship: first_party
-    id: gemini-2.0-flash-lite
-    protocols:
-    - openai/chat-completions@1
-    lifecycle: active
-    verification:
-      status: claimed
-      verified_at: '2026-12-14'
-      source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite
 - id: groq
   display_name: Groq
   description: Low-latency hosted inference.
@@ -2340,37 +2320,6 @@ providers:
   conformance:
     status: fixture_verified
     verified_at: '2026-09-04'
-  models:
-  - catalog: abot/abot-omni-preview
-    relationship: managed_cloud
-    id: abot-omni-preview
-    protocols:
-    - openai/chat-completions@1
-    lifecycle: experimental
-    verification:
-      status: claimed
-      verified_at: '2026-12-14'
-      source: https://lliar-liar.github.io/Daily-Omni/
-  - catalog: agibot/wita-omni-1.0
-    relationship: managed_cloud
-    id: wita-omni-1.0
-    protocols:
-    - openai/chat-completions@1
-    lifecycle: experimental
-    verification:
-      status: claimed
-      verified_at: '2026-12-14'
-      source: https://lliar-liar.github.io/Daily-Omni/
-  - catalog: agibot/wita-omni-preview
-    relationship: managed_cloud
-    id: wita-omni-preview
-    protocols:
-    - openai/chat-completions@1
-    lifecycle: experimental
-    verification:
-      status: claimed
-      verified_at: '2026-12-14'
-      source: https://lliar-liar.github.io/Daily-Omni/
 - id: openai
   display_name: OpenAI
   description: OpenAI models and reasoning families.
@@ -6125,134 +6074,6 @@ reasoning_families:
   - enabled
   default_mode: enabled
 models:
-- id: abot/abot-omni-preview
-  display_name: ABot Omni Preview
-  description: Closed-source ABot omni agentic framework evaluated on Daily-Omni with audiovisual inputs.
-  kind: physical
-  publisher: ABot
-  presentation:
-    logo: package:qwen
-    monogram: A
-    monochrome: false
-  distribution:
-    type: proprietary_api
-    source: https://lliar-liar.github.io/Daily-Omni/
-  family: abot-omni
-  lifecycle: experimental
-  limits:
-    context_window_size: 131072
-  capabilities:
-  - chat
-  - vision
-  - audio
-  - video
-  - multimodal
-  - tools
-  modalities:
-    input:
-    - text
-    - image
-    - audio
-    - video
-    output:
-    - text
-  verification:
-    authority: ABot Team
-    status: claimed
-    verified_at: '2026-12-14'
-    source: https://lliar-liar.github.io/Daily-Omni/
-  tags:
-  - proprietary
-  - multimodal
-  - omni-chat
-  - agentic
-  - preview
-  released_at: '2026-03-01'
-- id: agibot/wita-omni-1.0
-  display_name: AGIBOT WITA Omni 1.0
-  description: Closed-source AGIBOT WITA-Omni 1.0 system evaluated on Daily-Omni audiovisual reasoning.
-  kind: physical
-  publisher: AGIBOT
-  presentation:
-    logo: package:qwen
-    monogram: A
-    monochrome: false
-  distribution:
-    type: proprietary_api
-    source: https://lliar-liar.github.io/Daily-Omni/
-  family: wita-omni
-  lifecycle: experimental
-  limits:
-    context_window_size: 131072
-  capabilities:
-  - chat
-  - vision
-  - audio
-  - video
-  - multimodal
-  - tools
-  modalities:
-    input:
-    - text
-    - image
-    - audio
-    - video
-    output:
-    - text
-  verification:
-    authority: AGIBOT
-    status: claimed
-    verified_at: '2026-12-14'
-    source: https://lliar-liar.github.io/Daily-Omni/
-  tags:
-  - proprietary
-  - multimodal
-  - omni-chat
-  - agentic
-  released_at: '2026-03-01'
-- id: agibot/wita-omni-preview
-  display_name: AGIBOT WITA Omni Preview
-  description: Closed-source AGIBOT X-Lab WITA-Omni Preview system on the Daily-Omni leaderboard.
-  kind: physical
-  publisher: AGIBOT
-  presentation:
-    logo: package:qwen
-    monogram: A
-    monochrome: false
-  distribution:
-    type: proprietary_api
-    source: https://lliar-liar.github.io/Daily-Omni/
-  family: wita-omni
-  lifecycle: experimental
-  limits:
-    context_window_size: 131072
-  capabilities:
-  - chat
-  - vision
-  - audio
-  - video
-  - multimodal
-  - tools
-  modalities:
-    input:
-    - text
-    - image
-    - audio
-    - video
-    output:
-    - text
-  verification:
-    authority: AGIBOT
-    status: claimed
-    verified_at: '2026-12-14'
-    source: https://lliar-liar.github.io/Daily-Omni/
-  tags:
-  - proprietary
-  - multimodal
-  - omni-chat
-  - agentic
-  - preview
-  released_at: '2026-03-01'
 - id: ai21/jamba2-mini
   display_name: Jamba2 Mini
   description: Efficient second-generation AI21 Jamba hybrid model.
@@ -8616,52 +8437,6 @@ models:
   - multimodal
   - omni-chat
   released_at: '2025-05-20'
-- id: google/gemini-2.5-flash-lite
-  display_name: Gemini 2.5 Flash-Lite
-  description: Cost-efficient Gemini 2.5 Flash-Lite multimodal model evaluated on Daily-Omni audiovisual reasoning.
-  kind: physical
-  publisher: Google
-  presentation:
-    logo: package:gemini
-    monogram: G
-    monochrome: false
-  distribution:
-    type: proprietary_api
-    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite
-  family: gemini-2.5
-  reasoning_family: gemini-flash-four-level-minimal
-  lifecycle: active
-  limits:
-    context_window_size: 1048576
-    max_output_tokens: 65536
-  capabilities:
-  - chat
-  - reasoning
-  - tools
-  - structured_output
-  - vision
-  - audio
-  - video
-  - long_context
-  modalities:
-    input:
-    - text
-    - image
-    - audio
-    - video
-    - pdf
-    output:
-    - text
-  verification:
-    authority: Google
-    status: claimed
-    verified_at: '2026-12-14'
-    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite
-  tags:
-  - proprietary
-  - multimodal
-  - omni-chat
-  released_at: '2025-06-17'
 - id: google/gemini-2.0-flash
   display_name: Gemini 2.0 Flash
   description: Google Gemini 2.0 Flash multimodal model with native audio and video understanding.
@@ -8706,50 +8481,6 @@ models:
   - multimodal
   - omni-chat
   released_at: '2025-02-05'
-- id: google/gemini-2.0-flash-lite
-  display_name: Gemini 2.0 Flash-Lite
-  description: Low-latency Gemini 2.0 Flash-Lite multimodal model evaluated on Daily-Omni.
-  kind: physical
-  publisher: Google
-  presentation:
-    logo: package:gemini
-    monogram: G
-    monochrome: false
-  distribution:
-    type: proprietary_api
-    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite
-  family: gemini-2.0
-  lifecycle: active
-  limits:
-    context_window_size: 1048576
-    max_output_tokens: 8192
-  capabilities:
-  - chat
-  - tools
-  - structured_output
-  - vision
-  - audio
-  - video
-  - long_context
-  modalities:
-    input:
-    - text
-    - image
-    - audio
-    - video
-    - pdf
-    output:
-    - text
-  verification:
-    authority: Google
-    status: claimed
-    verified_at: '2026-12-14'
-    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite
-  tags:
-  - proprietary
-  - multimodal
-  - omni-chat
-  released_at: '2025-02-25'
 - id: ibm/granite-4.2-30b
   display_name: Granite 4.2 30B
   description: IBM's flagship Granite 4.2 reasoning model for reasoning, coding, tool calling, agentic workflows and multilingual
@@ -15878,38 +15609,6 @@ benchmarks:
     range:
     - 0
     - 1
-- id: llair/daily-omni-visual-only@1.0.0
-  display_name: Daily-Omni Visual Only
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-visual
-  profiles:
-  - id: published-visual
-    display_name: Published visual-only
-    description: Published Daily-Omni average accuracy when only visual input is provided.
-  metrics:
-  - id: accuracy
-    unit: proportion
-    direction: higher_is_better
-    range:
-    - 0
-    - 1
-- id: llair/daily-omni-audio-only@1.0.0
-  display_name: Daily-Omni Audio Only
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-audio
-  profiles:
-  - id: published-audio
-    display_name: Published audio-only
-    description: Published Daily-Omni average accuracy when only audio input is provided.
-  metrics:
-  - id: accuracy
-    unit: proportion
-    direction: higher_is_better
-    range:
-    - 0
-    - 1
 - id: videommmu/videommmu@1.0.0
   display_name: VideoMMMU
   domain: video_understanding
@@ -15935,70 +15634,6 @@ benchmarks:
   - id: published-standard
     display_name: Published standard
     description: Vendor-published ActivityNet-QA accuracy under the source-published video setup.
-  metrics:
-  - id: accuracy
-    unit: proportion
-    direction: higher_is_better
-    range:
-    - 0
-    - 1
-- id: llair/daily-omni-30s@1.0.0
-  display_name: Daily-Omni 30s
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-av-30s
-  profiles:
-  - id: published-av-30s
-    display_name: Published audiovisual 30s
-    description: Published Daily-Omni accuracy on the 30-second audiovisual subset.
-  metrics:
-  - id: accuracy
-    unit: proportion
-    direction: higher_is_better
-    range:
-    - 0
-    - 1
-- id: llair/daily-omni-60s@1.0.0
-  display_name: Daily-Omni 60s
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-av-60s
-  profiles:
-  - id: published-av-60s
-    display_name: Published audiovisual 60s
-    description: Published Daily-Omni accuracy on the 60-second audiovisual subset.
-  metrics:
-  - id: accuracy
-    unit: proportion
-    direction: higher_is_better
-    range:
-    - 0
-    - 1
-- id: llair/daily-omni-av-align@1.0.0
-  display_name: Daily-Omni AV Alignment
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-av-align
-  profiles:
-  - id: published-av-align
-    display_name: Published AV alignment
-    description: Published Daily-Omni audio-visual alignment task-family accuracy.
-  metrics:
-  - id: accuracy
-    unit: proportion
-    direction: higher_is_better
-    range:
-    - 0
-    - 1
-- id: llair/daily-omni-inference@1.0.0
-  display_name: Daily-Omni Inference
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-inference
-  profiles:
-  - id: published-inference
-    display_name: Published inference
-    description: Published Daily-Omni inference task-family accuracy.
   metrics:
   - id: accuracy
     unit: proportion
@@ -16070,277 +15705,135 @@ benchmarks:
     range:
     - 0
     - 1
+- id: omnivideobench/omnivideobench@1.0.0
+  display_name: OmniVideoBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+  - id: published-av
+    display_name: Published audiovisual
+    description: Published OmniVideoBench average accuracy with visual and audio inputs.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: lvomnibench/lvomnibench@1.0.0
+  display_name: LVOmniBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+  - id: published-av
+    display_name: Published audiovisual
+    description: Published LVOmniBench average accuracy with visual and audio inputs.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: video-mme/video-mme-v2@1.0.0
+  display_name: Video-MME v2
+  domain: video_understanding
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Published Video-MME v2 average accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: vqa/ok-vqa@1.0.0
+  display_name: OK-VQA
+  domain: visual_reasoning
+  source: https://okvqa.allenai.org/
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published OK-VQA accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: perception-test/perception-test@1.0.0
+  display_name: Perception Test
+  domain: video_understanding
+  source: https://github.com/google-deepmind/perception_test
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published Perception Test accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: egoschema/egoschema@1.0.0
+  display_name: EgoSchema
+  domain: video_understanding
+  source: https://egoschema.github.io/
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published EgoSchema accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: tallyqa/tallyqa@1.0.0
+  display_name: TallyQA
+  domain: visual_reasoning
+  source: https://github.com/manoja328/TallyQA
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published TallyQA accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: seed-bench/seed-bench@1.0.0
+  display_name: SEED-Bench
+  domain: visual_reasoning
+  source: https://github.com/AILab-CVC/SEED-Bench
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published SEED-Bench accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
 evaluations:
-- id: independent/abot-omni-preview-daily-omni@1.0.0
-  model: abot/abot-omni-preview
-  benchmark: llair/daily-omni@1.0.0
-  benchmark_profile: published-av
-  reasoning_effort: default
-  subject:
-    source_model: ABot-Omni-Preview
-    source_model_slug: abot-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8839
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/abot-omni-preview-daily-omni-30s@1.0.0
-  model: abot/abot-omni-preview
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: default
-  subject:
-    source_model: ABot-Omni-Preview
-    source_model_slug: abot-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8655
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/abot-omni-preview-daily-omni-60s@1.0.0
-  model: abot/abot-omni-preview
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: ABot-Omni-Preview
-    source_model_slug: abot-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.9055
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/abot-omni-preview-daily-omni-av-align@1.0.0
-  model: abot/abot-omni-preview
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: ABot-Omni-Preview
-    source_model_slug: abot-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8992
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/abot-omni-preview-daily-omni-inference@1.0.0
-  model: abot/abot-omni-preview
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: ABot-Omni-Preview
-    source_model_slug: abot-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8961
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-1.0-daily-omni@1.0.0
-  model: agibot/wita-omni-1.0
-  benchmark: llair/daily-omni@1.0.0
-  benchmark_profile: published-av
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT WITA-Omni 1.0
-    source_model_slug: agibot-wita-omni-1-0
-    run_kind: independent
-  metrics:
-    accuracy: 0.8622
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-1.0-daily-omni-30s@1.0.0
-  model: agibot/wita-omni-1.0
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT WITA-Omni 1.0
-    source_model_slug: agibot-wita-omni-1-0
-    run_kind: independent
-  metrics:
-    accuracy: 0.8485
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-1.0-daily-omni-60s@1.0.0
-  model: agibot/wita-omni-1.0
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT WITA-Omni 1.0
-    source_model_slug: agibot-wita-omni-1-0
-    run_kind: independent
-  metrics:
-    accuracy: 0.8782
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-1.0-daily-omni-av-align@1.0.0
-  model: agibot/wita-omni-1.0
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT WITA-Omni 1.0
-    source_model_slug: agibot-wita-omni-1-0
-    run_kind: independent
-  metrics:
-    accuracy: 0.8908
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-1.0-daily-omni-inference@1.0.0
-  model: agibot/wita-omni-1.0
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT WITA-Omni 1.0
-    source_model_slug: agibot-wita-omni-1-0
-    run_kind: independent
-  metrics:
-    accuracy: 0.8442
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-preview-daily-omni@1.0.0
-  model: agibot/wita-omni-preview
-  benchmark: llair/daily-omni@1.0.0
-  benchmark_profile: published-av
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT X-Lab WITA-Omni Preview
-    source_model_slug: agibot-wita-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8521
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-preview-daily-omni-30s@1.0.0
-  model: agibot/wita-omni-preview
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT X-Lab WITA-Omni Preview
-    source_model_slug: agibot-wita-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8362
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-preview-daily-omni-60s@1.0.0
-  model: agibot/wita-omni-preview
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT X-Lab WITA-Omni Preview
-    source_model_slug: agibot-wita-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8709
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-preview-daily-omni-av-align@1.0.0
-  model: agibot/wita-omni-preview
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT X-Lab WITA-Omni Preview
-    source_model_slug: agibot-wita-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8613
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/wita-omni-preview-daily-omni-inference@1.0.0
-  model: agibot/wita-omni-preview
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: AGIBOT X-Lab WITA-Omni Preview
-    source_model_slug: agibot-wita-omni-preview
-    run_kind: independent
-  metrics:
-    accuracy: 0.8506
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
 - id: independent/ai21-jamba2-mini-careqa-medmarks-v1@1.0.0
   model: ai21/jamba2-mini
   benchmark: hpai-bsc/careqa@1.0.0
@@ -16716,77 +16209,23 @@ evaluations:
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/unified-io-2-l-daily-omni-30s@1.0.0
+- id: independent/unified-io-2-l-worldsense@1.0.0
   model: allenai/unified-io-2-l
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
     source_model: Unified-IO-2 L (1B)
     source_model_slug: unified-io-2-l
     run_kind: independent
   metrics:
-    accuracy: 0.2767
+    accuracy: 0.233
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-l-daily-omni-60s@1.0.0
-  model: allenai/unified-io-2-l
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 L (1B)
-    source_model_slug: unified-io-2-l
-    run_kind: independent
-  metrics:
-    accuracy: 0.2709
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-l-daily-omni-av-align@1.0.0
-  model: allenai/unified-io-2-l
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 L (1B)
-    source_model_slug: unified-io-2-l
-    run_kind: independent
-  metrics:
-    accuracy: 0.2731
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-l-daily-omni-inference@1.0.0
-  model: allenai/unified-io-2-l
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 L (1B)
-    source_model_slug: unified-io-2-l
-    run_kind: independent
-  metrics:
-    accuracy: 0.2987
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
 - id: allenai/unified-io-2-l-vqa-v2@1.0.0
   model: allenai/unified-io-2-l
@@ -16822,6 +16261,23 @@ evaluations:
     verification: claimed
     source: https://arxiv.org/abs/2312.17172
     redistributable: true
+- id: allenai/unified-io-2-l-ok-vqa@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: vqa/ok-vqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.502
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
 - id: independent/unified-io-2-xl-daily-omni@1.0.0
   model: allenai/unified-io-2-xl
   benchmark: llair/daily-omni@1.0.0
@@ -16840,77 +16296,23 @@ evaluations:
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/unified-io-2-xl-daily-omni-30s@1.0.0
+- id: independent/unified-io-2-xl-worldsense@1.0.0
   model: allenai/unified-io-2-xl
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
     source_model: Unified-IO-2 XL (3B)
     source_model_slug: unified-io-2-xl
     run_kind: independent
   metrics:
-    accuracy: 0.2813
+    accuracy: 0.247
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-xl-daily-omni-60s@1.0.0
-  model: allenai/unified-io-2-xl
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 XL (3B)
-    source_model_slug: unified-io-2-xl
-    run_kind: independent
-  metrics:
-    accuracy: 0.2855
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-xl-daily-omni-av-align@1.0.0
-  model: allenai/unified-io-2-xl
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 XL (3B)
-    source_model_slug: unified-io-2-xl
-    run_kind: independent
-  metrics:
-    accuracy: 0.3025
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-xl-daily-omni-inference@1.0.0
-  model: allenai/unified-io-2-xl
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 XL (3B)
-    source_model_slug: unified-io-2-xl
-    run_kind: independent
-  metrics:
-    accuracy: 0.3312
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
 - id: allenai/unified-io-2-xl-vqa-v2@1.0.0
   model: allenai/unified-io-2-xl
@@ -16946,6 +16348,23 @@ evaluations:
     verification: claimed
     source: https://arxiv.org/abs/2312.17172
     redistributable: true
+- id: allenai/unified-io-2-xl-ok-vqa@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: vqa/ok-vqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.537
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
 - id: independent/unified-io-2-xxl-daily-omni@1.0.0
   model: allenai/unified-io-2-xxl
   benchmark: llair/daily-omni@1.0.0
@@ -16964,77 +16383,23 @@ evaluations:
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/unified-io-2-xxl-daily-omni-30s@1.0.0
+- id: independent/unified-io-2-xxl-worldsense@1.0.0
   model: allenai/unified-io-2-xxl
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
     source_model: Unified-IO-2 XXL (8B)
     source_model_slug: unified-io-2-xxl
     run_kind: independent
   metrics:
-    accuracy: 0.2674
+    accuracy: 0.259
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-xxl-daily-omni-60s@1.0.0
-  model: allenai/unified-io-2-xxl
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 XXL (8B)
-    source_model_slug: unified-io-2-xxl
-    run_kind: independent
-  metrics:
-    accuracy: 0.3
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-xxl-daily-omni-av-align@1.0.0
-  model: allenai/unified-io-2-xxl
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 XXL (8B)
-    source_model_slug: unified-io-2-xxl
-    run_kind: independent
-  metrics:
-    accuracy: 0.2563
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/unified-io-2-xxl-daily-omni-inference@1.0.0
-  model: allenai/unified-io-2-xxl
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: Unified-IO-2 XXL (8B)
-    source_model_slug: unified-io-2-xxl
-    run_kind: independent
-  metrics:
-    accuracy: 0.3506
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
 - id: allenai/unified-io-2-xxl-vqa-v2@1.0.0
   model: allenai/unified-io-2-xxl
@@ -17063,6 +16428,125 @@ evaluations:
     source_kind: official_model_card
   metrics:
     accuracy: 0.887
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-ok-vqa@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: vqa/ok-vqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.555
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-l-tallyqa@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: tallyqa/tallyqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.691
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-l-seed-bench@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: seed-bench/seed-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.511
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xl-tallyqa@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: tallyqa/tallyqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.722
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xl-seed-bench@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: seed-bench/seed-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.602
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-tallyqa@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: tallyqa/tallyqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.759
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-seed-bench@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: seed-bench/seed-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.618
   status: available
   observed_at: '2023-12-28'
   evidence:
@@ -27927,114 +27411,6 @@ evaluations:
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-30s@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6986
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-60s@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7709
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-av-align@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7382
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-inference@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7867
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.4461
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-daily-omni-audio-only@1.0.0
-  model: google/gemini-2.5-flash
-  benchmark: llair/daily-omni-audio-only@1.0.0
-  benchmark_profile: published-audio
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash
-    source_model_slug: gemini-2-5-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.5405
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
 - id: independent/gemini-2.5-flash-worldsense@1.0.0
   model: google/gemini-2.5-flash
   benchmark: worldsense/worldsense@1.0.0
@@ -28053,131 +27429,57 @@ evaluations:
     verification: imported
     source: https://jaaackhongggg.github.io/WorldSense/
     redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni@1.0.0
+- id: independent/gemini-2.5-flash-omnivideobench@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: omnivideobench/omnivideobench@1.0.0
   benchmark_profile: published-av
   reasoning_effort: minimal
   subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
+    source_model: Gemini-2.5-Flash
+    source_model_slug: gemini-2-5-flash
     run_kind: independent
   metrics:
-    accuracy: 0.619
+    accuracy: 0.524
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-30s@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+- id: google/gemini-2.5-flash-mmmu@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
   reasoning_effort: minimal
   subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.6352
+    accuracy: 0.797
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2025-07-01'
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-60s@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
+- id: google/gemini-2.5-flash-video-mme@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: minimal
   subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.6
+    accuracy: 0.755
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2025-07-01'
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-av-align@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.5756
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-inference@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.7922
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.4311
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.5-flash-lite-daily-omni-audio-only@1.0.0
-  model: google/gemini-2.5-flash-lite
-  benchmark: llair/daily-omni-audio-only@1.0.0
-  benchmark_profile: published-audio
-  reasoning_effort: minimal
-  subject:
-    source_model: Gemini 2.5 Flash Lite
-    source_model_slug: gemini-2-5-flash-lite
-    run_kind: independent
-  metrics:
-    accuracy: 0.518
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
 - id: independent/gemini-2.0-flash-daily-omni@1.0.0
   model: google/gemini-2.0-flash
@@ -28190,96 +27492,6 @@ evaluations:
     run_kind: independent
   metrics:
     accuracy: 0.6784
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-30s@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6723
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-60s@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6855
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-av-align@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.6218
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-inference@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.7662
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/gemini-2.0-flash-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.0-flash
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
-  reasoning_effort: default
-  subject:
-    source_model: Gemini 2.0 Flash
-    source_model_slug: gemini-2-0-flash
-    run_kind: independent
-  metrics:
-    accuracy: 0.5606
   status: available
   observed_at: '2026-03-11'
   evidence:
@@ -28303,115 +27515,179 @@ evaluations:
   evidence:
     provenance: third_party
     verification: imported
-    source: https://www.sota2.com/research/sota/audio-visual-understanding-on-worldsense
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni@1.0.0
+- id: independent/gemini-2.0-flash-omnivideobench@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: omnivideobench/omnivideobench@1.0.0
   benchmark_profile: published-av
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
+    source_model: Gemini-2.0-Flash
+    source_model_slug: gemini-2-0-flash
     run_kind: independent
   metrics:
-    accuracy: 0.6132
+    accuracy: 0.415
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-30s@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+- id: independent/gemini-2.0-flash-lvomnibench@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
+    source_model: Gemini-2.0-Flash
+    source_model_slug: gemini-2-0-flash
     run_kind: independent
   metrics:
-    accuracy: 0.6244
+    accuracy: 0.429
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-60s@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
+- id: google/gemini-2.0-flash-video-mme@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.6
+    accuracy: 0.728
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2025-07-01'
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-av-align@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
+- id: google/gemini-2.5-flash-activitynet-qa@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.651
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.5-flash-videommmu@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: videommmu/videommmu@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.792
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-mmmu@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.5504
+    accuracy: 0.717
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2025-07-01'
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-inference@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
+- id: google/gemini-2.0-flash-activitynet-qa@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.7403
+    accuracy: 0.564
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2025-07-01'
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
-- id: independent/gemini-2.0-flash-lite-daily-omni-visual-only@1.0.0
-  model: google/gemini-2.0-flash-lite
-  benchmark: llair/daily-omni-visual-only@1.0.0
-  benchmark_profile: published-visual
+- id: google/gemini-2.0-flash-videommmu@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: videommmu/videommmu@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
-    source_model: Gemini 2.0 Flash Lite
-    source_model_slug: gemini-2-0-flash-lite
-    run_kind: independent
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
   metrics:
-    accuracy: 0.5238
+    accuracy: 0.685
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2025-07-01'
   evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-perception-test@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.688
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.5-flash-perception-test@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.751
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
 - id: ibm/granite-4.2-30b-model-card-ifbench@1.0.0
   model: ibm/granite-4.2-30b
@@ -36722,78 +35998,6 @@ evaluations:
     run_kind: independent
   metrics:
     accuracy: 0.5071
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/ola-7b-daily-omni-30s@1.0.0
-  model: ola/ola-7b
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
-  reasoning_effort: default
-  subject:
-    source_model: Ola (7B)
-    source_model_slug: ola-7b
-    run_kind: independent
-  metrics:
-    accuracy: 0.5147
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/ola-7b-daily-omni-60s@1.0.0
-  model: ola/ola-7b
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
-  reasoning_effort: default
-  subject:
-    source_model: Ola (7B)
-    source_model_slug: ola-7b
-    run_kind: independent
-  metrics:
-    accuracy: 0.4982
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/ola-7b-daily-omni-av-align@1.0.0
-  model: ola/ola-7b
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
-  reasoning_effort: default
-  subject:
-    source_model: Ola (7B)
-    source_model_slug: ola-7b
-    run_kind: independent
-  metrics:
-    accuracy: 0.4034
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/ola-7b-daily-omni-inference@1.0.0
-  model: ola/ola-7b
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: Ola (7B)
-    source_model_slug: ola-7b
-    run_kind: independent
-  metrics:
-    accuracy: 0.6364
   status: available
   observed_at: '2026-03-11'
   evidence:
@@ -46601,77 +45805,77 @@ evaluations:
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/qwen3.5-omni-plus-daily-omni-30s@1.0.0
+- id: independent/qwen3.5-omni-plus-worldsense@1.0.0
   model: qwen/qwen3.5-omni-plus
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
     source_model: Qwen3.5-Omni-Plus
     source_model_slug: qwen3-5-omni-plus
     run_kind: independent
   metrics:
-    accuracy: 0.8344
+    accuracy: 0.628
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-04-01'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://jaaackhongggg.github.io/WorldSense/
     redistributable: true
-- id: independent/qwen3.5-omni-plus-daily-omni-60s@1.0.0
+- id: independent/qwen3.5-omni-plus-omnivideobench@1.0.0
   model: qwen/qwen3.5-omni-plus
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: default
   subject:
     source_model: Qwen3.5-Omni-Plus
     source_model_slug: qwen3-5-omni-plus
     run_kind: independent
   metrics:
-    accuracy: 0.862
+    accuracy: 0.538
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/qwen3.5-omni-plus-daily-omni-av-align@1.0.0
+- id: independent/qwen3.5-omni-plus-lvomnibench@1.0.0
   model: qwen/qwen3.5-omni-plus
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: default
   subject:
     source_model: Qwen3.5-Omni-Plus
     source_model_slug: qwen3-5-omni-plus
     run_kind: independent
   metrics:
-    accuracy: 0.8442
+    accuracy: 0.532
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/qwen3.5-omni-plus-daily-omni-inference@1.0.0
+- id: independent/qwen3.5-omni-plus-video-mme-v2@1.0.0
   model: qwen/qwen3.5-omni-plus
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
+  benchmark: video-mme/video-mme-v2@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
     source_model: Qwen3.5-Omni-Plus
     source_model_slug: qwen3-5-omni-plus
     run_kind: independent
   metrics:
-    accuracy: 0.8467
+    accuracy: 0.479
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
 - id: independent/qwen3.8-omni-flash-daily-omni@1.0.0
   model: qwen/qwen3.8-omni-flash
@@ -46691,77 +45895,149 @@ evaluations:
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/qwen3.8-omni-flash-daily-omni-30s@1.0.0
+- id: independent/qwen3.8-omni-flash-worldsense@1.0.0
   model: qwen/qwen3.8-omni-flash
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: xhigh
   subject:
     source_model: Qwen3.8-Omni-Flash
     source_model_slug: qwen3-8-omni-flash
     run_kind: independent
   metrics:
-    accuracy: 0.824
+    accuracy: 0.685
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-09-01'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
     redistributable: true
-- id: independent/qwen3.8-omni-flash-daily-omni-60s@1.0.0
+- id: independent/qwen3.8-omni-flash-omnivideobench@1.0.0
   model: qwen/qwen3.8-omni-flash
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: xhigh
   subject:
     source_model: Qwen3.8-Omni-Flash
     source_model_slug: qwen3-8-omni-flash
     run_kind: independent
   metrics:
-    accuracy: 0.884
+    accuracy: 0.634
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/qwen3.8-omni-flash-daily-omni-av-align@1.0.0
+- id: independent/qwen3.8-omni-flash-lvomnibench@1.0.0
   model: qwen/qwen3.8-omni-flash
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: xhigh
   subject:
     source_model: Qwen3.8-Omni-Flash
     source_model_slug: qwen3-8-omni-flash
     run_kind: independent
   metrics:
-    accuracy: 0.845
+    accuracy: 0.633
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/qwen3.8-omni-flash-daily-omni-inference@1.0.0
+- id: independent/qwen3.8-omni-flash-video-mme-v2@1.0.0
   model: qwen/qwen3.8-omni-flash
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
+  benchmark: video-mme/video-mme-v2@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: xhigh
   subject:
     source_model: Qwen3.8-Omni-Flash
     source_model_slug: qwen3-8-omni-flash
     run_kind: independent
   metrics:
-    accuracy: 0.87
+    accuracy: 0.65
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-omnivideobench@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B
+    source_model_slug: qwen2-5-omni-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.293
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-lvomnibench@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B
+    source_model_slug: qwen2-5-omni-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.32
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3-omni-30b-a3b-instruct-omnivideobench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B
+    source_model_slug: qwen3-omni-30b-a3b
+    run_kind: independent
+  metrics:
+    accuracy: 0.384
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3-omni-30b-a3b-instruct-lvomnibench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B
+    source_model_slug: qwen3-omni-30b-a3b
+    run_kind: independent
+  metrics:
+    accuracy: 0.358
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
 - id: reflection/beam-1.0-model-card-deep-swe@1.0.0
   model: reflection/beam-1.0
@@ -49070,77 +48346,59 @@ evaluations:
     verification: imported
     source: https://lliar-liar.github.io/Daily-Omni/
     redistributable: true
-- id: independent/videollama2-7b-daily-omni-30s@1.0.0
+- id: independent/videollama2-7b-worldsense@1.0.0
   model: videollama/videollama2-7b
-  benchmark: llair/daily-omni-30s@1.0.0
-  benchmark_profile: published-av-30s
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
   reasoning_effort: default
   subject:
     source_model: VideoLLaMA2 (7B)
     source_model_slug: videollama2-7b
     run_kind: independent
   metrics:
-    accuracy: 0.3802
+    accuracy: 0.254
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/videollama2-7b-daily-omni-60s@1.0.0
+- id: independent/videollama2-7b-omnivideobench@1.0.0
   model: videollama/videollama2-7b
-  benchmark: llair/daily-omni-60s@1.0.0
-  benchmark_profile: published-av-60s
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: default
   subject:
-    source_model: VideoLLaMA2 (7B)
+    source_model: VideoLLaMA2-7B
     source_model_slug: videollama2-7b
     run_kind: independent
   metrics:
-    accuracy: 0.3182
+    accuracy: 0.292
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
-- id: independent/videollama2-7b-daily-omni-av-align@1.0.0
+- id: independent/videollama2-7b-lvomnibench@1.0.0
   model: videollama/videollama2-7b
-  benchmark: llair/daily-omni-av-align@1.0.0
-  benchmark_profile: published-av-align
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
   reasoning_effort: default
   subject:
-    source_model: VideoLLaMA2 (7B)
+    source_model: VideoLLaMA2-7B
     source_model_slug: videollama2-7b
     run_kind: independent
   metrics:
-    accuracy: 0.3571
+    accuracy: 0.272
   status: available
-  observed_at: '2026-03-11'
+  observed_at: '2026-11-04'
   evidence:
     provenance: third_party
     verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
-    redistributable: true
-- id: independent/videollama2-7b-daily-omni-inference@1.0.0
-  model: videollama/videollama2-7b
-  benchmark: llair/daily-omni-inference@1.0.0
-  benchmark_profile: published-inference
-  reasoning_effort: default
-  subject:
-    source_model: VideoLLaMA2 (7B)
-    source_model_slug: videollama2-7b
-    run_kind: independent
-  metrics:
-    accuracy: 0.4091
-  status: available
-  observed_at: '2026-03-11'
-  evidence:
-    provenance: third_party
-    verification: imported
-    source: https://lliar-liar.github.io/Daily-Omni/
+    source: https://arxiv.org/html/2611.06083
     redistributable: true
 - id: videollama/videollama2-7b-videomme@1.0.0
   model: videollama/videollama2-7b
@@ -49186,6 +48444,40 @@ evaluations:
     source_kind: official_model_card
   metrics:
     accuracy: 0.499
+  status: available
+  observed_at: '2024-06-11'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-egoschema@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: egoschema/egoschema@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.505
+  status: available
+  observed_at: '2024-06-11'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-perception-test@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.496
   status: available
   observed_at: '2024-06-11'
   evidence:
@@ -53400,69 +52692,6 @@ indices:
     normalization:
       type: one_minus
 index_results:
-- model: abot/abot-omni-preview
-  reasoning_effort: default
-  index: vllm-sr/omni-chat@1.0.0
-  status: available
-  score: 88.39
-  coverage: 1.0
-  components:
-  - weight: 1.0
-    status: available
-    value: 0.8839
-    normalized: 0.8839
-    benchmark: llair/daily-omni@1.0.0
-    metric: accuracy
-    benchmark_profiles:
-    - published-av
-    evaluation: independent/abot-omni-preview-daily-omni@1.0.0
-    benchmark_profile: published-av
-  provenance:
-  - independent/abot-omni-preview-daily-omni@1.0.0
-  domains:
-    omni_multimodal: 88.39
-- model: agibot/wita-omni-1.0
-  reasoning_effort: default
-  index: vllm-sr/omni-chat@1.0.0
-  status: available
-  score: 86.22
-  coverage: 1.0
-  components:
-  - weight: 1.0
-    status: available
-    value: 0.8622
-    normalized: 0.8622
-    benchmark: llair/daily-omni@1.0.0
-    metric: accuracy
-    benchmark_profiles:
-    - published-av
-    evaluation: independent/wita-omni-1.0-daily-omni@1.0.0
-    benchmark_profile: published-av
-  provenance:
-  - independent/wita-omni-1.0-daily-omni@1.0.0
-  domains:
-    omni_multimodal: 86.22
-- model: agibot/wita-omni-preview
-  reasoning_effort: default
-  index: vllm-sr/omni-chat@1.0.0
-  status: available
-  score: 85.21
-  coverage: 1.0
-  components:
-  - weight: 1.0
-    status: available
-    value: 0.8521
-    normalized: 0.8521
-    benchmark: llair/daily-omni@1.0.0
-    metric: accuracy
-    benchmark_profiles:
-    - published-av
-    evaluation: independent/wita-omni-preview-daily-omni@1.0.0
-    benchmark_profile: published-av
-  provenance:
-  - independent/wita-omni-preview-daily-omni@1.0.0
-  domains:
-    omni_multimodal: 85.21
 - model: ai21/jamba-reasoning-3b
   reasoning_effort: enabled
   index: vllm-sr/reasoning@1.0.0
@@ -57024,27 +56253,6 @@ index_results:
   - independent/gemini-2.5-flash-daily-omni@1.0.0
   domains:
     omni_multimodal: 73.06
-- model: google/gemini-2.5-flash-lite
-  reasoning_effort: minimal
-  index: vllm-sr/omni-chat@1.0.0
-  status: available
-  score: 61.9
-  coverage: 1.0
-  components:
-  - weight: 1.0
-    status: available
-    value: 0.619
-    normalized: 0.619
-    benchmark: llair/daily-omni@1.0.0
-    metric: accuracy
-    benchmark_profiles:
-    - published-av
-    evaluation: independent/gemini-2.5-flash-lite-daily-omni@1.0.0
-    benchmark_profile: published-av
-  provenance:
-  - independent/gemini-2.5-flash-lite-daily-omni@1.0.0
-  domains:
-    omni_multimodal: 61.9
 - model: google/gemini-2.0-flash
   reasoning_effort: default
   index: vllm-sr/omni-chat@1.0.0
@@ -57066,27 +56274,6 @@ index_results:
   - independent/gemini-2.0-flash-daily-omni@1.0.0
   domains:
     omni_multimodal: 67.84
-- model: google/gemini-2.0-flash-lite
-  reasoning_effort: default
-  index: vllm-sr/omni-chat@1.0.0
-  status: available
-  score: 61.31999999999999
-  coverage: 1.0
-  components:
-  - weight: 1.0
-    status: available
-    value: 0.6132
-    normalized: 0.6132
-    benchmark: llair/daily-omni@1.0.0
-    metric: accuracy
-    benchmark_profiles:
-    - published-av
-    evaluation: independent/gemini-2.0-flash-lite-daily-omni@1.0.0
-    benchmark_profile: published-av
-  provenance:
-  - independent/gemini-2.0-flash-lite-daily-omni@1.0.0
-  domains:
-    omni_multimodal: 61.31999999999999
 - model: ibm/granite-4.2-30b
   reasoning_effort: unspecified
   index: vllm-sr/general@1.0.0

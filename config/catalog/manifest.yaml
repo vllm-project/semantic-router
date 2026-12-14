@@ -33,15 +33,6 @@ inventory:
           - ai21/jamba2-mini
           - ai21/jamba-reasoning-3b
           - ai21/jamba-large-1.7
-      - publisher: ABot
-        min_representatives: 1
-        representative_models:
-          - abot/abot-omni-preview
-      - publisher: AGIBOT
-        min_representatives: 2
-        representative_models:
-          - agibot/wita-omni-1.0
-          - agibot/wita-omni-preview
       - publisher: Alibaba / Qwen
         representative_models:
           - qwen/qwen3.8-max

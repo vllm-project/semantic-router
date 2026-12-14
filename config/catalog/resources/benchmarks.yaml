@@ -1653,34 +1653,6 @@
       direction: higher_is_better
       range: [0, 1]
 
-- id: llair/daily-omni-visual-only@1.0.0
-  display_name: Daily-Omni Visual Only
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-visual
-  profiles:
-    - id: published-visual
-      display_name: Published visual-only
-      description: Published Daily-Omni average accuracy when only visual input is provided.
-  metrics:
-    - id: accuracy
-      unit: proportion
-      direction: higher_is_better
-      range: [0, 1]
-- id: llair/daily-omni-audio-only@1.0.0
-  display_name: Daily-Omni Audio Only
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-audio
-  profiles:
-    - id: published-audio
-      display_name: Published audio-only
-      description: Published Daily-Omni average accuracy when only audio input is provided.
-  metrics:
-    - id: accuracy
-      unit: proportion
-      direction: higher_is_better
-      range: [0, 1]
 - id: videommmu/videommmu@1.0.0
   display_name: VideoMMMU
   domain: video_understanding
@@ -1710,62 +1682,6 @@
       direction: higher_is_better
       range: [0, 1]
 
-- id: llair/daily-omni-30s@1.0.0
-  display_name: Daily-Omni 30s
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-av-30s
-  profiles:
-    - id: published-av-30s
-      display_name: Published audiovisual 30s
-      description: Published Daily-Omni accuracy on the 30-second audiovisual subset.
-  metrics:
-    - id: accuracy
-      unit: proportion
-      direction: higher_is_better
-      range: [0, 1]
-- id: llair/daily-omni-60s@1.0.0
-  display_name: Daily-Omni 60s
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-av-60s
-  profiles:
-    - id: published-av-60s
-      display_name: Published audiovisual 60s
-      description: Published Daily-Omni accuracy on the 60-second audiovisual subset.
-  metrics:
-    - id: accuracy
-      unit: proportion
-      direction: higher_is_better
-      range: [0, 1]
-- id: llair/daily-omni-av-align@1.0.0
-  display_name: Daily-Omni AV Alignment
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-av-align
-  profiles:
-    - id: published-av-align
-      display_name: Published AV alignment
-      description: Published Daily-Omni audio-visual alignment task-family accuracy.
-  metrics:
-    - id: accuracy
-      unit: proportion
-      direction: higher_is_better
-      range: [0, 1]
-- id: llair/daily-omni-inference@1.0.0
-  display_name: Daily-Omni Inference
-  domain: omni_multimodal
-  source: https://lliar-liar.github.io/Daily-Omni/
-  default_profile: published-inference
-  profiles:
-    - id: published-inference
-      display_name: Published inference
-      description: Published Daily-Omni inference task-family accuracy.
-  metrics:
-    - id: accuracy
-      unit: proportion
-      direction: higher_is_better
-      range: [0, 1]
 - id: videomme/videomme@1.0.0
   display_name: VideoMME
   domain: video_understanding
@@ -1817,6 +1733,124 @@
     - id: published-standard
       display_name: Published standard
       description: Vendor-published VQA v2 accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: omnivideobench/omnivideobench@1.0.0
+  display_name: OmniVideoBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+    - id: published-av
+      display_name: Published audiovisual
+      description: Published OmniVideoBench average accuracy with visual and audio inputs.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: lvomnibench/lvomnibench@1.0.0
+  display_name: LVOmniBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+    - id: published-av
+      display_name: Published audiovisual
+      description: Published LVOmniBench average accuracy with visual and audio inputs.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: video-mme/video-mme-v2@1.0.0
+  display_name: Video-MME v2
+  domain: video_understanding
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Published Video-MME v2 average accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: vqa/ok-vqa@1.0.0
+  display_name: OK-VQA
+  domain: visual_reasoning
+  source: https://okvqa.allenai.org/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published OK-VQA accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: perception-test/perception-test@1.0.0
+  display_name: Perception Test
+  domain: video_understanding
+  source: https://github.com/google-deepmind/perception_test
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published Perception Test accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: egoschema/egoschema@1.0.0
+  display_name: EgoSchema
+  domain: video_understanding
+  source: https://egoschema.github.io/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published EgoSchema accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: tallyqa/tallyqa@1.0.0
+  display_name: TallyQA
+  domain: visual_reasoning
+  source: https://github.com/manoja328/TallyQA
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published TallyQA accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: seed-bench/seed-bench@1.0.0
+  display_name: SEED-Bench
+  domain: visual_reasoning
+  source: https://github.com/AILab-CVC/SEED-Bench
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published SEED-Bench accuracy under the source-published multimodal setup.
   metrics:
     - id: accuracy
       unit: proportion
