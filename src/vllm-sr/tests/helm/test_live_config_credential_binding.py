@@ -47,6 +47,38 @@ def fake_kubernetes_api():
                 response = configmap
             elif path in ("/api", "/api/v1", "/version"):
                 response = {"versions": ["v1"], "gitVersion": "v1.30.0"}
+            elif path == "/apis":
+                response = {
+                    "kind": "APIGroupList",
+                    "apiVersion": "v1",
+                    "groups": [
+                        {
+                            "name": "apps",
+                            "versions": [
+                                {"groupVersion": "apps/v1", "version": "v1"}
+                            ],
+                            "preferredVersion": {
+                                "groupVersion": "apps/v1",
+                                "version": "v1",
+                            },
+                        }
+                    ],
+                }
+            elif path == "/apis/apps/v1":
+                response = {
+                    "kind": "APIResourceList",
+                    "apiVersion": "v1",
+                    "groupVersion": "apps/v1",
+                    "resources": [
+                        {
+                            "name": "deployments",
+                            "singularName": "deployment",
+                            "namespaced": True,
+                            "kind": "Deployment",
+                            "verbs": ["get", "list"],
+                        }
+                    ],
+                }
             else:
                 self.send_error(404)
                 return
