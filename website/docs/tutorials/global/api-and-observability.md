@@ -264,6 +264,29 @@ A configuration that names no store gets `redis` when its `redis` block names a 
 
 The `redis` store needs `redis.address` (or `cluster_addresses` in cluster mode). When the store cannot start, the router still starts, logs `response_api_store_init_failed`, and answers every `/v1/responses` request with 503 and code `response_store_unavailable`. Set `enabled: false` to serve no Responses API at all, which answers 404.
 
+A config reload that keeps the store's settings keeps every stored response, in either backend, so a `previous_response_id` chain goes on across it.
+
+#### Encrypting stored Responses
+
+Stored responses hold the conversation's text. To keep it out of Redis in the clear, seal every response and conversation record before it is written:
+
+```yaml
+global:
+  services:
+    response_api:
+      store_backend: redis
+      encryption:
+        key_env: RESPONSES_ENCRYPTION_KEY
+        previous_key_env: RESPONSES_ENCRYPTION_KEY_PREVIOUS # optional, during a rotation
+```
+
+- Each field names an environment variable holding a 32-byte key, base64 or hex (for example `openssl rand -base64 32`). The key never appears in the config, logs or the dashboard.
+- Records are sealed with AES-256-GCM and bound to their Redis key, so a record copied to another key doesn't open.
+- Records written before encryption was turned on stay readable and are sealed when they are next written, so turning it on needs no migration.
+- To rotate, move the current key to `previous_key_env` and set a new `key_env`; once the old records have expired (`ttl_seconds`), drop `previous_key_env`.
+- A named variable that is unset or not a 32-byte key fails the store (503 `response_store_unavailable`), so the router never falls back to writing plain records.
+- Encryption applies to `store_backend: redis`; the memory store never leaves the process.
+
 ### Observability
 
 ```yaml

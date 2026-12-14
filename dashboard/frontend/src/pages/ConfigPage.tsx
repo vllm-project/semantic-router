@@ -24,6 +24,7 @@ import { withRequestTimeout } from '../utils/boundedRequest'
 interface ConfigSaveResult {
   restartRequired: boolean
   unconfirmed?: boolean
+  pending?: boolean
   message?: string
 }
 
@@ -33,6 +34,7 @@ async function responseSaveResult(response: Response): Promise<ConfigSaveResult>
     return {
       restartRequired: body?.status === 'restart_required',
       unconfirmed: body?.status === 'unconfirmed',
+      pending: body?.status === 'pending',
       message: typeof body?.message === 'string' ? body.message : undefined,
     }
   } catch {
@@ -164,6 +166,13 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
       } else if (result.unconfirmed) {
         toast.warning('Saved, but the Router has not confirmed it', {
           description: result.message,
+          duration: 15000,
+        })
+      } else if (result.pending) {
+        toast('Saved to the ConfigMap', {
+          description:
+            result.message ??
+            'The Router picks it up after the kubelet sync. Poll the config hash until it is active.',
           duration: 15000,
         })
       }

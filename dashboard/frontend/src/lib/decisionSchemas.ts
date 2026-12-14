@@ -124,7 +124,7 @@ export const DECISION_ADAPTATIONS_SCHEMA = mergeRouterFieldSchemas(
   DECISION_ADAPTATIONS_OVERRIDES,
 )
 
-const NATIVE_ONLY = 'Honored in standalone mode only; Envoy cannot apply it to one request.'
+const NATIVE_ONLY = 'Applied per request by the standalone gateway only.'
 const DECISION_RELIABILITY_OVERRIDES: FieldSchema[] = [
   {
     key: 'total_timeout',
@@ -160,7 +160,8 @@ const DECISION_RELIABILITY_OVERRIDES: FieldSchema[] = [
     label: 'Retry On',
     type: 'string',
     placeholder: 'reset,connect-failure',
-    description: "Envoy retry_on conditions, added to the provider model's.",
+    description:
+      "Retry conditions such as reset or connect-failure, added to the provider model's.",
   },
   {
     key: 'retriable_status_codes',

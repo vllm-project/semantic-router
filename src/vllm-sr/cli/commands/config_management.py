@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
+from shlex import quote
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -94,6 +95,19 @@ def _timeout_message(error: RouterManagementError, timeout: float) -> str:
         "it needs, and a new model can take minutes on CPU. Check with "
         "`vllm-sr config versions`, or pass a larger --timeout "
         f"(this one was {timeout:g}s) to wait for it."
+    )
+
+
+def _merge_restart_error(
+    error: RouterManagementError, endpoint: str | None
+) -> click.ClickException:
+    endpoint_arg = f" --endpoint {quote(endpoint)}" if endpoint is not None else ""
+    return click.ClickException(
+        f"Restart required: {error.detail or error}. Apply the merge patch to the "
+        "complete source configuration. For a local stack, stage it with "
+        f"`vllm-sr config apply --mode replace --config <full-config>{endpoint_arg}`. "
+        "Keep your original connection options. "
+        "For other deployments, restart the Router with the updated configuration."
     )
 
 
@@ -220,6 +234,8 @@ def config_plan(
         result = _client(endpoint, timeout, token_env).plan_config(document, mode)
     except RouterManagementError as error:
         if error.code == RESTART_REQUIRED:
+            if mode == "merge":
+                raise _merge_restart_error(error, endpoint) from error
             raise click.ClickException(
                 f"Restart required: {error.detail or error}. `vllm-sr config apply` "
                 "saves the change for the next `vllm-sr serve`."
@@ -253,8 +269,9 @@ def config_apply(
 ) -> None:
     """Plan, compare-and-swap, persist, and hot-reload a configuration.
 
-    A change the running Router can't take without a restart is saved for the
-    next `vllm-sr serve` of a local stack, as the Dashboard saves one.
+    For a change that requires a restart, a local stack can stage a complete
+    configuration for the next `vllm-sr serve`. Apply merge patches to the
+    complete source configuration first, then use `--mode replace`.
     """
 
     client = _client(endpoint, timeout, token_env)
@@ -276,6 +293,8 @@ def config_apply(
         mutation = client.apply_config(document, mode, current_etag)
     except RouterManagementError as error:
         if error.code == RESTART_REQUIRED:
+            if mode == "merge":
+                raise _merge_restart_error(error, endpoint) from error
             _restart_required(error, stack, config_path, source_revision, plan)
             return
         if error.timed_out:

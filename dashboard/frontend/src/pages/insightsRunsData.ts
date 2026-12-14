@@ -4,8 +4,9 @@ import { normalizeHarnessId } from './insightsHarness'
 import { useLivePolling, useReplayRead, useReplayWindow, useWindowQuery } from './insightsListData'
 import type { InsightsUnavailableReason } from './insightsPageApi'
 import { fetchAbortableInsightsJSON } from './insightsPageRequestSupport'
-import { isRequestRange, requestRangeSince, type RequestRange } from './insightsRequestsData'
+import { requestRangeSince, type RequestRange } from './insightsRequestsData'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
+import { DEFAULT_SESSION_WINDOW, readSessionWindow } from './sessionWindows'
 
 const RUNS = '/api/router/api/v1/observability/replays/runs'
 /** Runs the harness and status filters read: the latest active under the range and search. */
@@ -24,6 +25,7 @@ export function runHarnessValue(run: Pick<RunSummary, 'harness'>): string {
 /** The runs list's filters, including the Requests page's session and model. */
 export interface RunFilters {
   search: string
+  /** The Sessions tab reads a session window; the Requests tab's view by session, any of its ranges. */
   range: RequestRange
   harness: string[]
   status: string[]
@@ -38,12 +40,15 @@ const csv = (value: string | null) =>
     .map((item) => item.trim())
     .filter(Boolean)
 
-/** The runs a URL asks for; the range defaults to the last day, as the request list's does. */
+/**
+ * The sessions a URL asks for, in one of the windows the Memory page offers
+ * too; a range the Requests tab carried over that they don't offer reads the
+ * last day.
+ */
 export function readRunFilters(params: URLSearchParams): RunFilters {
-  const range = params.get('range')
   return {
     search: params.get('q') ?? '',
-    range: isRequestRange(range) ? range : '24h',
+    range: readSessionWindow(params.get('range')),
     harness: csv(params.get('harness')),
     status: csv(params.get('status')),
   }
@@ -58,7 +63,7 @@ export function writeRunFilters(
   for (const [key, value] of Object.entries(patch) as [keyof RunFilters, unknown][]) {
     const name = key === 'search' ? 'q' : key
     const text = Array.isArray(value) ? value.join(',') : String(value ?? '').trim()
-    if (!text || (key === 'range' && text === '24h')) next.delete(name)
+    if (!text || (key === 'range' && text === DEFAULT_SESSION_WINDOW)) next.delete(name)
     else next.set(name, text)
   }
   next.delete('page')

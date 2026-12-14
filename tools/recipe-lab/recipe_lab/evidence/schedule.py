@@ -102,10 +102,10 @@ _validating_cards = ContextVar("recipe_lab_validating_cards", default=frozenset(
 
 
 def protocol(ledger, path):
-    # Standalone development scheduling returns the checked card directly;
-    # the cross-method search layer (sub-issue 10) wraps it with
-    # search_accounting.historical_card.
-    return checked_protocol(ledger, path)
+    from recipe_lab.search.search_accounting import historical_card  # noqa: PLC0415
+
+    card, fingerprint, report, parent = checked_protocol(ledger, path)
+    return historical_card(ledger, card, fingerprint), fingerprint, report, parent
 
 
 def checked_protocol(ledger, path):
@@ -701,10 +701,32 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
     return replay
 
 
+def trial_stage(card, report, parent, *, episode_cap):
+    """Pin the paired stage every method in one search study must share."""
+    guard, target = card["guard_task"], card["target_task"]
+    return {
+        "parent_measurement": card["based_on"],
+        "parent_config_sha256": report["base_config_sha256"],
+        "guard_task": guard,
+        "target_task": target,
+        "controls_sha256": {
+            task: digest(canonical(parent["cases"][task]["controls"]).encode())
+            for task in (guard, target)
+        },
+        "repeats": card["repeats"],
+        "episode_cap": episode_cap,
+    }
+
+
 def schedule(ledger, args):
     from recipe_lab.loop import writer_lock  # noqa: PLC0415
+    from recipe_lab.search.search_accounting import (  # noqa: PLC0415
+        after_trial,
+        before_trial,
+        scoped_budget,
+    )
 
-    card, card_hash, report, parent = checked_protocol(ledger, args.card)
+    card, card_hash, report, parent = protocol(ledger, args.card)
     if card["schema"] == "recipe-lab-schedule-v1":
         gateway_evidence(args.card, card, report, parent)
     workspace = ledger.path.parent / "schedules" / card["study"]
@@ -720,6 +742,20 @@ def schedule(ledger, args):
         )
         history = state["attempts"]
         enroll = "enrollment" not in state
+        registration = before_trial(
+            ledger,
+            card["study"],
+            card_hash,
+            report["candidate_sha256"],
+            stage=trial_stage(
+                card,
+                report,
+                parent,
+                episode_cap=parse(args.card.read_bytes())["budget_episodes"],
+            ),
+        )
+        search_token = registration["enrollment"] if registration else None
+        card = scoped_budget(card, registration)
         if enroll:
             check(
                 not history,
@@ -727,6 +763,13 @@ def schedule(ledger, args):
             )
             state["enrollment"] = secrets.token_hex(32)
             state["historical_episodes"] = historical_episodes(ledger)
+            if search_token is not None:
+                state["search_enrollment"] = search_token
+        else:
+            check(
+                state.get("search_enrollment") == search_token,
+                "search enrollment differs from scheduled study",
+            )
         replay = replay_attempts(ledger, card, report, parent, state, args.attempt)
         if enroll or len(replay) != len(history):
             state["attempts"] = replay
@@ -738,6 +781,9 @@ def schedule(ledger, args):
             finally:
                 staging.unlink(missing_ok=True)
         plan = assigned_plan(card, report, replay, state["enrollment"])
+        after_trial(
+            ledger, card["study"], card_hash, plan["status"], plan["spent_episodes"]
+        )
         return {
             "study": card["study"],
             "card_sha256": card_hash,

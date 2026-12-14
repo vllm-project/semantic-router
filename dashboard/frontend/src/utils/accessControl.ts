@@ -121,7 +121,7 @@ export function canAccessDashboardPath(
   ) {
     return canAccessWithPermission(user, LOGS_READ_PERMISSION)
   }
-  if (startsWith('/observe/requests', '/observe/runs', '/insights')) {
+  if (startsWith('/observe/requests', '/observe/runs', '/observe/routing-memory', '/insights')) {
     return canAccessWithPermission(user, REPLAY_READ_PERMISSION, READ_CAPABLE_ROLES)
   }
   if (startsWith('/observe/evaluations', '/evaluation')) {

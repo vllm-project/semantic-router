@@ -220,10 +220,11 @@ func (p *PostgresStore) QueryRun(ctx context.Context, filters QueryFilters) ([]R
 	return scanPostgresRecordList(rows)
 }
 
-// ScanMetadata streams only the columns used by Insights, with each record's
-// id, its place in its agent run and how it ended, for the records the
-// filters select. Large request, response, tool, safety, and learning payloads
-// never cross the database wire. Its readers aggregate, so it asks for no order
+// ScanMetadata streams only the columns used by Insights and the routing-memory
+// API, with each record's id, its place in its agent run, how it ended, the
+// session policy's trace and its cache tokens, for the records the filters
+// select. Large request, response, tool, safety, and learning payloads never
+// cross the database wire. Its readers aggregate, so it asks for no order
 // and the database need not sort the history.
 func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, visit func(Record) error) (err error) {
 	release, err := p.lifecycle.beginMutation()
@@ -234,11 +235,12 @@ func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, 
 	where, args := postgresReplayWhere(filters)
 	//nolint:gosec // tableName is validated during store creation; filters are parameters
 	query := fmt.Sprintf(`SELECT id, COALESCE(request_id,''), COALESCE(recipe,''), COALESCE(decision,''),
-		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''),
+		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''), COALESCE(turn_index, 0),
 		from_cache, streaming, lifecycle_state, COALESCE(signals, '{}'::jsonb),
 		prompt_tokens, completion_tokens, total_tokens, actual_cost, baseline_cost, cost_savings, currency, baseline_model,
 		provider_cache, timestamp, COALESCE(duration_ms, 0), request_kind, %s, COALESCE(turn_id, ''), COALESCE(parent_turn_id, ''), cost_accounting,
-		routing_metadata, COALESCE(response_status, 0), COALESCE(terminal_reason, '')
+		routing_metadata, COALESCE(response_status, 0), COALESCE(terminal_reason, ''),
+		session_policy, cached_prompt_tokens, cache_write_tokens
 		FROM %s%s`, postgresReviewMetadataColumn, p.tableName, where)
 	rows, err := p.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -248,13 +250,14 @@ func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, 
 	for rows.Next() {
 		row := postgresRecordRow{}
 		if err = rows.Scan(&row.record.ID, &row.record.RequestID, &row.record.Recipe, &row.record.Decision,
-			&row.record.OriginalModel, &row.record.SelectedModel, &row.record.SessionID,
+			&row.record.OriginalModel, &row.record.SelectedModel, &row.record.SessionID, &row.record.TurnIndex,
 			&row.record.FromCache, &row.record.Streaming, &row.record.LifecycleState, &row.signalsJSON,
 			&row.promptTokens, &row.completionTokens, &row.totalTokens, &row.actualCost,
 			&row.baselineCost, &row.costSavings, &row.currency, &row.baselineModel, &row.providerCacheJSON,
 			&row.record.Timestamp, &row.record.DurationMS, &row.review.requestKind, &row.review.reviewJSON,
 			&row.record.TurnID, &row.record.ParentTurnID, &row.costAccountingJSON, &row.routingMetadataJSON,
-			&row.record.ResponseStatus, &row.record.TerminalReason); err != nil {
+			&row.record.ResponseStatus, &row.record.TerminalReason,
+			&row.sessionPolicyJSON, &row.cachedPromptTokens, &row.cacheWriteTokens); err != nil {
 			return err
 		}
 		if err = unmarshalPostgresRoutingMetadata(row.routingMetadataJSON, &row.record); err != nil {
@@ -272,7 +275,10 @@ func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, 
 		if err = unmarshalReplayOptionalJSON(row.costAccountingJSON, &row.record.CostAccounting); err != nil {
 			return err
 		}
-		assignUsageCostFields(&row.record, row.promptTokens, sql.NullInt64{}, sql.NullInt64{}, row.completionTokens,
+		if err = unmarshalReplayOptionalJSON(row.sessionPolicyJSON, &row.record.SessionPolicy); err != nil {
+			return err
+		}
+		assignUsageCostFields(&row.record, row.promptTokens, row.cachedPromptTokens, row.cacheWriteTokens, row.completionTokens,
 			row.totalTokens, row.actualCost, row.baselineCost, row.costSavings, row.currency, row.baselineModel)
 		if err = visit(row.record); err != nil {
 			return err

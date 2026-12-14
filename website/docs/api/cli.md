@@ -760,8 +760,9 @@ Usage: vllm-sr config apply [OPTIONS]
 
 Plan, compare-and-swap, persist, and hot-reload a configuration.
 
-A change the running Router can't take without a restart is saved for the
-next `vllm-sr serve` of a local stack, as the Dashboard saves one.
+For a change that requires a restart, a local stack can stage a complete
+configuration for the next `vllm-sr serve`. Apply merge patches to the
+complete source configuration first, then use `--mode replace`.
 
 | Parameter | Description |
 | --- | --- |
