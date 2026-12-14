@@ -363,6 +363,34 @@ own environment. The key stays on the server. A missing key makes the model
 unavailable in Playground. A Router `401` reports a model authorization error
 and keeps the Dashboard session signed in.
 
+### Administrator password reset
+
+`POST /api/admin/users/password` requires an `Idempotency-Key` header of 1 to
+128 visible ASCII characters. A request without one gets `400`. The new
+password hash, the revocation of every session the target holds and the
+`user.password` audit row commit in one transaction. The response reports
+success only after that commit. The audit row names the actor, the target and
+the outcome. It carries the key as its correlation key and never the password
+or a hash.
+
+A retry with the same key, user and password replays the first result as
+`{"ok":true,"replayed":true}`. It writes no second hash and no second audit
+row. The same key with a different password, target or administrator gets
+`409`. A retry also gets `409` when the password changed after the first
+attempt, as when another reset ran in between. A sign-in or a role change by
+itself does not block a replay. The server keeps each key for 24 hours.
+After that a retry with the same key counts as a new reset. Retry within that
+window and use a new key for a new reset. The Users page keeps one
+key per user and password draft until the save succeeds or the sheet closes.
+
+Every retry rechecks the caller first. An administrator demoted after the first
+attempt gets `403` on the retry. One whose session was revoked or whose account
+was disabled gets `401`.
+
+Resetting your own password ends all your sessions, including the one that sent
+the request. Sign in again with the new password. A self-reset that fails with
+`401` may or may not have changed the password. Sign in to find out.
+
 ### Self-service sign-up
 
 `DASHBOARD_SIGNUP=open` lets people make their own accounts on the login page.

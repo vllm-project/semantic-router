@@ -285,9 +285,11 @@ test.describe('Users and access', () => {
     )
 
     const passwords: unknown[] = []
+    const passwordKeys: (string | undefined)[] = []
     await page.route('**/api/admin/users/password', async (route) => {
       passwords.push(route.request().postDataJSON())
-      await route.fulfill({ json: { ok: true } })
+      passwordKeys.push(route.request().headers()['idempotency-key'])
+      await route.fulfill({ json: { ok: true, replayed: false } })
     })
 
     await page.goto('/settings/access')
@@ -309,6 +311,52 @@ test.describe('Users and access', () => {
         { role: 'write', status: 'inactive' },
       ])
     await expect.poll(() => passwords).toEqual([{ userId: 'user-1', password: 'rotated-password' }])
+    expect(passwordKeys).toEqual([expect.stringMatching(/^dashboard-password-reset-[0-9a-f]{32}$/)])
+    await expect(page.getByText('User updated and password rotated')).toBeVisible()
+  })
+
+  test('reuses the password reset key when a failed save is retried', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAuthenticatedAppShell(page, { user: adminUser })
+    const reader = {
+      id: 'user-1',
+      email: 'reader@example.com',
+      name: 'Read User',
+      role: 'read',
+      status: 'active',
+      createdAt: 1734652800,
+    }
+    await page.route('**/api/admin/users?**', (route) =>
+      route.fulfill({ json: { users: [reader], total: 1 } }),
+    )
+    await page.route('**/api/admin/users/user-1', (route) => route.fulfill({ json: reader }))
+    await page.route('**/api/admin/permissions', (route) =>
+      route.fulfill({ json: { rolePermissions: { admin: [], write: [], read: [] } } }),
+    )
+    await page.route('**/api/admin/invitations', (route) =>
+      route.fulfill({ json: { invitations: [] } }),
+    )
+    const keys: (string | undefined)[] = []
+    await page.route('**/api/admin/users/password', async (route) => {
+      keys.push(route.request().headers()['idempotency-key'])
+      if (keys.length === 1) {
+        await route.fulfill({ status: 500, body: 'failed to update password' })
+        return
+      }
+      await route.fulfill({ json: { ok: true, replayed: keys.length === 2 } })
+    })
+
+    await page.goto('/settings/access')
+    await page.getByRole('cell', { name: /Read User/ }).click()
+    const sheet = page.getByRole('dialog', { name: /Read User/ })
+    await sheet.getByLabel('New password').fill('rotated-password')
+    await sheet.getByRole('button', { name: 'Save changes' }).click()
+    await expect.poll(() => keys.length).toBe(1)
+    await expect(sheet.getByText(/failed to update password/)).toBeVisible()
+
+    await sheet.getByRole('button', { name: 'Save changes' }).click()
+    await expect.poll(() => keys.length).toBe(2)
+    expect(keys[1]).toBe(keys[0])
     await expect(page.getByText('User updated and password rotated')).toBeVisible()
   })
 

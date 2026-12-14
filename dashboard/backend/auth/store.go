@@ -234,28 +234,6 @@ func (s *Store) deleteUser(ctx context.Context, actor *AuthContext, userID strin
 	})
 }
 
-func (s *Store) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
-	return s.updatePassword(ctx, nil, userID, passwordHash)
-}
-
-func (s *Store) UpdatePasswordAuthorized(ctx context.Context, actor AuthContext, userID, passwordHash string) error {
-	return s.updatePassword(ctx, &actor, userID, passwordHash)
-}
-
-func (s *Store) updatePassword(ctx context.Context, actor *AuthContext, userID, passwordHash string) error {
-	return s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, passwordHash, nowUnix(), userID)
-		if err != nil {
-			return err
-		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
-			return sql.ErrNoRows
-		}
-		return nil
-	})
-}
-
 func (s *Store) UpdateLoginTime(ctx context.Context, userID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`, nowUnix(), nowUnix(), userID)
 	return err
