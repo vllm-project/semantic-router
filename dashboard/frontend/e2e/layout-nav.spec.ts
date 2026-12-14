@@ -37,7 +37,8 @@ const minimalPermissionUser = {
   email: 'minimal@example.com',
   name: 'Minimal User',
   role: 'read',
-  permissions: ['tools.use'],
+  // Every role holds routing.preview, which opens the Playground.
+  permissions: ['tools.use', 'routing.preview'],
 }
 
 const configResponse = {
@@ -575,6 +576,7 @@ test.describe('Shell navigation', () => {
       'Decision models',
       'Model Hub',
       'Requests',
+      'Memory',
       'Evaluations',
       'Status',
       'Logs',
@@ -778,6 +780,11 @@ test.describe('Shell navigation', () => {
     await expect(status).toBeVisible()
     await expect(status).toHaveText('')
     await expect(status).toHaveAttribute('href', '/observe/status')
+    // a new status pulses three times and rests, so an idle page stops animating
+    await expect(status.locator('.animate-pulse-ring')).toHaveAttribute(
+      'style',
+      /animation-iteration-count: 3/,
+    )
     await status.hover()
     await expect(page.getByRole('tooltip')).toContainText('Router healthy')
     await status.click()
@@ -1064,7 +1071,7 @@ test.describe('Shell navigation', () => {
     await accountMenu.getByRole('menuitem', { name: 'Sign out' }).click()
 
     await expect(page).toHaveURL(/\/login$/)
-    await expect(page.getByRole('heading', { name: 'Sign in to Semantic Router' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible()
   })
 
   test('sends /config to router settings and loads the effective global YAML', async ({ page }) => {

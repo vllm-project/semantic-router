@@ -22,6 +22,68 @@ Create a default fully qualified app name.
 {{- end }}
 
 {{/*
+The name of a Service the chart adds beside the primary one: the fullname, a
+dash and the suffix, within the 63 characters Kubernetes allows a Service name.
+A name that fits is used as it is, so it stays the same on upgrade. A longer
+one keeps its suffix and shortens the fullname, adding 8 characters of the
+full name's sha256 so that it cannot take the name of another Service.
+Call it with (dict "root" . "suffix" "metrics").
+*/}}
+{{- define "semantic-router.serviceName" -}}
+{{- $suffix := printf "-%s" .suffix -}}
+{{- $name := printf "%s%s" (include "semantic-router.fullname" .root) $suffix -}}
+{{- if le (len $name) 63 -}}
+{{- $name -}}
+{{- else -}}
+{{- $hash := sha256sum $name | trunc 8 -}}
+{{- $base := include "semantic-router.fullname" .root | trunc (sub 63 (add (len $suffix) 9) | int) | trimSuffix "-" -}}
+{{- printf "%s-%s%s" $base $hash $suffix -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Create a release-unique name for the cluster-scoped RBAC objects.
+
+ClusterRoles and ClusterRoleBindings live outside any namespace, so a name
+that ignores the install would make every release claim the same objects and
+Helm would reject all but the first one. Two different release names can
+share a Helm namespace, and two releases that share fullnameOverride target
+different namespaces while rendering the same fullname, so the name carries
+the fullname, the release name and the release namespace: Helm keeps release
+names unique inside a namespace, so that triple addresses one install. Both
+a fullnameOverride and a release name are DNS subdomains, so either of them
+may carry a dot; the hash below covers a length-prefixed encoding of the
+three parts, which tells "a.b" + "c" from "a" + "b.c" instead of hashing a
+joined string that both pairs spell the same way.
+
+The verbatim form joins the three parts with dots and is used when it fits in
+63 characters and no part contains a dot itself. Namespaces never carry one,
+so the verbatim form always keeps its separators and its parts can be read
+back unambiguously; short installs keep readable names that stay the same on
+upgrade. Anything else takes the shortened form, which replaces dots inside
+the parts, truncates each one and appends 8 characters of the sha256 of the
+length-prefixed triple. That form never contains a dot, so it can never land
+on a verbatim name, and the hash keeps installs distinct inside it.
+*/}}
+{{- define "semantic-router.clusterRBACName" -}}
+{{- $fullname := include "semantic-router.fullname" . -}}
+{{- $release := .Release.Name -}}
+{{- $namespace := .Release.Namespace -}}
+{{- $display := printf "%s.%s.%s" $fullname $release $namespace -}}
+{{- $key := printf "%d:%s.%d:%s.%d:%s" (len $fullname) $fullname (len $release) $release (len $namespace) $namespace -}}
+{{- $plain := and (not (contains "." $fullname)) (not (contains "." $release)) -}}
+{{- if and $plain (le (len $display) 63) -}}
+{{- $display -}}
+{{- else -}}
+{{- $hash := sha256sum $key | trunc 8 -}}
+{{- $base := $fullname | replace "." "-" | trunc 22 | trimSuffix "-" -}}
+{{- $releasePart := $release | replace "." "-" | trunc 14 | trimSuffix "-" -}}
+{{- $namespacePart := $namespace | replace "." "-" | trunc 8 | trimSuffix "-" -}}
+{{- printf "%s-%s-%s-%s" $base $releasePart $namespacePart $hash -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "semantic-router.chart" -}}
@@ -226,8 +288,12 @@ Get the dashboard local-state PVC name
 {{- if .Values.dashboard.persistence.existingClaim }}
 {{- .Values.dashboard.persistence.existingClaim }}
 {{- else }}
-{{- printf "%s-dashboard-data" (include "semantic-router.fullname" .) }}
+{{- include "semantic-router.dashboardManagedPvcName" . }}
 {{- end }}
+{{- end }}
+
+{{- define "semantic-router.dashboardManagedPvcName" -}}
+{{- printf "%s-dashboard-data" (include "semantic-router.fullname" .) -}}
 {{- end }}
 
 {{/*
@@ -334,6 +400,10 @@ the first listener when all of them serve TLS.
 {{- toYaml $primary -}}
 {{- end }}
 
+{{- define "semantic-router.configVersion" -}}
+v0.5
+{{- end -}}
+
 {{/*
 Resolve the Router config once so every template consumer observes the same
 atomic deployment-tooling override instead of Helm's recursive map coalescing.
@@ -350,12 +420,18 @@ atomic deployment-tooling override instead of Helm's recursive map coalescing.
 {{-   $config = deepCopy .Values.configOverride -}}
 {{- end -}}
 {{- $liveConfig := include "semantic-router.liveConfig" . -}}
-{{- if ne (trim $liveConfig) "" -}}
+{{- $preserveLiveConfig := ne (trim $liveConfig) "" -}}
+{{- if $preserveLiveConfig -}}
 {{-   $parsed := fromYaml $liveConfig -}}
 {{-   if hasKey $parsed "Error" -}}
 {{-     fail "the live Router ConfigMap contains invalid YAML; correct it or change configMap.applyValuesRevision to replace it explicitly" -}}
 {{-   end -}}
 {{-   $config = $parsed -}}
+{{- end -}}
+{{- $version := get $config "version" | default "" | toString -}}
+{{- $expectedVersion := include "semantic-router.configVersion" . -}}
+{{- if and .Release.IsUpgrade (or $preserveLiveConfig $version) (ne $version $expectedVersion) -}}
+{{-   fail (printf "cannot upgrade the Router with unsupported config version %q (expected %s). Run `vllm-sr config migrate` and supply the migrated configuration as configOverride with a new configMap.applyValuesRevision" (default "<missing>" $version) $expectedVersion) -}}
 {{- end -}}
 {{- toYaml $config -}}
 {{- end }}

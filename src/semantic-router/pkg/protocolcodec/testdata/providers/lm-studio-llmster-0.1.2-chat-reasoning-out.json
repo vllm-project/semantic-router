@@ -1,0 +1,29 @@
+{
+  "id": "chatcmpl-pov3f4v81pi0jzhr9ga0gi",
+  "object": "chat.completion",
+  "created": 1796176481,
+  "model": "qwen3-0.6b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "5",
+        "reasoning_content": "Okay, so I need to figure out what 2 plus 3 is. Let me think... Well, when you add two numbers together, like 2 and 3, you just do the sum. So that should be 5. But wait, maybe I should double-check. Let me write it down: 2 + 3. Yeah, adding them gives me 5. No, there's no trick here. It's straightforward addition. So the answer is definitely 5.\n",
+        "tool_calls": []
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 21,
+    "completion_tokens": 106,
+    "total_tokens": 127,
+    "completion_tokens_details": {
+      "reasoning_tokens": 100
+    }
+  },
+  "stats": {},
+  "system_fingerprint": "qwen3-0.6b"
+}

@@ -1,0 +1,225 @@
+package extproc
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
+)
+
+const anchorSignals = `        - {name: anchortask, operator: OR, keywords: ["ANCHORTASK"], case_sensitive: true}
+`
+
+// anchorDecision routes an instruction afresh to flaky-msg, with astra-msg,
+// on another backend, as its fallback for an empty 500.
+const anchorDecision = `      - name: anchortask
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: anchortask}]}
+        modelRefs: [{model: flaky-msg}, {model: astra-msg}]
+        fallback: {enabled: true, max_attempts: 3, retryable_status_codes: [500, 502, 503]}
+`
+
+// withAnchorLadder adds the decision above and holds a session's instruction
+// on its tool turns, with the session policy's failover on or off.
+func withAnchorLadder(failover bool) func(string) string {
+	return func(cfg string) string {
+		cfg = strings.Replace(cfg, "entrypoints:\n", strings.ReplaceAll(heldLadderModels, "BACKEND", servedBackendAddress(cfg))+"entrypoints:\n", 1)
+		cfg = strings.Replace(cfg, "    decisions:\n      - name: block\n", anchorSignals+"    decisions:\n"+anchorDecision+"      - name: block\n", 1)
+		protection := "protection: {enabled: true, scope: session, hold_decision_on_tool_turns: true}"
+		if failover {
+			protection = "protection: {enabled: true, scope: session, hold_decision_on_tool_turns: true, session_policy: {enabled: true, failover: {enabled: true}}}"
+		}
+		return strings.Replace(cfg, "protection: {enabled: true, scope: session}", protection, 1)
+	}
+}
+
+// anchorSession starts a Claude Code session on the ladder above and returns
+// its sender.
+func anchorSession(t *testing.T, failover bool) func([]map[string]any) servedCall {
+	t.Helper()
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	h := newServedModelHarness(t, withAnchorLadder(failover))
+	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: t.Name()}
+	return func(messages []map[string]any) servedCall {
+		body, err := json.Marshal(map[string]any{"model": "vllm-sr/auto", "max_tokens": 50, "messages": messages})
+		require.NoError(t, err)
+		return h.send(t, "/v1/messages", string(body), session)
+	}
+}
+
+// fallbackOutcome is the fallback outcome a request's Replay record carries.
+func fallbackOutcome(t *testing.T, record routerreplay.RoutingRecord) map[string]string {
+	t.Helper()
+	for _, outcome := range record.Outcomes {
+		if outcome.Source == fallbackOutcomeSource {
+			return outcome.Metadata
+		}
+	}
+	t.Fatalf("record %s has no fallback outcome", record.ID)
+	return nil
+}
+
+// fakeFailoverClock sets the failover's clock for the test.
+func fakeFailoverClock(t *testing.T) func(time.Duration) {
+	t.Helper()
+	var mu sync.Mutex
+	now := time.Now()
+	failoverNow = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	t.Cleanup(func() { failoverNow = time.Now })
+	return func(by time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(by)
+	}
+}
+
+// An instruction routed afresh to a model that answers an empty 500 is
+// served by its fallback, keeps that model for its tool turns, and returns
+// to the model it was routed to at its next instruction: a fallback-served
+// turn notes its anchor, not only a held or moved one. Without the session
+// policy's failover there is no cool-down to wait for.
+func TestAFallbackServedInstructionReturnsToItsAnchor(t *testing.T) {
+	send := anchorSession(t, false)
+	history := []map[string]any{agentUserText("ANCHORTASK plan the cache " + failingTurnMarker("flaky-model"))}
+	served := send(history)
+	require.Equal(t, http.StatusOK, served.status)
+	require.Equal(t, []string{"flaky-model", "astra-model"}, served.called, "no retry without the failover")
+	require.Equal(t, "astra-msg", served.record.SelectedModel)
+	outcome := fallbackOutcome(t, served.record)
+	require.Equal(t, "flaky-msg", outcome["anchor_model"])
+	require.Equal(t, "astra-msg", outcome["served_by_fallback"])
+
+	history = append(history, agentToolCall("t1", "Read"), agentToolResult("t1", "the file"))
+	require.Equal(t, []string{"astra-model"}, send(history).called, "the instruction's tool turn stays on the model that answered")
+
+	history = append(history, agentAssistantText("Done."), agentUserText("ANCHORTASK add the tests"))
+	next := send(history)
+	require.Equal(t, []string{"flaky-model"}, next.called, "the next instruction returns to its anchor")
+	require.Equal(t, replaySessionActionRestoreAnchor, next.record.RouteDiagnostics.SessionAction)
+	require.Equal(t, anchorRestoredNewInstruction, next.record.RouteDiagnostics.SessionReason)
+}
+
+// Under the failover, the routed model's empty 500 gets one retry on the same
+// model before the fallback. The session keeps off the model's vendor for a
+// minute after a first error: an instruction inside that minute stays where
+// the fallback served it, and the next one after it returns to the anchor.
+// A second error within ten minutes keeps it off for the full cool-down.
+func TestTheFailoverReturnsToItsAnchorAfterAnEscalatingCooldown(t *testing.T) {
+	advance := fakeFailoverClock(t)
+	send := anchorSession(t, true)
+	history := []map[string]any{agentUserText("ANCHORTASK plan the cache " + failingTurnMarker("flaky-model"))}
+	served := send(history)
+	require.Equal(t, []string{"flaky-model", "flaky-model", "astra-model"}, served.called, "one retry of the routed model, then the fallback")
+	require.Equal(t, "astra-msg", served.record.SelectedModel)
+	outcome := fallbackOutcome(t, served.record)
+	require.Equal(t, "true", outcome["retry_same_model"])
+	require.Equal(t, "flaky-msg", outcome["anchor_model"])
+	require.Equal(t, sessionpolicy.ShortCooldown, avoidedCooldown(t, outcome), "a first error keeps the session off the vendor for a minute")
+
+	history = append(history, agentToolCall("t1", "Read"), agentToolResult("t1", "the file"))
+	require.Equal(t, []string{"astra-model"}, send(history).called)
+
+	advance(30 * time.Second)
+	history = append(history, agentAssistantText("Done."), agentUserText("ANCHORTASK add the tests"))
+	cooling := send(history)
+	require.Equal(t, []string{"astra-model"}, cooling.called, "inside the cool-down the session stays on the fallback")
+	require.Equal(t, replaySessionReasonAnchorCoolingDown, cooling.record.RouteDiagnostics.SessionReason)
+
+	advance(time.Minute)
+	history = append(history, agentAssistantText("Done."), agentUserText("ANCHORTASK document it"))
+	restored := send(history)
+	require.Equal(t, []string{"flaky-model"}, restored.called, "after the cool-down the next instruction returns to its anchor")
+	require.Equal(t, replaySessionActionRestoreAnchor, restored.record.RouteDiagnostics.SessionAction)
+	require.Equal(t, anchorRestoredVendorCooledDown, restored.record.RouteDiagnostics.SessionReason)
+
+	history = append(history, agentAssistantText("Done."), agentUserText("ANCHORTASK release it "+failingTurnMarker("flaky-model")))
+	again := send(history)
+	require.Equal(t, []string{"flaky-model", "flaky-model", "astra-model"}, again.called)
+	require.Equal(t, 10*time.Minute, avoidedCooldown(t, fallbackOutcome(t, again.record)), "a second error within ten minutes keeps the session off for the full cool-down")
+}
+
+// A retry of the routed model that answers serves the request from the model
+// it was routed to: no fallback took the session, so it notes no anchor and
+// keeps off no vendor.
+func TestARetryThatAnswersKeepsTheSessionOnItsModel(t *testing.T) {
+	send := anchorSession(t, true)
+	history := []map[string]any{agentUserText("ANCHORTASK plan the cache " + failingOnceMarker("flaky-model"))}
+	served := send(history)
+	require.Equal(t, http.StatusOK, served.status)
+	require.Equal(t, []string{"flaky-model", "flaky-model"}, served.called)
+	require.Equal(t, "flaky-msg", served.record.SelectedModel)
+	outcome := fallbackOutcome(t, served.record)
+	require.Equal(t, "true", outcome["retry_same_model"])
+	require.NotContains(t, outcome, "anchor_model")
+	require.NotContains(t, outcome, "avoided")
+
+	history = append(history, agentAssistantText("Here is the plan."), agentUserText("ANCHORTASK add the tests"))
+	require.Equal(t, []string{"flaky-model"}, send(history).called, "the next instruction stays on the model")
+}
+
+// The response-phase chain retries the routed model's empty 500 once too: a
+// retry that answers serves the request, and one that fails falls back.
+func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		retryStatus int
+		called      []string
+		served      string
+	}{
+		{"the retry answers", http.StatusOK, []string{"model-primary"}, "model-primary"},
+		{"the retry fails", http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := fallback.DefaultEnabledPolicy()
+			policy.RetryableStatusCodes = append(policy.RetryableStatusCodes, http.StatusInternalServerError)
+			router, _ := setupFallbackTestRouter(t, policy)
+			enabled := true
+			router.Config.RouterLearning.Protection.SessionPolicy = &config.SessionPolicyConfig{
+				Enabled: &enabled, Failover: config.SessionFailoverConfig{Enabled: &enabled},
+			}
+			ctx := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
+			ctx.VSRSelectedCandidate = &ctx.VSREligibleModelRefs[0]
+			ctx.UpstreamStatusCode = http.StatusInternalServerError
+			var called []string
+			router.fallbackCaller = func(_ context.Context, model string, _ []byte, _ map[string]string) ([]byte, int, error) {
+				called = append(called, model)
+				if model == "model-primary" && tc.retryStatus != http.StatusOK {
+					return nil, tc.retryStatus, nil
+				}
+				return []byte(`{"id":"c1","object":"chat.completion","created":1,"model":"` + model + `",
+					"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+					"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}`), http.StatusOK, nil
+			}
+			require.NotNil(t, router.maybeExecuteFallback(nil, true, ctx))
+			require.Equal(t, tc.called, called)
+			require.Equal(t, tc.served, ctx.FallbackRecord.SelectedModel)
+			require.True(t, ctx.FallbackRecord.Attempts[1].RetrySameModel)
+		})
+	}
+}
+
+// avoidedCooldown is how long the failover kept the session off the vendor
+// its fallback outcome names.
+func avoidedCooldown(t *testing.T, outcome map[string]string) time.Duration {
+	t.Helper()
+	var avoided []sessionpolicy.Avoid
+	require.NoError(t, json.Unmarshal([]byte(outcome["avoided"]), &avoided))
+	require.Len(t, avoided, 1)
+	return time.Duration(avoided[0].Until-avoided[0].At) * time.Second
+}

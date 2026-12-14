@@ -217,9 +217,9 @@ describe('Insights reviews', () => {
     })
     const fields = buildReviewSection(hidden)!.fields
     expect(fields.find((field) => field.label === 'Rationale')?.value).toBe(
-      'Hidden from this viewer',
+      'Content hidden',
     )
-    expect(fields.find((field) => field.label === 'Action')?.value).toBe('Hidden from this viewer')
+    expect(fields.find((field) => field.label === 'Action')?.value).toBe('Content hidden')
     expect(buildReviewSection({ ...denied, review: undefined })).toBeNull()
   })
 

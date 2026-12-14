@@ -1,8 +1,8 @@
 // Package signalrouting validates the structure, context, conversation,
-// complexity, preference, user_feedback, fact_check and safety signals' rule
-// matching end to end. Each signal has its own recipe behind its own
+// complexity, preference, user_feedback, fact_check, safety and agent signals'
+// rule matching end to end. Each signal has its own recipe behind its own
 // entrypoint, so its decisions never compete for priority space with another
-// signal's (#3178), and one deployment serves all eight cases.
+// signal's (#3178), and one deployment serves all ten cases.
 package signalrouting
 
 import (
@@ -25,7 +25,7 @@ var resourceManifests = []string{
 	"deploy/kubernetes/hallucination/provider-mocker.yaml",
 }
 
-// Profile validates eight signals' rule matching, one recipe per signal.
+// Profile validates the signals' rule matching, one recipe per signal.
 type Profile struct {
 	stack *gatewaystack.Stack
 }
@@ -47,7 +47,7 @@ func (p *Profile) Name() string { return "signal-routing" }
 
 // Description returns the profile description.
 func (p *Profile) Description() string {
-	return "Tests the structure, context, conversation, complexity, preference, user_feedback, fact_check and safety signals' rule matching end-to-end, one recipe each"
+	return "Tests the structure, context, conversation, complexity, preference, user_feedback, fact_check, safety and agent signals' rule matching end-to-end, one recipe each"
 }
 
 // Setup deploys the shared gateway stack and this profile's resources.
@@ -62,7 +62,7 @@ func (p *Profile) Teardown(ctx context.Context, opts *framework.TeardownOptions)
 
 // GetTestCases returns the list of test cases for this profile.
 func (p *Profile) GetTestCases() []string {
-	return []string{"structure-routing", "context-routing", "conversation-routing", "complexity-routing", "preference-routing", "user-feedback-routing", "fact-check-routing", "safety-routing"}
+	return []string{"structure-routing", "context-routing", "conversation-routing", "complexity-routing", "preference-routing", "user-feedback-routing", "fact-check-routing", "safety-routing", "systemone-text-state-routing", "agent-routing"}
 }
 
 // GetServiceConfig returns the service configuration for accessing the deployed service.

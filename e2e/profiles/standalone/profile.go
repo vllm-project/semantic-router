@@ -131,12 +131,15 @@ func (p *Profile) GetTestCases() []string {
 		"standalone-streaming",
 		"standalone-models",
 		"standalone-fallback",
+		"standalone-first-content-failover",
 		"standalone-h2c-body-limit",
 		"standalone-debug-headers-default-off",
 		"routing-error-codes",
 		"standalone-decision-model",
 		"standalone-listener-rules",
+		"helm-dashboard-pvc-upgrade",
 		"standalone-helm-upgrade",
+		"helm-legacy-config-upgrade",
 		"standalone-config-rollout",
 	}
 }

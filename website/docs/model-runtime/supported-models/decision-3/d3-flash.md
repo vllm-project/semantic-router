@@ -1,7 +1,7 @@
 ---
 title: "d3-flash"
 sidebar_label: "d3-flash"
-sidebar_position: 6
+sidebar_position: 7
 description: "A 9B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-flash."
 custom_edit_url: null
 ---

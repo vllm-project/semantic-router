@@ -336,9 +336,9 @@ def _apply_gateway_and_platform(
         for placement in deployment.get("replicas") or [deployment]:
             if placement.get("endpoint"):
                 continue
-            device = placement.get("device") or "auto"
-            if device.startswith(platform + ":"):
-                count = max(count, int(device.split(":", 1)[1]) + 1)
+            for device in (placement.get("device") or "auto").split(","):
+                if device.startswith(platform + ":"):
+                    count = max(count, int(device.split(":", 1)[1]) + 1)
     _bind_platform_gpu(values, (resource, count))
 
 

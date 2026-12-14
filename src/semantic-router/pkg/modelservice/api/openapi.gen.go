@@ -552,7 +552,8 @@ type DecisionAssets map[string]Asset
 // JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 // `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 // pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-// invalid_request, as it does a malformed image. A model with `limits.max_images` reads at most that many,
+// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+// `image_format`), as an animated asset is. A model with `limits.max_images` reads at most that many,
 // the state's assets included; more fail the request with invalid_request, reason `image_count`.
 type DecisionImages = []string
 
@@ -597,7 +598,8 @@ type DecisionRequest struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image. A model with `limits.max_images` reads at most that many,
+	// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+	// `image_format`), as an animated asset is. A model with `limits.max_images` reads at most that many,
 	// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 	Images *DecisionImages `json:"images,omitempty"`
 
@@ -678,7 +680,8 @@ type DecisionState struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image. A model with `limits.max_images` reads at most that many,
+	// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+	// `image_format`), as an animated asset is. A model with `limits.max_images` reads at most that many,
 	// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 	Images *DecisionImages `json:"images,omitempty"`
 
@@ -839,6 +842,10 @@ type EngineArgs struct {
 
 	// EnableSharedContext Whether a multi-question decision request computes its shared state once.
 	EnableSharedContext bool `json:"enable_shared_context"`
+
+	// LayerYieldTokens A batch of more tokens than this pauses between its backbone layers, so waiting batches within it whose
+	// requests are expected to finish first run before it continues; 0 never pauses.
+	LayerYieldTokens *int `json:"layer_yield_tokens,omitempty"`
 
 	// MaxModelLen The most input tokens one question of a Decision model may have, as configured; null keeps the
 	// package's limit. The limit the model applies is the card's `limits.max_input_tokens`.

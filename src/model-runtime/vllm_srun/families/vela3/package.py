@@ -246,11 +246,17 @@ def verify(root: Path, expected: dict[str, str] | None) -> Vela3Package:
         )
         if wrong:
             raise PackageError(f"files differ from the pinned revision: {wrong[:5]}")
-    mismatched = sorted(
-        name for name, digest in files.items() if name in sums and sums[name] != digest
-    )
-    if mismatched:
-        raise PackageError(f"files differ from {SUMS_FILE}: {mismatched[:5]}")
+    # A package that ships SHA256SUMS must list every loaded file: a missing
+    # entry is a mismatch, not a file the manifest leaves unchecked. A local
+    # package with no manifest at all keeps loading, as it does today; the test
+    # is on the file, because an empty or whitespace-only manifest also reads
+    # as an empty mapping and would otherwise pass as "no manifest".
+    if (root / SUMS_FILE).is_file():
+        mismatched = sorted(
+            name for name, digest in files.items() if sums.get(name) != digest
+        )
+        if mismatched:
+            raise PackageError(f"files differ from {SUMS_FILE}: {mismatched[:5]}")
     config = read_json(root / "config.json", mapping=True)
     if config.get("model_type") != "ultrabert" or not isinstance(
         config.get("decision"), dict

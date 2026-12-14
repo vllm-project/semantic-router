@@ -7,11 +7,13 @@ them. Parameter names match the Transformers checkpoints.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-from ....accel.kernels import KernelSet
+from ....accel.kernels import KernelSet, rms_norm_ref
 from ..quantized import project
 from .branch import Branches, StaticBranches, branch_attention, is_branches
 from .packed import Packed, is_packed, packed_attention
@@ -36,12 +38,11 @@ class RMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         input_dtype = hidden_states.dtype
-        hidden_states = hidden_states.to(torch.float32)
-        variance = hidden_states.pow(2).mean(-1, keepdim=True)
-        hidden_states = hidden_states * torch.rsqrt(variance + self.variance_epsilon)
+        hidden_states = self.normalize(hidden_states, self.variance_epsilon)
         return self.weight * hidden_states.to(input_dtype)
 
 
@@ -52,10 +53,10 @@ class ZeroCenteredRMSNorm(nn.Module):
         super().__init__()
         self.eps = eps
         self.weight = nn.Parameter(torch.zeros(dim))
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        output = x.float()
-        output = output * torch.rsqrt(output.pow(2).mean(-1, keepdim=True) + self.eps)
+        output = self.normalize(x, self.eps)
         output = output * (1.0 + self.weight.float())
         return output.type_as(x)
 
@@ -67,15 +68,17 @@ class GatedRMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
 
     def forward(self, hidden_states: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
         input_dtype = hidden_states.dtype
-        hidden_states = hidden_states.to(torch.float32)
-        variance = hidden_states.pow(2).mean(-1, keepdim=True)
-        hidden_states = hidden_states * torch.rsqrt(variance + self.variance_epsilon)
+        hidden_states = self.normalize(hidden_states, self.variance_epsilon)
         hidden_states = self.weight * hidden_states.to(input_dtype)
         hidden_states = hidden_states * F.silu(gate.to(torch.float32))
         return hidden_states.to(input_dtype)
+
+
+RMS_NORMS = (RMSNorm, ZeroCenteredRMSNorm, GatedRMSNorm)
 
 
 class GatedMLP(nn.Module):
