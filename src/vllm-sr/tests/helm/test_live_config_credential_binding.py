@@ -54,9 +54,7 @@ def fake_kubernetes_api():
                     "groups": [
                         {
                             "name": "apps",
-                            "versions": [
-                                {"groupVersion": "apps/v1", "version": "v1"}
-                            ],
+                            "versions": [{"groupVersion": "apps/v1", "version": "v1"}],
                             "preferredVersion": {
                                 "groupVersion": "apps/v1",
                                 "version": "v1",
