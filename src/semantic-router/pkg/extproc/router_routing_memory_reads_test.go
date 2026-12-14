@@ -181,6 +181,9 @@ func TestTheRoutingMemoryServesTheLastScanWhileARefreshRuns(t *testing.T) {
 		require.Equal(t, first.RefreshedAt, served.RefreshedAt)
 		require.Len(t, served.Sessions, len(first.Sessions))
 	}
+	// The refresh scans in the background, so the reads can all answer
+	// before it reaches the store.
+	require.Eventually(t, func() bool { return len(reader.scanFilters()) >= 2 }, 5*time.Second, time.Millisecond, "the refresh started")
 	require.Len(t, reader.scanFilters(), 2, "one refresh at a time")
 	time.Sleep(2 * routingMemoryColdWait)
 	reader.mu.Lock()
