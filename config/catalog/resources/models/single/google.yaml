@@ -699,3 +699,148 @@
   - multimodal
   - dense
   released_at: '2025-03-12'
+
+- id: google/gemini-2.5-flash
+  display_name: Gemini 2.5 Flash
+  description: Google Gemini 2.5 Flash hybrid-reasoning multimodal model with audio and video understanding.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash
+  family: gemini-2.5
+  reasoning_family: gemini-flash-four-level-minimal
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 65536
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input: [text, image, audio, video, pdf]
+    output: [text]
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash
+  tags: [proprietary, multimodal, omni-chat]
+  released_at: '2025-05-20'
+- id: google/gemini-2.5-flash-lite
+  display_name: Gemini 2.5 Flash-Lite
+  description: Cost-efficient Gemini 2.5 Flash-Lite multimodal model evaluated on Daily-Omni audiovisual reasoning.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite
+  family: gemini-2.5
+  reasoning_family: gemini-flash-four-level-minimal
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 65536
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input: [text, image, audio, video, pdf]
+    output: [text]
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite
+  tags: [proprietary, multimodal, omni-chat]
+  released_at: '2025-06-17'
+- id: google/gemini-2.0-flash
+  display_name: Gemini 2.0 Flash
+  description: Google Gemini 2.0 Flash multimodal model with native audio and video understanding.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash
+  family: gemini-2.0
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input: [text, image, audio, video, pdf]
+    output: [text]
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash
+  tags: [proprietary, multimodal, omni-chat]
+  released_at: '2025-02-05'
+- id: google/gemini-2.0-flash-lite
+  display_name: Gemini 2.0 Flash-Lite
+  description: Low-latency Gemini 2.0 Flash-Lite multimodal model evaluated on Daily-Omni.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite
+  family: gemini-2.0
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input: [text, image, audio, video, pdf]
+    output: [text]
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite
+  tags: [proprietary, multimodal, omni-chat]
+  released_at: '2025-02-25'

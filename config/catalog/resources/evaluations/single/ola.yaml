@@ -1,0 +1,193 @@
+- id: independent/ola-7b-daily-omni@1.0.0
+  model: ola/ola-7b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Ola (7B)
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.5071
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/ola-7b-daily-omni-30s@1.0.0
+  model: ola/ola-7b
+  benchmark: llair/daily-omni-30s@1.0.0
+  benchmark_profile: published-av-30s
+  reasoning_effort: default
+  subject:
+    source_model: Ola (7B)
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.5147
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/ola-7b-daily-omni-60s@1.0.0
+  model: ola/ola-7b
+  benchmark: llair/daily-omni-60s@1.0.0
+  benchmark_profile: published-av-60s
+  reasoning_effort: default
+  subject:
+    source_model: Ola (7B)
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.4982
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/ola-7b-daily-omni-av-align@1.0.0
+  model: ola/ola-7b
+  benchmark: llair/daily-omni-av-align@1.0.0
+  benchmark_profile: published-av-align
+  reasoning_effort: default
+  subject:
+    source_model: Ola (7B)
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.4034
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/ola-7b-daily-omni-inference@1.0.0
+  model: ola/ola-7b
+  benchmark: llair/daily-omni-inference@1.0.0
+  benchmark_profile: published-inference
+  reasoning_effort: default
+  subject:
+    source_model: Ola (7B)
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.6364
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/ola-7b-worldsense@1.0.0
+  model: ola/ola-7b
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Ola-7B
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.442
+  status: available
+  observed_at: 2025-08-01
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.sota2.com/research/sota/audio-visual-understanding-on-worldsense
+    redistributable: true
+- id: ola/ola-7b-mmstar@1.0.0
+  model: ola/ola-7b
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.708
+  status: available
+  observed_at: 2025-02-06
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-mmmu@1.0.0
+  model: ola/ola-7b
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.57
+  status: available
+  observed_at: 2025-02-06
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-mathvista@1.0.0
+  model: ola/ola-7b
+  benchmark: mathvista/mathvista@1.0.0
+  benchmark_profile: mini
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.684
+  status: available
+  observed_at: 2025-02-06
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-ai2d@1.0.0
+  model: ola/ola-7b
+  benchmark: ai2d/ai2d@1.0.0
+  benchmark_profile: test
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.861
+  status: available
+  observed_at: 2025-02-06
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-videomme@1.0.0
+  model: ola/ola-7b
+  benchmark: videomme/videomme@1.0.0
+  benchmark_profile: published-wo-subs
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.684
+  status: available
+  observed_at: 2025-02-06
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true

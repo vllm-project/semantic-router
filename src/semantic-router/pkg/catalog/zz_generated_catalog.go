@@ -3044,6 +3044,306 @@ const builtInCatalogJSON = `{
         }
       ],
       "source": "https://github.com/MatthewCYM/VoiceBench"
+    },
+    {
+      "default_profile": "published-visual",
+      "display_name": "Daily-Omni Visual Only",
+      "domain": "omni_multimodal",
+      "id": "llair/daily-omni-visual-only@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Published Daily-Omni average accuracy when only visual input is provided.",
+          "display_name": "Published visual-only",
+          "id": "published-visual"
+        }
+      ],
+      "source": "https://lliar-liar.github.io/Daily-Omni/"
+    },
+    {
+      "default_profile": "published-audio",
+      "display_name": "Daily-Omni Audio Only",
+      "domain": "omni_multimodal",
+      "id": "llair/daily-omni-audio-only@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Published Daily-Omni average accuracy when only audio input is provided.",
+          "display_name": "Published audio-only",
+          "id": "published-audio"
+        }
+      ],
+      "source": "https://lliar-liar.github.io/Daily-Omni/"
+    },
+    {
+      "default_profile": "published-standard",
+      "display_name": "VideoMMMU",
+      "domain": "video_understanding",
+      "id": "videommmu/videommmu@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Vendor-published VideoMMMU test accuracy under the source-published video setup.",
+          "display_name": "Published standard",
+          "id": "published-standard"
+        }
+      ],
+      "source": "https://arxiv.org/abs/2507.06261"
+    },
+    {
+      "default_profile": "published-standard",
+      "display_name": "ActivityNet-QA",
+      "domain": "video_understanding",
+      "id": "activitynet/activitynet-qa@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Vendor-published ActivityNet-QA accuracy under the source-published video setup.",
+          "display_name": "Published standard",
+          "id": "published-standard"
+        }
+      ],
+      "source": "https://arxiv.org/abs/2507.06261"
+    },
+    {
+      "default_profile": "published-av-30s",
+      "display_name": "Daily-Omni 30s",
+      "domain": "omni_multimodal",
+      "id": "llair/daily-omni-30s@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Published Daily-Omni accuracy on the 30-second audiovisual subset.",
+          "display_name": "Published audiovisual 30s",
+          "id": "published-av-30s"
+        }
+      ],
+      "source": "https://lliar-liar.github.io/Daily-Omni/"
+    },
+    {
+      "default_profile": "published-av-60s",
+      "display_name": "Daily-Omni 60s",
+      "domain": "omni_multimodal",
+      "id": "llair/daily-omni-60s@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Published Daily-Omni accuracy on the 60-second audiovisual subset.",
+          "display_name": "Published audiovisual 60s",
+          "id": "published-av-60s"
+        }
+      ],
+      "source": "https://lliar-liar.github.io/Daily-Omni/"
+    },
+    {
+      "default_profile": "published-av-align",
+      "display_name": "Daily-Omni AV Alignment",
+      "domain": "omni_multimodal",
+      "id": "llair/daily-omni-av-align@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Published Daily-Omni audio-visual alignment task-family accuracy.",
+          "display_name": "Published AV alignment",
+          "id": "published-av-align"
+        }
+      ],
+      "source": "https://lliar-liar.github.io/Daily-Omni/"
+    },
+    {
+      "default_profile": "published-inference",
+      "display_name": "Daily-Omni Inference",
+      "domain": "omni_multimodal",
+      "id": "llair/daily-omni-inference@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Published Daily-Omni inference task-family accuracy.",
+          "display_name": "Published inference",
+          "id": "published-inference"
+        }
+      ],
+      "source": "https://lliar-liar.github.io/Daily-Omni/"
+    },
+    {
+      "default_profile": "published-wo-subs",
+      "display_name": "VideoMME",
+      "domain": "video_understanding",
+      "id": "videomme/videomme@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Vendor-published VideoMME accuracy without subtitle input.",
+          "display_name": "Published without subtitles",
+          "id": "published-wo-subs"
+        }
+      ],
+      "source": "https://github.com/BradyFU/Video-MME"
+    },
+    {
+      "default_profile": "published-standard",
+      "display_name": "MVBench",
+      "domain": "video_understanding",
+      "id": "mvbench/mvbench@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Vendor-published MVBench multiple-choice video QA accuracy.",
+          "display_name": "Published standard",
+          "id": "published-standard"
+        }
+      ],
+      "source": "https://github.com/OpenGVLab/Ask-Anything/tree/main/video_chat2"
+    },
+    {
+      "default_profile": "published-standard",
+      "display_name": "ScienceQA",
+      "domain": "visual_reasoning",
+      "id": "scienceqa/scienceqa@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Vendor-published ScienceQA accuracy under the source-published multimodal setup.",
+          "display_name": "Published standard",
+          "id": "published-standard"
+        }
+      ],
+      "source": "https://scienceqa.github.io/"
+    },
+    {
+      "default_profile": "published-standard",
+      "display_name": "VQA v2",
+      "domain": "visual_reasoning",
+      "id": "vqa/vqa-v2@1.0.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "accuracy",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Vendor-published VQA v2 accuracy under the source-published multimodal setup.",
+          "display_name": "Published standard",
+          "id": "published-standard"
+        }
+      ],
+      "source": "https://visualqa.org/"
     }
   ],
   "catalogs": [
@@ -3058,6 +3358,351 @@ const builtInCatalogJSON = `{
     }
   ],
   "evaluations": [
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/abot-omni-preview-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.8839
+      },
+      "model": "abot/abot-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "ABot-Omni-Preview",
+        "source_model_slug": "abot-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/abot-omni-preview-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.8655
+      },
+      "model": "abot/abot-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "ABot-Omni-Preview",
+        "source_model_slug": "abot-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/abot-omni-preview-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.9055
+      },
+      "model": "abot/abot-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "ABot-Omni-Preview",
+        "source_model_slug": "abot-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/abot-omni-preview-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.8992
+      },
+      "model": "abot/abot-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "ABot-Omni-Preview",
+        "source_model_slug": "abot-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/abot-omni-preview-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.8961
+      },
+      "model": "abot/abot-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "ABot-Omni-Preview",
+        "source_model_slug": "abot-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-1.0-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.8622
+      },
+      "model": "agibot/wita-omni-1.0",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT WITA-Omni 1.0",
+        "source_model_slug": "agibot-wita-omni-1-0"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-1.0-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.8485
+      },
+      "model": "agibot/wita-omni-1.0",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT WITA-Omni 1.0",
+        "source_model_slug": "agibot-wita-omni-1-0"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-1.0-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.8782
+      },
+      "model": "agibot/wita-omni-1.0",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT WITA-Omni 1.0",
+        "source_model_slug": "agibot-wita-omni-1-0"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-1.0-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.8908
+      },
+      "model": "agibot/wita-omni-1.0",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT WITA-Omni 1.0",
+        "source_model_slug": "agibot-wita-omni-1-0"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-1.0-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.8442
+      },
+      "model": "agibot/wita-omni-1.0",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT WITA-Omni 1.0",
+        "source_model_slug": "agibot-wita-omni-1-0"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-preview-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.8521
+      },
+      "model": "agibot/wita-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT X-Lab WITA-Omni Preview",
+        "source_model_slug": "agibot-wita-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-preview-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.8362
+      },
+      "model": "agibot/wita-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT X-Lab WITA-Omni Preview",
+        "source_model_slug": "agibot-wita-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-preview-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.8709
+      },
+      "model": "agibot/wita-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT X-Lab WITA-Omni Preview",
+        "source_model_slug": "agibot-wita-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-preview-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.8613
+      },
+      "model": "agibot/wita-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT X-Lab WITA-Omni Preview",
+        "source_model_slug": "agibot-wita-omni-preview"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/wita-omni-preview-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.8506
+      },
+      "model": "agibot/wita-omni-preview",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "AGIBOT X-Lab WITA-Omni Preview",
+        "source_model_slug": "agibot-wita-omni-preview"
+      }
+    },
     {
       "benchmark": "hpai-bsc/careqa@1.0.0",
       "benchmark_profile": "medmarks-v1-three-order-average",
@@ -3499,6 +4144,483 @@ const builtInCatalogJSON = `{
         "run_kind": "independent",
         "source_model": "Jamba 1.7 Large",
         "source_model_slug": "jamba-1-7-large"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-l-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.274
+      },
+      "model": "allenai/unified-io-2-l",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 L (1B)",
+        "source_model_slug": "unified-io-2-l"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-l-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.2767
+      },
+      "model": "allenai/unified-io-2-l",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 L (1B)",
+        "source_model_slug": "unified-io-2-l"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-l-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.2709
+      },
+      "model": "allenai/unified-io-2-l",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 L (1B)",
+        "source_model_slug": "unified-io-2-l"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-l-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.2731
+      },
+      "model": "allenai/unified-io-2-l",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 L (1B)",
+        "source_model_slug": "unified-io-2-l"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-l-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.2987
+      },
+      "model": "allenai/unified-io-2-l",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 L (1B)",
+        "source_model_slug": "unified-io-2-l"
+      }
+    },
+    {
+      "benchmark": "vqa/vqa-v2@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2312.17172",
+        "verification": "claimed"
+      },
+      "id": "allenai/unified-io-2-l-vqa-v2@1.0.0",
+      "metrics": {
+        "accuracy": 0.753
+      },
+      "model": "allenai/unified-io-2-l",
+      "observed_at": "2023-12-28",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Unified-IO-2 L (1B)"
+      }
+    },
+    {
+      "benchmark": "scienceqa/scienceqa@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2312.17172",
+        "verification": "claimed"
+      },
+      "id": "allenai/unified-io-2-l-scienceqa@1.0.0",
+      "metrics": {
+        "accuracy": 0.816
+      },
+      "model": "allenai/unified-io-2-l",
+      "observed_at": "2023-12-28",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Unified-IO-2 L (1B)"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xl-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.2832
+      },
+      "model": "allenai/unified-io-2-xl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XL (3B)",
+        "source_model_slug": "unified-io-2-xl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xl-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.2813
+      },
+      "model": "allenai/unified-io-2-xl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XL (3B)",
+        "source_model_slug": "unified-io-2-xl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xl-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.2855
+      },
+      "model": "allenai/unified-io-2-xl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XL (3B)",
+        "source_model_slug": "unified-io-2-xl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xl-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.3025
+      },
+      "model": "allenai/unified-io-2-xl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XL (3B)",
+        "source_model_slug": "unified-io-2-xl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xl-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.3312
+      },
+      "model": "allenai/unified-io-2-xl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XL (3B)",
+        "source_model_slug": "unified-io-2-xl"
+      }
+    },
+    {
+      "benchmark": "vqa/vqa-v2@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2312.17172",
+        "verification": "claimed"
+      },
+      "id": "allenai/unified-io-2-xl-vqa-v2@1.0.0",
+      "metrics": {
+        "accuracy": 0.781
+      },
+      "model": "allenai/unified-io-2-xl",
+      "observed_at": "2023-12-28",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Unified-IO-2 XL (3B)"
+      }
+    },
+    {
+      "benchmark": "scienceqa/scienceqa@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2312.17172",
+        "verification": "claimed"
+      },
+      "id": "allenai/unified-io-2-xl-scienceqa@1.0.0",
+      "metrics": {
+        "accuracy": 0.888
+      },
+      "model": "allenai/unified-io-2-xl",
+      "observed_at": "2023-12-28",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Unified-IO-2 XL (3B)"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xxl-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.2824
+      },
+      "model": "allenai/unified-io-2-xxl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XXL (8B)",
+        "source_model_slug": "unified-io-2-xxl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xxl-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.2674
+      },
+      "model": "allenai/unified-io-2-xxl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XXL (8B)",
+        "source_model_slug": "unified-io-2-xxl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xxl-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.3
+      },
+      "model": "allenai/unified-io-2-xxl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XXL (8B)",
+        "source_model_slug": "unified-io-2-xxl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xxl-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.2563
+      },
+      "model": "allenai/unified-io-2-xxl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XXL (8B)",
+        "source_model_slug": "unified-io-2-xxl"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/unified-io-2-xxl-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.3506
+      },
+      "model": "allenai/unified-io-2-xxl",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Unified-IO-2 XXL (8B)",
+        "source_model_slug": "unified-io-2-xxl"
+      }
+    },
+    {
+      "benchmark": "vqa/vqa-v2@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2312.17172",
+        "verification": "claimed"
+      },
+      "id": "allenai/unified-io-2-xxl-vqa-v2@1.0.0",
+      "metrics": {
+        "accuracy": 0.794
+      },
+      "model": "allenai/unified-io-2-xxl",
+      "observed_at": "2023-12-28",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Unified-IO-2 XXL (8B)"
+      }
+    },
+    {
+      "benchmark": "scienceqa/scienceqa@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2312.17172",
+        "verification": "claimed"
+      },
+      "id": "allenai/unified-io-2-xxl-scienceqa@1.0.0",
+      "metrics": {
+        "accuracy": 0.887
+      },
+      "model": "allenai/unified-io-2-xxl",
+      "observed_at": "2023-12-28",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Unified-IO-2 XXL (8B)"
       }
     },
     {
@@ -17199,6 +18321,650 @@ const builtInCatalogJSON = `{
       }
     },
     {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.7306
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.6986
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.7709
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.7382
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.7867
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-visual-only@1.0.0",
+      "benchmark_profile": "published-visual",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-daily-omni-visual-only@1.0.0",
+      "metrics": {
+        "accuracy": 0.4461
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-audio-only@1.0.0",
+      "benchmark_profile": "published-audio",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-daily-omni-audio-only@1.0.0",
+      "metrics": {
+        "accuracy": 0.5405
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "worldsense/worldsense@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://jaaackhongggg.github.io/WorldSense/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-worldsense@1.0.0",
+      "metrics": {
+        "accuracy": 0.509
+      },
+      "model": "google/gemini-2.5-flash",
+      "observed_at": "2026-02-01",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash No-Thinking",
+        "source_model_slug": "gemini-2-5-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-lite-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.619
+      },
+      "model": "google/gemini-2.5-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash Lite",
+        "source_model_slug": "gemini-2-5-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-lite-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.6352
+      },
+      "model": "google/gemini-2.5-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash Lite",
+        "source_model_slug": "gemini-2-5-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-lite-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.6
+      },
+      "model": "google/gemini-2.5-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash Lite",
+        "source_model_slug": "gemini-2-5-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-lite-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.5756
+      },
+      "model": "google/gemini-2.5-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash Lite",
+        "source_model_slug": "gemini-2-5-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-lite-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.7922
+      },
+      "model": "google/gemini-2.5-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash Lite",
+        "source_model_slug": "gemini-2-5-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-visual-only@1.0.0",
+      "benchmark_profile": "published-visual",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-lite-daily-omni-visual-only@1.0.0",
+      "metrics": {
+        "accuracy": 0.4311
+      },
+      "model": "google/gemini-2.5-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash Lite",
+        "source_model_slug": "gemini-2-5-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-audio-only@1.0.0",
+      "benchmark_profile": "published-audio",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.5-flash-lite-daily-omni-audio-only@1.0.0",
+      "metrics": {
+        "accuracy": 0.518
+      },
+      "model": "google/gemini-2.5-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "minimal",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.5 Flash Lite",
+        "source_model_slug": "gemini-2-5-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.6784
+      },
+      "model": "google/gemini-2.0-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash",
+        "source_model_slug": "gemini-2-0-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.6723
+      },
+      "model": "google/gemini-2.0-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash",
+        "source_model_slug": "gemini-2-0-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.6855
+      },
+      "model": "google/gemini-2.0-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash",
+        "source_model_slug": "gemini-2-0-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.6218
+      },
+      "model": "google/gemini-2.0-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash",
+        "source_model_slug": "gemini-2-0-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.7662
+      },
+      "model": "google/gemini-2.0-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash",
+        "source_model_slug": "gemini-2-0-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-visual-only@1.0.0",
+      "benchmark_profile": "published-visual",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-daily-omni-visual-only@1.0.0",
+      "metrics": {
+        "accuracy": 0.5606
+      },
+      "model": "google/gemini-2.0-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash",
+        "source_model_slug": "gemini-2-0-flash"
+      }
+    },
+    {
+      "benchmark": "worldsense/worldsense@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://www.sota2.com/research/sota/audio-visual-understanding-on-worldsense",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-worldsense@1.0.0",
+      "metrics": {
+        "accuracy": 0.562
+      },
+      "model": "google/gemini-2.0-flash",
+      "observed_at": "2026-02-01",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash",
+        "source_model_slug": "gemini-2-0-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-lite-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.6132
+      },
+      "model": "google/gemini-2.0-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash Lite",
+        "source_model_slug": "gemini-2-0-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-lite-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.6244
+      },
+      "model": "google/gemini-2.0-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash Lite",
+        "source_model_slug": "gemini-2-0-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-lite-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.6
+      },
+      "model": "google/gemini-2.0-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash Lite",
+        "source_model_slug": "gemini-2-0-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-lite-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.5504
+      },
+      "model": "google/gemini-2.0-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash Lite",
+        "source_model_slug": "gemini-2-0-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-lite-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.7403
+      },
+      "model": "google/gemini-2.0-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash Lite",
+        "source_model_slug": "gemini-2-0-flash-lite"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-visual-only@1.0.0",
+      "benchmark_profile": "published-visual",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-2.0-flash-lite-daily-omni-visual-only@1.0.0",
+      "metrics": {
+        "accuracy": 0.5238
+      },
+      "model": "google/gemini-2.0-flash-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 2.0 Flash Lite",
+        "source_model_slug": "gemini-2-0-flash-lite"
+      }
+    },
+    {
       "benchmark": "allenai/ifbench@1.0.0",
       "benchmark_profile": "prompt-loose",
       "evidence": {
@@ -27690,6 +29456,254 @@ const builtInCatalogJSON = `{
         "run_kind": "independent",
         "source_model": "Nemotron 3 Nano Omni 30B-A3B",
         "source_model_slug": "nemotron-3-nano-omni-30b-a3b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/ola-7b-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.5071
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Ola (7B)",
+        "source_model_slug": "ola-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/ola-7b-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.5147
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Ola (7B)",
+        "source_model_slug": "ola-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/ola-7b-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.4982
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Ola (7B)",
+        "source_model_slug": "ola-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/ola-7b-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.4034
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Ola (7B)",
+        "source_model_slug": "ola-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/ola-7b-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.6364
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Ola (7B)",
+        "source_model_slug": "ola-7b"
+      }
+    },
+    {
+      "benchmark": "worldsense/worldsense@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://www.sota2.com/research/sota/audio-visual-understanding-on-worldsense",
+        "verification": "imported"
+      },
+      "id": "independent/ola-7b-worldsense@1.0.0",
+      "metrics": {
+        "accuracy": 0.442
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2025-08-01",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Ola-7B",
+        "source_model_slug": "ola-7b"
+      }
+    },
+    {
+      "benchmark": "mmstar/mmstar@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2502.04328",
+        "verification": "claimed"
+      },
+      "id": "ola/ola-7b-mmstar@1.0.0",
+      "metrics": {
+        "accuracy": 0.708
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2025-02-06",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Ola 7B"
+      }
+    },
+    {
+      "benchmark": "mmmu-benchmark/mmmu@1.0.0",
+      "benchmark_profile": "dev-val",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2502.04328",
+        "verification": "claimed"
+      },
+      "id": "ola/ola-7b-mmmu@1.0.0",
+      "metrics": {
+        "accuracy": 0.57
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2025-02-06",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Ola 7B"
+      }
+    },
+    {
+      "benchmark": "mathvista/mathvista@1.0.0",
+      "benchmark_profile": "mini",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2502.04328",
+        "verification": "claimed"
+      },
+      "id": "ola/ola-7b-mathvista@1.0.0",
+      "metrics": {
+        "accuracy": 0.684
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2025-02-06",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Ola 7B"
+      }
+    },
+    {
+      "benchmark": "ai2d/ai2d@1.0.0",
+      "benchmark_profile": "test",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2502.04328",
+        "verification": "claimed"
+      },
+      "id": "ola/ola-7b-ai2d@1.0.0",
+      "metrics": {
+        "accuracy": 0.861
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2025-02-06",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Ola 7B"
+      }
+    },
+    {
+      "benchmark": "videomme/videomme@1.0.0",
+      "benchmark_profile": "published-wo-subs",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2502.04328",
+        "verification": "claimed"
+      },
+      "id": "ola/ola-7b-videomme@1.0.0",
+      "metrics": {
+        "accuracy": 0.684
+      },
+      "model": "ola/ola-7b",
+      "observed_at": "2025-02-06",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Ola 7B"
       }
     },
     {
@@ -40004,6 +42018,236 @@ const builtInCatalogJSON = `{
       }
     },
     {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.5-omni-plus-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.8468
+      },
+      "model": "qwen/qwen3.5-omni-plus",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.5-Omni-Plus",
+        "source_model_slug": "qwen3-5-omni-plus"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.5-omni-plus-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.8344
+      },
+      "model": "qwen/qwen3.5-omni-plus",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.5-Omni-Plus",
+        "source_model_slug": "qwen3-5-omni-plus"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.5-omni-plus-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.862
+      },
+      "model": "qwen/qwen3.5-omni-plus",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.5-Omni-Plus",
+        "source_model_slug": "qwen3-5-omni-plus"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.5-omni-plus-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.8442
+      },
+      "model": "qwen/qwen3.5-omni-plus",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.5-Omni-Plus",
+        "source_model_slug": "qwen3-5-omni-plus"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.5-omni-plus-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.8467
+      },
+      "model": "qwen/qwen3.5-omni-plus",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.5-Omni-Plus",
+        "source_model_slug": "qwen3-5-omni-plus"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.8-omni-flash-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.851
+      },
+      "model": "qwen/qwen3.8-omni-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "xhigh",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.8-Omni-Flash",
+        "source_model_slug": "qwen3-8-omni-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.8-omni-flash-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.824
+      },
+      "model": "qwen/qwen3.8-omni-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "xhigh",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.8-Omni-Flash",
+        "source_model_slug": "qwen3-8-omni-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.8-omni-flash-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.884
+      },
+      "model": "qwen/qwen3.8-omni-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "xhigh",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.8-Omni-Flash",
+        "source_model_slug": "qwen3-8-omni-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.8-omni-flash-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.845
+      },
+      "model": "qwen/qwen3.8-omni-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "xhigh",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.8-Omni-Flash",
+        "source_model_slug": "qwen3-8-omni-flash"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3.8-omni-flash-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.87
+      },
+      "model": "qwen/qwen3.8-omni-flash",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "xhigh",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3.8-Omni-Flash",
+        "source_model_slug": "qwen3-8-omni-flash"
+      }
+    },
+    {
       "benchmark": "datacurve/deep-swe@1.1.0",
       "benchmark_profile": "published-agent",
       "evidence": {
@@ -42900,6 +45144,187 @@ const builtInCatalogJSON = `{
         "model_revision": "unspecified_by_source",
         "source_kind": "official_model_card",
         "variant": "Falcon H1 34B Instruct"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/videollama2-7b-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.3517
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "VideoLLaMA2 (7B)",
+        "source_model_slug": "videollama2-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-30s@1.0.0",
+      "benchmark_profile": "published-av-30s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/videollama2-7b-daily-omni-30s@1.0.0",
+      "metrics": {
+        "accuracy": 0.3802
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "VideoLLaMA2 (7B)",
+        "source_model_slug": "videollama2-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-60s@1.0.0",
+      "benchmark_profile": "published-av-60s",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/videollama2-7b-daily-omni-60s@1.0.0",
+      "metrics": {
+        "accuracy": 0.3182
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "VideoLLaMA2 (7B)",
+        "source_model_slug": "videollama2-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-av-align@1.0.0",
+      "benchmark_profile": "published-av-align",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/videollama2-7b-daily-omni-av-align@1.0.0",
+      "metrics": {
+        "accuracy": 0.3571
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "VideoLLaMA2 (7B)",
+        "source_model_slug": "videollama2-7b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni-inference@1.0.0",
+      "benchmark_profile": "published-inference",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/videollama2-7b-daily-omni-inference@1.0.0",
+      "metrics": {
+        "accuracy": 0.4091
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "VideoLLaMA2 (7B)",
+        "source_model_slug": "videollama2-7b"
+      }
+    },
+    {
+      "benchmark": "videomme/videomme@1.0.0",
+      "benchmark_profile": "published-wo-subs",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2406.07476",
+        "verification": "claimed"
+      },
+      "id": "videollama/videollama2-7b-videomme@1.0.0",
+      "metrics": {
+        "accuracy": 0.451
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2024-06-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "VideoLLaMA2 7B"
+      }
+    },
+    {
+      "benchmark": "mvbench/mvbench@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2406.07476",
+        "verification": "claimed"
+      },
+      "id": "videollama/videollama2-7b-mvbench@1.0.0",
+      "metrics": {
+        "accuracy": 0.534
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2024-06-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "VideoLLaMA2 7B"
+      }
+    },
+    {
+      "benchmark": "activitynet/activitynet-qa@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://arxiv.org/abs/2406.07476",
+        "verification": "claimed"
+      },
+      "id": "videollama/videollama2-7b-activitynet-qa@1.0.0",
+      "metrics": {
+        "accuracy": 0.499
+      },
+      "model": "videollama/videollama2-7b",
+      "observed_at": "2024-06-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "VideoLLaMA2 7B"
       }
     },
     {
@@ -47971,6 +50396,822 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/abot-omni-preview-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.8839,
+          "status": "available",
+          "value": 0.8839,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 88.39
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [
+        "independent/abot-omni-preview-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 88.39,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "abot/abot-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/wita-omni-1.0-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.8622,
+          "status": "available",
+          "value": 0.8622,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 86.22
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [
+        "independent/wita-omni-1.0-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 86.22,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "agibot/wita-omni-1.0",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/wita-omni-preview-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.8521,
+          "status": "available",
+          "value": 0.8521,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 85.21
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [
+        "independent/wita-omni-preview-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 85.21,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "agibot/wita-omni-preview",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "ai21/jamba2-mini",
       "provenance": [],
       "reasoning_effort": "default",
@@ -49304,6 +52545,822 @@ const builtInCatalogJSON = `{
       "model": "ai21/jamba-large-1.7",
       "provenance": [],
       "reasoning_effort": "disabled",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/unified-io-2-l-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.274,
+          "status": "available",
+          "value": 0.274,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 27.400000000000002
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [
+        "independent/unified-io-2-l-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 27.400000000000002,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "allenai/unified-io-2-l",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/unified-io-2-xl-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.2832,
+          "status": "available",
+          "value": 0.2832,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 28.32
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [
+        "independent/unified-io-2-xl-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 28.32,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "allenai/unified-io-2-xl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/unified-io-2-xxl-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.2824,
+          "status": "available",
+          "value": 0.2824,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 28.24
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [
+        "independent/unified-io-2-xxl-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 28.24,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "allenai/unified-io-2-xxl",
+      "provenance": [],
+      "reasoning_effort": "default",
       "score": null,
       "status": "missing"
     },
@@ -86550,6 +90607,2684 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/gemini-2.5-flash-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.7306,
+          "status": "available",
+          "value": 0.7306,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 73.06
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [
+        "independent/gemini-2.5-flash-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "minimal",
+      "score": 73.06,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/gemini-2.5-flash-lite-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.619,
+          "status": "available",
+          "value": 0.619,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 61.9
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [
+        "independent/gemini-2.5-flash-lite-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "minimal",
+      "score": 61.9,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "minimal",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.5-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/gemini-2.0-flash-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.6784,
+          "status": "available",
+          "value": 0.6784,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 67.84
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [
+        "independent/gemini-2.0-flash-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 67.84,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.0-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/gemini-2.0-flash-lite-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.6132,
+          "status": "available",
+          "value": 0.6132,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 61.31999999999999
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [
+        "independent/gemini-2.0-flash-lite-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 61.31999999999999,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "google/gemini-2.0-flash-lite",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "ibm/granite-4.2-30b",
       "provenance": [],
       "reasoning_effort": "default",
@@ -119733,6 +126468,278 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/ola-7b-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.5071,
+          "status": "available",
+          "value": 0.5071,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 50.71
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [
+        "independent/ola-7b-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 50.71,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "ola/ola-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "openai/gpt-6.2-astra",
       "provenance": [],
       "reasoning_effort": "low",
@@ -147721,6 +154728,815 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/qwen3.5-omni-plus-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.8468,
+          "status": "available",
+          "value": 0.8468,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 84.68
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [
+        "independent/qwen3.5-omni-plus-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 84.68,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "qwen/qwen3.5-omni-plus",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/qwen3.8-omni-flash-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.851,
+          "status": "available",
+          "value": 0.851,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 85.1
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [
+        "independent/qwen3.8-omni-flash-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "xhigh",
+      "score": 85.1,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "qwen/qwen3.8-omni-flash",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "qwen/qwen3-tts-12hz-1.7b-customvoice",
       "provenance": [],
       "reasoning_effort": "default",
@@ -161200,6 +169016,278 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/videollama2-7b-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.3517,
+          "status": "available",
+          "value": 0.3517,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 35.17
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [
+        "independent/videollama2-7b-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 35.17,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "videollama/videollama2-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "writer/palmyra-x6",
       "provenance": [],
       "reasoning_effort": "default",
@@ -174261,6 +182349,167 @@ const builtInCatalogJSON = `{
     {
       "capabilities": [
         "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal",
+        "tools"
+      ],
+      "description": "Closed-source ABot omni agentic framework evaluated on Daily-Omni with audiovisual inputs.",
+      "display_name": "ABot Omni Preview",
+      "distribution": {
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "type": "proprietary_api"
+      },
+      "family": "abot-omni",
+      "id": "abot/abot-omni-preview",
+      "kind": "physical",
+      "lifecycle": "experimental",
+      "limits": {
+        "context_window_size": 131072
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "A"
+      },
+      "publisher": "ABot",
+      "released_at": "2026-03-01",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat",
+        "agentic",
+        "preview"
+      ],
+      "verification": {
+        "authority": "ABot Team",
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal",
+        "tools"
+      ],
+      "description": "Closed-source AGIBOT WITA-Omni 1.0 system evaluated on Daily-Omni audiovisual reasoning.",
+      "display_name": "AGIBOT WITA Omni 1.0",
+      "distribution": {
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "type": "proprietary_api"
+      },
+      "family": "wita-omni",
+      "id": "agibot/wita-omni-1.0",
+      "kind": "physical",
+      "lifecycle": "experimental",
+      "limits": {
+        "context_window_size": 131072
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "A"
+      },
+      "publisher": "AGIBOT",
+      "released_at": "2026-03-01",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat",
+        "agentic"
+      ],
+      "verification": {
+        "authority": "AGIBOT",
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal",
+        "tools"
+      ],
+      "description": "Closed-source AGIBOT X-Lab WITA-Omni Preview system on the Daily-Omni leaderboard.",
+      "display_name": "AGIBOT WITA Omni Preview",
+      "distribution": {
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "type": "proprietary_api"
+      },
+      "family": "wita-omni",
+      "id": "agibot/wita-omni-preview",
+      "kind": "physical",
+      "lifecycle": "experimental",
+      "limits": {
+        "context_window_size": 131072
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "A"
+      },
+      "publisher": "AGIBOT",
+      "released_at": "2026-03-01",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat",
+        "agentic",
+        "preview"
+      ],
+      "verification": {
+        "authority": "AGIBOT",
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
         "tools",
         "structured_output",
         "long_context"
@@ -174404,6 +182653,165 @@ const builtInCatalogJSON = `{
         "source": "https://huggingface.co/ai21labs/AI21-Jamba-Large-1.7",
         "status": "claimed",
         "verified_at": "2026-09-05"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "AllenAI Unified-IO 2 L omni-modal model covering vision, language, audio, and action.",
+      "display_name": "Unified-IO 2 L",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://arxiv.org/abs/2312.17172",
+        "type": "open_weights"
+      },
+      "family": "unified-io-2",
+      "id": "allenai/unified-io-2-l",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 8192
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "1.1B",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "U"
+      },
+      "publisher": "Allen Institute for AI",
+      "released_at": "2023-12-28",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Allen Institute for AI",
+        "source": "https://arxiv.org/abs/2312.17172",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "AllenAI Unified-IO 2 XL omni-modal model covering vision, language, audio, and action.",
+      "display_name": "Unified-IO 2 XL",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://arxiv.org/abs/2312.17172",
+        "type": "open_weights"
+      },
+      "family": "unified-io-2",
+      "id": "allenai/unified-io-2-xl",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 8192
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "3.2B",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "U"
+      },
+      "publisher": "Allen Institute for AI",
+      "released_at": "2023-12-28",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Allen Institute for AI",
+        "source": "https://arxiv.org/abs/2312.17172",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "AllenAI Unified-IO 2 XXL omni-modal model covering vision, language, audio, and action.",
+      "display_name": "Unified-IO 2 XXL",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://arxiv.org/abs/2312.17172",
+        "type": "open_weights"
+      },
+      "family": "unified-io-2",
+      "id": "allenai/unified-io-2-xxl",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 8192
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "6.8B",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "U"
+      },
+      "publisher": "Allen Institute for AI",
+      "released_at": "2023-12-28",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Allen Institute for AI",
+        "source": "https://arxiv.org/abs/2312.17172",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
       }
     },
     {
@@ -177035,6 +185443,230 @@ const builtInCatalogJSON = `{
         "chat",
         "reasoning",
         "tools",
+        "structured_output",
+        "vision",
+        "audio",
+        "video",
+        "long_context"
+      ],
+      "description": "Google Gemini 2.5 Flash hybrid-reasoning multimodal model with audio and video understanding.",
+      "display_name": "Gemini 2.5 Flash",
+      "distribution": {
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash",
+        "type": "proprietary_api"
+      },
+      "family": "gemini-2.5",
+      "id": "google/gemini-2.5-flash",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 65536
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video",
+          "pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:gemini",
+        "monochrome": false,
+        "monogram": "G"
+      },
+      "publisher": "Google",
+      "reasoning_family": "gemini-flash-four-level-minimal",
+      "released_at": "2025-05-20",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Google",
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "structured_output",
+        "vision",
+        "audio",
+        "video",
+        "long_context"
+      ],
+      "description": "Cost-efficient Gemini 2.5 Flash-Lite multimodal model evaluated on Daily-Omni audiovisual reasoning.",
+      "display_name": "Gemini 2.5 Flash-Lite",
+      "distribution": {
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite",
+        "type": "proprietary_api"
+      },
+      "family": "gemini-2.5",
+      "id": "google/gemini-2.5-flash-lite",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 65536
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video",
+          "pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:gemini",
+        "monochrome": false,
+        "monogram": "G"
+      },
+      "publisher": "Google",
+      "reasoning_family": "gemini-flash-four-level-minimal",
+      "released_at": "2025-06-17",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Google",
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "tools",
+        "structured_output",
+        "vision",
+        "audio",
+        "video",
+        "long_context"
+      ],
+      "description": "Google Gemini 2.0 Flash multimodal model with native audio and video understanding.",
+      "display_name": "Gemini 2.0 Flash",
+      "distribution": {
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash",
+        "type": "proprietary_api"
+      },
+      "family": "gemini-2.0",
+      "id": "google/gemini-2.0-flash",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 8192
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video",
+          "pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:gemini",
+        "monochrome": false,
+        "monogram": "G"
+      },
+      "publisher": "Google",
+      "released_at": "2025-02-05",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Google",
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "tools",
+        "structured_output",
+        "vision",
+        "audio",
+        "video",
+        "long_context"
+      ],
+      "description": "Low-latency Gemini 2.0 Flash-Lite multimodal model evaluated on Daily-Omni.",
+      "display_name": "Gemini 2.0 Flash-Lite",
+      "distribution": {
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite",
+        "type": "proprietary_api"
+      },
+      "family": "gemini-2.0",
+      "id": "google/gemini-2.0-flash-lite",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 8192
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video",
+          "pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:gemini",
+        "monochrome": false,
+        "monogram": "G"
+      },
+      "publisher": "Google",
+      "released_at": "2025-02-25",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Google",
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
         "coding",
         "long_context"
       ],
@@ -179444,6 +188076,59 @@ const builtInCatalogJSON = `{
     {
       "capabilities": [
         "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "Open-weight omni-modal Ola 7B model with image, video, and audio understanding.",
+      "display_name": "Ola 7B",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://arxiv.org/abs/2502.04328",
+        "type": "open_weights"
+      },
+      "family": "ola",
+      "id": "ola/ola-7b",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 32768
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "7B",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "O"
+      },
+      "publisher": "Ola Team",
+      "released_at": "2025-02-06",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Ola Team",
+        "source": "https://arxiv.org/abs/2502.04328",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
         "reasoning",
         "tools",
         "structured_output",
@@ -181038,6 +189723,110 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "Proprietary Qwen3.5 omni-modal API model on the Daily-Omni audiovisual leaderboard.",
+      "display_name": "Qwen3.5 Omni Plus",
+      "distribution": {
+        "source": "https://chat.qwen.ai/",
+        "type": "proprietary_api"
+      },
+      "family": "qwen3.5-omni",
+      "id": "qwen/qwen3.5-omni-plus",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 131072
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "Q"
+      },
+      "publisher": "Alibaba / Qwen",
+      "released_at": "2026-01-01",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "Qwen Team",
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "Proprietary Qwen3.8 omni-modal flash API model with thinking, scored on Daily-Omni and WorldSense.",
+      "display_name": "Qwen3.8 Omni Flash",
+      "distribution": {
+        "source": "https://chat.qwen.ai/",
+        "type": "proprietary_api"
+      },
+      "family": "qwen3.8-omni",
+      "id": "qwen/qwen3.8-omni-flash",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 131072
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "Q"
+      },
+      "publisher": "Alibaba / Qwen",
+      "released_at": "2026-09-01",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "omni-chat",
+        "reasoning"
+      ],
+      "verification": {
+        "authority": "Qwen Team",
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
         "audio_output"
       ],
       "description": "Open-weight Qwen text-to-speech model with instruction-controlled timbre for vLLM-Omni speech serving.",
@@ -181988,6 +190777,59 @@ const builtInCatalogJSON = `{
         "source": "https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct",
         "status": "claimed",
         "verified_at": "2026-09-27"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "Open-weight VideoLLaMA2 7B omni-modal video-audio understanding model.",
+      "display_name": "VideoLLaMA2 7B",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://github.com/DAMO-NLP-SG/VideoLLaMA2",
+        "type": "open_weights"
+      },
+      "family": "videollama2",
+      "id": "videollama/videollama2-7b",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 32768
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "7B",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "V"
+      },
+      "publisher": "VideoLLaMA Team",
+      "released_at": "2024-06-01",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat"
+      ],
+      "verification": {
+        "authority": "VideoLLaMA Team",
+        "source": "https://github.com/DAMO-NLP-SG/VideoLLaMA2",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
       }
     },
     {
@@ -184877,6 +193719,34 @@ const builtInCatalogJSON = `{
             "status": "claimed",
             "verified_at": "2026-09-05"
           }
+        },
+        {
+          "catalog": "qwen/qwen3.5-omni-plus",
+          "id": "qwen3.5-omni-plus",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://chat.qwen.ai/",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "qwen/qwen3.8-omni-flash",
+          "id": "qwen3.8-omni-flash",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://chat.qwen.ai/",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
         }
       ],
       "presentation": {
@@ -185372,6 +194242,62 @@ const builtInCatalogJSON = `{
             "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
             "status": "claimed",
             "verified_at": "2026-11-20"
+          }
+        },
+        {
+          "catalog": "google/gemini-2.5-flash",
+          "id": "gemini-2.5-flash",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "google/gemini-2.5-flash-lite",
+          "id": "gemini-2.5-flash-lite",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-lite",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "google/gemini-2.0-flash",
+          "id": "gemini-2.0-flash",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "google/gemini-2.0-flash-lite",
+          "id": "gemini-2.0-flash-lite",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash-lite",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
           }
         }
       ],
@@ -186296,6 +195222,50 @@ const builtInCatalogJSON = `{
       "description": "Connect any compatible private endpoint.",
       "display_name": "OpenAI Compatible",
       "id": "openai-compatible",
+      "models": [
+        {
+          "catalog": "abot/abot-omni-preview",
+          "id": "abot-omni-preview",
+          "lifecycle": "experimental",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://lliar-liar.github.io/Daily-Omni/",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "agibot/wita-omni-1.0",
+          "id": "wita-omni-1.0",
+          "lifecycle": "experimental",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://lliar-liar.github.io/Daily-Omni/",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "agibot/wita-omni-preview",
+          "id": "wita-omni-preview",
+          "lifecycle": "experimental",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://lliar-liar.github.io/Daily-Omni/",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        }
+      ],
       "presentation": {
         "featured": true,
         "logo": "package:openai",
@@ -190028,6 +198998,78 @@ const builtInCatalogJSON = `{
           "relationship": "self_hosted",
           "verification": {
             "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-3B",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "ola/ola-7b",
+          "id": "Ola-Omni/Ola-7b",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1",
+            "openai/responses@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://arxiv.org/abs/2502.04328",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "videollama/videollama2-7b",
+          "id": "DAMO-NLP-SG/VideoLLaMA2-7B",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1",
+            "openai/responses@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://github.com/DAMO-NLP-SG/VideoLLaMA2",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "allenai/unified-io-2-l",
+          "id": "allenai/unified-io-2-large",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://arxiv.org/abs/2312.17172",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "allenai/unified-io-2-xl",
+          "id": "allenai/unified-io-2-xl",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://arxiv.org/abs/2312.17172",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "allenai/unified-io-2-xxl",
+          "id": "allenai/unified-io-2-xxl",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://arxiv.org/abs/2312.17172",
             "status": "claimed",
             "verified_at": "2026-12-14"
           }

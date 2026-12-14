@@ -1,0 +1,141 @@
+- id: independent/videollama2-7b-daily-omni@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.3517
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/videollama2-7b-daily-omni-30s@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: llair/daily-omni-30s@1.0.0
+  benchmark_profile: published-av-30s
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.3802
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/videollama2-7b-daily-omni-60s@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: llair/daily-omni-60s@1.0.0
+  benchmark_profile: published-av-60s
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.3182
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/videollama2-7b-daily-omni-av-align@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: llair/daily-omni-av-align@1.0.0
+  benchmark_profile: published-av-align
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.3571
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/videollama2-7b-daily-omni-inference@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: llair/daily-omni-inference@1.0.0
+  benchmark_profile: published-inference
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.4091
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: videollama/videollama2-7b-videomme@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: videomme/videomme@1.0.0
+  benchmark_profile: published-wo-subs
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.451
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-mvbench@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: mvbench/mvbench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.534
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-activitynet-qa@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.499
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true

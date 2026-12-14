@@ -3733,3 +3733,184 @@
     verification: claimed
     source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
     redistributable: true
+
+- id: independent/qwen3.5-omni-plus-daily-omni@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.8468
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-daily-omni-30s@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: llair/daily-omni-30s@1.0.0
+  benchmark_profile: published-av-30s
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.8344
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-daily-omni-60s@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: llair/daily-omni-60s@1.0.0
+  benchmark_profile: published-av-60s
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.862
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-daily-omni-av-align@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: llair/daily-omni-av-align@1.0.0
+  benchmark_profile: published-av-align
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.8442
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-daily-omni-inference@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: llair/daily-omni-inference@1.0.0
+  benchmark_profile: published-inference
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.8467
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-daily-omni@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.851
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-daily-omni-30s@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: llair/daily-omni-30s@1.0.0
+  benchmark_profile: published-av-30s
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.824
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-daily-omni-60s@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: llair/daily-omni-60s@1.0.0
+  benchmark_profile: published-av-60s
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.884
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-daily-omni-av-align@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: llair/daily-omni-av-align@1.0.0
+  benchmark_profile: published-av-align
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.845
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-daily-omni-inference@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: llair/daily-omni-inference@1.0.0
+  benchmark_profile: published-inference
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.87
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true

@@ -778,6 +778,61 @@
   released_at: '2025-03-27'
 
 
+
+- id: qwen/qwen3.5-omni-plus
+  display_name: Qwen3.5 Omni Plus
+  description: Proprietary Qwen3.5 omni-modal API model on the Daily-Omni audiovisual leaderboard.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://chat.qwen.ai/
+  family: qwen3.5-omni
+  lifecycle: active
+  limits:
+    context_window_size: 131072
+  capabilities: [chat, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://lliar-liar.github.io/Daily-Omni/
+  tags: [proprietary, multimodal, omni-chat]
+  released_at: '2026-01-01'
+- id: qwen/qwen3.8-omni-flash
+  display_name: Qwen3.8 Omni Flash
+  description: Proprietary Qwen3.8 omni-modal flash API model with thinking, scored on Daily-Omni and WorldSense.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://chat.qwen.ai/
+  family: qwen3.8-omni
+  lifecycle: active
+  limits:
+    context_window_size: 131072
+  capabilities: [chat, reasoning, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://lliar-liar.github.io/Daily-Omni/
+  tags: [proprietary, multimodal, omni-chat, reasoning]
+  released_at: '2026-09-01'
 - id: qwen/qwen3-tts-12hz-1.7b-customvoice
   display_name: Qwen3 TTS 12Hz 1.7B CustomVoice
   description: Open-weight Qwen text-to-speech model with instruction-controlled timbre

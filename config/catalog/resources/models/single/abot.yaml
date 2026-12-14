@@ -1,0 +1,28 @@
+
+- id: abot/abot-omni-preview
+  display_name: ABot Omni Preview
+  description: Closed-source ABot omni agentic framework evaluated on Daily-Omni with audiovisual inputs.
+  kind: physical
+  publisher: ABot
+  presentation:
+    logo: package:qwen
+    monogram: A
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://lliar-liar.github.io/Daily-Omni/
+  family: abot-omni
+  lifecycle: experimental
+  limits:
+    context_window_size: 131072
+  capabilities: [chat, vision, audio, video, multimodal, tools]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: ABot Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://lliar-liar.github.io/Daily-Omni/
+  tags: [proprietary, multimodal, omni-chat, agentic, preview]
+  released_at: '2026-03-01'

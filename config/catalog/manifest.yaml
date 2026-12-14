@@ -33,6 +33,15 @@ inventory:
           - ai21/jamba2-mini
           - ai21/jamba-reasoning-3b
           - ai21/jamba-large-1.7
+      - publisher: ABot
+        min_representatives: 1
+        representative_models:
+          - abot/abot-omni-preview
+      - publisher: AGIBOT
+        min_representatives: 2
+        representative_models:
+          - agibot/wita-omni-1.0
+          - agibot/wita-omni-preview
       - publisher: Alibaba / Qwen
         representative_models:
           - qwen/qwen3.8-max
@@ -41,6 +50,12 @@ inventory:
           - qwen/qwen3-omni-30b-a3b-instruct
           - qwen/qwen-image
           - qwen/qwen3-tts-12hz-1.7b-customvoice
+      - publisher: Allen Institute for AI
+        min_representatives: 3
+        representative_models:
+          - allenai/unified-io-2-l
+          - allenai/unified-io-2-xl
+          - allenai/unified-io-2-xxl
       - publisher: Amazon
         representative_models:
           - amazon/nova-2-lite
@@ -126,6 +141,10 @@ inventory:
           - nvidia/nemotron-3.5-lightning
           - nvidia/nemotron-3-ultra
           - nvidia/nemotron-cascade-2-30b-a3b
+      - publisher: Ola Team
+        min_representatives: 1
+        representative_models:
+          - ola/ola-7b
       - publisher: OpenAI
         representative_models:
           - openai/gpt-6.2-astra
@@ -155,6 +174,10 @@ inventory:
         representative_models:
           - thinking-machines/inkling
           - thinking-machines/inkling-small
+      - publisher: VideoLLaMA Team
+        min_representatives: 1
+        representative_models:
+          - videollama/videollama2-7b
       - publisher: Writer
         min_representatives: 1
         representative_models:

@@ -1,0 +1,372 @@
+- id: independent/unified-io-2-l-daily-omni@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 L (1B)
+    source_model_slug: unified-io-2-l
+    run_kind: independent
+  metrics:
+    accuracy: 0.274
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-l-daily-omni-30s@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: llair/daily-omni-30s@1.0.0
+  benchmark_profile: published-av-30s
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 L (1B)
+    source_model_slug: unified-io-2-l
+    run_kind: independent
+  metrics:
+    accuracy: 0.2767
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-l-daily-omni-60s@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: llair/daily-omni-60s@1.0.0
+  benchmark_profile: published-av-60s
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 L (1B)
+    source_model_slug: unified-io-2-l
+    run_kind: independent
+  metrics:
+    accuracy: 0.2709
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-l-daily-omni-av-align@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: llair/daily-omni-av-align@1.0.0
+  benchmark_profile: published-av-align
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 L (1B)
+    source_model_slug: unified-io-2-l
+    run_kind: independent
+  metrics:
+    accuracy: 0.2731
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-l-daily-omni-inference@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: llair/daily-omni-inference@1.0.0
+  benchmark_profile: published-inference
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 L (1B)
+    source_model_slug: unified-io-2-l
+    run_kind: independent
+  metrics:
+    accuracy: 0.2987
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: allenai/unified-io-2-l-vqa-v2@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: vqa/vqa-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.753
+  status: available
+  observed_at: 2023-12-28
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-l-scienceqa@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: scienceqa/scienceqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.816
+  status: available
+  observed_at: 2023-12-28
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: independent/unified-io-2-xl-daily-omni@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XL (3B)
+    source_model_slug: unified-io-2-xl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2832
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xl-daily-omni-30s@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: llair/daily-omni-30s@1.0.0
+  benchmark_profile: published-av-30s
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XL (3B)
+    source_model_slug: unified-io-2-xl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2813
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xl-daily-omni-60s@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: llair/daily-omni-60s@1.0.0
+  benchmark_profile: published-av-60s
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XL (3B)
+    source_model_slug: unified-io-2-xl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2855
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xl-daily-omni-av-align@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: llair/daily-omni-av-align@1.0.0
+  benchmark_profile: published-av-align
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XL (3B)
+    source_model_slug: unified-io-2-xl
+    run_kind: independent
+  metrics:
+    accuracy: 0.3025
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xl-daily-omni-inference@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: llair/daily-omni-inference@1.0.0
+  benchmark_profile: published-inference
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XL (3B)
+    source_model_slug: unified-io-2-xl
+    run_kind: independent
+  metrics:
+    accuracy: 0.3312
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: allenai/unified-io-2-xl-vqa-v2@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: vqa/vqa-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.781
+  status: available
+  observed_at: 2023-12-28
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xl-scienceqa@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: scienceqa/scienceqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.888
+  status: available
+  observed_at: 2023-12-28
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: independent/unified-io-2-xxl-daily-omni@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XXL (8B)
+    source_model_slug: unified-io-2-xxl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2824
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xxl-daily-omni-30s@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: llair/daily-omni-30s@1.0.0
+  benchmark_profile: published-av-30s
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XXL (8B)
+    source_model_slug: unified-io-2-xxl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2674
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xxl-daily-omni-60s@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: llair/daily-omni-60s@1.0.0
+  benchmark_profile: published-av-60s
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XXL (8B)
+    source_model_slug: unified-io-2-xxl
+    run_kind: independent
+  metrics:
+    accuracy: 0.3
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xxl-daily-omni-av-align@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: llair/daily-omni-av-align@1.0.0
+  benchmark_profile: published-av-align
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XXL (8B)
+    source_model_slug: unified-io-2-xxl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2563
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xxl-daily-omni-inference@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: llair/daily-omni-inference@1.0.0
+  benchmark_profile: published-inference
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XXL (8B)
+    source_model_slug: unified-io-2-xxl
+    run_kind: independent
+  metrics:
+    accuracy: 0.3506
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: allenai/unified-io-2-xxl-vqa-v2@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: vqa/vqa-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.794
+  status: available
+  observed_at: 2023-12-28
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-scienceqa@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: scienceqa/scienceqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.887
+  status: available
+  observed_at: 2023-12-28
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true

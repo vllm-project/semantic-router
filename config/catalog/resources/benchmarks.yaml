@@ -1653,3 +1653,172 @@
       direction: higher_is_better
       range: [0, 1]
 
+- id: llair/daily-omni-visual-only@1.0.0
+  display_name: Daily-Omni Visual Only
+  domain: omni_multimodal
+  source: https://lliar-liar.github.io/Daily-Omni/
+  default_profile: published-visual
+  profiles:
+    - id: published-visual
+      display_name: Published visual-only
+      description: Published Daily-Omni average accuracy when only visual input is provided.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: llair/daily-omni-audio-only@1.0.0
+  display_name: Daily-Omni Audio Only
+  domain: omni_multimodal
+  source: https://lliar-liar.github.io/Daily-Omni/
+  default_profile: published-audio
+  profiles:
+    - id: published-audio
+      display_name: Published audio-only
+      description: Published Daily-Omni average accuracy when only audio input is provided.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: videommmu/videommmu@1.0.0
+  display_name: VideoMMMU
+  domain: video_understanding
+  source: https://arxiv.org/abs/2507.06261
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published VideoMMMU test accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: activitynet/activitynet-qa@1.0.0
+  display_name: ActivityNet-QA
+  domain: video_understanding
+  source: https://arxiv.org/abs/2507.06261
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published ActivityNet-QA accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: llair/daily-omni-30s@1.0.0
+  display_name: Daily-Omni 30s
+  domain: omni_multimodal
+  source: https://lliar-liar.github.io/Daily-Omni/
+  default_profile: published-av-30s
+  profiles:
+    - id: published-av-30s
+      display_name: Published audiovisual 30s
+      description: Published Daily-Omni accuracy on the 30-second audiovisual subset.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: llair/daily-omni-60s@1.0.0
+  display_name: Daily-Omni 60s
+  domain: omni_multimodal
+  source: https://lliar-liar.github.io/Daily-Omni/
+  default_profile: published-av-60s
+  profiles:
+    - id: published-av-60s
+      display_name: Published audiovisual 60s
+      description: Published Daily-Omni accuracy on the 60-second audiovisual subset.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: llair/daily-omni-av-align@1.0.0
+  display_name: Daily-Omni AV Alignment
+  domain: omni_multimodal
+  source: https://lliar-liar.github.io/Daily-Omni/
+  default_profile: published-av-align
+  profiles:
+    - id: published-av-align
+      display_name: Published AV alignment
+      description: Published Daily-Omni audio-visual alignment task-family accuracy.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: llair/daily-omni-inference@1.0.0
+  display_name: Daily-Omni Inference
+  domain: omni_multimodal
+  source: https://lliar-liar.github.io/Daily-Omni/
+  default_profile: published-inference
+  profiles:
+    - id: published-inference
+      display_name: Published inference
+      description: Published Daily-Omni inference task-family accuracy.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: videomme/videomme@1.0.0
+  display_name: VideoMME
+  domain: video_understanding
+  source: https://github.com/BradyFU/Video-MME
+  default_profile: published-wo-subs
+  profiles:
+    - id: published-wo-subs
+      display_name: Published without subtitles
+      description: Vendor-published VideoMME accuracy without subtitle input.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: mvbench/mvbench@1.0.0
+  display_name: MVBench
+  domain: video_understanding
+  source: https://github.com/OpenGVLab/Ask-Anything/tree/main/video_chat2
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published MVBench multiple-choice video QA accuracy.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: scienceqa/scienceqa@1.0.0
+  display_name: ScienceQA
+  domain: visual_reasoning
+  source: https://scienceqa.github.io/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published ScienceQA accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: vqa/vqa-v2@1.0.0
+  display_name: VQA v2
+  domain: visual_reasoning
+  source: https://visualqa.org/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published VQA v2 accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
