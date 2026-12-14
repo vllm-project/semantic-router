@@ -24,11 +24,13 @@ const (
 	// the Router reads global.router.headers.session_id_headers in order.
 	VSRSessionID = "x-vsr-session-id"
 
-	// XSessionID and XClaudeCodeSessionID are the client-facing session
-	// headers session_id_headers accepts by default; Claude Code sends the
-	// latter on every /v1/messages request of a conversation.
+	// XSessionID, XClaudeCodeSessionID and XLiteLLMSessionID are the
+	// client-facing session headers session_id_headers accepts by default;
+	// Claude Code and LiteLLM-compatible clients send the last two on every
+	// request of a conversation.
 	XSessionID           = "x-session-id"
 	XClaudeCodeSessionID = "x-claude-code-session-id"
+	XLiteLLMSessionID    = "x-litellm-session-id"
 
 	// XClaudeCodeAgentID names the subagent a Claude Code request is for; the
 	// main conversation sends none.

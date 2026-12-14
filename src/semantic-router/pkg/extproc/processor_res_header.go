@@ -12,6 +12,7 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 	// Preserve the provider's actual HTTP status even on the skip-processing
 	// path, without invoking routing, plugins or additional metrics there.
 	if ctx != nil && v != nil {
+		ctx.markFirstByte()
 		ctx.UpstreamStatusCode = getStatusFromHeaders(v.ResponseHeaders.GetHeaders())
 		ctx.UpstreamResponseGzip = isGzipContentEncoding(v.ResponseHeaders.GetHeaders())
 	}

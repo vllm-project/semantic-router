@@ -26,6 +26,7 @@ from ....accel.kernels import (
     causal_conv1d_update_ref,
     recurrent_gated_delta_rule_ref,
 )
+from ....scheduler import yielding
 from .branch import (
     LAYOUTS,
     Branches,
@@ -698,11 +699,22 @@ class Qwen3_5Backbone(nn.Module):
         rotary = self.rotary_emb(embeds, positions[:, None])
         hidden_states = embeds
         last = len(self.layers) - 1
+        # A forward that may yield (``scheduler.yielding``) waits for the layer before the one just
+        # launched, so the host stays one layer ahead; the hook settles the last one before work runs.
+        pausing = yielding.active()
+        launched: torch.cuda.Event | None = None
         for index, layer in enumerate(self.layers):
             mask = branches
             if rows is not None and index == last and is_static(branches):
                 mask = branches.reading(rows)
             hidden_states = layer(hidden_states, rotary, mask, mask, self.kernels)
+            if pausing and index != last:
+                if hidden_states.device.type == "cuda":
+                    if launched is not None:
+                        launched.synchronize()
+                    launched = torch.cuda.Event()  # type: ignore[no-untyped-call]  # torch leaves Event's constructor unannotated
+                    launched.record()
+                yielding.between_layers(launched.synchronize if launched else None)
         if rows is not None and not is_static(branches):
             hidden_states = hidden_states[:, rows]
         normed: torch.Tensor = self.norm(hidden_states)
