@@ -204,16 +204,21 @@ both be retrieved for the same request. The default memory filter
 (`reflection.algorithm: heuristic`) then drops the older turn when a sentence in
 the newer one says the user changed something, as in "I moved", "we've
 switched", "I'm no longer" or "I don't ... anymore", and the part about the
-change shares a word pair with the older message, such as "work as" or "I live"
-followed by a place. A shared verb must keep its complement and a shared noun
-its purpose, so "I work as a paramedic now" doesn't correct "I work out every
+change matches the subject and fact in the older message. A move changes the
+speaker's residence, not their parents' residence or their own work location.
+A workplace type ("in a hospital") doesn't replace a work city ("in Boston").
+A shared verb must keep its complement and a shared noun its purpose, so
+"I work as a paramedic now" doesn't correct "I work out every
 morning" and "my budget for groceries" doesn't correct "my budget for the Japan
 trip". The destination in "I moved to Denver" doesn't match other facts about
-Denver either. A question, a change made by someone else, or one that is
+Denver either. A quoted example (including a Markdown blockquote), a question,
+a change made by someone else, or one that is
 negated, hypothetical or only planned doesn't count. A session-window memory
 loses only the corrected turn. When a message quotes a `---` line followed by a
 `Q:` line, the stored copy escapes that `Q:`, so the quote can't start a new
-turn. Windows stored before that escaping can still lose a corrected turn, but
+turn. New writes also distinguish a literal `A:` line from the start of the
+assistant's reply and restore the literal text in the prompt.
+Windows stored before turn-boundary escaping can still lose a corrected turn, but
 their turns never correct other memories.
 
 Stored records don't change. An old turn is hidden only when its correction is
@@ -222,9 +227,11 @@ several sentences or clauses, such as "I live in Boston and work as a nurse" or
 "I live in Boston, my dog is Biscuit", is kept because it may hold other facts.
 When a turn is hidden, a reply sentence about something else stays in the
 prompt, such as "Your dog Biscuit is a Boston terrier" after a move away from
-Boston. A session window carries the time of its newest turn only, so its
-earlier turns can correct turns before them in that window but not other
-memories. Corrections phrased another way or written in another language aren't
+Boston. A resumed window uses the original time of a historical turn when the
+retrieved memories include a unique matching standalone question and reply in
+the same scope. Otherwise the window only establishes the order of its own
+turns, not an earlier turn's time in another session.
+Corrections phrased another way or written in another language aren't
 recognized yet. Setting `reflection.algorithm: noop` turns this off along with
 the rest of the filter.
 

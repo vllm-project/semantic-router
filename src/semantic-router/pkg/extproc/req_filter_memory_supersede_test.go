@@ -44,6 +44,12 @@ func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
 	straightSingleQuotedTranslation := storedMemoryTurn{
 		user: "Please translate this sentence: 'Yesterday I just moved to Denver, and I live there now.'",
 	}
+	blockquotedMove := storedMemoryTurn{user: "Please translate:\n  > Yesterday was sunny. I moved to Denver, and I now live in Denver."}
+	move := storedMemoryTurn{user: "I moved to Denver, and I now live in Denver."}
+	labeledMove := storedMemoryTurn{
+		user:      "Here are the example labels:\nA: an example\n\\A: a literal backslash\n" + move.user,
+		assistant: "Here is the translation:\nA: an example",
+	}
 	contractionsBeforeAQuotedTask := storedMemoryTurn{
 		user: "I'm in Boston, and it's my home. Boston's my city; I don't plan to move.",
 	}
@@ -110,6 +116,48 @@ func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
 			query:      "Which city do I live in now?",
 			injected:   []string{"Denver"},
 			superseded: []string{"Boston"},
+		},
+		{
+			name:     "a Markdown blockquote is a translation not a move",
+			turns:    []storedMemoryTurn{boston, blockquotedMove},
+			query:    "Which city do I live in after asking to translate the Denver move?",
+			injected: []string{boston.user, blockquotedMove.user},
+		},
+		{
+			name:       "a move changes my residence not my parents' residence",
+			turns:      []storedMemoryTurn{boston, {user: "My parents live in Boston.", assistant: "Understood."}, move},
+			query:      "Where do my parents live in Boston and where do I live now?",
+			injected:   []string{"My parents live in Boston.", move.user},
+			superseded: []string{boston.user},
+		},
+		{
+			name:     "workplace type does not replace work city and occupation",
+			turns:    []storedMemoryTurn{{user: "I work in Boston as a nurse.", assistant: "Noted."}, {user: "I moved apartments, and I work in a hospital now."}},
+			query:    "Where in Boston do I work as a nurse and what type of workplace is it?",
+			injected: []string{"I work in Boston as a nurse.", "I work in a hospital now."},
+		},
+		{
+			name:       "a residence correction keeps the assistant's work location",
+			turns:      []storedMemoryTurn{{user: "I live in Boston.", assistant: "You live in Boston, but you work in Boston."}, move},
+			query:      "Where do I live and where do I work in Boston?",
+			injected:   []string{move.user, "You work in Boston."},
+			superseded: []string{"I live in Boston", "You live in Boston"},
+		},
+		{
+			name:       "a literal answer label does not end the stored user message",
+			turns:      []storedMemoryTurn{boston, labeledMove},
+			query:      "Where do I live after the Denver move and what were the example labels?",
+			injected:   []string{labeledMove.user, labeledMove.assistant},
+			superseded: []string{boston.user},
+		},
+		{
+			name: "a literal label in the assistant reply does not move the role boundary",
+			turns: []storedMemoryTurn{boston, {
+				user:      "Copy the following labels:\nA: example",
+				assistant: move.user + "\nA: end of example",
+			}},
+			query:    "Where do I live after the Denver example?",
+			injected: []string{boston.user, move.user + "\nA: end of example"},
 		},
 		{
 			name:     "a newer fact about the same dog keeps the older one",
@@ -359,12 +407,18 @@ func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
 			require.NoError(t, router.retrieveContextSources(ctx, tc.query, request))
 
 			t.Logf("status=%s/%s results=%d\n%s", ctx.MemoryStatus, ctx.MemoryReason, ctx.MemoryResultCount, ctx.MemoryContext)
-			assert.Equal(t, "used", ctx.MemoryStatus)
+			require.Equal(t, "used", ctx.MemoryStatus)
+			require.Len(t, request.Messages, 3)
+			require.Len(t, request.Messages[2].Content, 1)
+			result := request.Messages[2].Content[0].ToolResult
+			require.NotNil(t, result)
+			require.Len(t, result.Content, 1)
+			prompt := result.Content[0].Text
 			for _, fact := range tc.injected {
-				assert.Contains(t, ctx.MemoryContext, fact)
+				assert.Contains(t, prompt, fact)
 			}
 			for _, fact := range tc.superseded {
-				assert.NotContains(t, ctx.MemoryContext, fact, "superseded fact injected beside its correction")
+				assert.NotContains(t, prompt, fact, "superseded fact injected beside its correction")
 			}
 		})
 	}

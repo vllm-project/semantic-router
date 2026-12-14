@@ -61,8 +61,10 @@ func vocabulary(words string) map[string]bool {
 type retrievedTurn struct {
 	text        string
 	statementID int
-	clauses     [][]string
-	correction  []wordPair
+	anchors     []factAnchor
+	correction  []factAnchor
+	latest      time.Time // exact time when dated; otherwise the window's upper bound
+	dated       bool
 	// Only a one-sentence, single-fact statement is hidden, since clauses such
 	// as "and work as a nurse" can hold facts the correction doesn't mention.
 	// A correction qualifies only when all its clauses belong to the change.
@@ -80,7 +82,6 @@ type wordPair [2]string
 // retrieved turns that correct it.
 type supersession struct {
 	index      map[*RetrieveResult]int
-	createdAt  []time.Time
 	turns      [][]retrievedTurn
 	correctors [][][]turnRef
 }
@@ -89,7 +90,7 @@ type supersession struct {
 func newSupersession(memories []*RetrieveResult) *supersession {
 	statementIDs := make(map[string]int)
 	turns := make([][]retrievedTurn, len(memories))
-	correctionsByPair := make(map[wordPair][]turnRef)
+	correctionsByPair := make(map[factAnchor][]turnRef)
 	for i, m := range memories {
 		turns[i] = parseRetrievedTurns(m.Memory, statementIDs)
 		for ti, turn := range turns[i] {
@@ -106,18 +107,17 @@ func newSupersession(memories []*RetrieveResult) *supersession {
 		return nil
 	}
 
+	dateRetrievedTurns(memories, turns)
 	s := &supersession{
 		index:      make(map[*RetrieveResult]int, len(memories)),
-		createdAt:  make([]time.Time, len(memories)),
 		turns:      turns,
 		correctors: make([][][]turnRef, len(memories)),
 	}
 	for i, m := range memories {
 		s.index[m] = i
-		s.createdAt[i] = m.Memory.CreatedAt
 		s.correctors[i] = make([][]turnRef, len(turns[i]))
 		for ti := range turns[i] {
-			s.correctors[i][ti] = correctorsOf(memories, turns, correctionsByPair, turnRef{memory: i, turn: ti})
+			s.correctors[i][ti] = correctorsOf(turns, correctionsByPair, turnRef{memory: i, turn: ti})
 		}
 	}
 	return s
@@ -139,10 +139,11 @@ func (s *supersession) corrects(newer *RetrieveResult, older *RetrieveResult) bo
 
 // hideCorrected drops each turn that a surviving injected turn corrects, so a
 // turn disappears only when its correction reaches the prompt too. A session
-// chunk loses only those turns, and stored records are never modified.
-func (s *supersession) hideCorrected(injected []*RetrieveResult) ([]*RetrieveResult, bool) {
+// chunk loses only those turns, and stored records are never modified. After a
+// trim, the returned set identifies results still carrying a needed correction.
+func (s *supersession) hideCorrected(injected []*RetrieveResult) ([]*RetrieveResult, map[*RetrieveResult]bool) {
 	if s == nil {
-		return injected, false
+		return injected, nil
 	}
 	inPrompt := make(map[int]bool, len(injected))
 	for _, m := range injected {
@@ -165,17 +166,18 @@ func (s *supersession) hideCorrected(injected []*RetrieveResult) ([]*RetrieveRes
 	// A corrector is always newer than the turn it corrects, so deciding the
 	// newest turns first tells each turn which of its correctors survive.
 	sort.Slice(refs, func(a, b int) bool {
-		ta, tb := s.createdAt[refs[a].memory], s.createdAt[refs[b].memory]
+		ra, rb := refs[a], refs[b]
+		ta, tb := s.turns[ra.memory][ra.turn].latest, s.turns[rb.memory][rb.turn].latest
 		if !ta.Equal(tb) {
 			return ta.After(tb)
 		}
-		if refs[a].memory != refs[b].memory {
-			return refs[a].memory < refs[b].memory
+		if ra.memory != rb.memory {
+			return ra.memory < rb.memory
 		}
-		return refs[a].turn > refs[b].turn
+		return ra.turn > rb.turn
 	})
 	hiddenTurns := make(map[turnRef]bool)
-	hidingCorrections := make(map[turnRef][]wordPair)
+	hidingCorrections := make(map[turnRef][]factAnchor)
 	for _, ref := range refs {
 		if !s.turns[ref.memory][ref.turn].hideable {
 			continue
@@ -191,44 +193,53 @@ func (s *supersession) hideCorrected(injected []*RetrieveResult) ([]*RetrieveRes
 		}
 	}
 
-	hidden := false
+	if len(hiddenTurns) == 0 {
+		return injected, nil
+	}
+	protected := make(map[*RetrieveResult]bool)
 	kept := make([]*RetrieveResult, 0, len(injected))
 	for _, m := range injected {
 		i := s.index[m]
 		live := make([]string, 0, len(s.turns[i]))
 		memoryChanged := false
+		carriesCorrection := false
 		for ti, turn := range s.turns[i] {
 			ref := turnRef{memory: i, turn: ti}
 			if hiddenTurns[ref] {
 				logging.Debugf("ReflectionGate: turn %d of memory id=%s superseded", ti, m.Memory.ID)
-				hidden = true
 				memoryChanged = true
 				if answer := independentAssistantAnswer(turn.text, hidingCorrections[ref]); answer != "" {
 					live = append(live, turnAnswerPrefix+answer)
 				}
 				continue
 			}
+			carriesCorrection = carriesCorrection || len(dependents[ref]) != 0
 			live = append(live, turn.text)
 		}
-		switch {
-		case !memoryChanged:
-			kept = append(kept, m)
-		case len(live) > 0:
+		if len(live) == 0 {
+			continue
+		}
+		if memoryChanged {
 			trimmed := *m.Memory
 			trimmed.Content = strings.Join(live, sessionTurnSeparator)
-			kept = append(kept, &RetrieveResult{Memory: &trimmed, Score: m.Score})
+			m = &RetrieveResult{Memory: &trimmed, Score: m.Score}
 		}
+		if carriesCorrection {
+			protected[m] = true
+		}
+		kept = append(kept, m)
 	}
-	return kept, hidden
+	return kept, protected
 }
 
-func independentAssistantAnswer(turn string, corrections []wordPair) string {
+func independentAssistantAnswer(turn string, corrections []factAnchor) string {
 	_, answer, found := strings.Cut(turn, "\n"+turnAnswerPrefix)
 	if !found || strings.TrimSpace(answer) == "" {
 		return ""
 	}
 
 	originalWords := statementWords(userStatement(turn))
+	originalActivity := userActivity(originalWords)
 	originalContentWords := make(map[string]bool, len(originalWords))
 	for _, word := range originalWords {
 		if isContentWord(word) {
@@ -247,7 +258,7 @@ func independentAssistantAnswer(turn string, corrections []wordPair) string {
 
 	var independent []string
 	for _, sentence := range answerSentences(answer) {
-		if text := filterAssistantSentence(sentence, originalContentWords, originalPairs, corrections); text != "" {
+		if text := filterAssistantSentence(sentence, originalContentWords, originalPairs, originalActivity, corrections); text != "" {
 			independent = append(independent, text)
 		}
 	}
@@ -266,14 +277,17 @@ func filterAssistantSentence(
 	sentence statementSentence,
 	originalContentWords map[string]bool,
 	originalPairs map[wordPair]bool,
-	corrections []wordPair,
+	originalActivity activityPredicate,
+	corrections []factAnchor,
 ) string {
 	clauses := splitAssistantClauses(sentence.text)
 	keep := make([]bool, len(clauses))
 	kept := 0
 	var keptWords []string
 	for i, clause := range clauses {
-		if restatesOriginal(clause.text, clause.words, originalContentWords, originalPairs) {
+		activity := userActivity(clause.words)
+		if (activity.verb == "" || originalActivity.verb == "" || activity == originalActivity) &&
+			restatesOriginal(clause.text, clause.words, originalContentWords, originalPairs) {
 			continue
 		}
 		words := slices.Clone(clause.words)
@@ -285,8 +299,9 @@ func filterAssistantSentence(
 				words[wi] = "my"
 			}
 		}
-		answerPairs := anchorPairs(words)
-		if slices.ContainsFunc(corrections, func(correction wordPair) bool {
+		subject, _ := factSubject(words, "i")
+		answerPairs := factAnchors(words, subject)
+		if slices.ContainsFunc(corrections, func(correction factAnchor) bool {
 			return slices.Contains(answerPairs, correction)
 		}) {
 			continue
@@ -472,88 +487,119 @@ func (s *supersession) correctsAll(corrector turnRef, turns []turnRef) bool {
 
 // correctorsOf returns the newer turns that correct the given turn.
 func correctorsOf(
-	memories []*RetrieveResult,
 	turns [][]retrievedTurn,
-	correctionsByPair map[wordPair][]turnRef,
+	correctionsByPair map[factAnchor][]turnRef,
 	older turnRef,
 ) []turnRef {
 	var found []turnRef
-	seenPairs := make(map[wordPair]bool)
+	seenPairs := make(map[factAnchor]bool)
 	checked := make(map[turnRef]bool)
-	for _, clause := range turns[older.memory][older.turn].clauses {
-		for _, pair := range anchorPairs(clause) {
-			if seenPairs[pair] {
-				continue
+	for _, pair := range turns[older.memory][older.turn].anchors {
+		if seenPairs[pair] {
+			continue
+		}
+		seenPairs[pair] = true
+		for _, newer := range correctionsByPair[pair] {
+			if !checked[newer] && supersedes(turns, newer, older) {
+				found = append(found, newer)
 			}
-			seenPairs[pair] = true
-			for _, newer := range correctionsByPair[pair] {
-				if !checked[newer] && supersedes(memories, turns, newer, older) {
-					found = append(found, newer)
-				}
-				checked[newer] = true
-			}
+			checked[newer] = true
 		}
 	}
 	return found
 }
 
-func supersedes(memories []*RetrieveResult, turns [][]retrievedTurn, newer turnRef, older turnRef) bool {
+func supersedes(turns [][]retrievedTurn, newer turnRef, older turnRef) bool {
+	a, b := turns[newer.memory][newer.turn], turns[older.memory][older.turn]
 	// A session chunk repeats its turns, so an identical statement is a copy, not a correction.
-	if turns[newer.memory][newer.turn].statementID == turns[older.memory][older.turn].statementID {
+	if a.statementID == b.statementID {
 		return false
 	}
 	if newer.memory == older.memory {
 		return newer.turn > older.turn
 	}
-	// A session chunk is dated when its last turn is stored, so the earlier
-	// turns it repeats have no known time and can't outrank another memory.
-	isLastTurn := newer.turn == len(turns[newer.memory])-1
-	return isLastTurn && createdAfter(memories[newer.memory].Memory, memories[older.memory].Memory)
+	return a.dated && !b.latest.IsZero() && a.latest.After(b.latest)
 }
 
-// Memories without a creation time can't be ordered, so they neither supersede
-// nor get superseded by another memory.
-func createdAfter(a *Memory, b *Memory) bool {
-	return !a.CreatedAt.IsZero() && !b.CreatedAt.IsZero() && a.CreatedAt.After(b.CreatedAt)
+// A window dates its last turn, not every turn it repeats. Date a historical
+// turn only from a unique retrieved standalone copy of the complete exchange
+// in the same scope. Otherwise its next dated turn is just an upper bound.
+func dateRetrievedTurns(memories []*RetrieveResult, turns [][]retrievedTurn) {
+	type identity struct {
+		user, project, conversation, text string
+		escaped                           bool
+	}
+	key := func(m *Memory, text string) identity {
+		escaped := (m.Source == escapedTurnSource || m.Source == escapedSessionSource) && escapedAnswerLine.MatchString(text)
+		return identity{m.UserID, m.ProjectID, m.ConversationID, text, escaped}
+	}
+	originals := make(map[identity]time.Time)
+	for _, result := range memories {
+		m := result.Memory
+		if isTurnChunk(m.Source) {
+			k := key(m, m.Content)
+			if _, duplicate := originals[k]; duplicate {
+				originals[k] = time.Time{}
+			} else {
+				originals[k] = m.CreatedAt
+			}
+		}
+	}
+	for i, result := range memories {
+		m := result.Memory
+		latest := m.CreatedAt
+		for j := len(turns[i]) - 1; j >= 0; j-- {
+			t := &turns[i][j]
+			t.dated = j == len(turns[i])-1 && !latest.IsZero()
+			if j < len(turns[i])-1 && isTrustedWindow(m.Source) {
+				if original := originals[key(m, t.text)]; !original.IsZero() && !original.After(latest) {
+					latest, t.dated = original, true
+				}
+			}
+			t.latest = latest
+		}
+	}
 }
 
 func parseRetrievedTurns(m *Memory, statementIDs map[string]int) []retrievedTurn {
 	// A stored single turn has no turn boundaries, even where its text quotes one.
 	segments := []string{m.Content}
-	if m.Source != turnChunkSource {
+	if !isTurnChunk(m.Source) {
 		segments = splitSessionTurns(m.Content)
 	}
 	// Only windows written with escaped quotes have boundaries a quoted reply
 	// can't forge, so turns split from any other record never correct another.
-	trusted := len(segments) == 1 || m.Source == sessionChunkSource
+	trusted := len(segments) == 1 || isTrustedWindow(m.Source)
 	turns := make([]retrievedTurn, 0, len(segments))
 	for _, segment := range segments {
 		turn := retrievedTurn{text: segment}
 		var statement []string
-		sentences := statementSentences(userStatement(segment))
+		question := userStatement(segment)
+		unquoted := withoutBlockquotes(question)
+		sentences := statementSentences(unquoted)
 		otherFacts := 0
 		for _, sentence := range sentences {
 			unquotedText := withoutQuotedContent(sentence.text)
 			clauses, joined := sentenceClauses(unquotedText)
-			inCorrection := make([]bool, len(clauses))
-			if trusted && !sentence.question {
-				var pairs []wordPair
-				pairs, inCorrection = correctionPairs(clauses)
-				turn.correction = append(turn.correction, pairs...)
-			}
+			var subject, speaker string
+			changed := false
 			for ci, clause := range clauses {
 				statement = append(statement, clause...)
-				if (ci == 0 || joined[ci] || statesAnotherFact(clause)) && !inCorrection[ci] {
+				subject, speaker = factSubject(clause, speaker)
+				turn.anchors = append(turn.anchors, factAnchors(clause, subject)...)
+				if trusted && !sentence.question && reportsCorrection(clause, changed) {
+					changed = true
+					turn.correction = append(turn.correction, factAnchors(withoutNewValue(clause), subject)...)
+				} else if ci == 0 || joined[ci] || statesAnotherFact(clause) {
 					otherFacts++
 				}
 			}
-			turn.clauses = append(turn.clauses, clauses...)
 		}
 		allowedOtherFacts := 1
 		if len(turn.correction) > 0 {
 			allowedOtherFacts = 0
 		}
-		turn.hideable = len(sentences) == 1 && otherFacts <= allowedOtherFacts
+		turn.hideable = question == unquoted && len(sentences) == 1 && otherFacts <= allowedOtherFacts
 		key := strings.Join(statement, " ")
 		id, seen := statementIDs[key]
 		if !seen {
@@ -566,26 +612,35 @@ func parseRetrievedTurns(m *Memory, statementIDs map[string]int) []retrievedTurn
 	return turns
 }
 
-// correctionPairs returns the word pairs of a clause that reports the user's
-// own change and of later clauses where the user says what is true now, as in
-// "I moved to Denver, and I live there now", and marks those clauses. Other
-// clauses, such as "and I still work as a nurse" or "and my dog is now three",
-// can't anchor the change.
-func correctionPairs(clauses [][]string) ([]wordPair, []bool) {
-	var pairs []wordPair
-	inCorrection := make([]bool, len(clauses))
-	changed := false
-	for ci, clause := range clauses {
-		reports := reportsOwnChange(clause) ||
-			(changed && slices.Contains(clause, "now") && describesUser(clause) && !reaffirms(clause))
-		if !reports {
+// Strip quoted paragraphs before punctuation or quote marks inside them can
+// affect sentence splitting. Plain continuation lines need not repeat the '>'.
+func withoutBlockquotes(text string) string {
+	if !strings.Contains(text, ">") {
+		return text
+	}
+	var b strings.Builder
+	quotedParagraph := false
+	for line := range strings.Lines(text) {
+		trimmed := strings.TrimLeft(line, " ")
+		if len(line)-len(trimmed) <= 3 && strings.HasPrefix(trimmed, ">") {
+			quotedParagraph = strings.TrimSpace(strings.TrimLeft(trimmed, " >")) != ""
 			continue
 		}
-		changed = true
-		inCorrection[ci] = true
-		pairs = append(pairs, anchorPairs(withoutNewValue(clause))...)
+		first, _ := utf8.DecodeRuneInString(strings.TrimSpace(line))
+		if quotedParagraph && isWordRune(first) {
+			continue
+		}
+		quotedParagraph = false
+		b.WriteString(line)
 	}
-	return pairs, inCorrection
+	return b.String()
+}
+
+// After the user's own change, a later clause can say what is true now, as in
+// "I moved to Denver, and I live there now", but not "and I still work there".
+func reportsCorrection(clause []string, changed bool) bool {
+	return reportsOwnChange(clause) ||
+		(changed && slices.Contains(clause, "now") && describesUser(clause) && !reaffirms(clause))
 }
 
 var reaffirmingWords = vocabulary("still continue continues continued remain remains remained stay stays stayed")

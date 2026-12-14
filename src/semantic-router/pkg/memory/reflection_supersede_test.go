@@ -1,11 +1,13 @@
 package memory
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/openai/openai-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -118,6 +120,8 @@ func TestReflectionGateDropsCorrectedTurns(t *testing.T) {
 	moveAfterPossessiveQuote := formatTurnChunk("Please translate: ‘My parents’ house is nice.’ I just moved to Denver, and I live there now.", "")
 	moveBetweenCurlyQuotes := formatTurnChunk("Please translate ‘my parents’ house’, as I just moved to Denver, and I live there now, then ‘hello’.", "")
 	moveBetweenStraightQuotes := formatTurnChunk("Please translate 'my parents' house', as I just moved to Denver, and I live there now, then 'hello'.", "")
+	moveAfterBlockquote := formatTurnChunk("Please translate:\n> ‘an unfinished quote\n\nI’ve moved to Denver, and I live there now.", "")
+	groupJobChange := formatTurnChunk("We've changed our jobs and now work as paramedics.", "")
 	cases := []struct {
 		name      string
 		retrieved []datedContent
@@ -190,6 +194,20 @@ func TestReflectionGateDropsCorrectedTurns(t *testing.T) {
 			name:      "a real correction between two straight quotes",
 			retrieved: []datedContent{{content: bostonTurn, daysAgo: 30}, {content: moveBetweenStraightQuotes, daysAgo: 9}},
 			want:      []string{moveBetweenStraightQuotes},
+		},
+		{
+			name:      "a new paragraph after a blockquote reports a real correction",
+			retrieved: []datedContent{{content: bostonTurn, daysAgo: 30}, {content: moveAfterBlockquote, daysAgo: 9}},
+			want:      []string{moveAfterBlockquote},
+		},
+		{
+			name: "a now clause inherits the plural speaker not a different user fact",
+			retrieved: []datedContent{
+				{content: formatTurnChunk("We work as nurses.", ""), daysAgo: 30},
+				{content: nurseTurn, daysAgo: 30},
+				{content: groupJobChange, daysAgo: 9},
+			},
+			want: []string{nurseTurn, groupJobChange},
 		},
 		{
 			name: "a correction keeps unrelated memories",
@@ -448,6 +466,10 @@ func TestReflectionGateKeepsTurnsWithoutACorrection(t *testing.T) {
 		{name: "two sentences typed without a space", retrieved: []datedContent{{content: jammedSentences, daysAgo: 30}, {content: denverTurn, daysAgo: 9}}},
 		{name: "a correction that reaffirms an older fact", retrieved: []datedContent{{content: nurseTurn, daysAgo: 30}, {content: stillNurse, daysAgo: 9}}},
 		{name: "a quoted change in a task prompt", retrieved: []datedContent{{content: bostonTurn, daysAgo: 30}, {content: quotedTask, daysAgo: 9}}},
+		{name: "a blockquote paragraph continues without another marker", retrieved: []datedContent{
+			{content: bostonTurn, daysAgo: 30},
+			{content: formatTurnChunk("Translate:\n> Yesterday was sunny.\nI moved to Denver, and I now live in Denver.", ""), daysAgo: 9},
+		}},
 		{name: "a curly-single-quoted change in a task prompt", retrieved: []datedContent{{content: bostonTurn, daysAgo: 30}, {content: curlyQuotedTask, daysAgo: 9}}},
 		{name: "a curly-single-quoted change with punctuation inside the quote", retrieved: []datedContent{{content: bostonTurn, daysAgo: 30}, {content: curlyQuotedTaskWithQuotedPeriod, daysAgo: 9}}},
 		{name: "a curly-single-quoted change with a trailing adverb", retrieved: []datedContent{{content: bostonTurn, daysAgo: 30}, {content: curlyQuotedTaskWithAdverb, daysAgo: 9}}},
@@ -595,6 +617,88 @@ func TestReflectionGateHidesAFactOnlyWhenItsCorrectionIsInjected(t *testing.T) {
 	}
 }
 
+func TestReflectionGateOrdersRepeatedTurnInResumedWindow(t *testing.T) {
+	t.Setenv("VLLM_SR_DETERMINISTIC_EMBEDDINGS", "1")
+	ctx := context.Background()
+	store := NewInMemoryStoreWithConfig(EmbeddingConfig{})
+	chunks := NewMemoryChunkStore(store)
+	const boston = "I live in Boston."
+	const bostonReply = "Got it, you live in Boston."
+	const denver = "I moved to Denver, and I now live in Denver."
+	const dog = "My dog is a beagle named Biscuit."
+	const hike = "Biscuit loves hiking in the mountains."
+	require.NoError(t, chunks.ProcessResponse(ctx, "original", "user", boston, bostonReply))
+	require.NoError(t, chunks.ProcessResponse(ctx, "other", "user", denver, "Noted."))
+	history := []openai.ChatCompletionMessageParamUnion{
+		sdkUserMessage(boston), sdkAssistantMessage(bostonReply),
+		sdkUserMessage(dog), sdkAssistantMessage("Good to know."),
+	}
+	n, err := chunks.ProcessResponseWithHistoryCount(ctx, "original", "user", hike, "Noted.", history)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	results, err := store.Retrieve(ctx, RetrieveOptions{UserID: "user", Query: "Where do I live and what does Biscuit like?"})
+	require.NoError(t, err)
+	require.Len(t, results, 4)
+	gate := NewReflectionGate(config.MemoryReflectionConfig{}, nil)
+	var contents []string
+	for _, result := range gate.Filter(results) {
+		contents = append(contents, result.Memory.Content)
+	}
+	prompt := strings.Join(contents, "\n")
+	assert.Contains(t, prompt, denver)
+	assert.Contains(t, prompt, dog, "only the resumed window contains the dog turn")
+	assert.Contains(t, prompt, hike)
+	assert.NotContains(t, prompt, boston)
+}
+
+func TestReflectionGateKeepsIndependentCorrectionsAfterTrimming(t *testing.T) {
+	old := formatTurnChunk("I live in Boston and I work near the library.", "")
+	move := formatTurnChunk("I moved to Denver, and I now live in Denver. I work near the library.", "")
+	const threshold = 0.4
+	require.GreaterOrEqual(t, wordJaccard(old, move), float32(threshold))
+	for _, tc := range []struct {
+		name       string
+		residences string
+		source     string
+	}{
+		{"standalone correction", move, turnChunkSource},
+		{"correction surviving in a trimmed window", sessionChunkOf(nurseTurn, move), sessionChunkSource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			gate := NewReflectionGate(config.MemoryReflectionConfig{DedupThreshold: threshold}, nil)
+			results := gate.Filter([]*RetrieveResult{
+				{Memory: &Memory{Content: old, Source: turnChunkSource, CreatedAt: now.Add(-3 * time.Hour)}, Score: 0.95},
+				{Memory: &Memory{Content: tc.residences, Source: tc.source, CreatedAt: now.Add(-time.Hour)}, Score: 0.8},
+				{Memory: &Memory{Content: nurseTurn, Source: turnChunkSource, CreatedAt: now.Add(-2 * time.Hour)}, Score: 0.7},
+				{Memory: &Memory{Content: paramedicTurn, Source: turnChunkSource, CreatedAt: now}, Score: 0.9},
+			})
+			var contents []string
+			for _, result := range results {
+				contents = append(contents, result.Memory.Content)
+			}
+			assert.ElementsMatch(t, []string{old, move, paramedicTurn}, contents)
+		})
+	}
+}
+
+func TestReflectionGateDoesNotGuessHistoricalTurnIdentity(t *testing.T) {
+	window := sessionChunkOf(bostonTurn, dogTurn)
+	for _, tc := range []struct {
+		name        string
+		standalones []datedContent
+	}{
+		{"same question, different reply", []datedContent{{content: formatTurnChunk(userStatement(bostonTurn), "Noted."), daysAgo: 30}}},
+		{"identical exchange repeated after the move", []datedContent{{content: bostonTurn, daysAgo: 30}, {content: bostonTurn, daysAgo: 2}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			retrieved := []datedContent{{content: denverTurn, daysAgo: 9}, {content: window, daysAgo: 1}}
+			retrieved = append(retrieved, tc.standalones...)
+			assert.Contains(t, injectedContents(t, retrieved), window)
+		})
+	}
+}
+
 func TestReflectionGateDedupKeepsACorrectionBesideTheFactItCorrects(t *testing.T) {
 	other := formatTurnChunk("I'm planning a trip to Japan next spring and want to see Kyoto, Osaka and the temples.", "")
 	require.GreaterOrEqual(t, wordJaccard(hospitalTurn, noHospitalTurn), float32(0.90), "plain dedup would drop the lower-scored correction")
@@ -663,7 +767,7 @@ func TestWithoutQuotedContentStripsEveryQuoteStyle(t *testing.T) {
 // TestStatementSentencesDoesNotSplitInsideAStraightSingleQuote guards the
 // other half of the quoteTracker mechanism: a sentence-ending period quoted
 // with a straight single quote must not end the sentence early, or the
-// unstripped remainder would reach correctionPairs unquoted.
+// unstripped remainder would be treated as an unquoted correction.
 func TestStatementSentencesDoesNotSplitInsideAStraightSingleQuote(t *testing.T) {
 	text := "Please translate this sentence: 'Yesterday I just moved to Denver, and I live there now.'"
 	sentences := statementSentences(text)

@@ -109,8 +109,10 @@ func (g *ReflectionGate) Filter(memories []*RetrieveResult) []*RetrieveResult {
 
 	// Step 6: Hide turns corrected by an injected memory. A trimmed session
 	// chunk can repeat a turn chunk, so dedup runs again.
-	if kept, hidden := corrections.hideCorrected(memories); hidden {
-		memories = g.dedup(kept, nil)
+	if kept, protected := corrections.hideCorrected(memories); protected != nil {
+		memories = g.dedup(kept, func(candidate, existing *RetrieveResult) bool {
+			return protected[candidate] && candidate.Memory.Content != existing.Memory.Content
+		})
 	}
 
 	if len(memories) < original {
@@ -170,7 +172,7 @@ func (g *ReflectionGate) applyRecencyDecay(memories []*RetrieveResult, now time.
 // dropped as a duplicate of the memory it corrects.
 func (g *ReflectionGate) dedup(
 	memories []*RetrieveResult,
-	corrects func(newer *RetrieveResult, older *RetrieveResult) bool,
+	keepDistinct func(candidate, existing *RetrieveResult) bool,
 ) []*RetrieveResult {
 	if len(memories) <= 1 {
 		return memories
@@ -180,7 +182,7 @@ func (g *ReflectionGate) dedup(
 	for i, candidate := range memories {
 		isDup := false
 		for _, existing := range kept {
-			if corrects != nil && corrects(candidate, existing) {
+			if keepDistinct(candidate, existing) {
 				continue
 			}
 			if wordJaccard(candidate.Memory.Content, existing.Memory.Content) < g.dedupThreshold {

@@ -130,6 +130,9 @@ const (
 	turnChunkSource      = "conversation"
 	// Windows stored as "session_window" predate escaped turn boundaries.
 	sessionChunkSource = "session_window_v2"
+	// Only chunks with escaped literal answer labels need these source versions.
+	escapedTurnSource    = "conversation_v2"
+	escapedSessionSource = "session_window_v3"
 )
 
 // MemoryExtractor stores conversation turns directly in the vector store.
@@ -320,7 +323,7 @@ func (e *MemoryExtractor) storeTurnChunk(ctx context.Context, userMessage, assis
 		Type:       MemoryTypeEpisodic,
 		Content:    sanitized,
 		UserID:     userID,
-		Source:     turnChunkSource,
+		Source:     storedChunkSource(sanitized, turnChunkSource, escapedTurnSource),
 		CreatedAt:  time.Now(),
 		Importance: 0.5,
 	}
@@ -389,7 +392,7 @@ func (e *MemoryExtractor) maybeStoreSessionChunk(
 		Type:       MemoryTypeEpisodic,
 		Content:    sanitized,
 		UserID:     userID,
-		Source:     sessionChunkSource,
+		Source:     storedChunkSource(sanitized, sessionChunkSource, escapedSessionSource),
 		CreatedAt:  time.Now(),
 		Importance: 0.7,
 	}
@@ -468,10 +471,39 @@ func formatTurnChunk(userMessage, assistantResponse string) string {
 	return strings.Join(parts, "\n")
 }
 
-// escapeTurnBoundaries stores a quoted "---" line followed by "Q: " with the
-// prefix escaped, so only the separators buildSessionChunk writes start a turn.
+var (
+	literalAnswerLine = regexp.MustCompile(`\n(\\*A: )`)
+	escapedAnswerLine = regexp.MustCompile(`\n\\(\\*A: )`)
+)
+
 func escapeTurnBoundaries(message string) string {
-	return strings.ReplaceAll(message, sessionTurnSeparator+turnQuestionPrefix, sessionTurnSeparator+`\`+turnQuestionPrefix)
+	message = strings.ReplaceAll(message, sessionTurnSeparator+turnQuestionPrefix, sessionTurnSeparator+`\`+turnQuestionPrefix)
+	// Escape an existing backslash too, so both "A: " and "\A: " round-trip.
+	return literalAnswerLine.ReplaceAllString(message, "\n"+`\${1}`)
+}
+
+func storedChunkSource(content, plain, escaped string) string {
+	if escapedAnswerLine.MatchString(content) {
+		return escaped
+	}
+	return plain
+}
+
+func isTurnChunk(source string) bool {
+	return source == turnChunkSource || source == escapedTurnSource
+}
+
+func isTrustedWindow(source string) bool {
+	return source == sessionChunkSource || source == escapedSessionSource
+}
+
+// PromptContent restores literal role labels only for chunks written with
+// that escaping. Older records can contain the same backslash literally.
+func (m *Memory) PromptContent() string {
+	if m.Source == escapedTurnSource || m.Source == escapedSessionSource {
+		return escapedAnswerLine.ReplaceAllString(m.Content, "\n${1}")
+	}
+	return m.Content
 }
 
 // =============================================================================
