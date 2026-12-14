@@ -135,7 +135,7 @@ type MultiFactorSelector struct {
 
 	// Injectable for tests; production points at the real package globals.
 	getInflight func(model string) int
-	getLoad     func(model string) float64
+	getLoad     func(candidate config.ModelRef) (inflight int, load float64)
 	getTPOT     func(model string, percentile int) (float64, bool)
 	getTTFT     func(model string, percentile int) (float64, bool)
 }
@@ -369,15 +369,12 @@ func (s *MultiFactorSelector) gatherSignals(candidates []config.ModelRef, selCtx
 				sig.hasCost = true
 			}
 		}
-		if v, ok, metric := s.latencyMeasurement(c.Model); ok {
+		if v, ok, metric := s.latencyMeasurement(localTelemetryKey(c)); ok {
 			sig.latency = v
 			sig.hasLat = true
 			sig.latencyMetric = metric
 		}
-		sig.load = float64(s.getInflight(c.Model))
-		if s.getLoad != nil {
-			sig.load = s.getLoad(c.Model)
-		}
+		_, sig.load = s.candidateLoad(c)
 		out = append(out, sig)
 	}
 	return out
@@ -452,6 +449,22 @@ func (s *MultiFactorSelector) qualityRelevant() bool {
 	return false
 }
 
+// localTelemetryKey matches the serving name ExtProc uses to record observations.
+func localTelemetryKey(candidate config.ModelRef) string {
+	if candidate.LoRAName != "" {
+		return candidate.LoRAName
+	}
+	return candidate.Model
+}
+
+func (s *MultiFactorSelector) candidateLoad(candidate config.ModelRef) (int, float64) {
+	if s.getLoad != nil {
+		return s.getLoad(candidate)
+	}
+	local := s.getInflight(localTelemetryKey(candidate))
+	return local, float64(local)
+}
+
 // latencyMeasurement keeps explicitly selected metrics comparable across candidates.
 // Missing measurements stay unavailable; another metric cannot fill the gap.
 // Omission retains the legacy TPOT-prioritized behavior.
@@ -500,7 +513,7 @@ func (s *MultiFactorSelector) CandidateEligible(selCtx *SelectionContext, candid
 
 func (s *MultiFactorSelector) applySLOFilter(candidates []config.ModelRef, selCtx *SelectionContext) (kept, dropped []config.ModelRef) {
 	for _, c := range candidates {
-		if reason, drop := s.exceedsSLO(c.Model, selCtx); drop {
+		if reason, drop := s.exceedsSLO(c, selCtx); drop {
 			logging.Debugf("[MultiFactor] dropping %s by SLO: %s", c.Model, reason)
 			dropped = append(dropped, c)
 			continue
@@ -510,20 +523,22 @@ func (s *MultiFactorSelector) applySLOFilter(candidates []config.ModelRef, selCt
 	return kept, dropped
 }
 
-func (s *MultiFactorSelector) exceedsSLO(model string, selCtx *SelectionContext) (string, bool) {
+func (s *MultiFactorSelector) exceedsSLO(candidate config.ModelRef, selCtx *SelectionContext) (string, bool) {
 	slo := s.config.SLO
+	telemetryKey := localTelemetryKey(candidate)
 
 	if slo.MaxTPOTMs > 0 {
-		if v, ok := s.getTPOT(model, s.config.LatencyPercentile); ok && v*1000 > slo.MaxTPOTMs {
+		if v, ok := s.getTPOT(telemetryKey, s.config.LatencyPercentile); ok && v*1000 > slo.MaxTPOTMs {
 			return fmt.Sprintf("tpot_p%d=%.1fms>%.1fms", s.config.LatencyPercentile, v*1000, slo.MaxTPOTMs), true
 		}
 	}
 	if slo.MaxTTFTMs > 0 {
-		if v, ok := s.getTTFT(model, s.config.LatencyPercentile); ok && v*1000 > slo.MaxTTFTMs {
+		if v, ok := s.getTTFT(telemetryKey, s.config.LatencyPercentile); ok && v*1000 > slo.MaxTTFTMs {
 			return fmt.Sprintf("ttft_p%d=%.1fms>%.1fms", s.config.LatencyPercentile, v*1000, slo.MaxTTFTMs), true
 		}
 	}
 	if slo.MaxCostPer1M > 0 {
+		model := candidate.Model
 		if params, ok := s.modelParams[model]; ok {
 			if rate, available := effectiveCostPer1M(params.Pricing, s.costContext(model, selCtx)); available && rate > slo.MaxCostPer1M {
 				return fmt.Sprintf("cost=$%.2f>$%.2f per 1M", rate, slo.MaxCostPer1M), true
@@ -531,7 +546,7 @@ func (s *MultiFactorSelector) exceedsSLO(model string, selCtx *SelectionContext)
 		}
 	}
 	if slo.MaxInflight > 0 {
-		if got := s.getInflight(model); got > slo.MaxInflight {
+		if got, _ := s.candidateLoad(candidate); got > slo.MaxInflight {
 			return fmt.Sprintf("inflight=%d>%d", got, slo.MaxInflight), true
 		}
 	}
