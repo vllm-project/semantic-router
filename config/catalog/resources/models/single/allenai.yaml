@@ -1,4 +1,3 @@
-
 - id: allenai/unified-io-2-l
   display_name: Unified-IO 2 L
   description: AllenAI Unified-IO 2 L omni-modal model covering vision, language, audio, and action.
@@ -17,6 +16,7 @@
   lifecycle: active
   limits:
     context_window_size: 8192
+    max_output_tokens: 2048
   capabilities: [chat, vision, audio, video, multimodal]
   modalities:
     input: [text, image, audio, video]
@@ -46,6 +46,7 @@
   lifecycle: active
   limits:
     context_window_size: 8192
+    max_output_tokens: 2048
   capabilities: [chat, vision, audio, video, multimodal]
   modalities:
     input: [text, image, audio, video]
@@ -75,6 +76,7 @@
   lifecycle: active
   limits:
     context_window_size: 8192
+    max_output_tokens: 2048
   capabilities: [chat, vision, audio, video, multimodal]
   modalities:
     input: [text, image, audio, video]

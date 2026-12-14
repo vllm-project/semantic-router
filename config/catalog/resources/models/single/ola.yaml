@@ -1,4 +1,3 @@
-
 - id: ola/ola-7b
   display_name: Ola 7B
   description: Open-weight omni-modal Ola 7B model with image, video, and audio understanding.
@@ -17,6 +16,7 @@
   lifecycle: active
   limits:
     context_window_size: 32768
+    max_output_tokens: 8192
   capabilities: [chat, vision, audio, video, multimodal]
   modalities:
     input: [text, image, audio, video]

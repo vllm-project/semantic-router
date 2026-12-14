@@ -611,6 +611,7 @@
   lifecycle: active
   limits:
     context_window_size: 65536
+    max_output_tokens: 32768
   capabilities:
   - chat
   - vision
@@ -657,6 +658,7 @@
   lifecycle: active
   limits:
     context_window_size: 65536
+    max_output_tokens: 32768
   capabilities:
   - chat
   - reasoning
@@ -705,6 +707,7 @@
   lifecycle: active
   limits:
     context_window_size: 32768
+    max_output_tokens: 8192
   capabilities:
   - chat
   - vision
@@ -750,6 +753,7 @@
   lifecycle: active
   limits:
     context_window_size: 32768
+    max_output_tokens: 8192
   capabilities:
   - chat
   - vision
@@ -778,7 +782,6 @@
   released_at: '2025-03-27'
 
 
-
 - id: qwen/qwen3.5-omni-plus
   display_name: Qwen3.5 Omni Plus
   description: Proprietary Qwen3.5 omni-modal API model on the Daily-Omni audiovisual leaderboard.
@@ -795,6 +798,7 @@
   lifecycle: active
   limits:
     context_window_size: 131072
+    max_output_tokens: 32768
   capabilities: [chat, vision, audio, video, multimodal]
   modalities:
     input: [text, image, audio, video]
@@ -822,6 +826,7 @@
   lifecycle: active
   limits:
     context_window_size: 131072
+    max_output_tokens: 32768
   capabilities: [chat, reasoning, vision, audio, video, multimodal]
   modalities:
     input: [text, image, audio, video]

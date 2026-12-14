@@ -1,4 +1,3 @@
-
 - id: videollama/videollama2-7b
   display_name: VideoLLaMA2 7B
   description: Open-weight VideoLLaMA2 7B omni-modal video-audio understanding model.
@@ -17,6 +16,7 @@
   lifecycle: active
   limits:
     context_window_size: 32768
+    max_output_tokens: 8192
   capabilities: [chat, vision, audio, video, multimodal]
   modalities:
     input: [text, image, audio, video]

@@ -179813,7 +179813,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 8192
+        "context_window_size": 8192,
+        "max_output_tokens": 2048
       },
       "modalities": {
         "input": [
@@ -179866,7 +179867,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 8192
+        "context_window_size": 8192,
+        "max_output_tokens": 2048
       },
       "modalities": {
         "input": [
@@ -179919,7 +179921,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 8192
+        "context_window_size": 8192,
+        "max_output_tokens": 2048
       },
       "modalities": {
         "input": [
@@ -185119,7 +185122,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 32768
+        "context_window_size": 32768,
+        "max_output_tokens": 8192
       },
       "modalities": {
         "input": [
@@ -186543,7 +186547,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 65536
+        "context_window_size": 65536,
+        "max_output_tokens": 32768
       },
       "modalities": {
         "input": [
@@ -186600,7 +186605,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 65536
+        "context_window_size": 65536,
+        "max_output_tokens": 32768
       },
       "modalities": {
         "input": [
@@ -186657,7 +186663,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 32768
+        "context_window_size": 32768,
+        "max_output_tokens": 8192
       },
       "modalities": {
         "input": [
@@ -186712,7 +186719,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 32768
+        "context_window_size": 32768,
+        "max_output_tokens": 8192
       },
       "modalities": {
         "input": [
@@ -186766,7 +186774,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 131072
+        "context_window_size": 131072,
+        "max_output_tokens": 32768
       },
       "modalities": {
         "input": [
@@ -186818,7 +186827,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 131072
+        "context_window_size": 131072,
+        "max_output_tokens": 32768
       },
       "modalities": {
         "input": [
@@ -187825,7 +187835,8 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 32768
+        "context_window_size": 32768,
+        "max_output_tokens": 8192
       },
       "modalities": {
         "input": [
