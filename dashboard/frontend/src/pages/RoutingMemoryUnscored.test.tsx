@@ -56,13 +56,19 @@ describe('routing memory before the session policy scores turns', () => {
     expect(out).not.toContain('Infinity')
   })
 
-  it('opens on the last turn and explains the missing anatomy', () => {
+  it('opens on the last turn and says once why it is not scored, with no anatomy column', () => {
     const view = unscored()
     expect(initialTurn(view)).toBe(view.turns.length - 1)
-    const out = html(<RoutingMemoryAnatomy turn={view.turns[2]} scope="s" />)
-    expect(out).toContain('not scored')
-    expect(out).toContain('The session policy has not scored this turn')
-    expect(out).toContain('No answer: the deterministic fallback decided.')
+    const out = html(<RoutingMemoryAnatomy turn={view.turns[2]} next={view.turns[3]} scope="s" />)
+    expect(out).toContain('Not scored')
+    expect(out).toContain('aria-label="Not scored: No actions to score"')
+    expect(out).toContain('>no_actions<')
+    expect(out).not.toContain('Decision anatomy')
+    expect(out).toContain('@[40rem]:grid-cols-2')
+    expect(out).toContain(
+      'No continuity or feedback answer. A conversation cue stood in for a missing answer.',
+    )
+    expect(out).not.toContain('Margin over keep')
     expect(out).not.toContain('NaN')
   })
 
