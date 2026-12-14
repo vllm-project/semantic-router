@@ -171,7 +171,7 @@ spec:
         requestHeaderMode: Send
         requestBodyMode: FullDuplexStreamed
         responseHeaderMode: Send
-        responseBodyMode: Buffered
+        responseBodyMode: FullDuplexStreamed
         requestTrailerMode: Send
         responseTrailerMode: Send
         allowModeOverride: true

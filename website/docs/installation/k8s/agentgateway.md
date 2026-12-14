@@ -263,7 +263,7 @@ spec:
         requestHeaderMode: Send
         requestBodyMode: FullDuplexStreamed
         responseHeaderMode: Send
-        responseBodyMode: Buffered
+        responseBodyMode: FullDuplexStreamed
         requestTrailerMode: Send
         responseTrailerMode: Send
         allowModeOverride: true
@@ -283,11 +283,10 @@ configuration passed through the Helm command in Step 5. See
 [Streamed ExtProc and immediate responses](./streamed-extproc) for protocol
 behavior and the verification checklist.
 
-With `responseBodyMode: Buffered`, a streamed (`"stream": true`) answer reaches
-the client only once it is complete, because agentgateway does not apply the
-`Streamed` override Semantic Router asks for. Semantic Router also supports
-`responseBodyMode: FullDuplexStreamed`, which streams the answer as the model
-writes it.
+With `responseBodyMode: FullDuplexStreamed`, a streamed (`"stream": true`)
+answer reaches the client as the model writes it. With `Buffered`, it arrives
+only once it is complete, because agentgateway does not apply the `Streamed`
+override Semantic Router asks for.
 
 ## Testing the Deployment
 
