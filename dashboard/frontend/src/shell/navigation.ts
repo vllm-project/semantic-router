@@ -182,11 +182,11 @@ export const navigation: NavGroup[] = [
       },
       {
         id: 'routing-memory',
-        label: 'Routing memory',
+        label: 'Memory',
         to: '/observe/routing-memory',
         icon: Waypoints,
         description: 'How session memory shapes each routing decision',
-        keywords: ['sessions', 'cache', 'escalation', 'feedback', 'segments'],
+        keywords: ['routing memory', 'sessions', 'cache', 'escalation', 'feedback', 'segments'],
       },
       {
         id: 'evaluations',

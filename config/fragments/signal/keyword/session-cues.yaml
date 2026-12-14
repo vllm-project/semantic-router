@@ -8,7 +8,10 @@ recipes:
         # feedback and pace answers are missing. Each is anchored. The
         # satisfied, side and back cues open the instruction, and the wrong cue
         # refers to the last answer, so a task that mentions failures, such as
-        # "fix anything that fails", is not a complaint. The faster and deeper
+        # "fix anything that fails", is not a complaint. The re-ask cue opens
+        # the instruction and ends at a clause break, so "go through that once
+        # more, carefully" asks again and "do it again for the other file" is
+        # new work. The faster and deeper
         # cues ask the assistant itself for speed or care, so a task such as
         # "make the build faster" is neither, and a limit on the answer's
         # length or format, such as "one sentence", is no ask for speed.
@@ -47,6 +50,14 @@ recipes:
             - '(?i)\bstill (?:fails|failing|broken|crashes|crashing|wrong|doesn.?t work|does not work|the same error)\b'
             - '(?i)\b(?:you broke|not what i asked|try again|redo it)\b'
             - '(?:不对(?:[^称]|$)|(?:^|[^没])错了|还是不行|还是报错|还是失败|不是我要的|重新来)'
+          case_sensitive: false
+        - name: reask_cue
+          description: The instruction opens by asking for the last answer again, without saying it is wrong or naming new work.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\A[\s"“*]*(?:(?:can|could|would|will) you\s+)?(?:please,?\s+)?(?:go (?:through|over) (?:that|it|this)(?: once more| again| one more time)|do (?:that|it|this)(?: once more| again| one more time)|check (?:that|it|this) again|re-?check (?:that|it|this)|take another look|look (?:at (?:that|it|this) )?again|one more time|once more|again)(?:,?\s*please)?(?:[,.;:!?]|\s*\z)'
+            - '\A[\s"“*]*(?:请你?|你)?(?:再来一[次遍]|再试一[次遍]|再做一[次遍]|重新(?:检查|看|做|想)一[下遍次]|再(?:检查|看|想|过)一[下遍])吧?(?:[，,。.！!？?；;：:\s]|\z)'
           case_sensitive: false
         - name: approach_cue
           description: The instruction asks for another approach.

@@ -1768,6 +1768,9 @@ class RouterLearningSessionMemoryConfig(BaseModel):
     ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
     max_bytes: Optional[int] = Field(default=None, ge=1024, le=16384)
     opener_excerpt_bytes: Optional[int] = Field(default=None, ge=16, le=400)
+    max_instructions: Optional[int] = Field(default=None, ge=4, le=64)
+    max_segments: Optional[int] = Field(default=None, ge=2, le=32)
+    max_warm_models: Optional[int] = Field(default=None, ge=1, le=16)
 
 
 class RouterLearningSessionPolicyQuestions(BaseModel):
@@ -1780,6 +1783,7 @@ class RouterLearningSessionPolicyQuestions(BaseModel):
     role: Optional[StrictStr] = None
     pace: Optional[StrictStr] = None
     complexity: Optional[StrictStr] = None
+    task_type: Optional[StrictStr] = None
 
 
 class RouterLearningSessionPolicyCues(BaseModel):
@@ -1794,6 +1798,7 @@ class RouterLearningSessionPolicyCues(BaseModel):
     side: Optional[StrictStr] = None
     back: Optional[StrictStr] = None
     wrong: Optional[StrictStr] = None
+    reask: Optional[StrictStr] = None
     faster: Optional[StrictStr] = None
     deeper: Optional[StrictStr] = None
 
@@ -1827,13 +1832,25 @@ class RouterLearningSessionFailover(BaseModel):
     cooldown_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
 
 
+class RouterLearningSessionFreshGate(BaseModel):
+    """The calibration of the gate on the step an agent session's new task
+    starts on, which decisions turn on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    calibration_id: Optional[StrictStr] = None
+    score_threshold: Optional[float] = Field(default=None, ge=-1, le=2)
+    type_threshold: Optional[float] = Field(default=None, ge=0, le=1)
+    code_harnesses: Optional[List[StrictStr]] = None
+
+
 class RouterLearningSessionPolicyConfig(BaseModel):
     """Protection's session policy: a routing memory of each agent session."""
 
     model_config = ConfigDict(extra="forbid")
 
     enabled: Optional[StrictBool] = None
-    mode: Optional[Literal["observe"]] = None
+    mode: Optional[Literal["observe", "apply"]] = None
     memory: Optional[RouterLearningSessionMemoryConfig] = None
     questions: Optional[RouterLearningSessionPolicyQuestions] = None
     cues: Optional[RouterLearningSessionPolicyCues] = None
@@ -1844,6 +1861,7 @@ class RouterLearningSessionPolicyConfig(BaseModel):
     value_usd: Optional[float] = Field(default=None, ge=0)
     margin_usd: Optional[float] = Field(default=None, ge=0)
     failover: Optional[RouterLearningSessionFailover] = None
+    fresh_gate: Optional[RouterLearningSessionFreshGate] = None
 
 
 class RouterLearningProtectionConfig(BaseModel):
@@ -2025,12 +2043,25 @@ class DecisionRetention(BaseModel):
 OUTPUT_KINDS = ("text", "image", "audio", "video")
 
 
+class DecisionFreshGate(BaseModel):
+    """A decision's fresh gate: the model a new task the gate passes starts
+    on, and the one every other new task starts on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "apply"]
+    model: StrictStr
+    otherwise: StrictStr
+
+
 class DecisionSessionPolicy(BaseModel):
     """A decision's override of protection's session policy."""
 
     model_config = ConfigDict(extra="forbid")
 
     value_usd: Optional[float] = Field(default=None, ge=0)
+    fresh_gate: Optional[DecisionFreshGate] = None
+    mode: Optional[Literal["observe", "apply"]] = None
 
 
 class DecisionOutput(BaseModel):

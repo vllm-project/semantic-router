@@ -4,6 +4,7 @@ import re
 
 import yaml
 
+from recipe_lab.actions import semantic_space
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
@@ -517,7 +518,7 @@ def _existing_edits(doc, recipe, cards, public):
     return {"windows": windows, "first": first, "counters": counters}
 
 
-def _inventory(doc, recipe, cards, public):
+def _inventory(doc, recipe, cards, public, semantic_scores=None):
     decisions = []
     signals = recipe.get("signals", {})
     for lane in recipe.get("decisions", []):
@@ -594,6 +595,7 @@ def _inventory(doc, recipe, cards, public):
     windows, first, counters = edits["windows"], edits["first"], edits["counters"]
     blocker = _render_blocker(recipe, cards)
     semantic = threshold_sites(recipe, cards["strong"]["name"], cards["fast"]["name"])
+    semantic_space.enrich(semantic, semantic_scores or {})
     priority = priority_targets(recipe)
     choices = choice_targets(recipe)
     bands = projection_targets(recipe)
@@ -622,7 +624,7 @@ def _inventory(doc, recipe, cards, public):
         else (
             "no systemone signal is directly consumed by exactly one static decision"
             if not semantic
-            else "direct SystemOne predicates have no editor; only an ordered-fallback site can be materialized from depth evidence"
+            else "direct SystemOne predicates need signal-evidence scores (at least two distinct values) before a cutoff class can be declared"
         )
     )
     priority_reason = (
@@ -801,12 +803,16 @@ def _inventory(doc, recipe, cards, public):
     }
 
 
-def build_space(doc, *, public_model, strong, fast, rendered=None):
-    """Enumerate the project's active configuration and applicable recorded handoffs.
+def build_space(
+    doc, *, public_model, strong, fast, semantic_scores=None, rendered=None
+):
+    """Enumerate the active configuration, recorded handoffs and observed cutoffs.
 
-    ``rendered`` optionally receives the exact candidate YAML for casebook
-    references that the current planner can materialize but not classify as a
-    count handoff.
+    `semantic_scores` maps each SystemOne signal to the scores observed in a
+    signal-evidence packet. It only decides which direct-predicate cutoff
+    classes are declared; it never changes the recipe. ``rendered`` optionally
+    receives the exact candidate YAML for casebook references that the current
+    planner can materialize but not classify as a count handoff.
     """
     recipe = require_isolated(doc, public_model)
     cards = _model_cards(doc, strong, fast)
@@ -853,7 +859,9 @@ def build_space(doc, *, public_model, strong, fast, rendered=None):
                     child, sort_keys=False, allow_unicode=True
                 )
             candidates.append(candidate)
-    inventory = _inventory(doc, recipe, cards, public_model)
+    inventory = _inventory(
+        doc, recipe, cards, public_model, semantic_scores=semantic_scores
+    )
     return {
         "supported": inventory["supported"],
         "unsupported_reasons": inventory["unsupported_reasons"],
@@ -1005,6 +1013,27 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             )
             candidate["predicate_scope"] = "projection_boundary"
             candidates.append((value, changed, edit, candidate))
+    elif space.get("action") == "semantic_cutoff":
+        for cutoff in space.get("allowed_cutoffs") or []:
+            if cutoff == space.get("before"):
+                continue
+            changed, edit = semantic_space.apply_semantic(
+                doc, raw_space, cutoff=cutoff, **args
+            )
+            candidate = _descriptor(
+                "requires_probe",
+                "the moved confidence cutoff changes which requests match this "
+                "decision; replay SystemOne values or probe the gateway",
+                predicate={
+                    "feature": "semantic_depth",
+                    "shape": "direct_predicate",
+                    "signal": space.get("signal"),
+                    "before": space.get("before"),
+                    "after": cutoff,
+                },
+            )
+            candidate["predicate_scope"] = "semantic_cutoff"
+            candidates.append((cutoff, changed, edit, candidate))
     else:
         raise ValueError("unsupported native edit space")
     result = []

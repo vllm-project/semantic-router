@@ -74,6 +74,12 @@ func TestTheSessionPolicyConfigIsChecked(t *testing.T) {
 		"{enabled: true, calibration_id: bench@1, priors_file: priors.json, priors: " + inlinePriors + "}":                          "set one",
 		"{enabled: true, calibration_id: bench@1, priors: " + strings.Replace(inlinePriors, "0.984", "1", 1) + "}":                  "priors.top.hard must be within (0, 1)",
 		"{enabled: true, calibration_id: bench@1, priors: " + strings.Replace(inlinePriors, "hard: 0.984", "extreme: 0.5", 1) + "}": "session_policy.priors.top.extreme",
+		"{enabled: true, memory: {max_instructions: 32}}":                                                                           "max_bytes 4096 cannot hold max_instructions 32, max_segments 8 and max_warm_models 8; set it to at least 8192",
+		"{enabled: true, memory: {max_instructions: 32, max_segments: 16, max_bytes: 8192}}":                                        "",
+		"{enabled: true, memory: {max_warm_models: 16, max_bytes: 4096}}":                                                           "set it to at least 8192",
+		"{enabled: true, memory: {max_segments: 1}}":                                                                                "memory.max_segments must be within [2, 32]",
+		"{enabled: true, memory: {max_instructions: 65, max_bytes: 16384}}":                                                         "memory.max_instructions must be within [4, 64]",
+		"{enabled: true, memory: {max_bytes: 2048}}":                                                                                "",
 	} {
 		_, err := config.ParseYAMLBytes([]byte(sessionMemoryConfig(t, policy)))
 		if want == "" {
@@ -169,6 +175,45 @@ func TestTheCuesStandInWhenTheDecisionModelGivesNoAnswer(t *testing.T) {
 	require.Equal(t, sessionpolicy.FeedbackNegativeExplicit, memory.Records[1].Feedback)
 	require.Equal(t, sessionpolicy.FeedbackNegativeExplicit, memory.Records[0].Outcome.Feedback, "the complaint closes the first answer")
 	require.Equal(t, 2, memory.Fallbacks)
+}
+
+// A bare re-ask is a repeat whatever the decision model answers: read as
+// neutral it still retries the last answer, and with no answer it stands in
+// as negative-implicit.
+func TestABareReaskIsARepeat(t *testing.T) {
+	for name, decider := range map[string]modelservice.Decider{
+		"neutral": &scriptedSessionAnswers{script: [][2]string{{"new", "neutral"}, {"continues", "neutral"}}},
+		"silent":  silentDecisionModel{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sessiontelemetry.ResetRouterSessionMemoryForTesting()
+			t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+			cfg, err := config.ParseYAMLBytes([]byte(strings.Replace(observedPolicyConfig(t), "    decisions:\n", sessionCues(t)+"    decisions:\n", 1)))
+			require.NoError(t, err)
+			classifier, err := classification.NewClassifier(cfg)
+			require.NoError(t, err)
+			classifier.SetDecisionDecider(decider)
+			router := &OpenAIRouter{Config: cfg, Classifier: classifier}
+
+			session := t.Name()
+			messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+			answered(t, router, session, messages, 30000, 0)
+			messages = append(messages, agentAssistantText("Here is the module."),
+				agentUserText("Can you go through that once more, carefully, and end with the same final lines as before?"))
+			second := answered(t, router, session, messages, 32000, 29000)
+
+			trace := second.ctx.routingMemory.trace
+			require.NotNil(t, trace)
+			require.True(t, trace.Evidence.Retried, "evidence %+v", trace.Evidence)
+			if name == "silent" {
+				require.Equal(t, map[string]float64{sessionpolicy.FeedbackNegativeImplicit: sessionpolicy.CueConfidence}, trace.Feedback)
+			} else {
+				require.Equal(t, 0.9, trace.Feedback["neutral"])
+			}
+			memory := storedRoutingMemory(t, second)
+			require.True(t, memory.Records[0].Outcome.Retried, "the re-ask retries the first answer")
+		})
+	}
 }
 
 // A question the policy does not read has no answer to leave out: a recipe

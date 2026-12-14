@@ -26,6 +26,7 @@ type chatStreamDecoder struct {
 	deferredToolCompletion bool         // empty calls wait for trailing output-limit usage
 	nullToolArguments      map[int]bool // raw null placeholders, indexed by neutral item
 	reasoningDetails       *chatReasoningDetailState
+	toolIndexes            chatToolIndexAssigner // positions for tool calls that omit "index"
 }
 
 type chatContentKey struct {
@@ -274,6 +275,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	}
 	var diagnostics llmprotocol.Diagnostics
 	decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIChatV1, unknownFields)
+	decoder.toolIndexes.assign(parsed.Data, chunk.Choices)
 	if err := validateChatStreamChunk(chunk); err != nil {
 		return nil, diagnostics, err
 	}
@@ -281,7 +283,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 		return nil, diagnostics, normalizeErr
 	}
 	if decoder.context.Target == llmprotocol.OpenAIResponsesV1 && len(chunk.Choices) == 1 && len(chunk.Choices[0].Delta.ToolCalls) > 0 {
-		if nullErr := decoder.observeNullChatStreamArguments(parsed.Data); nullErr != nil {
+		if nullErr := decoder.observeNullChatStreamArguments(parsed.Data, chunk.Choices[0].Delta.ToolCalls); nullErr != nil {
 			return nil, diagnostics, nullErr
 		}
 	}
@@ -644,12 +646,11 @@ func validateChatChunkToolIndexes(calls []chatChunkToolCallWire) error {
 
 // Go decodes JSON null into a string's zero value. Record the placeholder per
 // call, but allow subsequent argument text before deciding at completion.
-func (decoder *chatStreamDecoder) observeNullChatStreamArguments(data []byte) error {
+func (decoder *chatStreamDecoder) observeNullChatStreamArguments(data []byte, calls []chatChunkToolCallWire) error {
 	var chunk struct {
 		Choices []struct {
 			Delta struct {
 				ToolCalls []struct {
-					Index    int `json:"index"`
 					Function struct {
 						Arguments json.RawMessage `json:"arguments"`
 					} `json:"function"`
@@ -660,14 +661,18 @@ func (decoder *chatStreamDecoder) observeNullChatStreamArguments(data []byte) er
 	if err := json.Unmarshal(data, &chunk); err != nil {
 		return err // the provider wire parser has already validated this JSON
 	}
-	for _, choice := range chunk.Choices {
-		for _, call := range choice.Delta.ToolCalls {
-			if bytes.Equal(bytes.TrimSpace(call.Function.Arguments), []byte("null")) {
-				if decoder.nullToolArguments == nil {
-					decoder.nullToolArguments = make(map[int]bool)
-				}
-				decoder.nullToolArguments[call.Index+1] = true
+	if len(chunk.Choices) != 1 || len(chunk.Choices[0].Delta.ToolCalls) != len(calls) {
+		return nil
+	}
+	// The raw chunk only tells which arguments are null. The call they belong
+	// to is the decoded one, whose index the decoder has already completed for
+	// providers that leave it out.
+	for position, raw := range chunk.Choices[0].Delta.ToolCalls {
+		if bytes.Equal(bytes.TrimSpace(raw.Function.Arguments), []byte("null")) {
+			if decoder.nullToolArguments == nil {
+				decoder.nullToolArguments = make(map[int]bool)
 			}
+			decoder.nullToolArguments[calls[position].Index+1] = true
 		}
 	}
 	return nil
