@@ -285,12 +285,12 @@ providers:
       # names it is refused. Unset, global.router.max_tools_per_request
       # bounds it.
       max_tools: 1024
-      # Uncomment when the backends are vLLM servers that run text
-      # watermarking (--watermark-config) and accept the request field
-      # watermarking. Only a model that declares it receives the field; the
-      # Router sends another model the request without it and reports that in
-      # x-vsr-warnings.
-      # watermarking: true
+      # The backends are vLLM servers that run text watermarking
+      # (--watermark-config) and accept the request field watermarking. Only
+      # a model that declares it receives the field; the Router sends another
+      # model the request without it and reports that in x-vsr-warnings.
+      # Leave it out for a backend that does not run watermarking.
+      watermarking: true
       backend_refs:
         - name: omni-primary
           provider: vllm
