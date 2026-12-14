@@ -154,8 +154,11 @@ func TestImageFeatureRoutingSendsFinePatternsToTheFallback(t *testing.T) {
 			return uint8(min(255, max(0, math.Round(128+24*grain.NormFloat64()))))
 		})}}, "general-large", "noisy-scan", on},
 		{"plain page", [][]string{{imageRoutingPageURL(t, 256, func(int, int) uint8 { return 128 })}}, "general-small", "clean-scan", on},
-		{"one-pixel checkerboard", [][]string{{imageRoutingPageURL(t, 256, func(x, y int) uint8 { return uint8(40 + 160*((x+y)%2)) })}},
-			"general-small", "image-fallback", on},
+		{
+			"one-pixel checkerboard",
+			[][]string{{imageRoutingPageURL(t, 256, func(x, y int) uint8 { return uint8(40 + 160*((x+y)%2)) })}},
+			"general-small", "image-fallback", on,
+		},
 	})
 }
 

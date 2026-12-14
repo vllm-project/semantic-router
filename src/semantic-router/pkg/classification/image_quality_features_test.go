@@ -792,20 +792,30 @@ func TestImageQualityFeaturesIgnoreWherePatternsFall(t *testing.T) {
 		// One rule across each 256-pixel cell: on a cell's first row or its
 		// second, every cell holds a rule.
 		{"rule across each cell one row lower", fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 0)), fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 1)), all},
-		{"line down each cell one column over", fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 0))),
-			fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 1))), all},
+		{
+			"line down each cell one column over", fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 0))),
+			fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 1))), all,
+		},
 		// Two lines of the paragraph reach the tiles spread over the page; four
 		// pixels more of the scan, and its text lines miss them.
-		{"paragraph cropped by four pixels", fixtureURL(t, 1240, 1754, 0, fixtureParagraph(300, 262, 900, 562)),
-			fixturePNG(t, fixtureGray(1244, 1758, fixtureParagraph(304, 266, 904, 566)).SubImage(image.Rect(4, 4, 1244, 1758))), all},
+		{
+			"paragraph cropped by four pixels", fixtureURL(t, 1240, 1754, 0, fixtureParagraph(300, 262, 900, 562)),
+			fixturePNG(t, fixtureGray(1244, 1758, fixtureParagraph(304, 266, 904, 566)).SubImage(image.Rect(4, 4, 1244, 1758))), all,
+		},
 		// Squares of 16 pixels step on every other line of the 8-pixel grid.
-		{"16-pixel checkerboard one pixel over", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })),
-			fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return ((x+1)/16+(y+1)/16)%2 == 0 })), all},
-		{"16-pixel checkerboard seven pixels over", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })),
-			fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return ((x+7)/16+(y+7)/16)%2 == 0 })), all},
+		{
+			"16-pixel checkerboard one pixel over", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })),
+			fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return ((x+1)/16+(y+1)/16)%2 == 0 })), all,
+		},
+		{
+			"16-pixel checkerboard seven pixels over", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })),
+			fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return ((x+7)/16+(y+7)/16)%2 == 0 })), all,
+		},
 		// The edge between the halves falls between two tiles, then inside them.
-		{"edge between two tones one pixel over", fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureFlat(40), fixtureFlat(220))),
-			fixtureURL(t, 256, 256, 0, fixtureShift(fixtureHalf(fixtureFlat(40), fixtureFlat(220)), 1, 0)), all},
+		{
+			"edge between two tones one pixel over", fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureFlat(40), fixtureFlat(220))),
+			fixtureURL(t, 256, 256, 0, fixtureShift(fixtureHalf(fixtureFlat(40), fixtureFlat(220)), 1, 0)), all,
+		},
 		// Text lines and a disc step on a few lines of some offsets, which
 		// change as they move.
 		{"text 16 pixels over", fixtureURL(t, 256, 256, 0, fixtureColumnText), fixtureURL(t, 256, 256, 0, fixtureShift(fixtureColumnText, -16, -16)), []int{featureBlockArtifacts}},
