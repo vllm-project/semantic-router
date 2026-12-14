@@ -623,6 +623,7 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 		TopP: request.Sampling.TopP, TopK: request.Sampling.TopK, StopSequences: append([]string(nil), request.Sampling.Stop...),
 		ContextManagement: append(json.RawMessage(nil), request.ContextManagement...),
 		Safeguards:        append(json.RawMessage(nil), request.Safeguards...),
+		Watermarking:      request.Watermarking,
 	}
 	var diagnostics llmprotocol.Diagnostics
 	if request.Sampling.MaxOutputTokens == nil {

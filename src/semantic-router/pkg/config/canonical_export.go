@@ -281,6 +281,7 @@ func canonicalProviderModelFromRuntime(
 	}
 	providerModel.UnsupportedCapabilities = append([]string(nil), params.UnsupportedCapabilities...)
 	providerModel.MaxTools = params.MaxTools
+	providerModel.Watermarking = params.Watermarking
 	if params.Catalog == "" {
 		providerModel.ModelFacts = ModelFacts{
 			ParamSize:         params.ParamSize,

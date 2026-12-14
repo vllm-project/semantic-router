@@ -32,7 +32,7 @@ func TestOfficialRequestFieldInventoriesAreClosed(t *testing.T) {
 				"stream_options", "temperature", "tool_choice", "tools", "top_logprobs", "top_p", "user",
 				"verbosity", "web_search_options",
 			),
-			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt"),
+			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt", "watermarking"),
 		},
 		{
 			name: "OpenAI Responses",
@@ -45,7 +45,7 @@ func TestOfficialRequestFieldInventoriesAreClosed(t *testing.T) {
 				"stream_options", "temperature", "text", "tool_choice", "tools", "top_logprobs", "top_p",
 				"truncation", "user",
 			),
-			extensions: fields("auto_store", "client_metadata"),
+			extensions: fields("auto_store", "client_metadata", "watermarking"),
 		},
 		{
 			name: "Anthropic Messages",
@@ -56,7 +56,7 @@ func TestOfficialRequestFieldInventoriesAreClosed(t *testing.T) {
 				"tool_choice", "tools", "top_k", "top_p",
 			),
 			// Claude Code's auto mode sends it for Anthropic's classifier review.
-			extensions: fields("safeguards"),
+			extensions: fields("safeguards", "watermarking"),
 		},
 	}
 
@@ -95,7 +95,7 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 				"prediction", "prompt_cache_options",
 				"safety_identifier", "service_tier", "top_logprobs", "verbosity", "web_search_options",
 			),
-			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt"),
+			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt", "watermarking"),
 			transport:  fields("stream_options"),
 		},
 		{
@@ -113,7 +113,7 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 				"service_tier", "top_logprobs",
 			),
 			transport:  fields("stream_options"),
-			extensions: fields("auto_store"),
+			extensions: fields("auto_store", "watermarking"),
 			// Accepted but never forwarded; decode reports each as a dropped diagnostic.
 			dropped: fields("client_metadata"),
 		},
@@ -125,7 +125,7 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 				"system", "temperature", "thinking", "tool_choice", "tools", "top_k", "top_p",
 			),
 			unsupported: fields("cache_control", "container", "inference_geo", "service_tier"),
-			extensions:  fields("safeguards"),
+			extensions:  fields("safeguards", "watermarking"),
 		},
 	}
 	for _, test := range tests {

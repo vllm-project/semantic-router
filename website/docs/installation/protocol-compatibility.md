@@ -763,6 +763,55 @@ control for every model a decision routes to, list it in the decision's
 [`request_params`](../tutorials/plugin/request-params) `blocked_params`
 instead.
 
+### vLLM text watermarking
+
+vLLM can watermark the text it generates when the server runs with
+`--watermark-config`. A request then asks for it with the top-level field
+`watermarking`: omitted or `true` requests it, and `false` opts out unless
+the server enforces it. The Router cannot discover that server setting, so a
+model declares it:
+
+```yaml
+providers:
+  models:
+    - name: qwen3-marked
+      api_format: chat_completions
+      watermarking: true
+      backend_refs:
+        - name: marked-pool
+          endpoint: marked-server:8000
+          provider: vllm
+```
+
+- **Accepted from every client protocol.** Chat Completions, Responses and
+  Messages requests may carry `watermarking`, and it survives translation
+  between them. `null` counts as omitted; any other non-boolean value fails
+  with HTTP 400.
+- **Sent only to a declaring model.** A request sent to a model that declares
+  `watermarking: true`, as the decision's choice or as a fallback candidate,
+  carries the client's value. Another model receives the request without it.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `watermarking`, with the reason `the selected model does not declare
+  watermarking`. Looper calls do not carry the field and report `Looper
+  calls do not carry watermarking`.
+- **Kept apart in the response cache.** The client's value is part of the
+  cache key, so an answer stored for one value never serves another. A
+  request without the field keeps the key it had before.
+
+`watermarking` is a separate key from `capabilities` on purpose: any entry
+in `capabilities` turns on that model's task-capability checks.
+
+A config that lists `watermarking` in
+[`allow_request_extension_fields`](#request-extension-fields) keeps working
+unchanged: the client's value still reaches a model that does not declare it
+on same-format dispatch, and is dropped with a diagnostic across formats. The
+Router logs a warning at startup that suggests declaring `watermarking: true`
+on the models instead.
+
+The Router only forwards the field. It cannot tell whether an answer was
+watermarked, so enforce watermarking on the server with `enforce` in
+`--watermark-config`.
+
 ### System messages a chat template refuses
 
 A request can carry several system and developer messages. A Chat

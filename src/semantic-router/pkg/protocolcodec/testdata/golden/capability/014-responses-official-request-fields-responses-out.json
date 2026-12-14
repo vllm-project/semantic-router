@@ -685,6 +685,28 @@
           "user": "user-2"
         }
       }
+    },
+    {
+      "name": "watermarking",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "hello",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "model": "routed-model",
+          "watermarking": false
+        }
+      }
     }
   ]
 }
