@@ -137,8 +137,9 @@ func TestDeleteFileDropsAttachmentsOfADeletedStore(t *testing.T) {
 
 	f.deleteFile(t, http.StatusOK)
 	f.requireFileGone(t, f.storeIDs[1:])
-	if listed := f.listFiles(t, f.storeIDs[0]); len(listed) != 0 {
-		t.Fatalf("deleted store %s still lists %+v", f.storeIDs[0], listed)
+	goneStore := serveVectorStoreRoute(f.server.handleListVectorStoreFiles, http.MethodGet, apiStorageVectorStoresPath+"/"+f.storeIDs[0]+"/files", "")
+	if goneStore.Code != http.StatusNotFound || parseErrorResponse(t, goneStore.Body.Bytes()) != "NOT_FOUND" {
+		t.Fatalf("deleted store %s lists files: %d %s", f.storeIDs[0], goneStore.Code, goneStore.Body.String())
 	}
 }
 
@@ -154,6 +155,9 @@ func (f fileDeleteFixture) deleteFile(t *testing.T, status int) *httptest.Respon
 func (f fileDeleteFixture) listFiles(t *testing.T, storeID string) []*vectorstore.VectorStoreFile {
 	t.Helper()
 	listed := serveVectorStoreRoute(f.server.handleListVectorStoreFiles, http.MethodGet, apiStorageVectorStoresPath+"/"+storeID+"/files", "")
+	if listed.Code != http.StatusOK {
+		t.Fatalf("list files of %s: %d %s", storeID, listed.Code, listed.Body.String())
+	}
 	var page objectListResponse[*vectorstore.VectorStoreFile]
 	if err := json.Unmarshal(listed.Body.Bytes(), &page); err != nil {
 		t.Fatalf("list files of %s: %d %s", storeID, listed.Code, listed.Body.String())
