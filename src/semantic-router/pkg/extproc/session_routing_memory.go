@@ -60,7 +60,7 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	if r == nil || r.Config == nil || ctx == nil || !r.Config.RouterLearning.Enabled {
 		return
 	}
-	protection := r.Config.RouterLearning.Protection
+	protection := r.requestProtection(ctx)
 	policy := protection.EffectiveSessionPolicy()
 	if !policy.Enabled || !protection.EffectiveEnabled() {
 		return

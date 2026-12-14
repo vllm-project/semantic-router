@@ -1,14 +1,19 @@
 package extproc
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
@@ -211,4 +216,66 @@ global:
 		`{"model":"vllm-sr/codex","messages":[{"role":"user","content":"look around"}]}`, ctx)
 	require.Nil(t, reply.GetImmediateResponse(), "refused: %s", reply.GetImmediateResponse().GetBody())
 	require.Equal(t, "subagents", ctx.VSRSelectedDecisionName)
+}
+
+// routeGatewayTurn routes messages to vllm-sr/codex under the session
+// x-gw-session names, as routeAgentTurn routes Claude Code's.
+func routeGatewayTurn(t *testing.T, router *OpenAIRouter, messages []map[string]any) agentTurn {
+	t.Helper()
+	body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/codex", "max_tokens": 64, "messages": messages})
+	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, body)
+	require.NoError(t, err)
+	ctx := &RequestContext{
+		TraceContext:    context.Background(),
+		Headers:         map[string]string{"x-gw-session": "gw"},
+		SemanticRequest: &request,
+	}
+	router.resolveIngressEntrypoint(body, ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/codex", extractSignalConversationHistory(&request), ctx)
+	require.NoError(t, err)
+	require.NoError(t, commitAgenticSessionDecision(ctx))
+	return agentTurn{decision: decision, model: model, ctx: ctx}
+}
+
+// The tool-turn hold, the held candidate a ladder moves from, the failover
+// note a new instruction restores and the routing memory all key on the
+// session the entrypoint's identity names, which global identity misses.
+func TestEntrypointProtectionIdentityKeysTheSessionsHoldsAndMemory(t *testing.T) {
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	yaml := strings.Replace(agentSessionConfig("{previous_turns: 2}", `
+        enabled: true
+        hold_decision_on_tool_turns: true
+        session_policy: {enabled: true}
+        identity: {headers: {session: x-claude-code-session-id}}`), "recipes:\n", `entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    default: true
+  - model_names: [vllm-sr/codex]
+    recipe: default
+    protection:
+      identity: {headers: {session: x-gw-session}}
+recipes:
+`, 1)
+	router, decider := agentSessionRouter(t, yaml, "plan", "implement")
+	plan := []map[string]any{agentUserText("Plan the cache migration.")}
+	first := routeGatewayTurn(t, router, plan)
+	require.Equal(t, "strong", first.model)
+	require.NotNil(t, first.ctx.routingMemory, "the session kept no routing memory")
+
+	turn := routeGatewayTurn(t, router, append(plan, agentToolCall("r1", "Read"), agentToolResult("r1", "package cache")))
+	require.Equal(t, 1, decider.calls(), "the tool turn asked the decision model again")
+	require.Equal(t, string(routerLearningActionHoldDecision), turn.protectionAction())
+
+	held, holding := router.protectionHeldCandidate(turn.ctx)
+	require.True(t, holding)
+	require.Equal(t, "strong", held.Model)
+
+	identity, ok := router.protectionIdentity(turn.ctx, router.requestProtection(turn.ctx))
+	require.True(t, ok)
+	owner := config.RoutingNamespaceKey(turn.ctx.Routing.RecipeName(), identity.memoryKey)
+	router.rememberHeldFailover(&sessiontelemetry.SessionDecisionParams{SessionID: owner, DecisionTurn: 1}, config.ModelRef{Model: "strong"}, "fast")
+	routeGatewayTurn(t, router, slices.Concat(plan, []map[string]any{agentAssistantText("Planned."), agentUserText("Now implement it.")}))
+	_, noted := readHeldFailover(heldFailoverKey(owner), time.Hour, time.Now())
+	require.False(t, noted, "the new instruction left the session's failover note")
 }

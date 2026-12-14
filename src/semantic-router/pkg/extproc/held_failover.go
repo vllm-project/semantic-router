@@ -81,7 +81,7 @@ func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecis
 // The session changes hands only from the model the fallback handed it to,
 // and only while the instruction's decision is still its last.
 func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classification.ConversationFacts) {
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if ctx.learningPreview != nil || !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() {
 		return
 	}
