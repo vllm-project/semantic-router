@@ -91,11 +91,18 @@ type Situation struct {
 	Continuity map[string]float64
 	Feedback   map[string]float64
 	Fallback   bool
-	Complexity string
-	Pace       string
+	// FallbackCause is why it fell back, FallbackUnavailable,
+	// FallbackUnanswered or FallbackCue; empty without a fallback.
+	FallbackCause string
+	Complexity    string
+	Pace          string
+	// TaskType is the answer over the kinds of work the instruction asks
+	// for, code, knowledge, writing or other; empty when it was not asked.
+	TaskType map[string]float64
 	// AnotherApproach is an explicit ask for another approach; Interrupted
 	// and Repeated say the user stopped the last answer or sent its
-	// instruction again, which count as a negative answer.
+	// instruction again, verbatim or as a bare re-ask, which count as a
+	// negative answer.
 	AnotherApproach bool
 	Interrupted     bool
 	Repeated        bool
@@ -122,7 +129,10 @@ type Trace struct {
 	Version       int    `json:"version"`
 	Mode          string `json:"mode"`
 	CalibrationID string `json:"calibration_id"`
-	Instruction   int    `json:"instr"`
+	// ValueUSD is what solving the instruction first time is worth, the
+	// value the actions' quality terms are scored with.
+	ValueUSD    float64 `json:"value_usd,omitempty"`
+	Instruction int     `json:"instr"`
 	// Segment is the task the memory put the instruction on, and
 	// OpenerResolved whether the summary the questions read quoted that
 	// task's opening instruction.
@@ -140,7 +150,63 @@ type Trace struct {
 	Rule           string             `json:"rule,omitempty"`
 	Continuity     map[string]float64 `json:"continuity,omitempty"`
 	Feedback       map[string]float64 `json:"feedback,omitempty"`
+	TaskType       map[string]float64 `json:"task_type,omitempty"`
 	Fallback       bool               `json:"fallback,omitempty"`
+	FallbackCause  string             `json:"fallback_cause,omitempty"`
+	// Applied is whether apply mode routed the instruction to the chosen
+	// step, and ApplyReason why it did not.
+	Applied     bool   `json:"applied,omitempty"`
+	ApplyReason string `json:"apply_reason,omitempty"`
+	// Gate is the fresh gate on a new task's first step, on a decision that
+	// turns it on.
+	Gate *GateTrace `json:"fresh_gate,omitempty"`
+}
+
+// GateTrace is what the fresh gate read and decided for an instruction that
+// starts a task, labels and numbers only.
+type GateTrace struct {
+	Mode          string `json:"mode"`
+	CalibrationID string `json:"calibration_id,omitempty"`
+	// Code is whether the instruction is coding work, and TypeSource what
+	// said so: the harness, or the task-type answer, whose P(code) is
+	// PCode; none when neither did.
+	Code       bool    `json:"code"`
+	TypeSource string  `json:"type_source"`
+	Harness    string  `json:"harness,omitempty"`
+	PCode      float64 `json:"p_code"`
+	// Score is P(complexity:easy) + P(role:ask) - P(complexity:hard), and
+	// Pass whether the instruction is coding work that clears Threshold.
+	Score     float64 `json:"score"`
+	Threshold float64 `json:"threshold"`
+	Pass      bool    `json:"pass"`
+	// Model is the step the gate starts the task on, and Applied whether
+	// the request went there; Reason says why apply mode left it.
+	Model   string `json:"model,omitempty"`
+	Applied bool   `json:"applied,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// The fresh gate's sources for coding work.
+const (
+	GateTypeHarness  = "harness"
+	GateTypeQuestion = "question"
+	GateTypeNone     = "none"
+)
+
+// GateScore is the fresh gate's score of an instruction's complexity and
+// role answers.
+func GateScore(complexity, role map[string]float64) float64 {
+	return round(complexity["easy"] + role["ask"] - complexity["hard"])
+}
+
+// StartsTask reports whether an instruction starts a task: the session's
+// first, or one the continuity answer reads as new rather than as going on
+// with the open task.
+func (m *Memory) StartsTask(continuity map[string]float64) bool {
+	if m.Instructions == 0 {
+		return true
+	}
+	return continuity[ContinuityNew] > continuity[ContinuityContinues]+continuity[ContinuityRelated]
 }
 
 // Evidence is what counted for and against the held step.
@@ -166,9 +232,10 @@ type Evidence struct {
 // memory as it stands before the instruction is recorded.
 func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 	trace := Trace{
-		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, Instruction: m.Instructions + 1,
+		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
 		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 	evidence := m.evidence(s, p)
 	trace.Evidence = evidence
@@ -209,6 +276,7 @@ func (m *Memory) Unscored(s Situation) Trace {
 		Version: 1, Mode: "observe", Instruction: m.Instructions + 1,
 		Evidence: m.evidence(s, DefaultParams()), Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 }
 
@@ -225,7 +293,7 @@ func gapPrior(rung, top int) float64 {
 // negative outcomes in the open task, this instruction's negative answer,
 // and the last instruction's tool and test results, interrupt and repeat.
 func (m *Memory) evidence(s Situation, p Params) Evidence {
-	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback["negative-implicit"]}
+	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback[FeedbackNegativeImplicit]}
 	e.Continuing = s.Continuity[ContinuityContinues] + s.Continuity[ContinuityRelated]
 	if len(s.Continuity) == 0 {
 		e.Continuing = 1
@@ -334,10 +402,10 @@ func (m *Memory) choose(trace Trace, s Situation, p Params, e Evidence) (string,
 	// that satisfy it, and keep only when none does.
 	explicit := ""
 	switch {
-	case s.Pace == "faster":
+	case s.Pace == PaceFaster:
 		explicit = "explicit_faster"
 		only(explicit, ActionDown, ActionFresh)
-	case s.Pace == "deeper":
+	case s.Pace == PaceDeeper:
 		explicit = "explicit_deeper"
 		only(explicit, ActionEffortUp, ActionModelUp)
 	case s.AnotherApproach:
@@ -345,7 +413,7 @@ func (m *Memory) choose(trace Trace, s Situation, p Params, e Evidence) (string,
 		only(explicit, ActionNextModel)
 	}
 	newTask := s.Continuity[ContinuityNew] > e.Continuing
-	if !newTask && s.Pace != "faster" {
+	if !newTask && s.Pace != PaceFaster {
 		allowed[ActionDown] = firstRule(allowed[ActionDown], "down_needs_a_reason")
 	}
 	newNegative := e.Negative >= p.MinConfidence || e.ToolFailures > 0 || e.Test == TestFail

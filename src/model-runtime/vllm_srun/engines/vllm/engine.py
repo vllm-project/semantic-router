@@ -31,7 +31,7 @@ INSTALL_HINT = (
     "install the runtime's vllm extra from a repository checkout: "
     "pip install './src/model-runtime[vllm]'"
 )
-ARCHITECTURES = {"qwen3": "Qwen3ForCausalLM"}
+ARCHITECTURES = {"qwen3": "Qwen3ForCausalLM", "qwen3_5_text": "Qwen3_5ForCausalLM"}
 GPU_MEMORY_UTILIZATION = 0.5
 
 
@@ -153,6 +153,7 @@ class VllmEngine(Engine):
         from vllm.v1.executor import Executor
 
         dtype = spec.dtype.autocast or spec.dtype.gpu_weights or spec.dtype.weights
+        target = accelerator.torch_device(device)
         config = EngineArgs(
             model=str(spec.backbone.weight_files[0].parent),
             runner="pooling",
@@ -164,11 +165,13 @@ class VllmEngine(Engine):
             max_model_len=spec.max_input_tokens,
             enable_prefix_caching=False,
             gpu_memory_utilization=GPU_MEMORY_UTILIZATION,
+            additional_config={"compile_cache_device": str(target)},
         ).create_engine_config(UsageContext.ENGINE_CONTEXT)
+        config.device_config.device = target
         llm = LLMEngine(
             vllm_config=config,
             executor_class=Executor.get_class(config),
             log_stats=False,
             multiprocess_mode=False,
         )
-        return VllmModel(llm, spec, accelerator.torch_device(device), device)
+        return VllmModel(llm, spec, target, device)

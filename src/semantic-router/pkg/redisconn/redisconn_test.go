@@ -9,13 +9,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/alicebob/miniredis/v2/server"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
 )
 
 func TestOneServerWithAPasswordFromTheEnvironment(t *testing.T) {
@@ -107,6 +112,79 @@ func TestTheClientFollowsThePrimaryTheSentinelsName(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond)
 }
 
+func TestSentinelCreateDoesNotReplayALostReply(t *testing.T) {
+	primary := miniredis.RunT(t)
+	sentinel := startFakeSentinel(t, "primary", primary.Addr())
+	client, err := NewClient(&config.RedisConnectionConfig{
+		Sentinel: &config.RedisSentinelConfig{MasterName: "primary", Addresses: []string{sentinel.addr()}},
+	}, Options{MaxRetries: 3, Timeout: time.Second})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	var writes atomic.Int32
+	primary.Server().SetPreHook(func(peer *server.Peer, cmd string, args ...string) bool {
+		if cmd == "SET" && writes.Add(1) == 1 {
+			// Apply the create but close the connection before acknowledging it.
+			if setErr := primary.Set(args[0], args[1]); setErr != nil {
+				t.Error(setErr)
+			}
+			peer.Close()
+			return true
+		}
+		return false
+	})
+	err = client.SetNX(t.Context(), "response", "value", time.Minute).Err()
+	require.ErrorIs(t, err, io.EOF)
+	require.EqualValues(t, 1, writes.Load())
+	require.Equal(t, "value", mustGet(t, primary, "response"))
+}
+
+type afterCreateAttempt struct {
+	redis.UniversalClient
+	after func(context.Context, error)
+}
+
+func (c afterCreateAttempt) SetNX(ctx context.Context, key string, value any, expiration time.Duration) *redis.BoolCmd {
+	cmd := c.UniversalClient.SetNX(ctx, key, value, expiration)
+	c.after(ctx, cmd.Err())
+	return cmd
+}
+
+func TestResponseStoreRetriesCreateAfterSentinelDiscovery(t *testing.T) {
+	primary := miniredis.RunT(t)
+	sentinel := startFakeSentinel(t, "primary", primary.Addr())
+	sentinel.offline.Store(true)
+	client, err := NewClient(&config.RedisConnectionConfig{
+		Sentinel: &config.RedisSentinelConfig{MasterName: "primary", Addresses: []string{sentinel.addr()}},
+	}, Options{MaxRetries: -1, Timeout: time.Second})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	attempts := 0
+	var firstDeadline time.Time
+	restoreDiscovery := func(ctx context.Context, err error) {
+		attempts++
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		if attempts == 1 {
+			firstDeadline = deadline
+			require.ErrorContains(t, err, "redis: all sentinels specified in configuration are unreachable")
+			require.Zero(t, primary.CommandCount())
+			sentinel.offline.Store(false)
+		} else {
+			require.Equal(t, firstDeadline, deadline)
+		}
+	}
+	store, err := responsestore.OpenRedisStore(responsestore.StoreConfig{Client: afterCreateAttempt{client, restoreDiscovery}})
+	require.NoError(t, err)
+	const id = "resp_discovery"
+	require.NoError(t, store.StoreResponse(t.Context(), &responseapi.StoredResponse{ID: id}))
+	require.Equal(t, 2, attempts)
+	got, err := store.GetResponse(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, id, got.ID)
+}
+
 // fakeSentinel answers the Sentinel commands go-redis's failover client sends,
 // over RESP2, and announces +switch-master to its subscribers.
 type fakeSentinel struct {
@@ -116,6 +194,7 @@ type fakeSentinel struct {
 	mu       sync.Mutex
 	master   string
 	subs     []net.Conn
+	offline  atomic.Bool
 }
 
 func startFakeSentinel(t *testing.T, name, master string) *fakeSentinel {
@@ -162,6 +241,9 @@ func (s *fakeSentinel) serve(conn net.Conn) {
 		command := strings.ToLower(args[0])
 		switch {
 		case command == "sentinel" && len(args) > 1 && strings.EqualFold(args[1], "get-master-addr-by-name"):
+			if s.offline.Load() {
+				return
+			}
 			s.mu.Lock()
 			host, port, _ := net.SplitHostPort(s.master)
 			s.mu.Unlock()

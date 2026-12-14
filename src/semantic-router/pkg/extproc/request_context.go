@@ -373,6 +373,11 @@ type RequestContext struct {
 	// routingMemory is the request's view of its session's routing memory,
 	// nil when the session policy keeps none for it.
 	routingMemory *routingMemoryRequest
+	// stages times the request's stages for Replay.
+	stages stageClock
+	// routingSignalsRead is whether the request read its signals to route,
+	// not only a held tool turn's guards.
+	routingSignalsRead bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
@@ -385,6 +390,13 @@ type RequestContext struct {
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
+	// failoverAnchor is the model a fallback candidate that answered took the
+	// session's instruction from; anchorRestored the anchor a new instruction
+	// was given back after its vendor cooled down; anchorCoolingDown the
+	// failover note of an instruction kept off its anchor while it cools down.
+	failoverAnchor    *config.ModelRef
+	anchorRestored    *anchorRestore
+	anchorCoolingDown *heldFailover
 
 	// ResponsePath records how the final response was produced, surfaced as the
 	// v0.4 keystone x-vsr-response-path header (one of the headers.ResponsePath*
@@ -438,6 +450,9 @@ type RequestContext struct {
 	// VSRScanCoverage is how much of their input the guard rules that read
 	// it in windows read, by "type:name".
 	VSRScanCoverage map[string]string
+	// VSRSkippedQuestions are the used decision-model questions the request's
+	// signals did not ask, by rule, with why.
+	VSRSkippedQuestions map[string]string
 	// RoutedSignals is the decision engine's view of the request-stage
 	// signals, which the selected decision's response_guard reads once the
 	// model has answered.
@@ -609,8 +624,15 @@ type RequestContext struct {
 	ProtocolDiagnostics      llmprotocol.Diagnostics
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
-	ImmediateProtocolError   *llmprotocol.ProtocolError
-	ImmediateResponseEncoded bool
+	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
+	// call. It is true when that call replayed the envelope's upstream bytes (a
+	// pristine same-format forward or an in-place patch such as the answer
+	// separator trim) rather than rendering a fresh wire body from the neutral
+	// response, so the result may still carry members the wire contract does
+	// not declare.
+	ResponseClientBodyReplayed bool
+	ImmediateProtocolError     *llmprotocol.ProtocolError
+	ImmediateResponseEncoded   bool
 
 	// Masking is the request-scoped placeholder allocator: created on the
 	// first masked dispatch, never persisted, logged or shared (D5).
