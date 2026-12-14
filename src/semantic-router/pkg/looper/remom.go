@@ -359,6 +359,14 @@ func (l *ReMoMLooper) Execute(ctx context.Context, req *Request) (*Response, err
 		return nil, newReMoMPartialExecutionError(err, result)
 	}
 
+	return l.formatReMoMScheduleResult(req, cfg, result)
+}
+
+func (l *ReMoMLooper) formatReMoMScheduleResult(
+	req *Request,
+	cfg *config.ReMoMAlgorithmConfig,
+	result *remomScheduleResult,
+) (*Response, error) {
 	finalResponse, err := selectReMoMFinalResponse(result.allRoundResponses, result.completedFinal)
 	if err != nil {
 		return nil, err

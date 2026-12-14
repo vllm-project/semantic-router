@@ -303,6 +303,14 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 			evidence,
 		), nil
 	}
+	if plan.BufferedResponse != nil {
+		logging.ComponentWarnEvent("extproc", "looper_streaming_buffered_fallback", map[string]interface{}{
+			"request_id": reqCtx.RequestID,
+			"decision":   decision.Name,
+			"algorithm":  decision.Algorithm.Type,
+		})
+		return r.finalizeLooperBufferedResponse(plan.BufferedResponse, decision, originalModel, reqCtx)
+	}
 
 	rawSynthesisBody, err := json.Marshal(plan.SynthesisParams)
 	if err != nil {

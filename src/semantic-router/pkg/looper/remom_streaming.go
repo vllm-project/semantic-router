@@ -117,13 +117,15 @@ func (l *ReMoMLooper) PrepareStreamingSynthesis(
 		return nil, newReMoMPartialExecutionError(err, result)
 	}
 	if len(result.allRoundResponses) != len(cfg.BreadthSchedule) {
-		return nil, newReMoMPartialExecutionError(
-			fmt.Errorf(
-				"remom streaming preparation completed %d/%d intermediate rounds",
-				len(result.allRoundResponses), len(cfg.BreadthSchedule),
-			),
-			result,
-		)
+		// on_error: skip deliberately ends the schedule after a failed later
+		// round and serves the best prior answer. Preserve that established
+		// success contract instead of turning streaming eligibility into a 502
+		// or dispatching a new synthesis call the buffered path would not make.
+		fallback, fallbackErr := l.formatReMoMScheduleResult(req, cfg, result)
+		if fallbackErr != nil {
+			return nil, newReMoMPartialExecutionError(fallbackErr, result)
+		}
+		return &StreamingSynthesisPlan{BufferedResponse: fallback}, nil
 	}
 
 	finalMessages, err := l.prepareReMoMRoundMessages(

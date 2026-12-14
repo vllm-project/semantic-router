@@ -9,7 +9,11 @@ import (
 // StreamingSynthesisPlan contains the prepared parameters and intermediate
 // evidence needed to dispatch a native streaming final stage through Envoy.
 type StreamingSynthesisPlan struct {
-	SynthesisParams   *openai.ChatCompletionNewParams
+	SynthesisParams *openai.ChatCompletionNewParams
+	// BufferedResponse is set when preparation reaches an algorithm-defined
+	// successful fallback with no final stage left to dispatch. Callers must
+	// serve it directly and must not repeat the already-paid intermediate work.
+	BufferedResponse  *Response
 	TargetModel       string               // Upstream model target for dispatch
 	IntermediateUsage TokenUsage           // Aggregated usage from intermediate stages (panel + analysis)
 	Trace             any                  // Intermediate execution evidence for replay (e.g., *FusionTrace, *workflowTrace, []RoundResponse)
