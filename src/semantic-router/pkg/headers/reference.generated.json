@@ -1342,7 +1342,7 @@
     {
       "key": "system_prompt",
       "owner": "system_prompt",
-      "doc": "Present when a `system_prompt` plugin injected text into the request."
+      "doc": "Present when a `system_prompt` plugin injected text into the request, with `source=model_ref` when the prompt came from the dispatched model's `modelRefs` entry."
     },
     {
       "key": "cache_similarity",

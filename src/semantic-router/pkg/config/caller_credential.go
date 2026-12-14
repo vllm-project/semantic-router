@@ -130,8 +130,24 @@ func (c *RouterConfig) validateCallerDecision(path string, decision Decision) er
 	if ResponseCachePluginOf(decision.DeclaredPlugins()) != nil {
 		return fmt.Errorf("%s.plugins: response_cache keeps answers for other requests, and %s takes the caller's login; remove response_cache", path, caller)
 	}
-	if prompt := decision.GetSystemPromptConfig(); prompt.IsEnabled() {
+	if prompt := decisionCallerPrompt(decision); prompt.IsEnabled() {
 		return fmt.Errorf("%s.plugins: system_prompt (mode %s) puts a system message before the client's own, which the provider refuses on a person's login (Anthropic answers 429, ChatGPT's Codex backend 400); %s takes the caller's login, remove system_prompt", path, prompt.EffectiveMode(), caller)
+	}
+	return nil
+}
+
+// decisionCallerPrompt is an enabled system prompt one of the decision's
+// models receives: its own model ref's, merged over the decision's plugin,
+// or the plugin, for a decision that names no model. nil when none is.
+func decisionCallerPrompt(decision Decision) *SystemPromptPluginConfig {
+	prompt := SystemPromptPluginOf(decision.Plugins)
+	if len(decision.ModelRefs) == 0 {
+		return prompt
+	}
+	for i := range decision.ModelRefs {
+		if own := CandidateSystemPrompt(prompt, &decision.ModelRefs[i]); own.IsEnabled() {
+			return own
+		}
 	}
 	return nil
 }

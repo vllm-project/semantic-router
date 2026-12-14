@@ -20,7 +20,14 @@ import (
 // that decision, and notes no failover for its own instruction. A retry of
 // the routed model that answered is no fallback: the session stays put.
 func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fallbackCandidate) {
-	if ctx == nil || candidate == nil || candidate.dispatch == nil || retriesRoutedModel(ctx, candidate.model) {
+	if ctx == nil || candidate == nil || candidate.dispatch == nil {
+		return
+	}
+	if ctx.VSRSelectedDecision.HasModelSystemPrompts() {
+		ctx.systemPromptApplied = candidate.systemPrompt
+		ctx.VSRInjectedSystemPrompt = candidate.systemPrompt != nil
+	}
+	if retriesRoutedModel(ctx, candidate.model) {
 		return
 	}
 	if ctx.routingMemory != nil {

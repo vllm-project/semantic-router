@@ -17,6 +17,8 @@ type dispatchCandidate struct {
 	alternate     *providerDispatch
 	view          *RequestContext
 	fallbackInput *llmprotocol.Request
+	// fallbackPrompt is the system prompt fallbackInput carries.
+	fallbackPrompt *appliedSystemPrompt
 }
 
 func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *RequestContext) (dispatchCandidate, dispatchAdmission, error) {
@@ -26,6 +28,8 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 	}
 	base := *ctx
 	var fallbackInput *llmprotocol.Request
+	// The inputs below carry the primary's system prompt.
+	fallbackPrompt := ctx.systemPromptApplied
 	if dispatch.compressionPending && len(ctx.VSREligibleModelRefs) > 1 {
 		// Keep the input before candidate-specific compression and masking.
 		request, err := cloneSemanticRequestForReplay(ctx.SemanticRequest)
@@ -50,7 +54,7 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 	missingCompressionBudget := dispatch.compressionPending && errors.Is(err, selection.ErrNoEligibleCandidates)
 	crowded := err == nil && r.crowdsOutputLimit(ctx, admission)
 	if !isDispatchBudgetError(err) && !missingCompressionBudget && !crowded {
-		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput}, admission, err
+		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput, fallbackPrompt: fallbackPrompt}, admission, err
 	}
 	if cancellation := selectionRequestContext(ctx).Err(); cancellation != nil {
 		return dispatchCandidate{request: prepared}, admission, cancellation
@@ -64,9 +68,9 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 	if crowded && (otherErr != nil || other.alternate == nil || r.crowdsOutputLimit(other.view, otherAdmission)) {
 		// No other model holds the whole limit either, and a move would write
 		// the prompt to another cache.
-		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput}, admission, nil
+		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput, fallbackPrompt: fallbackPrompt}, admission, nil
 	}
-	other.fallbackInput = fallbackInput
+	other.fallbackInput, other.fallbackPrompt = fallbackInput, fallbackPrompt
 	return other, otherAdmission, otherErr
 }
 
@@ -112,6 +116,13 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 		dispatch.restoreCaller(request)
 		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
 		r.applyDispatchReasoning(request, alternate, &view)
+		// The request carries the primary's system prompt; this candidate's
+		// model ref may set another.
+		systemPrompt, promptErr := r.swapCandidateSystemPrompt(&view, request, base.systemPromptApplied, model)
+		if promptErr != nil {
+			return dispatchCandidate{}, admission, promptErr
+		}
+		view.systemPromptApplied = systemPrompt
 		if _, policyErr := pluginruntime.ApplyRequestParams(request, r.dispatchRequestParams(&view)); policyErr != nil {
 			return dispatchCandidate{}, admission, policyErr
 		}
@@ -182,6 +193,10 @@ func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, ca
 	bindProviderRequest(ctx, alternate, view.SemanticRequest)
 	ctx.responseGroundingRequest = view.responseGroundingRequest
 	ctx.Masking = view.Masking
+	if ctx.VSRSelectedDecision.HasModelSystemPrompts() {
+		ctx.systemPromptApplied = view.systemPromptApplied
+		ctx.VSRInjectedSystemPrompt = view.systemPromptApplied != nil
+	}
 	ctx.projectionObservations = view.projectionObservations
 	ctx.structuredOutputPass, ctx.ProtocolDiagnostics = view.structuredOutputPass, view.ProtocolDiagnostics
 	ctx.VSRReasoningMode, ctx.VSRReasoningReason = view.VSRReasoningMode, view.VSRReasoningReason

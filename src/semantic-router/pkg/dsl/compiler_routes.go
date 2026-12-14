@@ -93,6 +93,14 @@ func (c *Compiler) appendModelRef(decision *config.Decision, m *ModelRef) {
 	if m.ReasoningDescription != "" {
 		ref.ReasoningDescription = m.ReasoningDescription
 	}
+	if prompt := m.SystemPrompt; prompt != nil {
+		if prompt.Text == "" && prompt.Mode == "" && prompt.Enabled == nil {
+			c.addError(m.Pos, "MODEL %q: system_prompt takes a string, system_prompt_mode a string and system_prompt_enabled a boolean", m.Model)
+		}
+		ref.SystemPrompt = &config.SystemPromptPluginConfig{
+			Enabled: prompt.Enabled, SystemPrompt: prompt.Text, Mode: prompt.Mode,
+		}
+	}
 	decision.ModelRefs = append(decision.ModelRefs, ref)
 
 	// Populate model_config for route-local model metadata fields.
@@ -127,6 +135,9 @@ func (c *Compiler) compileCandidateIteration(iter *CandidateIterationDecl) confi
 		Source:   iter.Source,
 	}
 	for _, model := range iter.Models {
+		if model.SystemPrompt != nil {
+			c.addError(model.Pos, "FOR model %q: system_prompt options set the prompt of a ROUTE's MODEL; drop them here", model.Model)
+		}
 		ref := config.ModelRef{
 			Model:    model.Model,
 			LoRAName: model.LoRA,

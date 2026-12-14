@@ -114,6 +114,25 @@ def test_ladder_keys_survive_the_cli():
         ModelRef(model="mid-a", rung=-1)
 
 
+def test_model_ref_system_prompt_survives_the_cli():
+    ref = ModelRef(
+        model="qwen3-coder",
+        system_prompt={
+            "system_prompt": "Answer with a unified diff only.",
+            "mode": "insert",
+        },
+    )
+    assert ref.model_dump(exclude_none=True) == {
+        "model": "qwen3-coder",
+        "system_prompt": {
+            "system_prompt": "Answer with a unified diff only.",
+            "mode": "insert",
+        },
+    }
+    with pytest.raises(ValueError, match="mode"):
+        ModelRef(model="qwen3-coder", system_prompt={"mode": "append"})
+
+
 def test_unknown_policy_literal_matches_allowed_values():
     assert get_args(UnknownPolicy) == UNKNOWN_POLICY_VALUES
     assert UNKNOWN_POLICY_VALUES == ("no_match", "match", "fail_request")

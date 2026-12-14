@@ -219,6 +219,9 @@ func optionShape(v *Val, key string) bool {
 		return v.Int != nil || v.Float != nil
 	case "rung":
 		return v.Int != nil
+	case "system_prompt", "system_prompt_mode", "system_prompt_enabled":
+		// The compiler checks these with the MODEL's own message.
+		return true
 	}
 	return false
 }
@@ -228,6 +231,7 @@ var routeOptionKeys = map[string]bool{"description": true, "on_unknown": true}
 var modelOptionKeys = map[string]bool{
 	"reasoning": true, "effort": true, "mode": true, "reasoning_description": true,
 	"lora": true, "param_size": true, "weight": true, "rung": true,
+	"system_prompt": true, "system_prompt_mode": true, "system_prompt_enabled": true,
 }
 
 // optionErrors reports a modifier whose key is not read or whose value cannot
@@ -672,9 +676,27 @@ func rawToModelRef(r *rawModelRef) *ModelRef {
 			if v.Int != nil {
 				m.Rung = *v.Int
 			}
+		case "system_prompt", "system_prompt_mode", "system_prompt_enabled":
+			applyModelSystemPromptOption(m, opt.Key, v)
 		}
 	}
 	return m
+}
+
+// applyModelSystemPromptOption sets one of a model's system_prompt options.
+func applyModelSystemPromptOption(m *ModelRef, key string, v *Val) {
+	if m.SystemPrompt == nil {
+		m.SystemPrompt = &ModelSystemPrompt{}
+	}
+	switch {
+	case key == "system_prompt" && v.Str != nil:
+		m.SystemPrompt.Text = unquote(*v.Str)
+	case key == "system_prompt_mode" && v.Str != nil:
+		m.SystemPrompt.Mode = unquote(*v.Str)
+	case key == "system_prompt_enabled" && v.Bool != nil:
+		enabled := *v.Bool == "true"
+		m.SystemPrompt.Enabled = &enabled
+	}
 }
 
 // ---------- Boolean Expression Conversion ----------

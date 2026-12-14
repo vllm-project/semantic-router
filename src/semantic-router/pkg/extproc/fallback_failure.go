@@ -224,7 +224,7 @@ func (r *OpenAIRouter) fallbackWindowSkip(ctx *RequestContext, ref *config.Model
 	if window <= 0 {
 		return nil
 	}
-	if tokens, kind, ok := r.cachedContextTokens(ctx, ctx.VSRSelectedDecision, ref.Model); ok && r.bandVerdict(window, tokens, kind) == contextExceeds {
+	if tokens, kind, ok := r.cachedContextTokens(ctx, candidatePromptDecision(ctx.VSRSelectedDecision, candidateModelIdentity(*ref)), ref.Model); ok && r.bandVerdict(window, tokens, kind) == contextExceeds {
 		return &contextLengthError{window: window, tokens: tokens, kind: kind, scope: fmt.Sprintf("fallback candidate %q", candidateModelIdentity(*ref))}
 	}
 	return nil
