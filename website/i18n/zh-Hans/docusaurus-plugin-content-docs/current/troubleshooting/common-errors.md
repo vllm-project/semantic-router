@@ -5,7 +5,7 @@ sidebar_label: 常见错误
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/troubleshooting/common-errors.md"
-  outdated: false
+  outdated: true
 ---
 
 # 常见错误
