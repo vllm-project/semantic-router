@@ -315,6 +315,11 @@ func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Reques
 	}
 	if json.Unmarshal(sourceBody, &wire) == nil {
 		items := parseResponseAPIInputItems(wire.Input)
+		// Omitted means no top-level instructions: the decoded request's
+		// instruction blocks then hold only leading input items, listed above.
+		if len(wire.Instructions) == 0 {
+			return items, "", false
+		}
 		var instructions string
 		if json.Unmarshal(wire.Instructions, &instructions) == nil {
 			return items, instructions, !bytes.Equal(bytes.TrimSpace(wire.Instructions), []byte("null"))
