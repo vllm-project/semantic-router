@@ -17,6 +17,7 @@ const (
 var gatewayResources = []string{
 	"e2e/profiles/looper/manifests/backend.yaml",
 	"deploy/kubernetes/routing-strategies/aigw-resources/gwapi-resources.yaml",
+	"e2e/profiles/looper/manifests/responses-route.yaml",
 }
 
 // Profile validates deterministic Looper algorithm contracts.
@@ -77,6 +78,8 @@ func (p *Profile) GetTestCases() []string {
 		"looper-fusion-streaming-replay-accounting",
 		"looper-streaming-buffered-fallbacks",
 		"looper-fusion-streaming-cancellation",
+		"looper-fusion-streaming-responses",
+		"looper-fusion-streaming-responses-cancellation",
 	}
 }
 

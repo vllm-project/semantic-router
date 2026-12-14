@@ -194,11 +194,12 @@ func (buffers *semanticStreamBuffers) recordError(ctx *RequestContext, err error
 }
 
 // bridgeBufferedResponsesBody renders a buffered provider answer as the event
-// stream the client asked for. A provider may ignore stream:true and reply with
-// one JSON object; that body carries no data: line for the SSE decoder, so the
-// forced streaming path would drop every byte and report stream_incomplete. The
-// neutral response is decoded and re-emitted through the same encoder synthetic
-// producers and cache replay use.
+// stream the provider would have sent, for a Responses client that asked for a
+// stream; the client stream then translates it. A provider may ignore
+// stream:true and reply with one JSON object; that body carries no data: line
+// for the SSE decoder, so the forced streaming path would drop every byte and
+// report stream_incomplete. The neutral response is decoded and re-emitted
+// through the same encoder synthetic producers and cache replay use.
 //
 // It only applies to a body the provider did not send as SSE, and only once the
 // body is complete: the header phase keeps such an answer out of streamed reads
@@ -219,22 +220,28 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) || !json.Valid(body) {
 		return nil, false
 	}
+	source, _ := responseWireFormats(ctx)
 	var probe struct {
 		Object string `json:"object"`
 	}
-	if err := json.Unmarshal(body, &probe); err != nil || probe.Object != "response" {
+	if err := json.Unmarshal(body, &probe); err != nil || probe.Object != bufferedStreamObject(ctx, source) {
 		return nil, false
 	}
 	engine, err := r.protocolEngineForBackend(ctx)
 	if err != nil {
 		return nil, false
 	}
-	source, target := responseWireFormats(ctx)
 	response, _, diagnostics, err := engine.DecodeResponse(source, body)
 	if err != nil {
 		return nil, false
 	}
-	frames, encoded, err := engine.EncodeResponseStream(target, response, responseStreamContext(ctx, source, target))
+	// The frames stand in for the provider's own stream, which the client
+	// stream then translates like any other. That stream carries the usage the
+	// Router asks a Chat backend for.
+	streamContext := responseStreamContext(ctx, source, source)
+	includeUsage := true
+	streamContext.Options.IncludeUsage = &includeUsage
+	frames, encoded, err := engine.EncodeResponseStream(source, response, streamContext)
 	if err != nil || len(frames) == 0 {
 		return nil, false
 	}
@@ -242,6 +249,16 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	// the buffered path's diagnostics are recorded here.
 	observeProtocolStream(ctx, nil, append(diagnostics, encoded...))
 	return frames, true
+}
+
+// bufferedStreamObject is the object a provider that ignored stream: true
+// answers with: a Responses object, or a Chat completion from the Chat backend
+// of a Looper stage streamed to a Responses client.
+func bufferedStreamObject(ctx *RequestContext, source llmprotocol.WireFormat) string {
+	if ctx.LooperStreamingActive && source == llmprotocol.OpenAIChatV1 {
+		return "chat.completion"
+	}
+	return "response"
 }
 
 // encodeGzip encodes frames under the coding the client's content-encoding
@@ -401,7 +418,9 @@ func responseStreamContext(
 		Options:     clientStreamOptions(ctx),
 		PublicModel: ctx.RequestModel, ResponseRender: responseObjectRender(ctx),
 		// The model the upstream reports, as buffered and same-format replies pass it through.
-		PreferProviderModel: true,
+		// A Looper stage streamed to a Responses client names the requested model,
+		// as Chat's public stream filter does.
+		PreferProviderModel: !ctx.LooperStreamingActive || target != llmprotocol.OpenAIResponsesV1,
 	}
 	if responseID := responseObjectPublicID(ctx); responseID != "" {
 		streamContext.ResponseID = responseID
