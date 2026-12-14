@@ -142,6 +142,11 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 		r.finishNativeFallbackResponse(ctx, "policy_blocked")
 	}
 	plan.commit()
+	if plan.blocked == nil {
+		if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+			return unavailable, plan.finalBody, nil
+		}
+	}
 	return plan.blocked, plan.finalBody, plan.headerOptions()
 }
 

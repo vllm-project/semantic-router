@@ -658,6 +658,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	// after the final public wire and the attempt itself are accepted.
 	r.settleFallbackCandidateUsage(ctx, attemptDuration)
 	policyPlan.commit()
+	if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+		return unavailable, evalResult, nil
+	}
 	policyHeaders := policyPlan.headerOptions()
 
 	metrics.RecordModelRouting(primaryModel, candidateModel)
