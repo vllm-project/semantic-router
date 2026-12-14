@@ -25,8 +25,8 @@ func TestValkeyIndexInspectionPreservesPermissionError(t *testing.T) {
 	_, err := cache.client.CustomCommand(ctx, []string{"ACL", "SETUSER", username, "on", ">" + password, "~*", "+@all", "-ft.info", "-ft.create"})
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := cache.client.CustomCommand(context.Background(), []string{"ACL", "DELUSER", username})
-		assert.NoError(t, err)
+		_, cleanupErr := cache.client.CustomCommand(context.Background(), []string{"ACL", "DELUSER", username})
+		assert.NoError(t, cleanupErr)
 	})
 	host, port := valkeyIntegrationAddr()
 	restricted, err := glide.NewClient(glideconfig.NewClientConfiguration().
@@ -40,10 +40,10 @@ func TestValkeyIndexInspectionPreservesPermissionError(t *testing.T) {
 			cfg.Development.AutoCreateIndex = auto
 			cfg.Development.DropIndexOnStartup = false
 			subject := &ValkeyCache{client: restricted, config: &cfg, indexName: cache.indexName}
-			err := subject.initializeIndex()
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "FT.INFO")
-			assert.Contains(t, err.Error(), "has no permissions")
+			inspectErr := subject.initializeIndex()
+			require.Error(t, inspectErr)
+			assert.Contains(t, inspectErr.Error(), "FT.INFO")
+			assert.Contains(t, inspectErr.Error(), "has no permissions")
 		})
 	}
 	entries, err := cache.client.CustomCommand(ctx, []string{"ACL", "LOG"})
