@@ -19,6 +19,11 @@ const (
 	ConfigSourceKubernetes ConfigSource = "kubernetes"
 )
 
+// SupportedConfigSources lists the values global.router.config_source accepts.
+func SupportedConfigSources() []string {
+	return []string{string(ConfigSourceFile), string(ConfigSourceKubernetes)}
+}
+
 // Signal type constants for rule conditions.
 const (
 	SignalTypeKeyword       = "keyword"
