@@ -23049,6 +23049,22 @@
                                           },
                                           "rung": {
                                             "type": "integer"
+                                          },
+                                          "system_prompt": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "enabled": {
+                                                "nullable": true,
+                                                "type": "boolean"
+                                              },
+                                              "mode": {
+                                                "type": "string"
+                                              },
+                                              "system_prompt": {
+                                                "type": "string"
+                                              }
+                                            }
                                           }
                                         },
                                         "required": [
@@ -23097,6 +23113,22 @@
                                                 },
                                                 "rung": {
                                                   "type": "integer"
+                                                },
+                                                "system_prompt": {
+                                                  "nullable": true,
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "enabled": {
+                                                      "nullable": true,
+                                                      "type": "boolean"
+                                                    },
+                                                    "mode": {
+                                                      "type": "string"
+                                                    },
+                                                    "system_prompt": {
+                                                      "type": "string"
+                                                    }
+                                                  }
                                                 }
                                               },
                                               "required": [
@@ -23184,6 +23216,22 @@
                                           },
                                           "rung": {
                                             "type": "integer"
+                                          },
+                                          "system_prompt": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "enabled": {
+                                                "nullable": true,
+                                                "type": "boolean"
+                                              },
+                                              "mode": {
+                                                "type": "string"
+                                              },
+                                              "system_prompt": {
+                                                "type": "string"
+                                              }
+                                            }
                                           }
                                         },
                                         "required": [
@@ -23239,6 +23287,22 @@
                                         },
                                         "rung": {
                                           "type": "integer"
+                                        },
+                                        "system_prompt": {
+                                          "nullable": true,
+                                          "type": "object",
+                                          "properties": {
+                                            "enabled": {
+                                              "nullable": true,
+                                              "type": "boolean"
+                                            },
+                                            "mode": {
+                                              "type": "string"
+                                            },
+                                            "system_prompt": {
+                                              "type": "string"
+                                            }
+                                          }
                                         }
                                       },
                                       "required": [
@@ -23297,6 +23361,22 @@
                                                   },
                                                   "rung": {
                                                     "type": "integer"
+                                                  },
+                                                  "system_prompt": {
+                                                    "nullable": true,
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "enabled": {
+                                                        "nullable": true,
+                                                        "type": "boolean"
+                                                      },
+                                                      "mode": {
+                                                        "type": "string"
+                                                      },
+                                                      "system_prompt": {
+                                                        "type": "string"
+                                                      }
+                                                    }
                                                   }
                                                 },
                                                 "required": [
@@ -31381,6 +31461,22 @@
                                     },
                                     "rung": {
                                       "type": "integer"
+                                    },
+                                    "system_prompt": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "enabled": {
+                                          "nullable": true,
+                                          "type": "boolean"
+                                        },
+                                        "mode": {
+                                          "type": "string"
+                                        },
+                                        "system_prompt": {
+                                          "type": "string"
+                                        }
+                                      }
                                     }
                                   },
                                   "required": [
@@ -31429,6 +31525,22 @@
                                           },
                                           "rung": {
                                             "type": "integer"
+                                          },
+                                          "system_prompt": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "enabled": {
+                                                "nullable": true,
+                                                "type": "boolean"
+                                              },
+                                              "mode": {
+                                                "type": "string"
+                                              },
+                                              "system_prompt": {
+                                                "type": "string"
+                                              }
+                                            }
                                           }
                                         },
                                         "required": [
@@ -31516,6 +31628,22 @@
                                     },
                                     "rung": {
                                       "type": "integer"
+                                    },
+                                    "system_prompt": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "enabled": {
+                                          "nullable": true,
+                                          "type": "boolean"
+                                        },
+                                        "mode": {
+                                          "type": "string"
+                                        },
+                                        "system_prompt": {
+                                          "type": "string"
+                                        }
+                                      }
                                     }
                                   },
                                   "required": [
@@ -31571,6 +31699,22 @@
                                   },
                                   "rung": {
                                     "type": "integer"
+                                  },
+                                  "system_prompt": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "enabled": {
+                                        "nullable": true,
+                                        "type": "boolean"
+                                      },
+                                      "mode": {
+                                        "type": "string"
+                                      },
+                                      "system_prompt": {
+                                        "type": "string"
+                                      }
+                                    }
                                   }
                                 },
                                 "required": [
@@ -31629,6 +31773,22 @@
                                             },
                                             "rung": {
                                               "type": "integer"
+                                            },
+                                            "system_prompt": {
+                                              "nullable": true,
+                                              "type": "object",
+                                              "properties": {
+                                                "enabled": {
+                                                  "nullable": true,
+                                                  "type": "boolean"
+                                                },
+                                                "mode": {
+                                                  "type": "string"
+                                                },
+                                                "system_prompt": {
+                                                  "type": "string"
+                                                }
+                                              }
                                             }
                                           },
                                           "required": [
@@ -42471,6 +42631,22 @@
                                 },
                                 "rung": {
                                   "type": "integer"
+                                },
+                                "system_prompt": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "enabled": {
+                                      "nullable": true,
+                                      "type": "boolean"
+                                    },
+                                    "mode": {
+                                      "type": "string"
+                                    },
+                                    "system_prompt": {
+                                      "type": "string"
+                                    }
+                                  }
                                 }
                               },
                               "required": [
@@ -42519,6 +42695,22 @@
                                       },
                                       "rung": {
                                         "type": "integer"
+                                      },
+                                      "system_prompt": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "properties": {
+                                          "enabled": {
+                                            "nullable": true,
+                                            "type": "boolean"
+                                          },
+                                          "mode": {
+                                            "type": "string"
+                                          },
+                                          "system_prompt": {
+                                            "type": "string"
+                                          }
+                                        }
                                       }
                                     },
                                     "required": [
@@ -42606,6 +42798,22 @@
                                 },
                                 "rung": {
                                   "type": "integer"
+                                },
+                                "system_prompt": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "enabled": {
+                                      "nullable": true,
+                                      "type": "boolean"
+                                    },
+                                    "mode": {
+                                      "type": "string"
+                                    },
+                                    "system_prompt": {
+                                      "type": "string"
+                                    }
+                                  }
                                 }
                               },
                               "required": [
@@ -42661,6 +42869,22 @@
                               },
                               "rung": {
                                 "type": "integer"
+                              },
+                              "system_prompt": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "enabled": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "mode": {
+                                    "type": "string"
+                                  },
+                                  "system_prompt": {
+                                    "type": "string"
+                                  }
+                                }
                               }
                             },
                             "required": [
@@ -42719,6 +42943,22 @@
                                         },
                                         "rung": {
                                           "type": "integer"
+                                        },
+                                        "system_prompt": {
+                                          "nullable": true,
+                                          "type": "object",
+                                          "properties": {
+                                            "enabled": {
+                                              "nullable": true,
+                                              "type": "boolean"
+                                            },
+                                            "mode": {
+                                              "type": "string"
+                                            },
+                                            "system_prompt": {
+                                              "type": "string"
+                                            }
+                                          }
                                         }
                                       },
                                       "required": [
@@ -44283,6 +44523,22 @@
                                     },
                                     "rung": {
                                       "type": "integer"
+                                    },
+                                    "system_prompt": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "enabled": {
+                                          "nullable": true,
+                                          "type": "boolean"
+                                        },
+                                        "mode": {
+                                          "type": "string"
+                                        },
+                                        "system_prompt": {
+                                          "type": "string"
+                                        }
+                                      }
                                     }
                                   },
                                   "required": [
@@ -44331,6 +44587,22 @@
                                           },
                                           "rung": {
                                             "type": "integer"
+                                          },
+                                          "system_prompt": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "enabled": {
+                                                "nullable": true,
+                                                "type": "boolean"
+                                              },
+                                              "mode": {
+                                                "type": "string"
+                                              },
+                                              "system_prompt": {
+                                                "type": "string"
+                                              }
+                                            }
                                           }
                                         },
                                         "required": [
@@ -44418,6 +44690,22 @@
                                     },
                                     "rung": {
                                       "type": "integer"
+                                    },
+                                    "system_prompt": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "enabled": {
+                                          "nullable": true,
+                                          "type": "boolean"
+                                        },
+                                        "mode": {
+                                          "type": "string"
+                                        },
+                                        "system_prompt": {
+                                          "type": "string"
+                                        }
+                                      }
                                     }
                                   },
                                   "required": [
@@ -44473,6 +44761,22 @@
                                   },
                                   "rung": {
                                     "type": "integer"
+                                  },
+                                  "system_prompt": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "enabled": {
+                                        "nullable": true,
+                                        "type": "boolean"
+                                      },
+                                      "mode": {
+                                        "type": "string"
+                                      },
+                                      "system_prompt": {
+                                        "type": "string"
+                                      }
+                                    }
                                   }
                                 },
                                 "required": [
@@ -44531,6 +44835,22 @@
                                             },
                                             "rung": {
                                               "type": "integer"
+                                            },
+                                            "system_prompt": {
+                                              "nullable": true,
+                                              "type": "object",
+                                              "properties": {
+                                                "enabled": {
+                                                  "nullable": true,
+                                                  "type": "boolean"
+                                                },
+                                                "mode": {
+                                                  "type": "string"
+                                                },
+                                                "system_prompt": {
+                                                  "type": "string"
+                                                }
+                                              }
                                             }
                                           },
                                           "required": [
