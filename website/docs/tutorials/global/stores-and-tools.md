@@ -192,8 +192,13 @@ decisions:
 | `hybrid_mode` | `weighted`, `rrf` (exact, lowercase) | `weighted` |
 | `reflection.algorithm` | `heuristic`, `noop` | `heuristic` |
 
-`hybrid_mode` takes effect only with `hybrid_search: true`. Older configs that
-use `hybrid_mode: rerank` or `algorithm: recency_semantic` fail at startup.
+`hybrid_mode` takes effect only with `hybrid_search: true`. In `rrf` mode,
+equal scores from one retriever share a rank. For example, if two memories
+tie for first, the next ranks third. The router breaks ties in the combined
+score by memory ID before applying the result limit.
+
+Older configs that use `hybrid_mode: rerank` or `algorithm: recency_semantic`
+fail at startup.
 Replace them with `weighted` and `heuristic`, which is how those values
 already ran.
 
