@@ -182,7 +182,9 @@ export function writeRequestFilters(
           ? 'hide'
           : ''
         : String(value ?? '')
-    if (!text || (key !== 'range' && text === 'all')) next.delete(name)
+    // 'all' clears an enum filter such as cache, but it is literal text in the
+    // free-text search term, so q=all stays in the URL.
+    if (!text || (key !== 'range' && key !== 'search' && text === 'all')) next.delete(name)
     else next.set(name, text)
   }
   const range = next.get('range')
