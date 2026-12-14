@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mockAuthenticatedAppShell } from './support/auth'
 
-// Agent runs as the router files them: a Claude Code session whose main agent
+// Sessions as the router files them: a Claude Code session whose main agent
 // started an Explore subagent, compacted, read a picture and was refused once
 // by the guard; a Cursor conversation the router keyed by how it starts, with a
 // request for one of Cursor's own models; and an OpenClaw session.
@@ -289,7 +289,7 @@ test('filters the session list, pager and harness signals by model', async ({ pa
   await setup(page, [...runs, ...extraRuns], [...records, ...extraRecords])
   await page.goto('/observe/requests?view=sessions&range=all')
 
-  const sessions = page.getByRole('region', { name: 'Sessions' })
+  const sessions = page.getByRole('region', { name: 'Requests by session' })
   const signals = sessions.getByRole('table', { name: 'Signals by harness' })
   await sessions.getByRole('button', { name: 'Next page' }).click()
   await expect(sessions.getByText('26–26 of 26 sessions')).toBeVisible()
@@ -321,7 +321,7 @@ test('shows sessions as a tree of agents and turns with the shared agent events'
   await setup(page)
   await page.goto('/observe/requests?view=sessions')
 
-  const sessions = page.getByRole('region', { name: 'Sessions' })
+  const sessions = page.getByRole('region', { name: 'Requests by session' })
   const claude = sessions.locator(`[data-session="${CLAUDE}"]`)
   await expect(claude).toContainText('Fix the failing mean test')
   await expect(claude.getByRole('img', { name: 'Claude Code' })).toBeVisible()

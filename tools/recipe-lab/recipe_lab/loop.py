@@ -16,15 +16,18 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.first_tool_action import first_tool_edit
-from recipe_lab.actions.window_action import apply_window, load_space
+from recipe_lab.actions.priority_action import apply_priority
+from recipe_lab.actions.projection_action import apply_projection
+from recipe_lab.actions.semantic_space import apply_semantic
+from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
 from recipe_lab.core.loop_evidence import (
     HTTP_OK,
     FrozenSplitMismatchError,
     InvalidExecutionError,
     check,
     check_client,
-    check_runtime_result,
     check_termination,
     digest,
     packet_split,
@@ -113,7 +116,8 @@ class Ledger:
         raise ValueError(f"unknown measurement: {ident}")
 
 
-def verify(row):
+def verify_evidence(row):
+    """Check hashes, frozen allocation and recorded runtime evidence."""
     # Check the original allocation before inspecting or returning case outcomes.
     for name, expected in row["evidence"].items():
         path = Path(name)
@@ -121,9 +125,6 @@ def verify(row):
             raw = path.read_bytes()
             check(digest(raw) == expected, f"evidence changed: {path}")
             packet_split(json.loads(raw), row["split"])
-    # Legacy measurements already retained DSH's terminal reason in each case.
-    for case, outcome in row["cases"].items():
-        check_termination(outcome["termination"], case)
     for name, expected in row["evidence"].items():
         path = Path(name)
         if path.name == "frozen.json":
@@ -131,7 +132,17 @@ def verify(row):
         raw = path.read_bytes()
         check(digest(raw) == expected, f"evidence changed: {path}")
         if path.name == "result.json" and path.parent.name == "main":
-            check_runtime_result(json.loads(raw), path.parents[2].name)
+            result = json.loads(raw)
+            case = path.parents[2].name
+            if case in row["cases"]:
+                check(
+                    result.get("termination") == row["cases"][case]["termination"],
+                    f"{case}: recorded terminal reason differs from result.json",
+                )
+            if result.get("runner_error") or result.get("judge_error"):
+                raise InvalidExecutionError(
+                    f"{case}: runner or grader reported an execution error"
+                )
         if path.name == "protocol.json":
             case = path.parents[2].name
             check_client(
@@ -151,6 +162,29 @@ def verify(row):
                         reply.get("selected_model") and reply.get("returned_model"),
                         "complete stream lacks selected or returned model",
                     )
+
+
+def history_warnings(row):
+    """Return terminal-reason errors that invalidate a measurement but not its evidence.
+
+    Historical ledgers can carry a transient terminal reason that the judge
+    accepted at the time. Search-tree ancestry is read-only, so it records the
+    warning on the ancestor instead of failing the whole derivation.
+    """
+    warnings = []
+    for case, outcome in row["cases"].items():
+        try:
+            check_termination(outcome["termination"], case)
+        except ValueError as error:
+            warnings.append(error)
+    return warnings
+
+
+def verify(row):
+    verify_evidence(row)
+    warnings = history_warnings(row)
+    if warnings:
+        raise warnings[0]
 
 
 def baseline_config(row):
@@ -289,28 +323,44 @@ def propose(ledger, args):
     doc = baseline_config(row)
     original = require_isolated(doc, row["public_model"])
     edit = {}
+    values = {
+        "tool_result_window_upper": args.upper,
+        "first_tool_model": args.first_tool_model,
+        "decision_priority": args.decision_priority,
+        "choice_label": args.choice_label,
+        "projection_boundary": args.projection_band,
+        "semantic_cutoff": args.semantic_cutoff,
+    }
     if args.space is not None:
-        check(
-            args.upper is not None or args.first_tool_model is not None,
-            "--space requires an action value",
-        )
         raw = args.space.read_bytes()
-        if args.first_tool_model is None:
+        declared = space_mapping(raw).get("action")
+        check(declared in values, "unsupported edit space")
+        check(
+            values[declared] is not None,
+            f"--space requires the action value for {declared}",
+        )
+        check(
+            sum(value is not None for value in values.values()) == 1,
+            "--space accepts exactly one action value",
+        )
+        kwargs = {
+            "public_model": row["public_model"],
+            "config_sha256": row["config_sha256"],
+        }
+        if declared == "tool_result_window_upper":
             doc, action = apply_window(
-                doc,
-                load_space(raw),
-                public_model=row["public_model"],
-                config_sha256=row["config_sha256"],
-                upper=args.upper,
+                doc, load_space(raw), upper=values[declared], **kwargs
             )
+        elif declared == "first_tool_model":
+            doc, action = first_tool_edit(doc, raw, model=values[declared], **kwargs)
+        elif declared == "decision_priority":
+            doc, action = apply_priority(doc, raw, priority=values[declared], **kwargs)
+        elif declared == "choice_label":
+            doc, action = apply_choice(doc, raw, label=values[declared], **kwargs)
+        elif declared == "semantic_cutoff":
+            doc, action = apply_semantic(doc, raw, cutoff=values[declared], **kwargs)
         else:
-            doc, action = first_tool_edit(
-                doc,
-                raw,
-                public_model=row["public_model"],
-                config_sha256=row["config_sha256"],
-                model=args.first_tool_model,
-            )
+            doc, action = apply_projection(doc, raw, value=values[declared], **kwargs)
         edit = {
             "edit": action,
             "space_sha256": digest(raw),
@@ -318,7 +368,7 @@ def propose(ledger, args):
         }
     else:
         check(
-            args.upper is None and args.first_tool_model is None,
+            all(value is None for value in values.values()),
             "an action value requires --space",
         )
         replacement = yaml.safe_load(args.recipe.read_bytes())
@@ -457,6 +507,32 @@ def build_parser(*, prog=None):
     )
     nxt.add_argument("--symptom", action="append", default=[])
     nxt.add_argument("--schedule-card", type=Path, action="append", default=[])
+    nxt.add_argument(
+        "--memory",
+        choices=("all", "selective"),
+        default="all",
+        help="export the whole history or the selective agent context",
+    )
+    nxt.add_argument("--parent", help="verified parent for --memory selective")
+    nxt.add_argument("--fast", help="fast binding for --memory selective")
+    nxt.add_argument("--signal-evidence", type=Path)
+    nxt.add_argument("--headroom", type=Path)
+    tree = subs.add_parser(
+        "tree", help="derive the read-only search tree from the ledger"
+    )
+    tree.add_argument("--parent", required=True)
+    tree.add_argument("--fast", required=True)
+    tree.add_argument("--schedule-card", type=Path, action="append", default=[])
+    tree.add_argument("--signal-evidence", type=Path)
+    tree.add_argument("--headroom", type=Path)
+    state = subs.add_parser(
+        "state", help="derive the read-only search state and mode from the ledger"
+    )
+    state.add_argument("--parent", required=True)
+    state.add_argument("--fast", required=True)
+    state.add_argument("--schedule-card", type=Path, action="append", default=[])
+    state.add_argument("--signal-evidence", type=Path)
+    state.add_argument("--headroom", type=Path)
     planner.add_arguments(subs)
     improver_eval.add_arguments(subs)
     search_accounting.add_arguments(subs)
@@ -483,6 +559,22 @@ def build_parser(*, prog=None):
     value.add_argument(
         "--first-tool-model",
         help="declared destination for the guarded first tool turn",
+    )
+    value.add_argument(
+        "--decision-priority", type=int, help="new integer rank for the decision"
+    )
+    value.add_argument(
+        "--choice-label", help="declared choice key the decision should read"
+    )
+    value.add_argument(
+        "--projection-band",
+        type=float,
+        help="new shared boundary between two projection bands",
+    )
+    value.add_argument(
+        "--semantic-cutoff",
+        type=float,
+        help="new direct SystemOne confidence cutoff declared by the space",
     )
     prop.add_argument("--out", type=Path, required=True)
     comp = subs.add_parser("compare", help="record paired strict/task timing evidence")
@@ -556,6 +648,68 @@ def main(argv=None, *, prog=None):
             result = {"record_id": result["record_id"], "arm": result["arm"]}
         elif args.cmd == "next":
             result = next_context(ledger, args.symptom, args.schedule_card)
+            if args.memory == "selective":
+                check(
+                    args.parent and args.fast,
+                    "--memory selective requires --parent and --fast",
+                )
+                from recipe_lab.search import memory as memory_module  # noqa: PLC0415
+                from recipe_lab.search import (  # noqa: PLC0415
+                    search_tree as tree_module,
+                )
+
+                tree = tree_module.build(
+                    ledger,
+                    args.parent,
+                    fast=args.fast,
+                    cards=args.schedule_card,
+                    signal_evidence=args.signal_evidence,
+                    headroom=args.headroom,
+                )
+                selected = memory_module.selective(tree)
+                result["memory"] = selected
+                extra = search_cases(
+                    sorted(result.get("symptoms") or []),
+                    extra=selected["casebook"],
+                )
+                if extra:
+                    known = {item["id"] for item in result.get("references") or []}
+                    result["references"] = [
+                        *(result.get("references") or []),
+                        *(item for item in extra if item["id"] not in known),
+                    ]
+        elif args.cmd == "tree":
+            from recipe_lab.search import search_tree as tree_module  # noqa: PLC0415
+
+            result = tree_module.build(
+                ledger,
+                args.parent,
+                fast=args.fast,
+                cards=args.schedule_card,
+                signal_evidence=args.signal_evidence,
+                headroom=args.headroom,
+            )
+        elif args.cmd == "state":
+            from recipe_lab.search import (  # noqa: PLC0415
+                mode_control,
+                search_state,
+            )
+            from recipe_lab.search import (  # noqa: PLC0415
+                search_tree as tree_module,
+            )
+
+            tree = tree_module.build(
+                ledger,
+                args.parent,
+                fast=args.fast,
+                cards=args.schedule_card,
+                signal_evidence=args.signal_evidence,
+                headroom=args.headroom,
+            )
+            result = search_state.build(tree, headroom=args.headroom)
+            result["mode"] = mode_control.diagnose(
+                result, mode_control.previous_from_tree(tree)
+            )
         elif args.cmd in ("plan-space", "plan-dev"):
             result = planner.run(ledger, args)
         elif args.cmd == "search-freeze":

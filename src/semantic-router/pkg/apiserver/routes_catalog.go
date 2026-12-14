@@ -660,7 +660,7 @@ func apiVectorStoreRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleListVectorStoreFiles,
 			pluginOperationFor(config.DecisionPluginContext, "read"),
 			jsonResponse[objectListResponse[*vectorstore.VectorStoreFile]](http.StatusOK, "Successful response"),
-			errorResponses(400, 503),
+			errorResponses(400, 404, 503),
 		),
 		managedRoute(
 			EndpointMetadata{Path: apiStorageVectorStoresPath + "/{id}/files/{file_id}", Method: "DELETE", Description: "Detach a file from a vector store"},

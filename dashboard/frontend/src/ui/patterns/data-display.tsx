@@ -101,16 +101,22 @@ const statusDot: Record<StatusTone, string> = {
 export function StatusDot({
   tone = 'success',
   pulse = false,
+  pulseCount,
   className,
 }: {
   tone?: StatusTone
   pulse?: boolean
+  /** How many times the dot pulses before it rests; without it, it pulses for as long as it shows. */
+  pulseCount?: number
   className?: string
 }) {
   return (
     <span className={cn('relative inline-flex size-2 shrink-0', className)}>
       {pulse ? (
-        <span className={cn('absolute inset-0 rounded-full animate-pulse-ring', statusDot[tone])} />
+        <span
+          className={cn('absolute inset-0 rounded-full animate-pulse-ring', statusDot[tone])}
+          style={pulseCount ? { animationIterationCount: pulseCount } : undefined}
+        />
       ) : null}
       <span className={cn('relative inline-flex size-2 rounded-full', statusDot[tone])} />
     </span>

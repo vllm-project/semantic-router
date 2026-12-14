@@ -49,7 +49,7 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | `x-codex-promo-message` | v0.5 | The message of an out-of-budget refusal on the Responses API, which Codex shows with the usage limit error it ends the turn on. |
 | `anthropic-ratelimit-unified-overage-disabled-reason` | v0.5 | `budget_exceeded` on an out-of-budget refusal on the Messages API, as Anthropic marks a spend limit refusal: Claude Code on a Claude login or a gateway login then shows the message as it is, rather than as a temporary limit that is not the user's. |
 | `x-ratelimit-limit` | v0.2 | Limit of the rate-limit window that rejected the request. |
-| `x-ratelimit-remaining` | v0.2 | Requests left in that window. |
+| `x-ratelimit-remaining` | v0.2 | Requests or tokens left in that window. A local token window reports `0` when usage reaches or exceeds its limit. |
 | `x-ratelimit-reset` | v0.2 | Unix time the window resets at. |
 | `x-request-id` | v0.1 | Request correlation id, forwarded to providers; the native gateway adds one when absent, and the management API echoes it. |
 | `x-content-type-options` | v0.4 | `nosniff` on Router Replay management responses. |
