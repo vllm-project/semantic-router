@@ -198,6 +198,47 @@ func TestImageFeatureRoutingTreatsHighlightsAtTheEdgeAlike(t *testing.T) {
 	})
 }
 
+const sharpnessRoutingRecipe = `
+    projections:
+      scores:
+        - name: focus-score
+          method: weighted_sum
+          inputs: [{type: image_features, name: mixed_sharpness, weight: 1, value_source: raw}]
+      mappings:
+        - name: focus-band
+          source: focus-score
+          outputs: [{name: uneven-focus, gte: 0.5}, {name: even-focus, lt: 0.5}]
+`
+
+// One paragraph on a page has a sharpness wherever its lines fall against
+// the tiles, so the page and the same scan cropped by four pixels take the
+// same route.
+func TestImageFeatureRoutingMeasuresSharpnessWhereTheTextIs(t *testing.T) {
+	on, _ := imageFeatureRecorders(t, sharpnessRoutingRecipe, `
+      - name: uneven-scan
+        priority: 70
+        rules: {type: projection, name: uneven-focus, on_unknown: no_match}
+        modelRefs: [{model: general-large}]
+      - name: even-scan
+        priority: 60
+        rules: {type: projection, name: even-focus, on_unknown: no_match}
+        modelRefs: [{model: general-small}]
+`)
+	paragraph := func(crop int) string {
+		return imageRoutingImageURL(t, 1240, 1754, func(x, y int) uint8 {
+			x, y = x+crop, y+crop
+			if x >= 300+crop && x < 900+crop && y >= 262+crop && y < 562+crop && y%28 >= 3 && y%28 < 14 && x%9 < 2 {
+				return 30
+			}
+			return 245
+		})
+	}
+	runImageRoutingCases(t, []imageRoutingCase{
+		{"paragraph", [][]string{{paragraph(0)}}, "general-small", "even-scan", on},
+		{"paragraph cropped by four pixels", [][]string{{paragraph(4)}}, "general-small", "even-scan", on},
+	})
+}
+
 // imageFeatureRecorders returns routers with and without the recipe and its
 // decisions. Both send any other image to general-small.
 func imageFeatureRecorders(t *testing.T, recipe, decisions string) (on, off *parity.Recorder) {
@@ -303,9 +344,14 @@ func imageRoutingRuledURL(t *testing.T, side, pitch, row int) string {
 
 func imageRoutingPageURL(t *testing.T, side int, pixel func(x, y int) uint8) string {
 	t.Helper()
-	im := image.NewGray(image.Rect(0, 0, side, side))
-	for y := range side {
-		for x := range side {
+	return imageRoutingImageURL(t, side, side, pixel)
+}
+
+func imageRoutingImageURL(t *testing.T, w, h int, pixel func(x, y int) uint8) string {
+	t.Helper()
+	im := image.NewGray(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
 			im.SetGray(x, y, color.Gray{Y: pixel(x, y)})
 		}
 	}

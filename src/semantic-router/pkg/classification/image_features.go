@@ -131,7 +131,11 @@ func measureImageFeatures(ctx context.Context, im image.Image) (imageFeatures, b
 		if !ok {
 			return imageFeatures{}, false
 		}
-		measureTileQuality(&features, tiles)
+		detail, ok := readFeatureDetailTiles(ctx, im, b, gray, w, h)
+		if !ok {
+			return imageFeatures{}, false
+		}
+		measureTileQuality(&features, tiles, detail)
 	}
 	if ctx.Err() != nil {
 		return imageFeatures{}, false

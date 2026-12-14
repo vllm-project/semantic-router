@@ -153,11 +153,12 @@ or JPEG and never fetches URLs. After base64 decoding, each image is limited to
 2 MiB of image data and 4,194,304 pixels, with dimensions of at least 3 × 3.
 `low_contrast`, `sparsity`, `grayscale_entropy`, `blankness` and
 `uneven_lighting` count every pixel. The other indicators read a copy reduced
-to at most 384 pixels on the long side; `noise`, `block_artifacts` and
-`mixed_sharpness` also read up to 16 tiles of at most 96 × 96 pixels at full
-resolution. Unreadable images do not contribute. If no
-image gives an indicator a value, a score that uses it is unknown; a
-lower-priority image-presence decision can provide the fallback.
+to at most 384 pixels on the long side; `noise` and `block_artifacts` also
+read up to 16 tiles of at most 96 × 96 pixels at full resolution, and
+`mixed_sharpness` up to 16 placed where each region has the most detail.
+Unreadable images do not contribute. If no image gives an indicator a value,
+a score that uses it is unknown; a lower-priority image-presence decision can
+provide the fallback.
 
 For example, put this in a recipe whose strategy is `priority`, using model
 aliases that accept images. Tune the illustrative thresholds to your traffic.

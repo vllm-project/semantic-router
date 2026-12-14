@@ -404,9 +404,9 @@ func featureTileStart(i, n, span, size int) int {
 	return min(size-span, start)
 }
 
-// readFeatureTiles reads a 4×4 spread of full-resolution tiles, where noise,
-// compression blocks and local blur are still visible. Each tile starts on the
-// 8-pixel grid; an image of at most 384×384 is covered whole.
+// readFeatureTiles reads a 4×4 spread of full-resolution tiles, where noise
+// and compression blocks are still visible. Each tile starts on the 8-pixel
+// grid; an image of at most 384×384 is covered whole.
 func readFeatureTiles(ctx context.Context, im image.Image, b image.Rectangle) ([]featureTile, bool) {
 	w, h := featureTileSpan(b.Dx()), featureTileSpan(b.Dy())
 	nx, ny := min(4, b.Dx()/w), min(4, b.Dy()/h)
@@ -415,15 +415,9 @@ func readFeatureTiles(ctx context.Context, im image.Image, b image.Rectangle) ([
 	for ty := range ny {
 		for tx := range nx {
 			x0, y0 := featureTileStart(tx, nx, w, b.Dx()), featureTileStart(ty, ny, h, b.Dy())
-			tile := featureTile{x0: x0, y0: y0, w: w, h: h, gray: make([]float64, w*h)}
-			for y := range h {
-				if ctx.Err() != nil {
-					return nil, false
-				}
-				row := tile.gray[y*w : (y+1)*w]
-				for x := range row {
-					row[x] = grayAt(b.Min.X+x0+x, b.Min.Y+y0+y)
-				}
+			tile, ok := readFeatureTile(ctx, grayAt, b, image.Rect(x0, y0, x0+w, y0+h))
+			if !ok {
+				return nil, false
 			}
 			tiles = append(tiles, tile)
 		}
@@ -431,9 +425,77 @@ func readFeatureTiles(ctx context.Context, im image.Image, b image.Rectangle) ([
 	return tiles, true
 }
 
-// measureTileQuality scores the full-resolution tiles.
-func measureTileQuality(features *imageFeatures, tiles []featureTile) {
-	measureMixedSharpness(features, tiles)
+// readFeatureDetailTiles reads one full-resolution tile in each region of the
+// 4×4 spread, where the reduced image of width w and height h shows the region
+// most detail, so local blur is judged wherever the region has content. Each
+// tile reads 3 more pixels on every side, so an edge between two tiles lies
+// inside both.
+func readFeatureDetailTiles(ctx context.Context, im image.Image, b image.Rectangle, gray []float64, w, h int) ([]featureTile, bool) {
+	// Gradient energy of the reduced image, summed from the top left.
+	stride := w + 1
+	energy := make([]float64, stride*(h+1))
+	for y := range h {
+		for x := range w {
+			var e float64
+			if i := y*w + x; x > 0 && x < w-1 && y > 0 && y < h-1 {
+				dx, dy := gray[i+1]-gray[i-1], gray[i+w]-gray[i-w]
+				e = dx*dx + dy*dy
+			}
+			energy[(y+1)*stride+x+1] = e + energy[y*stride+x+1] + energy[(y+1)*stride+x] - energy[y*stride+x]
+		}
+	}
+	spanX, spanY := featureTileSpan(b.Dx()), featureTileSpan(b.Dy())
+	nx, ny := min(4, b.Dx()/spanX), min(4, b.Dy()/spanY)
+	// Candidate starts step by about a pixel of the reduced image.
+	stepX, stepY := max(1, b.Dx()/w), max(1, b.Dy()/h)
+	grayAt := featureGraySampler(im)
+	tiles := make([]featureTile, 0, nx*ny)
+	for ty := range ny {
+		for tx := range nx {
+			rx0, rx1 := tx*b.Dx()/nx, (tx+1)*b.Dx()/nx
+			ry0, ry1 := ty*b.Dy()/ny, (ty+1)*b.Dy()/ny
+			bestX, bestY, best := rx0, ry0, -1.0
+			for y0 := ry0; y0+spanY <= ry1; y0 += stepY {
+				for x0 := rx0; x0+spanX <= rx1; x0 += stepX {
+					gx0, gx1 := x0*w/b.Dx(), (x0+spanX)*w/b.Dx()
+					gy0, gy1 := y0*h/b.Dy(), (y0+spanY)*h/b.Dy()
+					e := energy[gy1*stride+gx1] - energy[gy0*stride+gx1] - energy[gy1*stride+gx0] + energy[gy0*stride+gx0]
+					if e > best {
+						bestX, bestY, best = x0, y0, e
+					}
+				}
+			}
+			r := image.Rect(bestX-3, bestY-3, bestX+spanX+3, bestY+spanY+3).Intersect(image.Rect(0, 0, b.Dx(), b.Dy()))
+			tile, ok := readFeatureTile(ctx, grayAt, b, r)
+			if !ok {
+				return nil, false
+			}
+			tiles = append(tiles, tile)
+		}
+	}
+	return tiles, true
+}
+
+// readFeatureTile reads the rectangle r of the image with bounds b, given
+// relative to b.
+func readFeatureTile(ctx context.Context, grayAt func(int, int) float64, b image.Rectangle, r image.Rectangle) (featureTile, bool) {
+	tile := featureTile{x0: r.Min.X, y0: r.Min.Y, w: r.Dx(), h: r.Dy(), gray: make([]float64, r.Dx()*r.Dy())}
+	for y := range tile.h {
+		if ctx.Err() != nil {
+			return featureTile{}, false
+		}
+		row := tile.gray[y*tile.w : (y+1)*tile.w]
+		for x := range row {
+			row[x] = grayAt(b.Min.X+r.Min.X+x, b.Min.Y+r.Min.Y+y)
+		}
+	}
+	return tile, true
+}
+
+// measureTileQuality scores the full-resolution tiles: the spread for noise
+// and blocks, and those placed on detail for local blur.
+func measureTileQuality(features *imageFeatures, tiles, detail []featureTile) {
+	measureMixedSharpness(features, detail)
 	measureNoise(features, tiles)
 	measureBlockArtifacts(features, tiles)
 }
@@ -441,8 +503,9 @@ func measureTileQuality(features *imageFeatures, tiles []featureTile) {
 func measureMixedSharpness(features *imageFeatures, tiles []featureTile) {
 	detailed := 0
 	sharpest, softest := 0.0, 1.0
-	scratch := make([]float64, 2*len(tiles[0].gray))
+	var scratch []float64
 	for _, tile := range tiles {
+		scratch = slices.Grow(scratch[:0], 2*len(tile.gray))[:2*len(tile.gray)]
 		if sharpness, ok := featureTileSharpness(tile, scratch); ok {
 			sharpest, softest = max(sharpest, sharpness), min(softest, sharpness)
 			detailed++

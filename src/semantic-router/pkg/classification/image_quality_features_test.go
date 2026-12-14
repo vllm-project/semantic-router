@@ -150,6 +150,17 @@ func fixtureBanner(top int) func(int, int) float64 {
 	}
 }
 
+// fixtureParagraph sets lines of text in the box from x0, y0 to x1, y1 of a
+// white page.
+func fixtureParagraph(x0, y0, x1, y1 int) func(int, int) float64 {
+	return func(x, y int) float64 {
+		if x >= x0 && x < x1 && y >= y0 && y < y1 && y%28 >= 3 && y%28 < 14 && x%9 < 2 {
+			return 30
+		}
+		return 245
+	}
+}
+
 // fixtureWords puts one short word, 20 × 10 pixels of ink in a 40 × 10 box,
 // in each 256-pixel square of a page.
 func fixtureWords(x, y int) float64 {
@@ -437,6 +448,11 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 			}
 		})
 	}
+	// The paragraph falls between the tiles spread over the page; the tiles for
+	// sharpness find it in each region it covers.
+	if got := fixtureScores(t, fixtureURL(t, 1240, 1754, 0, fixtureParagraph(300, 300, 900, 600))); !got.known[featureMixedSharpness] || got.value[featureMixedSharpness] > .05 {
+		t.Fatalf("one paragraph: mixed sharpness %v (known %v)", got.value[featureMixedSharpness], got.known[featureMixedSharpness])
+	}
 }
 
 func TestImageQualityFeaturesWithoutEnoughEvidence(t *testing.T) {
@@ -679,6 +695,10 @@ func TestImageQualityFeaturesIgnoreWherePatternsFall(t *testing.T) {
 		{"rule across each cell one row lower", fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 0)), fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 1)), all},
 		{"line down each cell one column over", fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 0))),
 			fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 1))), all},
+		// Two lines of the paragraph reach the tiles spread over the page; four
+		// pixels more of the scan, and its text lines miss them.
+		{"paragraph cropped by four pixels", fixtureURL(t, 1240, 1754, 0, fixtureParagraph(300, 262, 900, 562)),
+			fixturePNG(t, fixtureGray(1244, 1758, fixtureParagraph(304, 266, 904, 566)).SubImage(image.Rect(4, 4, 1244, 1758))), all},
 		{"highlight one pixel from the edge", fixtureURL(t, 256, 256, 0, fixtureBanner(0)), fixtureURL(t, 256, 256, 0, fixtureBanner(1)), all},
 		{"rule every other cell one row lower", fixtureURL(t, 256, 256, 0, fixtureRuled(64, 32)), fixtureURL(t, 256, 256, 0, fixtureRuled(64, 33)), all},
 		// The 32-pixel squares line up with the 8×8 grid of a 256-pixel image.
