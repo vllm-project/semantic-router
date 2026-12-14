@@ -78,7 +78,8 @@ def test_auto_uses_target_cluster_not_control_host(monkeypatch):
     monkeypatch.setattr(
         platform,
         "_cluster_devices",
-        lambda context: contexts.append(context) or {"rocm": (0, 1), "cuda": ()},
+        lambda context, **kwargs: contexts.append(context)
+        or {"rocm": (0, 1), "cuda": ()},
     )
     assert (
         platform.resolve_execution_platform(
@@ -174,6 +175,85 @@ def test_cluster_discovery_uses_ready_schedulable_nodes(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "taints,tolerations,expected",
+    [
+        ([], [], "cuda"),
+        ([{"effect": "NoSchedule"}], [], "cpu"),
+        ([{"effect": "NoExecute"}], [], "cpu"),
+        ([{"effect": "PreferNoSchedule"}], [], "cuda"),
+        ([{}], [{"key": "dedicated", "value": "training"}], "cuda"),
+        ([{}], [{"key": "dedicated", "value": "training", "operator": ""}], "cuda"),
+        (
+            [{}],
+            [
+                {
+                    "key": "dedicated",
+                    "value": "training",
+                    "operator": "Equal",
+                    "effect": "NoSchedule",
+                }
+            ],
+            "cuda",
+        ),
+        ([{}], [{"key": "dedicated", "value": "other"}], "cpu"),
+        ([{}], [{"key": "other", "value": "training"}], "cpu"),
+        ([{}], [{"key": "dedicated", "operator": "Exists"}], "cuda"),
+        ([{}], [{"key": "other", "operator": "Exists"}], "cpu"),
+        ([{}], [{"operator": "Exists"}], "cuda"),
+        ([{}], [{"operator": "Exists", "effect": "NoExecute"}], "cpu"),
+        ([{}], [{"operator": "Exists", "effect": "NoSchedule"}], "cuda"),
+        (
+            [{}, {"key": "reserved", "effect": "NoExecute"}],
+            [{"key": "dedicated", "operator": "Exists"}],
+            "cpu",
+        ),
+        (
+            [{}, {"key": "reserved", "effect": "NoExecute"}],
+            [
+                {"key": "dedicated", "operator": "Exists"},
+                {"key": "reserved", "operator": "Exists", "effect": "NoExecute"},
+            ],
+            "cuda",
+        ),
+    ],
+)
+def test_auto_respects_all_hard_taints(monkeypatch, taints, tolerations, expected):
+    monkeypatch.setattr(platform, "_cluster_devices", read_cluster_devices)
+    node = {
+        "spec": {
+            "taints": [
+                {"key": "dedicated", "value": "training", "effect": "NoSchedule", **t}
+                for t in taints
+            ]
+        },
+        "status": {
+            "allocatable": {"nvidia.com/gpu": "1"},
+            "conditions": [{"type": "Ready", "status": "True"}],
+        },
+    }
+    monkeypatch.setattr(platform, "_output", lambda _: json.dumps({"items": [node]}))
+    assert (
+        platform.resolve_execution_platform(
+            "auto", target="kubernetes", tolerations_provider=lambda: tolerations
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize("value", ["cpu", "cuda", "rocm"])
+def test_explicit_platform_does_not_load_tolerations(value):
+    def unexpected():
+        pytest.fail("explicit platforms must bypass discovery")
+
+    assert (
+        platform.resolve_execution_platform(
+            value, target="kubernetes", tolerations_provider=unexpected
+        )
+        == value
+    )
+
+
+@pytest.mark.parametrize(
     "devices,count", [(["rocm:0"] * 4, 1), (["rocm:0", "rocm:3"], 4)]
 )
 def test_kubernetes_allocates_devices_not_process_count(devices, count):
@@ -201,3 +281,29 @@ def test_kubernetes_allocates_devices_not_process_count(devices, count):
     assert values["resources"]["limits"]["amd.com/gpu"] == count
     assert values["resources"]["requests"]["amd.com/gpu"] == count
     assert "rocm" in values["image"]["repository"]
+
+
+def test_explicit_placement_keeps_raw_inventory(monkeypatch):
+    """Filtering auto selection must not change explicit placement discovery."""
+    monkeypatch.setattr(platform, "_cluster_devices", read_cluster_devices)
+    monkeypatch.setattr(
+        platform,
+        "_output",
+        lambda _: json.dumps(
+            {
+                "items": [
+                    {
+                        "spec": {
+                            "taints": [{"key": "dedicated", "effect": "NoSchedule"}]
+                        },
+                        "status": {
+                            "allocatable": {"nvidia.com/gpu": "1"},
+                            "conditions": [{"type": "Ready", "status": "True"}],
+                        },
+                    }
+                ]
+            }
+        ),
+    )
+    assert platform.placement_devices("cuda", target="kubernetes") == (0,)
+    assert platform.resolve_execution_platform("auto", target="kubernetes") == "cpu"

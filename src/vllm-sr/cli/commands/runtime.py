@@ -197,10 +197,11 @@ def _deploy_serve_backend(
     gateway: str,
     platform: str,
     observability: bool,
+    backend=None,
 ) -> None:
     """Deploy one prepared runtime; *minimal* leaves the Dashboard out."""
 
-    backend = _build_backend(
+    backend = backend or _build_backend(
         resolved_target,
         namespace=namespace,
         context=context,
@@ -268,8 +269,23 @@ def _execute_serve(
     if startup_timeout is not None:
         validate_startup_timeout(startup_timeout)
     apply_container_runtime_override(runtime)
+    backend = None
+    if resolved_target == TARGET_KUBERNETES:
+        config_path, source_setup_mode = _resolve_serve_config(
+            config, resolved_target, announce=not cli_workspace
+        )
+        backend = _build_backend(
+            resolved_target,
+            namespace=namespace,
+            context=context,
+            profile=profile,
+            chart_dir=chart_dir,
+        )
     platform = resolve_execution_platform(
-        platform, target=resolved_target, context=context
+        platform,
+        target=resolved_target,
+        context=context,
+        tolerations_provider=backend.router_tolerations if backend else None,
     )
     if engine and quiet_logs():
         artifact = (model_options or {}).get("artifact") or "the configured model"
@@ -298,9 +314,10 @@ def _execute_serve(
                 model_options["device_ids"],
                 model_options["device_ordinals"],
             )
-    config_path, source_setup_mode = _resolve_serve_config(
-        config, resolved_target, announce=not cli_workspace
-    )
+    if resolved_target != TARGET_KUBERNETES:
+        config_path, source_setup_mode = _resolve_serve_config(
+            config, resolved_target, announce=not cli_workspace
+        )
     log.info(f"Using config file: {config_path}")
 
     env_vars: dict[str, str] = (
@@ -373,6 +390,7 @@ def _execute_serve(
             gateway=resolved_gateway,
             platform=_platform_hint(platform),
             observability=observability,
+            backend=backend,
         )
     finally:
         if runtime_lock is not None:
