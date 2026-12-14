@@ -161,7 +161,7 @@ func (r *OpenAIRouter) shouldStreamLooperFinalStage(
 	if r == nil || r.Config == nil || !r.Config.Looper.IsStreamingEnabled() {
 		return false
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return false
 	}
 	if reqCtx == nil || !reqCtx.ExpectStreamingResponse {
@@ -214,13 +214,25 @@ func looperStreamingBufferingReason(
 	if ownership.BufferingReason != looper.BufferingReasonNone {
 		return string(ownership.BufferingReason)
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return string(looper.BufferingReasonUnsupportedAlgorithm)
 	}
 	if reqCtx != nil && reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
 		return "unsupported_source_format"
 	}
 	return "streaming_ineligible"
+}
+
+func supportsNativeLooperStreaming(decision *config.Decision) bool {
+	if decision == nil || decision.Algorithm == nil {
+		return false
+	}
+	switch decision.Algorithm.Type {
+	case config.DecisionAlgorithmFusion, config.DecisionAlgorithmReMoM:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *OpenAIRouter) handleLooperStreamingDispatch(

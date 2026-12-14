@@ -109,16 +109,7 @@ func (l *ReMoMLooper) remomRunOneParallelCall(
 	}
 	defer func() { <-sem }()
 
-	msgCopy := toolFreeLooperRequest(messages)
-	if cfg.Temperature > 0 {
-		msgCopy.Temperature = openai.Float(cfg.Temperature)
-	}
-	if cfg.MaxCompletionTokens != nil {
-		// Algorithm policy takes precedence over caller token fields. Clear the
-		// deprecated field so upstreams never receive conflicting limits.
-		msgCopy.MaxTokens = (openai.ChatCompletionNewParams{}).MaxTokens
-		msgCopy.MaxCompletionTokens = openai.Int(int64(*cfg.MaxCompletionTokens))
-	}
+	msgCopy := prepareReMoMModelRequest(messages, cfg)
 
 	startTime := time.Now()
 	resp, err := l.dispatchModel(
@@ -137,6 +128,23 @@ func (l *ReMoMLooper) remomRunOneParallelCall(
 	}
 
 	return remomParallelResult{resp: resp, err: err, index: idx}
+}
+
+func prepareReMoMModelRequest(
+	messages *openai.ChatCompletionNewParams,
+	cfg *config.ReMoMAlgorithmConfig,
+) *openai.ChatCompletionNewParams {
+	msgCopy := toolFreeLooperRequest(messages)
+	if cfg.Temperature > 0 {
+		msgCopy.Temperature = openai.Float(cfg.Temperature)
+	}
+	if cfg.MaxCompletionTokens != nil {
+		// Algorithm policy takes precedence over caller token fields. Clear the
+		// deprecated field so upstreams never receive conflicting limits.
+		msgCopy.MaxTokens = (openai.ChatCompletionNewParams{}).MaxTokens
+		msgCopy.MaxCompletionTokens = openai.Int(int64(*cfg.MaxCompletionTokens))
+	}
+	return msgCopy
 }
 
 func collectRemomParallelResults(
@@ -310,6 +318,7 @@ type remomScheduleResult struct {
 	totalIterations   int
 	usage             TokenUsage
 	completedFinal    bool
+	currentMessages   *openai.ChatCompletionNewParams
 }
 
 type remomRoundExecution struct {
@@ -327,8 +336,9 @@ func (l *ReMoMLooper) Execute(ctx context.Context, req *Request) (*Response, err
 		cfg = getDefaultReMoMConfig()
 	}
 
-	// Note: ReMoM internally uses non-streaming calls even if client expects streaming
-	// because we need complete responses for synthesis across rounds.
+	// This buffered execution path needs complete responses across every round.
+	// Eligible streaming requests use PrepareStreamingSynthesis instead, which
+	// buffers candidate rounds and leaves the final call for native dispatch.
 	if len(req.ModelRefs) == 0 {
 		return nil, fmt.Errorf("no models configured")
 	}
@@ -344,9 +354,9 @@ func (l *ReMoMLooper) Execute(ctx context.Context, req *Request) (*Response, err
 	originalContent := extractOriginalContent(req.OriginalRequest)
 	originalWithOutputContract := requestTextWithOutputContract(originalContent, req.OriginalRequest, req.OutputContract)
 
-	result, err := l.runReMoMSchedule(ctx, req, cfg, schedule, originalWithOutputContract)
+	result, err := l.runReMoMSchedule(ctx, req, cfg, schedule, originalWithOutputContract, true)
 	if err != nil {
-		return nil, err
+		return nil, newReMoMPartialExecutionError(err, result)
 	}
 
 	finalResponse, err := selectReMoMFinalResponse(result.allRoundResponses, result.completedFinal)
@@ -391,6 +401,7 @@ func (l *ReMoMLooper) runReMoMSchedule(
 	cfg *config.ReMoMAlgorithmConfig,
 	schedule []int,
 	originalWithOutputContract string,
+	includesFinalRound bool,
 ) (*remomScheduleResult, error) {
 	var allRoundResponses []RoundResponse
 	modelsUsed := make(map[string]bool)
@@ -406,34 +417,62 @@ func (l *ReMoMLooper) runReMoMSchedule(
 
 		updatedMessages, err := l.prepareReMoMRoundMessages(cfg, originalWithOutputContract, roundIdx, allRoundResponses, currentMessages)
 		if err != nil {
-			return nil, err
+			return newReMoMScheduleResult(
+				allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
+			), err
 		}
 		currentMessages = updatedMessages
 
-		isFinalRound := roundIdx == len(schedule)-1
+		isFinalRound := includesFinalRound && roundIdx == len(schedule)-1
 		roundExecution, err := l.executeReMoMRound(ctx, req, cfg, roundIdx, numCalls, currentMessages, isFinalRound)
 		usage = usage.Add(roundExecution.attemptedResponses...)
 		totalIterations += len(roundExecution.attemptedResponses)
 		trackReMoMModelsUsed(modelsUsed, roundExecution.attemptedResponses)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return newReMoMScheduleResult(
+					allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
+				), ctxErr
+			}
 			if canFallbackToPreviousReMoMRound(remomOnError(req), allRoundResponses) {
 				logging.Warnf("[ReMoM] Round %d failed; using previous round responses as fallback: %v", roundIdx+1, err)
 				break
 			}
-			return nil, err
+			return newReMoMScheduleResult(
+				allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
+			), err
 		}
 
 		allRoundResponses = append(allRoundResponses, roundExecution.round)
 		logging.Infof("[ReMoM] Round %d completed: %d usable responses", roundIdx+1, len(roundExecution.usableResponses))
 	}
 
+	return newReMoMScheduleResult(
+		allRoundResponses,
+		modelsUsed,
+		totalIterations,
+		usage,
+		includesFinalRound && len(allRoundResponses) == len(schedule),
+		currentMessages,
+	), nil
+}
+
+func newReMoMScheduleResult(
+	allRoundResponses []RoundResponse,
+	modelsUsed map[string]bool,
+	totalIterations int,
+	usage TokenUsage,
+	completedFinal bool,
+	currentMessages *openai.ChatCompletionNewParams,
+) *remomScheduleResult {
 	return &remomScheduleResult{
 		allRoundResponses: allRoundResponses,
 		modelsUsed:        modelsUsed,
 		totalIterations:   totalIterations,
 		usage:             usage,
-		completedFinal:    len(allRoundResponses) == len(schedule),
-	}, nil
+		completedFinal:    completedFinal,
+		currentMessages:   currentMessages,
+	}
 }
 
 func canFallbackToPreviousReMoMRound(onError string, allRoundResponses []RoundResponse) bool {
