@@ -61,6 +61,17 @@ func TestResponsesReasoningDestinationDispatch(t *testing.T) {
 		{"messages", "anthropic", "http://127.0.0.1:8000", llmprotocol.AnthropicMessagesV1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			assertDestination := func(body []byte) {
+				if tc.format != llmprotocol.AnthropicMessagesV1 {
+					assertResponsesReplayDestination(t, body, tc.hosted)
+					return
+				}
+				// Anthropic accepts no unsigned thinking, so neither form of the
+				// reasoning reaches a Messages backend.
+				for _, text := range []string{"cipher", "private thought", "plain-only"} {
+					require.NotContains(t, string(body), text)
+				}
+			}
 			router := routingTestRouter("worker")
 			params := router.Config.ModelConfig["worker"]
 			params.APIFormat = config.APIFormatResponses
@@ -80,7 +91,7 @@ func TestResponsesReasoningDestinationDispatch(t *testing.T) {
 			require.NoError(t, router.candidateCapabilityMismatch(nil, config.ModelRef{Model: "worker"}, &request, nil, nil, nil, true))
 			body, err := router.encodeDispatchRequest(ctx)
 			require.NoError(t, err)
-			assertResponsesReplayDestination(t, body, tc.hosted)
+			assertDestination(body)
 			require.NotEmpty(t, ctx.ProtocolDiagnostics)
 			droppedCounter := metrics.TranslationLossyTotal.WithLabelValues("responses", normalizeProtocol(string(tc.format)), "dropped", "Responses encrypted reasoning is incompatible with the destination")
 			beforeShadow := testutil.ToFloat64(droppedCounter)
@@ -89,7 +100,7 @@ func TestResponsesReasoningDestinationDispatch(t *testing.T) {
 				logicalModel: "worker", upstreamModel: "worker", profile: &profile, baseURL: tc.endpoint, format: tc.format,
 			})
 			require.NoError(t, err)
-			assertResponsesReplayDestination(t, shadowBody, tc.hosted)
+			assertDestination(shadowBody)
 			if !tc.hosted {
 				require.Equal(t, beforeShadow+1, testutil.ToFloat64(droppedCounter))
 			}

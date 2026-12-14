@@ -121,3 +121,37 @@ func TestRefuseReasoningSignaturesNamesTheClientField(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsignedReasoningLeavesAMessagesRequest(t *testing.T) {
+	unsigned := Content{Kind: ContentReasoning, Text: "chat reasoning", Reasoning: ReasoningScopeText}
+	signed := Content{Kind: ContentReasoning, Text: "claude thinking", Signature: "sig"}
+	redacted := Content{Kind: ContentReasoning, Reasoning: ReasoningScopeRedacted, Signature: "opaque"}
+	detail := Content{Kind: ContentReasoning, ReasoningDetail: &ReasoningDetail{Type: ReasoningDetailText, Text: OptionalString{Present: true, Value: "detail"}}}
+	call := Content{Kind: ContentToolCall, ToolCall: &ToolCall{ID: "call_1", Name: "Bash", Arguments: `{}`}}
+	original := Request{Generation: 3, Messages: []Message{
+		{Role: RoleUser, Content: []Content{{Kind: ContentText, Text: "Price the deal."}}},
+		{Role: RoleAssistant, Content: []Content{signed, redacted, detail, {Kind: ContentText, Text: "120"}}},
+		{Role: RoleUser, Content: []Content{{Kind: ContentText, Text: "Check again."}}},
+		{Role: RoleAssistant, Content: []Content{unsigned}},
+		{Role: RoleAssistant, Content: []Content{unsigned, call}},
+		{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: "call_1"}}}},
+	}}
+	projected, diagnostics := ProjectUnsignedReasoning(original, AnthropicMessagesV1)
+	if len(diagnostics) != 1 || diagnostics[0].Action != DiagnosticDropped || projected.Generation != 4 || len(projected.Messages) != 5 {
+		t.Fatalf("projection = %+v, %+v", projected, diagnostics)
+	}
+	if !reflect.DeepEqual(projected.Messages[1], original.Messages[1]) || !reflect.DeepEqual(projected.Messages[3].Content, []Content{call}) {
+		t.Fatalf("projected messages = %+v", projected.Messages)
+	}
+	if original.Generation != 3 || len(original.Messages) != 6 || len(original.Messages[4].Content) != 2 {
+		t.Fatalf("projection mutated original: %+v", original)
+	}
+	if again, diagnostics := ProjectUnsignedReasoning(projected, AnthropicMessagesV1); len(diagnostics) != 0 || again.Generation != 4 {
+		t.Fatal("projection is not idempotent")
+	}
+	for _, target := range []WireFormat{OpenAIChatV1, OpenAIResponsesV1} {
+		if kept, diagnostics := ProjectUnsignedReasoning(original, target); len(diagnostics) != 0 || !reflect.DeepEqual(kept, original) {
+			t.Fatalf("%s lost unsigned reasoning: %+v", target, kept)
+		}
+	}
+}

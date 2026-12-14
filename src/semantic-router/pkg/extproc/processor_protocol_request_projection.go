@@ -38,6 +38,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return request, nil, err
 	}
 	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected, unsignedDiagnostics := r.projectUnsignedReasoning(projected, model, target)
 	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(ctx, projected, model, target)
 	if err != nil {
 		return projected, nil, err
@@ -57,9 +58,24 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected = r.projectControlTokens(projected, model)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model)
-	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, unsignedDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
 		otherDiagnostics), err
+}
+
+// projectUnsignedReasoning leaves the reasoning nobody signed out of a
+// request for an Anthropic provider, which verifies thinking signatures. A
+// model server with a provider of its own, such as vllm, speaks the Messages
+// format without them and takes its model's reasoning back as it is.
+func (r *OpenAIRouter) projectUnsignedReasoning(
+	request llmprotocol.Request,
+	model string,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if r == nil || r.Config == nil || !slices.Contains(serverToolProviders, r.backendProviderType(model)) {
+		return request, nil
+	}
+	return llmprotocol.ProjectUnsignedReasoning(request, target)
 }
 
 // projectSamplingForFormat sends a backend the request without the optional

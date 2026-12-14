@@ -255,3 +255,125 @@ func TestReasoningSignatureReadsEverySignedForm(t *testing.T) {
 	}
 	require.Empty(t, reasoningSignature(llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Text: "unsigned"}))
 }
+
+// errUnsignedThinking stands for Anthropic's answer to a thinking block without
+// a signature: Field required when the Router encodes it with none, Invalid
+// signature when the client's empty one passes through.
+var errUnsignedThinking = errors.New("400 thinking.signature: Field required")
+
+func anthropicThinkingCheck(t *testing.T, body []byte) error {
+	t.Helper()
+	var request struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(body, &request), string(body))
+	for _, message := range request.Messages {
+		var blocks []map[string]any
+		if json.Unmarshal(message.Content, &blocks) != nil {
+			continue
+		}
+		for _, block := range blocks {
+			if signature, _ := block["signature"].(string); block["type"] == "thinking" && signature == "" {
+				return errUnsignedThinking
+			}
+		}
+	}
+	return nil
+}
+
+// inklingToolCall is a Chat backend's reply that reasons without signing and
+// calls a tool.
+const inklingToolCall = `{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"inkling","choices":[{"index":0,"message":{"role":"assistant",` +
+	`"reasoning_content":"Read the deal first.","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"Bash",` +
+	`"arguments":"{\"command\":\"cat deal.md\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
+
+// A session that moves from a Chat backend to a Claude model mid tool loop
+// sends Claude the history without the reasoning the Chat backend wrote, since
+// Anthropic accepts no unsigned thinking, with or without a session the Router
+// remembers. The tool loop itself stays.
+func TestUnsignedThinkingNeverReachesAMessagesBackend(t *testing.T) {
+	chatClient := `{"model":"vllm-sr/auto","tools":[{"type":"function","function":{"name":"Bash","parameters":{"type":"object"}}}],"messages":[` +
+		`{"role":"user","content":"Price the deal."},` +
+		`{"role":"assistant","content":null,"reasoning_content":"Read the deal first.","tool_calls":[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"cat deal.md\"}"}}]},` +
+		`{"role":"tool","tool_call_id":"call_1","content":"discount 10%"}]}`
+	claudeCode := `{"model":"vllm-sr/auto","max_tokens":256,"tools":[{"name":"Bash","input_schema":{"type":"object"}}],"messages":[` +
+		`{"role":"user","content":"Price the deal."},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"Read the deal first.","signature":""},{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat deal.md"}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"discount 10%"}]}]}`
+	for _, client := range []struct {
+		format llmprotocol.WireFormat
+		body   string
+	}{{llmprotocol.OpenAIChatV1, chatClient}, {llmprotocol.AnthropicMessagesV1, claudeCode}} {
+		for _, provenance := range []SessionProvenance{SessionProvenanceHeader, SessionProvenanceRequestID} {
+			t.Run(string(client.format)+"/"+string(provenance), func(t *testing.T) {
+				resetReasoningSigners(t)
+				router := serverToolRouter()
+				request, envelope, _, err := protocolcodec.NewBuiltinEngine().DecodeRequestForMutation(client.format, []byte(client.body))
+				require.NoError(t, err)
+				ctx := claudeContext(t, client.format, "claude")
+				ctx.SessionProvenance = provenance
+				ctx.SemanticRequest, ctx.ProtocolEnvelope = &request, envelope
+				toOpus, err := router.encodeDispatchRequest(ctx)
+				require.NoError(t, err)
+				require.NoError(t, anthropicThinkingCheck(t, toOpus), string(toOpus))
+				require.NotContains(t, string(toOpus), "Read the deal first.")
+				require.Contains(t, string(toOpus), `"type":"tool_use"`)
+				require.Contains(t, string(toOpus), `"type":"tool_result"`)
+			})
+		}
+	}
+}
+
+// Claude Code receives a Chat backend's reasoning as thinking with an empty
+// signature and sends it back. When the session then returns to Opus, Opus
+// gets its own signed thinking from the earlier turn and none of the unsigned
+// thinking of the tool loop in progress.
+func TestClaudeCodeReturnsToOpusAfterAChatBackend(t *testing.T) {
+	resetReasoningSigners(t)
+	router := serverToolRouter()
+	opus := claudeContext(t, llmprotocol.AnthropicMessagesV1, "claude")
+	router.handleNonStreamingResponseBody(claudeThinkingReply("claude", "sig-opus-1"), opus, 0, false)
+
+	inkling := claudeContext(t, llmprotocol.AnthropicMessagesV1, "inkling")
+	inkling.TargetFormat = llmprotocol.OpenAIChatV1
+	reply := router.handleNonStreamingResponseBody([]byte(inklingToolCall), inkling, 0, false).
+		GetResponseBody().GetResponse().GetBodyMutation().GetBody()
+	var message struct {
+		Content []map[string]any `json:"content"`
+	}
+	require.NoError(t, json.Unmarshal(reply, &message), string(reply))
+	require.Len(t, message.Content, 2, string(reply))
+	require.Equal(t, "thinking", message.Content[0]["type"])
+	require.Empty(t, message.Content[0]["signature"], "nobody signed the Chat backend's reasoning")
+	content, err := json.Marshal(message.Content)
+	require.NoError(t, err)
+
+	body := `{"model":"vllm-sr/auto","max_tokens":256,"tools":[{"name":"Bash","input_schema":{"type":"object"}}],"messages":[` +
+		`{"role":"user","content":"Price the deal."},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"Checking the deal.","signature":"sig-opus-1"},{"type":"text","text":"The price is 120."}]},` +
+		`{"role":"user","content":"Check the discount."},` +
+		`{"role":"assistant","content":` + string(content) + `},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + message.Content[1]["id"].(string) + `","content":"discount 10%"}]}]}`
+	toOpus := dispatchToClaude(t, router, llmprotocol.AnthropicMessagesV1, body, "claude")
+	require.NoError(t, anthropicThinkingCheck(t, toOpus), string(toOpus))
+	require.Contains(t, string(toOpus), `"signature":"sig-opus-1"`, "Opus gets its own thinking back")
+	require.NotContains(t, string(toOpus), "Read the deal first.")
+	require.Contains(t, string(toOpus), `"type":"tool_use"`)
+}
+
+// Only an Anthropic provider verifies thinking signatures. A model server
+// such as vLLM that speaks the Messages format takes its model's unsigned
+// reasoning back, which a model that thinks between tool calls needs.
+func TestAModelServerOverMessagesKeepsItsReasoning(t *testing.T) {
+	body := `{"model":"vllm-sr/auto","max_tokens":256,"tools":[{"name":"Bash","input_schema":{"type":"object"}}],"messages":[` +
+		`{"role":"user","content":"Price the deal."},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"Read the deal first.","signature":""},{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat deal.md"}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"discount 10%"}]}]}`
+	for model, kept := range map[string]bool{"qwen-msg": true, "gateway": false, "claude": false} {
+		resetReasoningSigners(t)
+		sent := dispatchToClaude(t, serverToolRouter(), llmprotocol.AnthropicMessagesV1, body, model)
+		require.Equal(t, kept, strings.Contains(string(sent), "Read the deal first."), "%s: %s", model, sent)
+	}
+}

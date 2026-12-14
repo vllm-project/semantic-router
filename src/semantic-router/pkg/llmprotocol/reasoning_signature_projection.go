@@ -1,6 +1,9 @@
 package llmprotocol
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // ProjectReasoningSignatures sends the signed reasoning in a request's history
 // to a backend whose wire format cannot carry the signature: each block keeps
@@ -37,6 +40,48 @@ func ProjectReasoningSignatures(request Request, target WireFormat) (Request, Di
 		Field:  LossyFieldReasoningSignature,
 		Action: DiagnosticApproximated,
 		Reason: "the selected backend cannot accept a reasoning signature; the reasoning text is kept",
+	}}
+}
+
+// ProjectUnsignedReasoning sends a Messages backend the request without the
+// reasoning nobody signed, such as a Chat backend's reasoning_content a client
+// returns as history: Anthropic refuses a thinking block without a signature,
+// and no signature can be supplied for another model's reasoning. Every turn
+// loses it, the turn in progress too, and an assistant turn left with no
+// content goes. Other targets receive the reasoning as before.
+func ProjectUnsignedReasoning(request Request, target WireFormat) (Request, Diagnostics) {
+	if target != AnthropicMessagesV1 {
+		return request, nil
+	}
+	unsigned := func(content Content) bool {
+		return content.Kind == ContentReasoning && content.Signature == "" && content.ReasoningDetail == nil
+	}
+	dropped := false
+	messages := make([]Message, 0, len(request.Messages))
+	for _, message := range request.Messages {
+		if !slices.ContainsFunc(message.Content, unsigned) {
+			messages = append(messages, message)
+			continue
+		}
+		dropped = true
+		content := slices.DeleteFunc(slices.Clone(message.Content), unsigned)
+		if len(content) == 0 && message.Role == RoleAssistant {
+			continue
+		}
+		message.Content = content
+		messages = append(messages, message)
+	}
+	if !dropped {
+		return request, nil
+	}
+	request.Messages = messages
+	request.Generation++ // The source envelope still carries the client's history.
+	// One report per request, as for signatures: every request of a long
+	// session drops its whole history again.
+	return request, Diagnostics{{
+		Source: request.Trusted.SourceFormat, Target: target,
+		Field: "messages[].content.thinking", Action: DiagnosticDropped,
+		Reason: "Anthropic Messages accepts no thinking without a signature",
 	}}
 }
 
