@@ -114,8 +114,8 @@ class CLIReferenceTests(unittest.TestCase):
             source = root / "src/vllm-sr/cli/commands/runtime.py"
             original = source.read_text()
             updated = original.replace(
-                "Local Docker startup readiness budget in seconds,",
-                "Updated local startup readiness budget in seconds,",
+                "Startup readiness budget in seconds,",
+                "Updated startup readiness budget in seconds,",
             )
             self.assertNotEqual(original, updated)
             source.write_text(updated)

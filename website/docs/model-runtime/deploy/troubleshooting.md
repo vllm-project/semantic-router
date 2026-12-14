@@ -114,8 +114,9 @@ The model is probably not ready yet, or its answers arrive too late.
   load for a reason that can pass, such as a busy GPU, too little free memory
   or an interrupted download. The runtime tries again up to five times, 5
   seconds apart at first and doubling, while the other models in its process
-  keep serving (`--load-attempts`, `--load-retry-seconds`). A damaged package or
-  a failed self-check is reported as `failed` at once.
+  keep serving (`--load-attempts`, `--load-retry-seconds`). A damaged package,
+  a failed self-check or a `--max-model-len` above the model's limit is
+  reported as `failed` at once.
 
 ## The runtime reports `failed`
 

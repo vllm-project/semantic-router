@@ -4,8 +4,9 @@ import { normalizeHarnessId } from './insightsHarness'
 import { useLivePolling, useReplayRead, useReplayWindow, useWindowQuery } from './insightsListData'
 import type { InsightsUnavailableReason } from './insightsPageApi'
 import { fetchAbortableInsightsJSON } from './insightsPageRequestSupport'
-import { isRequestRange, requestRangeSince, type RequestRange } from './insightsRequestsData'
+import { requestRangeSince, type RequestRange } from './insightsRequestsData'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
+import { DEFAULT_SESSION_WINDOW, readSessionWindow } from './sessionWindows'
 
 const RUNS = '/api/router/api/v1/observability/replays/runs'
 /** Runs the harness and status filters read: the latest active under the range and search. */
@@ -21,14 +22,16 @@ export function runHarnessValue(run: Pick<RunSummary, 'harness'>): string {
   return normalizeHarnessId(run.harness) || API_RUN_FILTER
 }
 
-/** The runs list's filters, as the page URL keeps them. */
+/** The runs list's filters, including the Requests page's session and model. */
 export interface RunFilters {
   search: string
+  /** The Sessions tab reads a session window; the Requests tab's view by session, any of its ranges. */
   range: RequestRange
   harness: string[]
   status: string[]
   /** One session's full id, as the Requests page's session filter names it. */
   session?: string
+  model?: string
 }
 
 const csv = (value: string | null) =>
@@ -37,12 +40,15 @@ const csv = (value: string | null) =>
     .map((item) => item.trim())
     .filter(Boolean)
 
-/** The runs a URL asks for; the range defaults to the last day, as the request list's does. */
+/**
+ * The sessions a URL asks for, in one of the windows the Memory page offers
+ * too; a range the Requests tab carried over that they don't offer reads the
+ * last day.
+ */
 export function readRunFilters(params: URLSearchParams): RunFilters {
-  const range = params.get('range')
   return {
     search: params.get('q') ?? '',
-    range: isRequestRange(range) ? range : '24h',
+    range: readSessionWindow(params.get('range')),
     harness: csv(params.get('harness')),
     status: csv(params.get('status')),
   }
@@ -57,14 +63,14 @@ export function writeRunFilters(
   for (const [key, value] of Object.entries(patch) as [keyof RunFilters, unknown][]) {
     const name = key === 'search' ? 'q' : key
     const text = Array.isArray(value) ? value.join(',') : String(value ?? '').trim()
-    if (!text || (key === 'range' && text === '24h')) next.delete(name)
+    if (!text || (key === 'range' && text === DEFAULT_SESSION_WINDOW)) next.delete(name)
     else next.set(name, text)
   }
   next.delete('page')
   return next
 }
 
-/** The runs API filters by search and time; harness and status are read in the browser. */
+/** Harness and status filters are applied in the browser. */
 export function hasRunClientFilters(filters: RunFilters): boolean {
   return filters.harness.length > 0 || filters.status.length > 0
 }
@@ -76,15 +82,16 @@ export function matchesRunFilters(run: RunSummary, filters: RunFilters): boolean
   )
 }
 
-/** The runs query: the search or session, and with a range the runs that made a call since it began. */
+/** Filter runs by the calls that match the search, session, model and time range. */
 export function runsQuery(
-  filters: Pick<RunFilters, 'search' | 'range' | 'session'>,
+  filters: Pick<RunFilters, 'search' | 'range' | 'session' | 'model'>,
   minute: number,
 ): string {
   const query = new URLSearchParams()
   const search = filters.search.trim()
   if (search) query.set('search', search)
   if (filters.session) query.set('session_id', filters.session)
+  if (filters.model) query.set('model', filters.model)
   const since = requestRangeSince(filters.range, minute)
   if (since) query.set('since', since)
   return query.toString()
@@ -140,7 +147,7 @@ export function useRunsData({
 }): RunsData {
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / MINUTE))
   const query = runsQuery(filters, minute)
-  const scope = `${filters.search.trim()}|${filters.session ?? ''}|${filters.range}`
+  const scope = `${runsQuery({ ...filters, range: 'all' }, minute)}|${filters.range}`
   const clientMode = hasRunClientFilters(filters)
 
   const listRead = useReplayRead<RunListResponse>(

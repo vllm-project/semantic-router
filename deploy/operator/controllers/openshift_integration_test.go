@@ -177,7 +177,7 @@ func TestIngressAndRouteSendClientsToTheInferenceListener(t *testing.T) {
 	}
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr).Build()
 	r := &SemanticRouterReconciler{Client: cl, Scheme: s, isOpenShift: &openShift}
-	if err := r.reconcileOwnedResources(context.Background(), sr, logr.Discard()); err != nil {
+	if _, err := r.reconcileOwnedResources(context.Background(), sr, logr.Discard()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -227,7 +227,7 @@ func TestRouteTargetsTheServiceListenerPortAfterMigration(t *testing.T) {
 
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, legacy).Build()
 	r := &SemanticRouterReconciler{Client: cl, Scheme: s, isOpenShift: &openShift}
-	if err := r.reconcileOwnedResources(context.Background(), sr, logr.Discard()); err != nil {
+	if _, err := r.reconcileOwnedResources(context.Background(), sr, logr.Discard()); err != nil {
 		t.Fatal(err)
 	}
 

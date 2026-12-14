@@ -37,10 +37,10 @@ use the same [frontend and model runtime](../overview/component-architecture).
 :::
 
 :::note Release channel
-These pages follow `main`. Standalone mode and the built-in model runtime came
-after the stable `vllm-sr` 0.4.0, so the tabs below select the development
-channel: the curl installer uses `--channel dev`, and pip and uv allow
-prereleases. For stable-release upgrades, see
+These pages follow `main`, so the tabs below select the development channel:
+the curl installer uses `--channel dev`, and pip and uv allow prereleases. The
+stable `vllm-sr` 0.5.0 also runs standalone mode and the built-in model
+runtime. For stable-release upgrades, see
 [Upgrade and Rollback](upgrade-rollback).
 :::
 

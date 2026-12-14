@@ -50,6 +50,7 @@ global:
         provider: model_runtime
         artifact: vllm-sr/vela3-fast
         device: cpu
+        timeout_ms: 3000
 ```
 
 Failover runs after a transport failure, an attempt timeout, HTTP 429 or 5xx,
@@ -61,7 +62,8 @@ cycles prevent the configuration from loading.
 
 The rule's `timeout_ms`, when set, caps the whole chain (the shortest when
 rules share a call). The stage's deadline still applies. Each target has its
-own `timeout_ms` (1000 ms when unset), bounded by the time left. An opted-in
+own `timeout_ms` (1000 ms when unset), bounded by the time left; a worker the
+Router starts takes it for its failover attempts only. An opted-in
 signal tries the next target rather than waiting for capacity on a 429. If the
 chain cannot answer, the rule's normal error policy still applies.
 
@@ -72,6 +74,32 @@ the configured predicate. The list applies only during request- or
 response-stage evaluation of custom signals. Application signals, standalone
 plugin reads, selectors, judges, and public inference and generation backends
 keep their configured targets.
+
+For each usable answer from a failover-enabled signal, the Router records the
+deployment key that answered, including when the primary answered or the
+answer did not match. OpenTelemetry's `routing.signal.deployments` attribute
+is a JSON map from `systemone:<rule>` to deployment key, on the signal evaluation
+span for request-stage answers and the request span for response-stage answers.
+Router Replay stores request-stage answers in `route_diagnostics.signal_deployments`
+and response-stage answers in the corresponding outcome's `metadata.deployment`.
+If no deployment answered a rule, it has no deployment entry.
+
+`sr_systemone_signal_failover_attempts_total` counts deployment attempts with
+`deployment`, `stage` (`request` or `response`), `role` (`primary` or `backup`),
+and `outcome` labels. For example, a primary returning HTTP 503 increments
+`outcome="unavailable"`, and a backup returning a response increments its own
+`outcome="ok"`. The counter records logical attempts, not HTTP retries or
+individual answers within a batch; a successful call can still omit a rule's answer.
+
+For failover-enabled signals, `vsr_model_runtime_unknown_answers_total{deployment,reason}`
+attributes a rule left unknown by a missing answer, answer error or unknown input
+coverage to the deployment that returned the response, including a backup. This
+intentionally changes the previous primary-only attribution for incomplete backup responses.
+If the chain ends with a call error instead of an answer response, each unanswered
+rule is still counted once under its configured primary, with the final failure
+reason. Recovered attempt failures do not increment this counter. Fail-closed
+logs use the same deployment attribution. Use the attempt counter above to inspect
+individual deployment failures, rather than interpreting unknowns as attempt failures.
 
 ## Signals
 

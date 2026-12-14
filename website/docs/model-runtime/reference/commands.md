@@ -74,7 +74,7 @@ a frontend attaches to, or for direct runtime development:
 | `--host` | `127.0.0.1` | Address to listen on. |
 | `--port` | `8100` | Port to listen on. |
 | `--uds PATH` | | Listen on a Unix socket instead of TCP. |
-| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch) or `onnxruntime` (the `onnx` extra). |
+| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch), `onnxruntime` (the `onnx` extra) or `vllm` (the `vllm` extra, CUDA). |
 | `--family` | detected | Force a model family plugin. |
 | `--served-model-name` | the model name | The model ID the API reports, for one `MODEL`. |
 | `--threads` | all cores | CPU threads for the process. Each graph of an ONNX Runtime model runs its own pool of up to this many threads, so set it on a large host. |
@@ -87,10 +87,11 @@ a frontend attaches to, or for direct runtime development:
 | `--dtype` | `auto` | `auto` (the precision the model was published in), `float32`, `bfloat16` or `float16` (GPUs only). |
 | `--enable-shared-context`, `--no-enable-shared-context` | the family's | Compute the shared state of a multi-question decision request once. On by default for Decision 2.0 only. |
 | `--max-model-len` | the package's limit | Most input tokens one question of a Decision model may have, at most the package's limit; a longer question fails with `max_length_exceeded`. Decision models only. See [Engine arguments](../deploy/engine-args.md#input-limit). |
+| `--layer-yield-tokens` | `0` (off) | A batch of more tokens than this pauses between its layers, so waiting requests expected to finish first run before it continues. See [Engine arguments](../deploy/engine-args.md#layer-yields). |
 | `--max-request-bytes` | `33554432` | Largest request body. |
 | `--systemone-schema` | `vllm-sr/5.0` | The System One schema `/v1/systemone` and `/v1/systemone/batch` speak; `vllm-sr/4.0` also accepts the earlier contract's request forms. |
 | `--max-bundle-tasks` | `64` | Most tasks in one `/v1/bundle` request. |
-| `--load-attempts` | `5` | Loads of a model before it stays `failed`; a damaged package or a failed self-check is not retried. |
+| `--load-attempts` | `5` | Loads of a model before it stays `failed`; a damaged package, a failed self-check or a `--max-model-len` above the package's limit is not retried. |
 | `--load-retry-seconds` | `5` | Wait before the first reload of a model that failed to load, doubling up to 300 s. |
 | `--forward-timeout-seconds` | `300` | A forward running longer makes its model `degraded` and `GET /health/live` answer 503 until it returns, so a liveness probe restarts a hung worker. `0` turns this watchdog off. |
 | `--shutdown-grace-seconds` | `8` | On SIGTERM, how long the server waits for requests and forwards in flight. It then exits even while a forward runs, with status 4, and logs the forwards it abandoned. |
@@ -101,6 +102,15 @@ a frontend attaches to, or for direct runtime development:
 | `--accept-licence ID` | | Accept a restricted licence (repeatable). |
 | `--log-level` | `info` | `debug`, `info`, `warning` or `error`. |
 | `--autotune-cache DIR` | `$VLLM_SRUN_AUTOTUNE_CACHE` | Keep compiled GPU kernels, and the kernel tuning of models without recorded choices, between runs. Built-in models run their recorded choices on MI300X and MI325X instead of tuning. |
+| `--digest-cache DIR` | `$VLLM_SRUN_DIGEST_CACHE` | Reuse a package file's SHA-256 recorded in this directory while the file's device, inode, size and timestamps are unchanged. A directory another user can write is not used. Unset, every file is hashed at every start. |
+
+`serve` refuses a value outside its option's range before it loads a model,
+with a message that names the option. `--threads`, `--max-request-bytes` and
+`--max-bundle-tasks` take a whole number above zero, and `--memory-budget` a
+size above zero. `--max-queue`, `--max-queued-tokens`, `--result-cache-entries`
+and the options counted in seconds also accept zero. To keep the default of
+`--threads` (all cores) or `--memory-budget` (no budget), leave the flag out:
+`0` is refused.
 
 ## Other commands
 
@@ -130,5 +140,5 @@ Each entry takes `model` (required), `revision`, `name`, `device`, `engine`,
 takes `max_scan_tokens`, its [scan budget](./http-api.md#long-inputs)) and the
 [engine arguments](../deploy/engine-args.md) `max_num_seqs`,
 `max_num_batched_tokens`, `batch_window_ms`, `dtype`,
-`enable_shared_context` and `max_model_len`; an entry that leaves one out takes the process's
+`enable_shared_context`, `max_model_len` and `layer_yield_tokens`; an entry that leaves one out takes the process's
 command-line value. The Router writes this file for the processes it manages.

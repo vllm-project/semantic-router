@@ -30,6 +30,9 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 			return err
 		}
 	}
+	// A client that does not put media in function_call_output sends a tool
+	// result's images in a user item after it.
+	llmprotocol.MarkToolResultMedia(request.Messages)
 	return nil
 }
 

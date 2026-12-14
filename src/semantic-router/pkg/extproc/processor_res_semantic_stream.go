@@ -37,6 +37,7 @@ type semanticResponseStreamState struct {
 	sawContent bool
 	createdAt  time.Time
 	stop       llmprotocol.StopReason
+	sourceStop string
 	stopSeq    string
 	usage      llmprotocol.Usage
 	items      map[int]*semanticStreamItem
@@ -51,6 +52,7 @@ type semanticStreamItem struct {
 	id               string
 	role             llmprotocol.Role
 	text             string
+	hasText          bool
 	refusal          string
 	reasoning        string
 	reasoningSig     string
@@ -425,7 +427,8 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	}
 	source, target := responseWireFormats(ctx)
 	streamContext := responseStreamContext(ctx, source, target)
-	mutation := clientStreamMutation(ctx, source)
+	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
+	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err
@@ -433,6 +436,7 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	ctx.ProtocolResponseStream = stream
 	if source == llmprotocol.OpenAIChatV1 && target == llmprotocol.OpenAIChatV1 {
 		ctx.PublicChatUsageFilter = engine.NewChatPublicStreamFilter(streamUsageRequestedByClient(ctx))
+		ctx.PublicChatUsageFilter.SetToolCallIDMapper(shortenToolCallIDs)
 		if ctx.LooperStreamingActive && ctx.RequestModel != "" {
 			ctx.PublicChatUsageFilter.SetPublicModel(ctx.RequestModel)
 		}
@@ -481,12 +485,24 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 				call := *event.ToolCall
 				item.toolCall = &call
 			}
-			if event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
-				item.reasoningSig = event.Content.Signature
-				item.reasoningScope = event.Content.Reasoning
-			}
-			if event.Content != nil && event.Content.Kind == llmprotocol.ContentServerTool {
-				item.serverTool = event.Content.Raw
+			if event.Content != nil {
+				switch event.Content.Kind {
+				case llmprotocol.ContentText:
+					item.hasText = true
+					item.text += event.Content.Text
+					if len(event.Content.Raw) > 0 {
+						if len(item.citations) == 0 {
+							item.citations = append(json.RawMessage(nil), event.Content.Raw...)
+						} else {
+							item.citations = llmprotocol.AppendCitations(item.citations, event.Content.Raw)
+						}
+					}
+				case llmprotocol.ContentReasoning:
+					item.reasoningSig = event.Content.Signature
+					item.reasoningScope = event.Content.Reasoning
+				case llmprotocol.ContentServerTool:
+					item.serverTool = event.Content.Raw
+				}
 			}
 		case llmprotocol.EventOutputTextDelta:
 			item := state.item(event.ItemIndex)
@@ -558,6 +574,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 			}
 		case llmprotocol.EventResponseCompleted:
 			state.terminal = true
+			state.sourceStop = event.SourceStopReason
 			state.stopSeq = event.MatchedStopSequence
 		case llmprotocol.EventResponseFailed:
 			state.terminal = true
@@ -682,7 +699,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		if item.refusal != "" {
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: item.refusal})
 		}
-		if item.text != "" {
+		if item.text != "" || item.hasText {
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentText, Text: item.text, Raw: item.citations})
 		}
 		if item.serverTool != nil {
@@ -715,6 +732,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 	return &llmprotocol.Response{
 		Generation: 1, ID: state.responseID, CreatedAt: createdAt,
 		Model: state.model, Output: output, StopReason: state.stop,
+		SourceStopReason:    state.sourceStop,
 		MatchedStopSequence: state.stopSeq, Usage: state.usage,
 	}, nil
 }
@@ -758,6 +776,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 			*semanticResponse = protocolcodec.AnthropicReplyIdentifiers(source, *semanticResponse)
 		}
 		ctx.SemanticResponse = semanticResponse
+		r.recordReasoningSigners(ctx, semanticResponse, ctx.VSRSelectedModel)
 		if replace != nil && !ctx.StreamingAborted {
 			semanticResponse = replace(semanticResponse)
 		}

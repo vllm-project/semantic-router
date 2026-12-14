@@ -116,12 +116,19 @@ func (d *systemOneDeployment) exchanger() systemonecodec.Exchange {
 		Policy:         systemonecodec.Policy{StripUnsupported: true, Presets: CanonicalPreset},
 		MaxConcurrency: d.maxConcurrency,
 		Send:           d.exchangeCall,
+		BatchDisabled:  &d.batchDisabled,
 		Observer: systemonecodec.Observer{
 			Diagnostics: d.recordDiagnostics,
 			Retried: func(question, questionError string) {
 				systemOneRetries.WithLabelValues(d.name).Inc()
 				logging.ComponentDebugEvent("model_runtime", "systemone_question_retried", map[string]interface{}{
 					"deployment": d.name, "question": question, "question_error": questionError,
+				})
+			},
+			BatchUnavailable: func() {
+				logging.ComponentWarnEvent("model_runtime", "systemone_batch_unavailable", map[string]interface{}{
+					"deployment": d.name, "schema": string(d.schemaID()),
+					"reason": "batch endpoint missing; asking one request per state",
 				})
 			},
 			Replied: func(reply systemonecodec.WireReply, err error, elapsed time.Duration) {
@@ -176,8 +183,11 @@ func CanonicalPreset(name string) (systemoneprotocol.Question, bool) {
 // exchangeCall posts one call and returns the API's reply, an error status's
 // included with its Retry-After; err is set when there is none.
 func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemonecodec.WireCall, body []byte) (systemonecodec.WireReply, error) {
-	var meteredBody []byte
-	defer func() { reportRemoteCall(ctx, d.name, d.model, meteredBody) }()
+	var (
+		meteredStatus int
+		meteredBody   []byte
+	)
+	defer func() { reportRemoteCall(ctx, d.name, d.model, meteredStatus, meteredBody) }()
 	headers := map[string]string{}
 	for name, values := range call.Header {
 		if len(values) > 0 && http.CanonicalHeaderKey(name) != "Content-Type" {
@@ -187,7 +197,7 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	operation := systemOneOperation
 	operation.Method, operation.Path = http.MethodPost, call.Path
 	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body, Headers: headers})
-	meteredBody = result.Body
+	meteredStatus, meteredBody = result.StatusCode, result.Body
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return systemonecodec.WireReply{}, ctxErr
 	}
@@ -197,7 +207,7 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	var remote *connector.Error
 	if errors.As(err, &remote) && remote.Kind == connector.KindStatus {
 		data, _ := remote.ResponseBody()
-		meteredBody = data
+		meteredStatus, meteredBody = remote.StatusCode, data
 		header := http.Header{}
 		if remote.RetryAfter != "" {
 			header.Set("Retry-After", remote.RetryAfter)

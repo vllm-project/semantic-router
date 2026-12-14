@@ -100,10 +100,6 @@ def captured_serve(monkeypatch):
             ["--target", "kubernetes", "--container-runtime", "podman"],
             "--container-runtime applies to the docker target",
         ),
-        (
-            ["--target", "kubernetes", "--startup-timeout", "60"],
-            "--startup-timeout applies to the docker target",
-        ),
         (["--envoy-image", "e:1"], "--envoy-image applies to --gateway extproc"),
     ],
 )

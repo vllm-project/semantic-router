@@ -75,7 +75,7 @@
 {{- $_ := set $global "services" $services -}}
 {{- $_ := set $config "global" $global -}}
 {{- if not (get $config "version") -}}
-{{- $_ := set $config "version" "v0.5" -}}
+{{- $_ := set $config "version" (include "semantic-router.configVersion" .) -}}
 {{- end -}}
 {{- $decisionModel := trim (get (.Values.decisionModel | default (dict)) "deployment" | default "") -}}
 {{- if $decisionModel -}}

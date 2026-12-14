@@ -51,7 +51,7 @@ cache writes:
 
 | Provider | Models | Cache writes |
 | --- | --- | --- |
-| `anthropic` | Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1, Opus 5, Sonnet 5, Fable 5 and Opus 4.8 | 5-minute `cache_write_per_1m` and 1-hour `cache_write_1h_per_1m` |
+| `anthropic` | Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1, Opus 5, Sonnet 5, Fable 5 and Opus 4.8 | 5-minute `cache_write_per_1m` and 1-hour `cache_write_1h_per_1m` |
 | `openai` | GPT-6.2 Astra and Sol, GPT-6.1 Terra, GPT-6 Astra, GPT-5.6 Sol, Terra and Luna, GPT-5.5, GPT-5.4 and GPT-5.4 mini | 30-minute `cache_write_per_1m` on the listed GPT-6 and GPT-5.6 models; the others price a write as input |
 
 The rates come from the [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)
@@ -59,7 +59,8 @@ and [OpenAI](https://developers.openai.com/api/docs/pricing) pricing pages and
 leave out long-context, data-residency, batch and service-tier adjustments.
 The Dashboard's **Requests** page marks such a cost as a list price estimate,
 and on a login it is what the tokens would cost at API prices, not what the
-plan charges. Set `pricing`
+plan charges. The Dashboard's backend models table shows the list price under
+**Price / 1M**, marked catalog list price. Set `pricing`
 on the alias to use other rates. A written `pricing` block always wins,
 whatever its rates, and its `currency` defaults to `USD`, so
 `pricing: {prompt_per_1m: 0, completion_per_1m: 0}` marks a Model free: its
@@ -84,12 +85,11 @@ of its default base URL (`api.anthropic.com`, `api.openai.com`), or
 Claude Sonnet 5.5, while a `vllm` backend serving the same ID, or an `openai`
 backend whose `endpoint` is an OpenAI-compatible server elsewhere, takes no
 price. Set `pricing` on a Model behind a proxy that bills at list price. Some
-model IDs have a list price but no Model Card yet: Claude Haiku 5.5
-(`claude-haiku-5-5`) and GPT-6.1 Sol, GPT-6 Sol and GPT-6 Luna
-(`gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna`). A custom Model
-that calls one of them is priced at the standard rate, since a cost leaves out
-long-context rates such as Haiku 5.5's five-times rate over 100,000 prompt
-tokens. `catalog:` cannot name these IDs.
+model IDs have a list price but no Model Card yet: GPT-6.1 Sol, GPT-6 Sol and
+GPT-6 Luna (`gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna`). `catalog:` cannot name
+these IDs. A cost is always computed at the standard rate, so it leaves out
+long-context rates such as the five-times rate Claude Haiku 5.5
+(`claude-haiku-5-5`) charges for a prompt over 100,000 tokens.
 
 ## GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra
 
@@ -157,6 +157,66 @@ without tools. Records preserve the raw metrics, harness, and observation date.
 These versioned benchmarks do not replace the Intelligence 1.0 components.
 Other efforts retain their evidence gaps; the published scores are not local
 Router reproductions.
+
+## Qwen4 Max
+
+`dashscope` maps `qwen/qwen4-max` to the native model ID `qwen4-max` on
+[Chat Completions](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope).
+This binding reuses `top_level_effort_boolean_switch`. An enabled decision
+sends top-level `reasoning_effort` and `enable_thinking: true`. Model Studio
+accepts `low`, `high`, and `xhigh`, and the declared default is `high`.
+`minimal`, `medium`, and `max` are provider aliases for those levels, not
+separate catalog levels. A disabled decision sends `enable_thinking: false`
+and leaves `reasoning_effort` off the request, matching Alibaba's
+[Chat Completions example](https://www.alibabacloud.com/help/en/model-studio/multi-round-conversation).
+
+The provider default host stays `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
+for the models already mapped there. Qwen4-Max calls should set `endpoint` to
+the workspace host for the region that issued the API key. Replace
+`{WorkspaceId}` with the workspace ID from the Model Studio console:
+
+| Region | `endpoint` |
+| --- | --- |
+| China (Beijing) | `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` |
+| Singapore | `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` |
+| US (Virginia) | `https://{WorkspaceId}.us-east-1.maas.aliyuncs.com/compatible-mode/v1` |
+| China (Hong Kong) | `https://{WorkspaceId}.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1` |
+| Japan (Tokyo) | `https://{WorkspaceId}.ap-northeast-1.maas.aliyuncs.com/compatible-mode/v1` |
+
+```yaml
+version: v0.5
+providers:
+  models:
+    - name: qwen4
+      catalog: qwen/qwen4-max
+      backend_refs:
+        - name: primary
+          provider: dashscope
+          endpoint: https://ws-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
+          auth: {api_key_env: DASHSCOPE_API_KEY}
+recipes:
+  - name: default
+    decisions:
+      - name: qwen4_xhigh
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen4
+            use_reasoning: true
+            reasoning_effort: xhigh
+```
+
+The card uses the published 1,000,000-token context window. Thinking mode
+accepts 983,616 input tokens and 262,144 output tokens, which is the card's
+output limit. The five imported
+[Artificial Analysis](https://artificialanalysis.ai/models/qwen4-max) records
+are the `xhigh` run: GDP.pdf All-pass, Terminal-Bench 4.0 pass@1, AA-Briefcase
+v1.1 Elo with its 95% bounds, AA-Omniscience v1.1 Accuracy, Net Score, and
+Hallucination Rate, and HLE-Diamond pass@1 over all 1,000 questions. `low` and
+`high` stay unmeasured. These versioned benchmarks do not replace Intelligence
+1.0, and the scores are not local Router reproductions.
 
 ## Muse Wonder and Muse Ember
 

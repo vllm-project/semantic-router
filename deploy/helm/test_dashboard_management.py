@@ -49,6 +49,18 @@ class DashboardManagementTest(unittest.TestCase):
         container = deployment["spec"]["template"]["spec"]["containers"][0]
         return {entry["name"]: entry for entry in container["env"]}
 
+    def test_dashboard_image_uses_the_global_registry(self):
+        manifests = self.manifests(
+            {
+                "dashboard": {"enabled": True},
+                "global": {"imageRegistry": "mirror.test/"},
+            }
+        )
+        for suffix in ("", "-dashboard"):
+            deployment = manifests["Deployment", RELEASE + suffix]
+            image = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
+            self.assertTrue(image.startswith("mirror.test/ghcr.io/"), image)
+
     def test_dashboard_uses_authenticated_management_service(self):
         manifests = self.manifests({"dashboard": {"enabled": True}})
         management = self.management(manifests)

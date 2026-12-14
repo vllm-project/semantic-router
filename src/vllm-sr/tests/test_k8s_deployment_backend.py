@@ -135,6 +135,62 @@ class TestK8sBackend:
 
         assert cluster_mutation.call_count == 0
 
+    @pytest.mark.parametrize(
+        ("startup_timeout", "expected_helm_timeout"),
+        [(None, "3600s"), (7200, "7200s")],
+    )
+    def test_deploy_passes_helm_timeout(
+        self, monkeypatch, tmp_path, startup_timeout, expected_helm_timeout
+    ):
+        config = tmp_path / "config.yaml"
+        config.write_text("version: v0.5\n", encoding="utf-8")
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.chart_dir = str(tmp_path)
+        backend.release_name = "sr"
+        backend.profile = None
+
+        monkeypatch.setattr(backend, "_require_tool", lambda _name: None)
+        monkeypatch.setattr("cli.k8s_backend.print_vllm_logo", lambda: None)
+        monkeypatch.setattr("cli.k8s_backend.load_profile_values", lambda *_a: None)
+        monkeypatch.setattr(
+            "cli.k8s_backend.translate_config_to_helm_values", lambda *_a, **_kw: {}
+        )
+        monkeypatch.setattr(backend, "_ensure_namespace", lambda: None)
+        monkeypatch.setattr(backend, "_current_release_env_secret_refs", set)
+        monkeypatch.setattr(backend, "_list_managed_env_secrets", lambda: [])
+        monkeypatch.setattr(backend, "_verify_committed_env_secret", lambda *_a: None)
+        monkeypatch.setattr(
+            backend, "_cleanup_obsolete_env_secrets", lambda **_kw: None
+        )
+        monkeypatch.setattr(backend, "_wait_for_pods", lambda *_a: None)
+        monkeypatch.setattr(backend, "_log_k8s_summary", lambda *_a: None)
+
+        captured_cmds: list[list[str]] = []
+        monkeypatch.setattr(backend, "_run", captured_cmds.append)
+
+        backend.deploy(config_file=str(config), startup_timeout=startup_timeout)
+
+        assert len(captured_cmds) == 1
+        cmd = captured_cmds[0]
+        timeout_idx = cmd.index("--timeout")
+        assert cmd[timeout_idx + 1] == expected_helm_timeout
+
+    def test_deploy_rejects_invalid_startup_timeout(self, monkeypatch, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text("version: v0.5\n", encoding="utf-8")
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.chart_dir = str(tmp_path)
+        backend.release_name = "sr"
+        backend.profile = None
+
+        monkeypatch.setattr(backend, "_require_tool", lambda _name: None)
+        with pytest.raises(ValueError, match="startup timeout"):
+            backend.deploy(config_file=str(config), startup_timeout=0)
+
     @pytest.mark.parametrize("env_field", ["env", "extraEnv"])
     def test_sensitive_profile_env_fails_before_cluster_mutation(
         self, monkeypatch, tmp_path, env_field
@@ -525,7 +581,13 @@ def test_dashboard_prints_cluster_url_and_port_forward(
 
 
 class TestCLITargetRouting:
-    def test_serve_default_target_builds_docker_backend(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize(
+        ("policy_args", "expected_policy"),
+        [([], "always"), (["--image-pull-policy", "never"], "never")],
+    )
+    def test_serve_default_target_builds_docker_backend(
+        self, monkeypatch, tmp_path, policy_args, expected_policy
+    ):
         monkeypatch.setattr(
             "cli.runtime_lifecycle.get_container_runtime", lambda: "docker"
         )
@@ -539,13 +601,11 @@ class TestCLITargetRouting:
             encoding="utf-8",
         )
 
-        class _FakeDocker:
-            def deploy(self, **kw):
-                pass
+        backend = MagicMock()
 
         def _fake_build(target, **kw):
             built.append(resolve_target(target))
-            return _FakeDocker()
+            return backend
 
         monkeypatch.setattr(rt, "_build_backend", _fake_build)
         monkeypatch.setattr(
@@ -561,13 +621,67 @@ class TestCLITargetRouting:
                 "serve",
                 "--config",
                 str(config_path),
-                "--image-pull-policy",
-                "never",
+                *policy_args,
             ],
         )
 
         assert result.exit_code == 0, result.output
         assert built == ["docker"]
+        assert backend.deploy.call_args.kwargs["pull_policy"] == expected_policy
+
+    @pytest.mark.parametrize("profile_policy", [None, "IfNotPresent", "Never"])
+    def test_serve_kubernetes_preserves_helm_pull_policy(
+        self, monkeypatch, tmp_path, profile_policy
+    ):
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(
+            "version: v0.5\nlisteners:\n  - name: http\n    address: 0.0.0.0\n    port: 8899\n",
+            encoding="utf-8",
+        )
+        args = [
+            "serve",
+            "--target",
+            "kubernetes",
+            "--platform",
+            "cpu",
+            "--config",
+            str(config_path),
+            "--chart-dir",
+            str(tmp_path),
+            "--image",
+            "registry.example/router:cached",
+        ]
+        if profile_policy is not None:
+            (tmp_path / "values-cached.yaml").write_text(
+                yaml.safe_dump({"image": {"pullPolicy": profile_policy}}),
+                encoding="utf-8",
+            )
+            args.extend(["--profile", "cached"])
+
+        image_values = {}
+
+        def capture_helm_values(_backend, values_path, **_kwargs):
+            values = yaml.safe_load(Path(values_path).read_text(encoding="utf-8"))
+            image_values.update(values["image"])
+
+        monkeypatch.setattr(K8sBackend, "_require_tool", lambda *_args: None)
+        monkeypatch.setattr(K8sBackend, "_deploy_helm_values", capture_helm_values)
+
+        result = CliRunner().invoke(main, args)
+
+        assert result.exit_code == 0, result.output
+        expected_image = {"repository": "registry.example/router", "tag": "cached"}
+        if profile_policy is not None:
+            expected_image["pullPolicy"] = profile_policy
+        assert image_values == expected_image
+
+    def test_serve_rejects_explicit_docker_pull_policy_for_kubernetes(self):
+        result = CliRunner().invoke(
+            main, ["serve", "--target", "kubernetes", "--image-pull-policy", "always"]
+        )
+
+        assert result.exit_code == 2, result.output
+        assert "--image-pull-policy applies to the docker target" in result.output
 
     def test_stop_target_k8s_builds_k8s_backend(self, monkeypatch):
         built = []

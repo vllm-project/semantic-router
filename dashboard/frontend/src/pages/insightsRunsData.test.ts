@@ -40,7 +40,10 @@ describe('agent run filters', () => {
       harness: ['codex', 'api'],
       status: ['failed'],
     })
-    expect(readRunFilters(new URLSearchParams('range=all')).range).toBe('all')
+    expect(readRunFilters(new URLSearchParams('range=30d')).range).toBe('30d')
+    // the windows match the Memory page's: a range the Requests tab carries over reads the last day
+    expect(readRunFilters(new URLSearchParams('range=all')).range).toBe('24h')
+    expect(readRunFilters(new URLSearchParams('range=1h')).range).toBe('24h')
   })
 
   it('writes filters back at the first page and leaves the default range out', () => {
@@ -51,7 +54,7 @@ describe('agent run filters', () => {
     )
   })
 
-  it('asks the runs API for the search and for the runs with a call in the range', () => {
+  it('passes the search, model and time range to the runs API', () => {
     const minute = Math.floor(Date.parse('2026-11-18T10:42:30Z') / 60_000)
     expect(
       Object.fromEntries(new URLSearchParams(runsQuery({ search: 'loop', range: '1h' }, minute))),
@@ -59,6 +62,7 @@ describe('agent run filters', () => {
       search: 'loop',
       since: '2026-11-18T09:42:00.000Z',
     })
+    expect(runsQuery({ search: '', range: 'all', model: 'model-a' }, minute)).toBe('model=model-a')
     expect(runsQuery({ search: ' ', range: 'all' }, minute)).toBe('')
   })
 

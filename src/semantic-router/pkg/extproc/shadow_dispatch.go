@@ -226,7 +226,7 @@ func (r *OpenAIRouter) dispatchShadowIfConfigured(ctx *RequestContext, dispatch 
 	if replay == nil || !replay.Enabled || replay.Shadow == nil {
 		return
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		engine = nil
 	}
@@ -287,7 +287,7 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 		if decisionName != "" && target.format != llmprotocol.OpenAIChatV1 {
 			r.applySemanticReasoningMode(&request, target.logicalModel, target.format, useReasoning, decision)
 		}
-		projected, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(request, target.logicalModel, target.format, target)
+		projected, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, request, target.logicalModel, target.format, target)
 		if err != nil {
 			return nil, err
 		}
@@ -702,7 +702,7 @@ func shadowOutcomeMetadata(job *shadowJob, result shadowResult, latency time.Dur
 		metadata["output_tokens"] = strconv.FormatInt(result.outputTokens, 10)
 	}
 	metadata["usage_known"] = strconv.FormatBool(result.inputKnown && result.outputKnown)
-	if spend := job.spend; spend != nil && spend.costSource == "usage" {
+	if spend := job.spend; spend != nil && (spend.costSource == "usage" || spend.costSource == "billed") {
 		metadata["estimated_cost"] = metadata["budget_accounted_cost"]
 		metadata["cost_currency"] = spend.currency
 	} else if result.inputKnown && result.outputKnown && job.routerConfig != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,7 @@ func TestPostgresQueryBeyondTenThousandIntegration(t *testing.T) {
 	fixture := postgresMetadataFixture()
 	fixture.ID, fixture.RequestID, fixture.Recipe = "record-00000", "benchmark_%_request", "evaluation"
 	fixture.LifecycleState = LifecycleCompleted
+	fixture.ResponseStatus, fixture.TerminalReason = 400, "request_rejected"
 	fixture.SessionID = "old-session"
 	fixture.RequestBody, fixture.ResponseBody = strings.Repeat("request", 32), strings.Repeat("response", 32)
 	fixture.ToolTrace = &ToolTrace{ToolNames: []string{"lookup"}, Steps: []ToolTraceStep{{ToolName: "calculate", Text: strings.Repeat("large result", 16)}}}
@@ -89,6 +91,10 @@ func TestPostgresQueryBeyondTenThousandIntegration(t *testing.T) {
 		}
 		if record.RequestBody != "" || record.ResponseBody != "" || record.ToolTrace != nil || record.Prompt != "" {
 			return errors.New("metadata scan fetched a captured payload")
+		}
+		// Insights reads a refusal from how the record ended.
+		if record.ResponseStatus != 400 || record.TerminalReason != "request_rejected" {
+			return errors.New("metadata scan left out how the record ended")
 		}
 		return nil
 	})
@@ -275,5 +281,76 @@ func TestPostgresHarnessQueriesIntegration(t *testing.T) {
 		return nil
 	}); err != nil || scanned != 1 {
 		t.Fatalf("harness scan count=%d err=%v", scanned, err)
+	}
+}
+
+// The routing-memory scan fills every field the routing-memory views read as
+// the metadata scan does, and SessionIDs lists the filtered sessions.
+//
+// StorageIntegration: postgres
+func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
+	postgres := openPostgresReviewStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Unix(1700000000, 0).UTC()
+	for index, session := range []string{"session-a", "session-a", "session-b", ""} {
+		record := postgresMetadataFixture()
+		record.ID = fmt.Sprintf("rm-%d", index)
+		record.RequestID, record.SessionID, record.TurnIndex = record.ID, session, index
+		record.Timestamp = start.Add(time.Duration(index) * time.Second)
+		record.Agent, record.ReasoningEffort = &AgentIdentity{Harness: HarnessClaudeCode}, "high"
+		record.SessionPolicy = map[string]interface{}{"utility": map[string]interface{}{"chosen": "keep", "margin": 0.3}}
+		if _, err := postgres.Add(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filters := QueryFilters{HasSession: true}
+	full := map[string]Record{}
+	if err := postgres.ScanMetadata(ctx, filters, func(record Record) error {
+		full[record.ID] = record
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	if err := postgres.ScanRoutingMemory(ctx, filters, func(narrow Record) error {
+		seen++
+		want, ok := full[narrow.ID]
+		if !ok {
+			return fmt.Errorf("routing-memory scan visited %s, which the metadata scan didn't", narrow.ID)
+		}
+		// The narrow scan keeps only the utility trace, undecoded.
+		var utility any
+		if raw, isRaw := narrow.SessionPolicy["utility"].(json.RawMessage); !isRaw || json.Unmarshal(raw, &utility) != nil {
+			return fmt.Errorf("record %s: session policy %#v, want the raw utility trace", narrow.ID, narrow.SessionPolicy)
+		}
+		got := []any{
+			narrow.SessionID, narrow.TurnIndex, narrow.Timestamp, narrow.Recipe, narrow.Decision, narrow.SelectedModel,
+			narrow.PromptTokens, narrow.CachedPromptTokens, narrow.CacheWriteTokens, narrow.CompletionTokens, narrow.ActualCost,
+			map[string]interface{}{"utility": utility},
+			narrow.Agent, narrow.ReasoningEffort,
+		}
+		expected := []any{
+			want.SessionID, want.TurnIndex, want.Timestamp, want.Recipe, want.Decision, want.SelectedModel,
+			want.PromptTokens, want.CachedPromptTokens, want.CacheWriteTokens, want.CompletionTokens, want.ActualCost,
+			want.SessionPolicy, want.Agent, want.ReasoningEffort,
+		}
+		if !reflect.DeepEqual(got, expected) {
+			return fmt.Errorf("record %s: routing-memory fields %+v, want %+v", narrow.ID, got, expected)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 3 || len(full) != 3 {
+		t.Fatalf("visited %d records (metadata scan %d), want the 3 with a session", seen, len(full))
+	}
+	ids, err := postgres.SessionIDs(ctx, filters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	if !reflect.DeepEqual(ids, []string{"session-a", "session-b"}) {
+		t.Fatalf("session ids = %v, want session-a and session-b", ids)
 	}
 }

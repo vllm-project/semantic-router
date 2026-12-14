@@ -46,13 +46,15 @@ func (c *exactL1) get(key string, maxAge *time.Duration) (CacheResult, bool) {
 		return CacheResult{}, false
 	}
 	entry := element.Value.(*exactL1Entry)
+	if !entry.expiresAt.IsZero() && !now.Before(entry.expiresAt) {
+		c.removeElement(element)
+		return CacheResult{}, false
+	}
 	var age time.Duration
 	if entry.ageKnown {
 		age = now.Sub(entry.storedAt)
 	}
-	if (!entry.expiresAt.IsZero() && !now.Before(entry.expiresAt)) ||
-		(maxAge != nil && (!entry.ageKnown || age > *maxAge)) {
-		c.removeElement(element)
+	if maxAge != nil && (!entry.ageKnown || age > *maxAge) {
 		return CacheResult{}, false
 	}
 	c.order.MoveToFront(element)

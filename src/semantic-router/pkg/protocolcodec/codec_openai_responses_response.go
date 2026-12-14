@@ -69,6 +69,8 @@ type responsesUsageWire struct {
 	ComputeUnits        json.RawMessage              `json:"compute_units,omitempty"`
 	InputTokensDetails  *responsesInputUsageDetails  `json:"input_tokens_details"`
 	OutputTokensDetails *responsesOutputUsageDetails `json:"output_tokens_details"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type responsesInputUsageDetails struct {
@@ -287,6 +289,11 @@ func decodeResponsesOutput(
 		if err != nil {
 			return nil, err
 		}
+		// A reasoning item with no summary, text or ciphertext carries nothing,
+		// so it is left out as the stream path does.
+		if item.Type == "reasoning" && len(decoded.Content) == 0 {
+			continue
+		}
 		output = append(output, decoded)
 	}
 	return output, nil
@@ -429,6 +436,7 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 			return llmprotocol.Usage{}, err
 		}
 	}
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
@@ -595,6 +603,7 @@ func encodeResponsesUsage(usage llmprotocol.Usage) *responsesUsageWire {
 			CachedTokens: llmprotocol.Int64(tokenValue(usage.InputCacheRead)), CacheWriteTokens: usage.InputCacheWrite.Value,
 		},
 		OutputTokensDetails: &responsesOutputUsageDetails{ReasoningTokens: tokenValue(usage.OutputReasoning)},
+		TotalCost:           llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	if wire.TotalTokens == 0 {
 		wire.TotalTokens = wire.InputTokens + wire.OutputTokens

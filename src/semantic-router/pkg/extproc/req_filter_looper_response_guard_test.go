@@ -82,7 +82,7 @@ func TestResponseGuardReadsTheLooperAnswerBeforeTheClient(t *testing.T) {
 				if status != 200 {
 					t.Fatalf("status = %d, want the stream's 200", status)
 				}
-				assertRefusedStream(t, llmprotocol.OpenAIChatV1, client, "jailbreak content detected", unsafeAnswer)
+				assertBlockedStream(t, llmprotocol.OpenAIChatV1, client, "jailbreak content detected", unsafeAnswer)
 			case blocked:
 				if status != 400 || !strings.Contains(client, "jailbreak content detected") || strings.Contains(client, unsafeAnswer) {
 					t.Fatalf("reply = %d %s, want the 400 refusal and none of the answer", status, client)
@@ -185,7 +185,10 @@ func TestResponseGuardReadsEveryRatingsChoice(t *testing.T) {
 				return
 			}
 			if stream {
-				assertRefusedStream(t, llmprotocol.OpenAIChatV1, client, "jailbreak content detected", unsafeAnswer)
+				if status != 200 {
+					t.Fatalf("status = %d, want the stream's 200", status)
+				}
+				assertBlockedStream(t, llmprotocol.OpenAIChatV1, client, "jailbreak content detected", unsafeAnswer)
 			} else if status != 400 || !strings.Contains(client, "jailbreak content detected") || strings.Contains(client, unsafeAnswer) {
 				t.Fatalf("reply = %d %s, want the 400 refusal and none of the unsafe answer", status, client)
 			}

@@ -5,10 +5,10 @@ release: unreleased
 compatibility:
   cli:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   router:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   config_schema: v0.5
   required_features:
     - entrypoints
@@ -109,9 +109,9 @@ inventory:
           - minimax/minimax-m2.7
       - publisher: Mistral AI
         representative_models:
+          - mistral/mistral-large-4
           - mistral/mistral-small-4
           - mistral/mistral-medium-3.5
-          - mistral/mistral-large-3
       - publisher: Moonshot / Kimi
         representative_models:
           - moonshot/kimi-k3.1-pro
@@ -128,6 +128,10 @@ inventory:
           - openai/gpt-6.2-astra
           - openai/gpt-6.2-sol
           - openai/gpt-6.1-terra
+      - publisher: Reflection
+        min_representatives: 1
+        representative_models:
+          - reflection/beam-1.0
       - publisher: StepFun
         representative_models:
           - stepfun/step-3.7-flash

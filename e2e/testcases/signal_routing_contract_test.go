@@ -22,6 +22,8 @@ var signalRoutingContracts = []struct {
 	{profile: "envoy-ai-gateway", testCase: "reask-routing"},
 	{profile: "signal-routing", testCase: "user-feedback-routing"},
 	{profile: "signal-routing", testCase: "fact-check-routing"},
+	{profile: "signal-routing", testCase: "safety-routing"},
+	{profile: "signal-routing", testCase: "systemone-text-state-routing"},
 	{profile: "envoy-ai-gateway", testCase: "context-safety-overlap"},
 }
 

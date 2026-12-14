@@ -34,7 +34,7 @@ var (
 	RemoteConnectorRequestsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "llm_remote_connector_requests_total",
-			Help: "Remote classifier calls through the shared connector by operation and outcome (success, request, authorization, transport, status, response, unclassified)",
+			Help: "Remote classifier calls through the shared connector by operation and outcome (success, request, authorization, transport, status, response, overloaded, breaker_open, unclassified)",
 		},
 		[]string{"operation", "outcome"},
 	)
@@ -46,6 +46,16 @@ var (
 		prometheus.CounterOpts{
 			Name: "llm_remote_connector_retries_total",
 			Help: "Retried attempts of remote classifier calls through the shared connector, by operation",
+		},
+		[]string{"operation"},
+	)
+
+	// RemoteConnectorHedgesTotal counts second attempts sent because the first
+	// had not answered after the deployment's hedge_after_ms.
+	RemoteConnectorHedgesTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "llm_remote_connector_hedges_total",
+			Help: "Hedged second attempts of remote classifier calls through the shared connector, by operation",
 		},
 		[]string{"operation"},
 	)
@@ -61,4 +71,9 @@ func RecordRemoteConnectorRequest(operation, outcome string, latencySeconds floa
 // RecordRemoteConnectorRetry records one retried attempt.
 func RecordRemoteConnectorRetry(operation string) {
 	RemoteConnectorRetriesTotal.WithLabelValues(labelOrUnknown(operation)).Inc()
+}
+
+// RecordRemoteConnectorHedge records one hedged second attempt.
+func RecordRemoteConnectorHedge(operation string) {
+	RemoteConnectorHedgesTotal.WithLabelValues(labelOrUnknown(operation)).Inc()
 }
