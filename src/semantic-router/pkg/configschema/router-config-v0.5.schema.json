@@ -2420,6 +2420,13 @@
         },
         "fresh_gate": {
           "$ref": "#/$defs/DecisionFreshGate"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
         }
       },
       "additionalProperties": false,
@@ -7063,6 +7070,21 @@
           "type": "integer",
           "maximum": 400,
           "minimum": 16
+        },
+        "max_instructions": {
+          "type": "integer",
+          "maximum": 64,
+          "minimum": 4
+        },
+        "max_segments": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 2
+        },
+        "max_warm_models": {
+          "type": "integer",
+          "maximum": 16,
+          "minimum": 1
         }
       },
       "additionalProperties": false,
@@ -7076,7 +7098,8 @@
         "mode": {
           "type": "string",
           "enum": [
-            "observe"
+            "observe",
+            "apply"
           ]
         },
         "memory": {
@@ -7130,6 +7153,9 @@
           "type": "string"
         },
         "wrong": {
+          "type": "string"
+        },
+        "reask": {
           "type": "string"
         },
         "faster": {

@@ -87,7 +87,7 @@ def test_unsupported_shapes_fall_back_to_direct_predicate_sites():
         assert site["shape"] == "direct_predicate"
         assert site["decision"] == "reasoning" and site["signal"] == "depth"
         assert site["editable"] is False
-        assert "no editor" in site["reason"]
+        assert "observed confidence scores" in site["reason"]
     # A projection that never consumes the signal does not hide the ordered edit.
     changed = copy.deepcopy(recipe)
     changed["projections"] = [{"name": "x"}]

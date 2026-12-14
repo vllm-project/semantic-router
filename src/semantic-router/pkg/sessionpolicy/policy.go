@@ -91,14 +91,18 @@ type Situation struct {
 	Continuity map[string]float64
 	Feedback   map[string]float64
 	Fallback   bool
-	Complexity string
-	Pace       string
+	// FallbackCause is why it fell back, FallbackUnavailable,
+	// FallbackUnanswered or FallbackCue; empty without a fallback.
+	FallbackCause string
+	Complexity    string
+	Pace          string
 	// TaskType is the answer over the kinds of work the instruction asks
 	// for, code, knowledge, writing or other; empty when it was not asked.
 	TaskType map[string]float64
 	// AnotherApproach is an explicit ask for another approach; Interrupted
 	// and Repeated say the user stopped the last answer or sent its
-	// instruction again, which count as a negative answer.
+	// instruction again, verbatim or as a bare re-ask, which count as a
+	// negative answer.
 	AnotherApproach bool
 	Interrupted     bool
 	Repeated        bool
@@ -148,6 +152,11 @@ type Trace struct {
 	Feedback       map[string]float64 `json:"feedback,omitempty"`
 	TaskType       map[string]float64 `json:"task_type,omitempty"`
 	Fallback       bool               `json:"fallback,omitempty"`
+	FallbackCause  string             `json:"fallback_cause,omitempty"`
+	// Applied is whether apply mode routed the instruction to the chosen
+	// step, and ApplyReason why it did not.
+	Applied     bool   `json:"applied,omitempty"`
+	ApplyReason string `json:"apply_reason,omitempty"`
 	// Gate is the fresh gate on a new task's first step, on a decision that
 	// turns it on.
 	Gate *GateTrace `json:"fresh_gate,omitempty"`
@@ -226,7 +235,7 @@ func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
 		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
-		TaskType: s.TaskType,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 	evidence := m.evidence(s, p)
 	trace.Evidence = evidence
@@ -267,7 +276,7 @@ func (m *Memory) Unscored(s Situation) Trace {
 		Version: 1, Mode: "observe", Instruction: m.Instructions + 1,
 		Evidence: m.evidence(s, DefaultParams()), Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
-		TaskType: s.TaskType,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 }
 
@@ -284,7 +293,7 @@ func gapPrior(rung, top int) float64 {
 // negative outcomes in the open task, this instruction's negative answer,
 // and the last instruction's tool and test results, interrupt and repeat.
 func (m *Memory) evidence(s Situation, p Params) Evidence {
-	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback["negative-implicit"]}
+	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback[FeedbackNegativeImplicit]}
 	e.Continuing = s.Continuity[ContinuityContinues] + s.Continuity[ContinuityRelated]
 	if len(s.Continuity) == 0 {
 		e.Continuing = 1

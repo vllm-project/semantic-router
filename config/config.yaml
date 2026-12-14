@@ -1352,6 +1352,10 @@ recipes:
           escalate:
             order: size
             accept:
+              # gte is a placeholder, not a recommended default. Confidence ranks
+              # answers but is not calibrated, and its range differs by model and
+              # workload; pick gte from first-candidate scores in Router Replay
+              # (Escalate tutorial, "Choose gte").
               confidence:
                 method: hybrid
                 gte: 0.72
@@ -2242,9 +2246,12 @@ recipes:
         # fresh_gate turns the session policy's fresh gate on for the
         # decision: a new task the gate passes starts on model, every other
         # new task on otherwise, and a move up from model goes to otherwise.
-        # observe records what it would do; apply routes by it.
+        # observe records what it would do; apply routes by it. mode is the
+        # session policy's own for the decision's instructions, overriding
+        # the policy's mode.
         session_policy:
           value_usd: 3.0
+          mode: observe
           fresh_gate:
             mode: observe
             model: qwen3-8b
@@ -2633,7 +2640,9 @@ global:
         # Keep a routing memory of each agent session under its protection
         # key: the tasks it works on, how each answer went and the models
         # whose prompt cache is warm, as labels, counts and hashes, never the
-        # user's text. Observe mode records only. Rules read its summary with
+        # user's text. Observe mode records only; apply also routes each
+        # instruction to the step the policy chooses, and a decision's own
+        # session_policy.mode overrides it. Rules read its summary with
         # input.session_memory.
         session_policy:
           enabled: true
@@ -2642,6 +2651,11 @@ global:
             ttl_seconds: 7200
             max_bytes: 4096
             opener_excerpt_bytes: 120
+            # The latest instructions, tasks and warm models the memory keeps.
+            # max_bytes grows with them: 4096 per 16, 8 and 8.
+            max_instructions: 16
+            max_segments: 8
+            max_warm_models: 8
           # The systemone rules whose answers the memory records; empty
           # records none. complexity is a choice of easy, medium or hard, and
           # task_type of code, knowledge, writing or other.
@@ -2653,15 +2667,17 @@ global:
             complexity: ""
             task_type: ""
           # The keyword rules the policy reads: another_approach asks for
-          # another approach; satisfied, side, back and wrong stand in for a
-          # continuity or feedback answer the decision model left out, and
-          # faster and deeper for a pace answer.
+          # another approach; satisfied, side, back, wrong and reask stand in
+          # for a continuity or feedback answer the decision model left out,
+          # and faster and deeper for a pace answer. reask also counts as a
+          # repeated instruction.
           cues:
             another_approach: ""
             satisfied: ""
             side: ""
             back: ""
             wrong: ""
+            reask: ""
             faster: ""
             deeper: ""
           # In observe mode the policy scores each instruction's actions from the
@@ -2678,10 +2694,12 @@ global:
             top: {easy: 0.97, medium: 0.93, hard: 0.85}
           value_usd: 1.0
           margin_usd: 0.02
-          # After a vendor's upstream answers a server error, the request's
-          # fallback tries the other vendors' candidates first, nearest in
-          # rung, and the session keeps off the vendor for cooldown_seconds.
-          # It routes, so it is off by default.
+          # After the routed model fails before any answer byte, it is retried
+          # once. After a vendor's upstream answers a server error, the
+          # request's fallback tries the other vendors' candidates first,
+          # nearest in rung, and the session keeps off the vendor for a
+          # minute, or for cooldown_seconds after a second error within ten
+          # minutes. It routes, so it is off by default.
           failover:
             enabled: false
             cooldown_seconds: 600

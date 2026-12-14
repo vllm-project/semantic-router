@@ -110,6 +110,18 @@ type DecisionSessionPolicy struct {
 	ValueUSD *float64 `yaml:"value_usd,omitempty" json:"value_usd,omitempty" jsonschema:"minimum=0"`
 	// FreshGate turns the session policy's fresh gate on for the decision.
 	FreshGate *DecisionFreshGate `yaml:"fresh_gate,omitempty" json:"fresh_gate,omitempty"`
+	// Mode is the session policy's mode for the instructions the decision
+	// matches, observe or apply; without it the policy's mode applies.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty" jsonschema:"enum=observe,enum=apply"`
+}
+
+// SessionPolicyModeOf is the session policy's mode for the instructions a
+// decision matches: its own, else the policy's.
+func SessionPolicyModeOf(decision *Decision, policy SessionPolicy) string {
+	if decision != nil && decision.SessionPolicy != nil && decision.SessionPolicy.Mode != "" {
+		return decision.SessionPolicy.Mode
+	}
+	return policy.Mode
 }
 
 // DecisionFreshGate is the fresh gate on a decision: a new task the gate

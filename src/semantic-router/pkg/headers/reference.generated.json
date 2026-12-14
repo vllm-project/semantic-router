@@ -258,7 +258,7 @@
       "sensitivity": "none",
       "owner": "rate_limit",
       "version": "v0.2",
-      "doc": "Requests left in that window."
+      "doc": "Requests or tokens left in that window. A local token window reports `0` when usage reaches or exceeds its limit."
     },
     {
       "name": "x-ratelimit-reset",

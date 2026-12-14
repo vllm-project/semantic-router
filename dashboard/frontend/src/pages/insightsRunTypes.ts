@@ -47,6 +47,8 @@ export interface RunOutcome {
 
 export interface RunSummary {
   session_id: string
+  /** The session's name in the routing-memory API, from Routers that link the two. */
+  routing_memory_ref?: string
   // The name the harness gave the session: its title, or the user's rename.
   session_name?: string
   harness?: string

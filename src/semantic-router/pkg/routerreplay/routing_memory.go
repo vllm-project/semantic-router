@@ -47,12 +47,25 @@ type RoutingMemorySessionSummary struct {
 	Escalations int                       `json:"escalations"`
 	Flaps       int                       `json:"flaps"`
 	Fallbacks   int                       `json:"fallbacks"`
+	// Recorded are the turns the session policy recorded, which Fallbacks
+	// count among; Unavailable are the fallbacks whose decision call failed.
+	Recorded    int `json:"recorded_turns"`
+	Unavailable int `json:"unavailable_fallbacks"`
 }
 
 // RoutingMemorySessionList is a page of sessions.
 type RoutingMemorySessionList struct {
 	Sessions   []RoutingMemorySessionSummary `json:"sessions"`
 	NextCursor *string                       `json:"next_cursor"`
+	RoutingMemoryScanInfo
+}
+
+// RoutingMemoryScanInfo says which scan a list or fleet view comes from: when
+// it finished and the start of the window it read (empty when it read every
+// retained record). The mock carries neither.
+type RoutingMemoryScanInfo struct {
+	RefreshedAt string `json:"refreshed_at,omitempty"`
+	Since       string `json:"since,omitempty"`
 }
 
 // RoutingMemorySegment is one task of a session.
@@ -145,6 +158,7 @@ type RoutingMemoryTurn struct {
 	Complexity     string                          `json:"complexity"`
 	Pace           string                          `json:"pace"`
 	Source         string                          `json:"source"`
+	FallbackCause  string                          `json:"fallback_cause,omitempty"`
 	Deterministic  RoutingMemoryDeterministic      `json:"deterministic"`
 	Cache          RoutingMemoryTurnCache          `json:"cache"`
 	Utilities      map[string]RoutingMemoryUtility `json:"utilities"`
@@ -184,6 +198,14 @@ type RoutingMemoryFleetView struct {
 	Regret           []RoutingMemoryRegret      `json:"regret"`
 	FallbacksRate    float64                    `json:"fallbacks_rate"`
 	MemoryErrorsRate float64                    `json:"memory_errors_rate"`
+	// The rates are of the turns the session policy recorded: FallbacksRate
+	// the share decided on the deterministic fallback, UnavailableRate the
+	// share whose decision call failed. A turn it recorded nothing for, such
+	// as one before the policy was on, counts in UnrecordedTurns only.
+	RecordedTurns   int     `json:"recorded_turns"`
+	UnrecordedTurns int     `json:"unrecorded_turns"`
+	UnavailableRate float64 `json:"unavailable_rate"`
+	RoutingMemoryScanInfo
 }
 
 // RoutingMemoryStickiness is the sessions of one length bin.

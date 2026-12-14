@@ -307,3 +307,26 @@ func TestReturnAnswersNameTheirTask(t *testing.T) {
 		t.Fatalf("a new task is no return: %v", mass)
 	}
 }
+
+// A bound memory keeps its own capacities: fewer than the defaults, or more.
+func TestABoundMemoryKeepsItsLimits(t *testing.T) {
+	for _, limits := range []Limits{{Records: 4, Segments: 2, Warm: 2}, {Records: 32, Segments: 16, Warm: 16}} {
+		s := newSession()
+		s.memory.Bound(limits)
+		for index := 0; index < 60; index++ {
+			continuity := ContinuityContinues
+			if index%3 == 0 {
+				continuity = ContinuityNew
+			}
+			s.instruct(fmt.Sprintf("Instruction %d.", index), continuity, "neutral")
+			s.serve(fmt.Sprintf("model-%d", index%20), 12000, 9000)
+		}
+		m := s.memory
+		if len(m.Records) != limits.Records || len(m.Segments) > limits.Segments || len(m.Warm) != limits.Warm {
+			t.Fatalf("limits %+v: %d records, %d segments, %d warm entries", limits, len(m.Records), len(m.Segments), len(m.Warm))
+		}
+		if m.last().I != 60 {
+			t.Fatalf("limits %+v: the latest record is instruction %d", limits, m.last().I)
+		}
+	}
+}

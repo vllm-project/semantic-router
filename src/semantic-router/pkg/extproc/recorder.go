@@ -146,6 +146,8 @@ func (r *OpenAIRouter) startRouterReplay(
 	linkReplayTitleThread(&record, ctx, prompt)
 	applyReplayFirstPromptName(&record, ctx, prompt)
 	applyReplayReviewSession(&record, headerSession)
+	record.RouteDiagnostics.SkippedQuestions = r.replaySkippedQuestions(ctx)
+	stampReplayStages(ctx, &record)
 	if !persistReplayRecord(ctx, recorder, record) {
 		return
 	}
@@ -531,6 +533,7 @@ func (r *OpenAIRouter) finalizeRouterReplay(
 
 	r.refreshReplayModelCalls(ctx, recorder)
 	settleReplaySessionName(ctx, recorder, state)
+	settleReplayStages(ctx, recorder)
 	if err := recorder.FinalizeLifecycle(ctx.RouterReplayID, state, reason); err != nil {
 		logging.ComponentErrorEvent("extproc", "router_replay_lifecycle_update_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,

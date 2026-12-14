@@ -3,6 +3,7 @@ package extproc
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,6 +50,7 @@ func loadSessionPriors(policy config.SessionPolicy) sessionpolicy.Priors {
 func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routingMemoryRequest, decision *config.Decision, selected string,
 	signals *classification.SignalResults, facts classification.ConversationFacts, answers sessionAnswers,
 ) *sessionpolicy.Trace {
+	defer ctx.timeStage(stageSessionPolicy, time.Now(), "")
 	if decision == nil || len(decision.ModelRefs) == 0 {
 		return nil
 	}
@@ -60,6 +62,11 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	if !ok {
 		return nil
 	}
+	// While the anchor's vendor cools down, the session sits on the model a
+	// fallback served it with, and the policy scores from the anchor's step.
+	if note := ctx.anchorCoolingDown; note != nil && note.Served == held.Model {
+		held = note.Held
+	}
 	refs := decision.ModelRefs
 	place, onLadder := r.placeOnLadder(refs, held)
 	if onLadder && place.listed != nil {
@@ -67,12 +74,12 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	}
 	situation := sessionpolicy.Situation{
 		At: time.Now(), Held: r.policyStep(held), TopRung: topRung(refs),
-		Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
+		Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback, FallbackCause: answers.fallbackCause,
 		Complexity:      systemOneChoice(ctx, signals, request.policy.Complexity).Label,
 		Pace:            answers.pace,
 		TaskType:        answers.taskType,
 		AnotherApproach: matchedKeywordRule(signals, request.policy.AnotherApproach),
-		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
+		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked,
 		StaticPrefix: staticPrefixTokens[request.harness],
 	}
 	if situation.Complexity == "" {
@@ -166,11 +173,15 @@ func topRung(refs []config.ModelRef) int {
 // sessionAnswers are an instruction's continuity and feedback answers over
 // their options, and its pace: the decision model's, or the session cues'
 // that stand in for one it left out. taskType is the decision model's answer
-// over the kinds of work, which no cue stands in for.
+// over the kinds of work, which no cue stands in for. reasked is whether the
+// instruction is a bare re-ask, which counts as a repeat whatever the
+// decision model answered.
 type sessionAnswers struct {
 	continuity, feedback, taskType map[string]float64
 	pace                           string
-	fallback                       bool
+	fallback, reasked              bool
+	// fallbackCause is why the answers fell back, empty when they did not.
+	fallbackCause string
 }
 
 func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals *classification.SignalResults) sessionAnswers {
@@ -181,13 +192,29 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	answers.taskType = systemOneDistribution(ctx, signals, policy.TaskType)
 	// A question the recipe does not ask has no answer to leave out.
 	asked := func(rule string) bool { return rule != "" && len(systemOneChoiceKeys(ctx, rule)) > 0 }
-	answers.fallback = (asked(policy.Continuity) && len(continuity) == 0) || (asked(policy.Feedback) && len(feedback) == 0) ||
-		(asked(policy.Pace) && pace == "")
+	var missing []string
+	for _, question := range []struct {
+		rule     string
+		answered bool
+	}{{policy.Continuity, len(continuity) > 0}, {policy.Feedback, len(feedback) > 0}, {policy.Pace, pace != ""}} {
+		if asked(question.rule) && !question.answered {
+			missing = append(missing, question.rule)
+		}
+	}
+	answers.fallback = len(missing) > 0
+	switch {
+	case slices.ContainsFunc(missing, func(rule string) bool { return systemOneCallFailed(signals, rule) }):
+		answers.fallbackCause = sessionpolicy.FallbackUnavailable
+	case len(missing) > 0:
+		answers.fallbackCause = sessionpolicy.FallbackUnanswered
+	}
 	cues := sessionpolicy.Cues{
 		Satisfied: matchedKeywordRule(signals, policy.SatisfiedCue), Side: matchedKeywordRule(signals, policy.SideCue),
 		Back: matchedKeywordRule(signals, policy.BackCue), Wrong: matchedKeywordRule(signals, policy.WrongCue),
-		Faster: matchedKeywordRule(signals, policy.FasterCue), Deeper: matchedKeywordRule(signals, policy.DeeperCue),
+		Reask: matchedKeywordRule(signals, policy.ReaskCue), Faster: matchedKeywordRule(signals, policy.FasterCue),
+		Deeper: matchedKeywordRule(signals, policy.DeeperCue),
 	}
+	answers.reasked = cues.Reask
 	answers.continuity, answers.feedback = sessionpolicy.WithCues(continuity, feedback, cues)
 	answers.pace = sessionpolicy.PaceWithCues(pace, cues)
 	// A cue that stands in for an answer is a fallback even where the recipe
@@ -195,8 +222,26 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	// model is down.
 	stoodIn := (len(continuity) == 0 && len(answers.continuity) > 0) || (len(feedback) == 0 && len(answers.feedback) > 0) ||
 		(pace == "" && answers.pace != "")
-	answers.fallback = answers.fallback || stoodIn
+	if stoodIn && !answers.fallback {
+		answers.fallback, answers.fallbackCause = true, sessionpolicy.FallbackCue
+	}
 	return answers
+}
+
+// systemOneCallFailures are the reasons, as modelservice.ErrorReason names
+// them, for which a decision call failed as a whole. A missing answer, or an
+// error the deployment answers a question with, leaves the question
+// unanswered instead.
+var systemOneCallFailures = []string{"timeout", "unavailable", "overloaded", "breaker_open", "rejected", "failed"}
+
+// systemOneCallFailed reports whether the decision model's call for a
+// systemone rule failed: it timed out, was refused or met an open breaker.
+func systemOneCallFailed(signals *classification.SignalResults, rule string) bool {
+	if signals == nil || rule == "" {
+		return false
+	}
+	reason, failed := signals.SignalErrors[config.SignalTypeSystemOne+":"+rule]
+	return failed && slices.Contains(systemOneCallFailures, strings.TrimPrefix(reason, "systemone_"))
 }
 
 func matchedKeywordRule(signals *classification.SignalResults, rule string) bool {
