@@ -316,7 +316,7 @@ export interface EntrypointConfig {
   allow_lossy_translation?: string[]
   /** Replaces providers.defaults.reasoning_effort_policy for this entrypoint. */
   reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
-  /** Replaces global protection identity for this entrypoint; identity: {} reads the harnesses' own headers. */
+  /** Replaces global protection identity headers for this entrypoint; identity: {} reads the harnesses' own headers. */
   protection?: EntrypointProtectionConfig
   model_names: string[]
   recipe: string

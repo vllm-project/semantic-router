@@ -22,7 +22,7 @@ import (
 // harnessGateway is one gateway whose global protection identity names
 // Claude Code's headers. vllm-sr/claude-code inherits it and vllm-sr/codex
 // sets codexIdentity.
-func harnessGateway(codexIdentity *config.RouterLearningIdentityConfig) (*OpenAIRouter, *selection.Registry) {
+func harnessGateway(codexIdentity *config.EntrypointIdentityConfig) (*OpenAIRouter, *selection.Registry) {
 	cfg := routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeSession)
 	cfg.RouterLearning.Protection.Identity = config.RouterLearningIdentityConfig{
 		Headers: config.RouterLearningIdentityHeadersConfig{
@@ -72,7 +72,7 @@ func selectAs(t *testing.T, router *OpenAIRouter, registry *selection.Registry, 
 func TestEntrypointProtectionIdentityHoldsBothHarnesses(t *testing.T) {
 	sessiontelemetry.ResetRouterSessionMemoryForTesting()
 	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
-	router, registry := harnessGateway(&config.RouterLearningIdentityConfig{})
+	router, registry := harnessGateway(&config.EntrypointIdentityConfig{})
 
 	ccMain := map[string]string{"x-claude-code-session-id": "cc"}
 	ccSub := map[string]string{"x-claude-code-session-id": "cc", "x-claude-code-agent-id": "cc-sub"}
@@ -104,7 +104,7 @@ func TestEntrypointProtectionIdentityHoldsBothHarnesses(t *testing.T) {
 // gatewayHeaders is a Codex entrypoint that names headers neither global
 // identity nor the supported harnesses send, so every reader that keeps the
 // global identity misses them.
-var gatewayHeaders = &config.RouterLearningIdentityConfig{Headers: config.RouterLearningIdentityHeadersConfig{
+var gatewayHeaders = &config.EntrypointIdentityConfig{Headers: config.RouterLearningIdentityHeadersConfig{
 	Session: stringPtr("x-gw-session"),
 	Agent:   stringPtr("x-gw-agent"),
 }}
@@ -218,16 +218,31 @@ global:
 	require.Equal(t, "subagents", ctx.VSRSelectedDecisionName)
 }
 
-// routeGatewayTurn routes messages to vllm-sr/codex under the session
-// x-gw-session names, as routeAgentTurn routes Claude Code's.
-func routeGatewayTurn(t *testing.T, router *OpenAIRouter, messages []map[string]any) agentTurn {
+// gatewayAgentConfig is agentSessionConfig behind two entrypoints, with
+// global protection and vllm-sr/codex's own identity.
+func gatewayAgentConfig(protection, codexIdentity string) string {
+	return strings.Replace(agentSessionConfig("{previous_turns: 2}", protection), "recipes:\n", `entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    default: true
+  - model_names: [vllm-sr/codex]
+    recipe: default
+    protection:
+      identity: `+codexIdentity+`
+recipes:
+`, 1)
+}
+
+// routeGatewayTurn routes messages to vllm-sr/codex with headers, as
+// routeAgentTurn routes Claude Code's.
+func routeGatewayTurn(t *testing.T, router *OpenAIRouter, headers map[string]string, messages []map[string]any) agentTurn {
 	t.Helper()
 	body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/codex", "max_tokens": 64, "messages": messages})
 	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, body)
 	require.NoError(t, err)
 	ctx := &RequestContext{
 		TraceContext:    context.Background(),
-		Headers:         map[string]string{"x-gw-session": "gw"},
+		Headers:         headers,
 		SemanticRequest: &request,
 	}
 	router.resolveIngressEntrypoint(body, ctx)
@@ -243,27 +258,18 @@ func routeGatewayTurn(t *testing.T, router *OpenAIRouter, messages []map[string]
 func TestEntrypointProtectionIdentityKeysTheSessionsHoldsAndMemory(t *testing.T) {
 	resetHeldFailoversForTesting()
 	t.Cleanup(resetHeldFailoversForTesting)
-	yaml := strings.Replace(agentSessionConfig("{previous_turns: 2}", `
+	router, decider := agentSessionRouter(t, gatewayAgentConfig(`
         enabled: true
         hold_decision_on_tool_turns: true
         session_policy: {enabled: true}
-        identity: {headers: {session: x-claude-code-session-id}}`), "recipes:\n", `entrypoints:
-  - model_names: [vllm-sr/auto]
-    recipe: default
-    default: true
-  - model_names: [vllm-sr/codex]
-    recipe: default
-    protection:
-      identity: {headers: {session: x-gw-session}}
-recipes:
-`, 1)
-	router, decider := agentSessionRouter(t, yaml, "plan", "implement")
+        identity: {headers: {session: x-claude-code-session-id}}`, "{headers: {session: x-gw-session}}"), "plan", "implement")
+	gw := map[string]string{"x-gw-session": "gw"}
 	plan := []map[string]any{agentUserText("Plan the cache migration.")}
-	first := routeGatewayTurn(t, router, plan)
+	first := routeGatewayTurn(t, router, gw, plan)
 	require.Equal(t, "strong", first.model)
 	require.NotNil(t, first.ctx.routingMemory, "the session kept no routing memory")
 
-	turn := routeGatewayTurn(t, router, append(plan, agentToolCall("r1", "Read"), agentToolResult("r1", "package cache")))
+	turn := routeGatewayTurn(t, router, gw, append(plan, agentToolCall("r1", "Read"), agentToolResult("r1", "package cache")))
 	require.Equal(t, 1, decider.calls(), "the tool turn asked the decision model again")
 	require.Equal(t, string(routerLearningActionHoldDecision), turn.protectionAction())
 
@@ -275,7 +281,26 @@ recipes:
 	require.True(t, ok)
 	owner := config.RoutingNamespaceKey(turn.ctx.Routing.RecipeName(), identity.memoryKey)
 	router.rememberHeldFailover(&sessiontelemetry.SessionDecisionParams{SessionID: owner, DecisionTurn: 1}, config.ModelRef{Model: "strong"}, "fast")
-	routeGatewayTurn(t, router, slices.Concat(plan, []map[string]any{agentAssistantText("Planned."), agentUserText("Now implement it.")}))
+	routeGatewayTurn(t, router, gw, slices.Concat(plan, []map[string]any{agentAssistantText("Planned."), agentUserText("Now implement it.")}))
 	_, noted := readHeldFailover(heldFailoverKey(owner), time.Hour, time.Now())
 	require.False(t, noted, "the new instruction left the session's failover note")
+}
+
+// Global identity.synthesize keys a sessionless request to an entrypoint that
+// names its own identity headers: body and synthesize stay global.
+func TestEntrypointProtectionIdentityKeepsGlobalSynthesize(t *testing.T) {
+	for _, codexIdentity := range []string{"{}", "{headers: {session: x-gw-session}}"} {
+		t.Run(codexIdentity, func(t *testing.T) {
+			router, decider := agentSessionRouter(t, gatewayAgentConfig(
+				"{enabled: true, hold_decision_on_tool_turns: true, identity: {synthesize: conversation_start}}", codexIdentity),
+				"plan", "implement")
+			plan := []map[string]any{agentUserText("Plan the cache migration.")}
+			routeGatewayTurn(t, router, map[string]string{}, plan)
+			turn := routeGatewayTurn(t, router, map[string]string{}, append(plan, agentToolCall("r1", "Read"), agentToolResult("r1", "package cache")))
+			require.Equal(t, selectionMethodHoldDecision, turn.ctx.VSRSelectionMethod)
+			require.Equal(t, 1, decider.calls(), "a held tool turn asks nothing")
+			_, ok := router.protectionIdentity(turn.ctx, router.requestProtection(turn.ctx))
+			require.True(t, ok, "the sessionless request kept no protection key")
+		})
+	}
 }

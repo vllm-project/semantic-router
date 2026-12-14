@@ -115,8 +115,9 @@ does not supply a separate Router agent identity.
 - **A configured header replaces the defaults** for its part: set
   `identity.headers.agent` to a header your harness does not send to hold its
   subagents on their parent's model.
-- **An entrypoint's own identity** replaces the global one for its requests:
-  `entrypoints[].protection.identity`, where `{}` reads the defaults above.
+- **An entrypoint's own identity headers** replace the global ones for its
+  requests: `entrypoints[].protection.identity`, where `{}` reads the defaults
+  above.
   See [One gateway for Claude Code and Codex](../installation/agent-harness#one-gateway-for-claude-code-and-codex).
 
 Replay records the session and conversation protection reads, from the

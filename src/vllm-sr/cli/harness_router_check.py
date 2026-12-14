@@ -171,7 +171,7 @@ def _adaptation_finding(learning: dict) -> RouterFinding | None:
 OWN_LOSSES = "entrypoint_model_names"
 # The key check_router_config adds when the connected model is a Chat
 # entrypoint's: its model_names, which identity advice then names, since that
-# entrypoint's protection.identity replaces the global one for its requests.
+# entrypoint's protection.identity replaces the global headers for its requests.
 OWN_IDENTITY = "identity_entrypoint_model_names"
 
 
@@ -359,8 +359,8 @@ def _own_losses(doc: dict, router: dict, model: str | None) -> dict:
 
 def _own_identity(doc: dict, router: dict, model: str | None) -> dict:
     """global.router as a request for model sees it: an entrypoint's own
-    protection.identity replaces the global identity for its requests, and {}
-    names no headers."""
+    protection.identity replaces the global identity headers for its requests,
+    and {} names no headers."""
     for entrypoint in doc.get("entrypoints") or []:
         if (
             isinstance(entrypoint, dict)

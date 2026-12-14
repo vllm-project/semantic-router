@@ -322,12 +322,12 @@ func TestEntrypointProtectionRoundTrip(t *testing.T) {
 	gw := "x-gw-session"
 	for _, tc := range []struct {
 		name, line string
-		want       *config.RouterLearningIdentityConfig
+		want       *config.EntrypointIdentityConfig
 	}{
-		{"harness defaults", `protection: { identity: {} }`, &config.RouterLearningIdentityConfig{}},
+		{"harness defaults", `protection: { identity: {} }`, &config.EntrypointIdentityConfig{}},
 		{
 			"headers", `protection: { identity: { headers: { session: "x-gw-session" } } }`,
-			&config.RouterLearningIdentityConfig{Headers: config.RouterLearningIdentityHeadersConfig{Session: &gw}},
+			&config.EntrypointIdentityConfig{Headers: config.RouterLearningIdentityHeadersConfig{Session: &gw}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

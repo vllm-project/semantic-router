@@ -149,8 +149,9 @@ These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
 requires.
 
 One gateway can name each harness's headers on its own entrypoint:
-`entrypoints[].protection.identity` replaces this identity for the requests
-that name the entrypoint. See
+`entrypoints[].protection.identity` replaces `identity.headers` for the
+requests that name the entrypoint, while `identity.body` and
+`identity.synthesize` stay global. See
 [One gateway for Claude Code and Codex](../../installation/agent-harness#one-gateway-for-claude-code-and-codex).
 
 To choose a subagent's model and effort by its kind, for example exploration

@@ -923,10 +923,13 @@ global:
 ```
 
 - **Unset**, an entrypoint takes the global identity.
-- **An entrypoint's `identity`** replaces the global one as a whole: a key it
-  leaves out does not fall back to the global key. Name headers under
-  `identity.headers` for a harness the defaults do not cover.
-- **Scope, tuning and release** stay global.
+- **An entrypoint's `identity`** names headers only, and they replace the
+  global identity headers as a whole: a key it leaves out does not fall back
+  to the global key. Name headers under `identity.headers` for a harness the
+  defaults do not cover.
+- **Everything else under protection** stays global, including scope,
+  tuning, release, `identity.body` and `identity.synthesize`. The Router
+  refuses `body` or `synthesize` under an entrypoint's `identity`.
 - **A request that names a concrete model** takes the global identity, and a
   call the Router makes for a request, a Looper hop or a context-recovery
   follow-up, takes the request's.

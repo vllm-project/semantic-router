@@ -134,10 +134,16 @@ func (c RouterLearningIdentityConfig) IgnoresBody() bool {
 // EntrypointProtection overrides protection settings for the requests to one
 // entrypoint.
 type EntrypointProtection struct {
-	// Identity, when set, replaces global protection identity as a whole. An
+	// Identity, when set, replaces the global identity headers as a whole. An
 	// empty identity names no headers, so protection reads the headers the
-	// supported harnesses send.
-	Identity *RouterLearningIdentityConfig `yaml:"identity,omitempty"`
+	// supported harnesses send. Body and synthesize stay global.
+	Identity *EntrypointIdentityConfig `yaml:"identity,omitempty"`
+}
+
+// EntrypointIdentityConfig names the headers protection reads an
+// entrypoint's identity from.
+type EntrypointIdentityConfig struct {
+	Headers RouterLearningIdentityHeadersConfig `yaml:"headers,omitempty"`
 }
 
 // Clone copies an optional override, keeping an empty identity apart from an
@@ -148,7 +154,7 @@ func (p *EntrypointProtection) Clone() *EntrypointProtection {
 	}
 	clone := EntrypointProtection{}
 	if p.Identity != nil {
-		identity := RouterLearningIdentityConfig{Headers: RouterLearningIdentityHeadersConfig{
+		identity := EntrypointIdentityConfig{Headers: RouterLearningIdentityHeadersConfig{
 			Session:      cloneOptionalString(p.Identity.Headers.Session),
 			Conversation: cloneOptionalString(p.Identity.Headers.Conversation),
 			Agent:        cloneOptionalString(p.Identity.Headers.Agent),

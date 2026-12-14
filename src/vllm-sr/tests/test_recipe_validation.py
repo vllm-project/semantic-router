@@ -1140,6 +1140,14 @@ def test_entrypoint_protection_contract(api, protection, message):
         assert dumped["protection"] == protection
 
 
+@pytest.mark.parametrize(
+    "key, value", [("body", "ignore"), ("synthesize", "conversation_start")]
+)
+def test_entrypoint_protection_identity_names_headers_only(key, value):
+    with pytest.raises(PydanticValidationError):
+        EntrypointProtection.model_validate({"identity": {key: value}})
+
+
 def test_entrypoint_takes_reviews_and_memories_to_one_target():
     config = recipe_config()
     config.entrypoints[1].review_model = "amd/rocm-v1-private"

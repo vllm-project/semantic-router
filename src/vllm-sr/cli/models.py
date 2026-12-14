@@ -1739,13 +1739,23 @@ class RouterLearningIdentityConfig(BaseModel):
     synthesize: Optional[Literal["none", "conversation_start"]] = None
 
 
-class EntrypointProtection(BaseModel):
-    """An entrypoint's protection override: identity, when set, replaces the
-    global identity, and an empty identity reads the harnesses' own headers."""
+class EntrypointIdentityConfig(BaseModel):
+    """An entrypoint's protection identity: the headers it reads. Body and
+    synthesize stay global."""
 
     model_config = ConfigDict(extra="forbid")
 
-    identity: Optional[RouterLearningIdentityConfig] = None
+    headers: Optional[RouterLearningIdentityHeadersConfig] = None
+
+
+class EntrypointProtection(BaseModel):
+    """An entrypoint's protection override: identity, when set, replaces the
+    global identity headers, and an empty identity reads the harnesses' own
+    headers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    identity: Optional[EntrypointIdentityConfig] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):

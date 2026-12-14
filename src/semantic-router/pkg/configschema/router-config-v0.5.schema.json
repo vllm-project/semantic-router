@@ -2646,10 +2646,19 @@
         "deployment"
       ]
     },
+    "EntrypointIdentityConfig": {
+      "properties": {
+        "headers": {
+          "$ref": "#/$defs/RouterLearningIdentityHeadersConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "EntrypointProtection": {
       "properties": {
         "identity": {
-          "$ref": "#/$defs/RouterLearningIdentityConfig"
+          "$ref": "#/$defs/EntrypointIdentityConfig"
         }
       },
       "additionalProperties": false,

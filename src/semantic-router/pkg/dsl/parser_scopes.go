@@ -181,7 +181,7 @@ func parseEntrypointProtection(value Value) (*config.EntrypointProtection, error
 	if err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
-	result.Identity = &config.RouterLearningIdentityConfig{}
+	result.Identity = &config.EntrypointIdentityConfig{}
 	value, exists = identity["headers"]
 	if !exists {
 		return result, nil

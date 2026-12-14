@@ -53,7 +53,8 @@ func validateEntrypointProtectionContracts(cfg *RouterConfig) error {
 
 // checkRawEntrypointProtection refuses an entrypoint protection identity
 // written without a value, which would otherwise read as unset and inherit
-// the global identity: identity: {} reads the harnesses' own headers.
+// the global identity: identity: {} reads the harnesses' own headers. It also
+// refuses body and synthesize there, which only the global identity sets.
 func checkRawEntrypointProtection(raw map[string]interface{}) error {
 	entrypoints, _ := raw["entrypoints"].([]interface{})
 	for index, item := range entrypoints {
@@ -64,6 +65,11 @@ func checkRawEntrypointProtection(raw map[string]interface{}) error {
 		identity, present := nestedStringMap(protection)["identity"]
 		if present && identity == nil {
 			return fmt.Errorf("entrypoints[%d].protection.identity has no value: omit it to inherit global identity, or write identity: {} to read the harnesses' own headers", index)
+		}
+		for _, key := range []string{"body", "synthesize"} {
+			if _, set := nestedStringMap(identity)[key]; set {
+				return fmt.Errorf("entrypoints[%d].protection.identity.%s: an entrypoint's identity names headers only; set %s under global.router.learning.protection.identity", index, key, key)
+			}
 		}
 	}
 	return nil
