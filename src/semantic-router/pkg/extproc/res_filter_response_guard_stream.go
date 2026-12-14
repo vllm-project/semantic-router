@@ -162,6 +162,9 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 			ctx.ResponseGuard.bodyNoteCodes = nil
 		}
 	}
+	if refused := r.refuseOversizedFullDuplexReply(ctx, len(frames)); refused != nil {
+		return refused
+	}
 	if delivered != nil {
 		r.updateResponseCache(ctx, delivered)
 	}

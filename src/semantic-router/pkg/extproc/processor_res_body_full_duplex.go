@@ -36,6 +36,11 @@ var errFullDuplexResponseTooLarge = errors.New("full-duplex response body exceed
 // header reply, so the body reply carries little besides the body.
 const fullDuplexResponseEnvelopeBytes = 64 << 10
 
+// fullDuplexResponseChunkBytes bounds one streamed_response the Router sends
+// once the response headers are out, the chunk size the ExtProc API
+// recommends for FULL_DUPLEX_STREAMED.
+const fullDuplexResponseChunkBytes = 64 << 10
+
 // fullDuplexResponseLimit bounds a full-duplex response body read whole: the
 // size the Router holds for its guard, sent back in one ExtProc message.
 func (r *OpenAIRouter) fullDuplexResponseLimit() int {
@@ -185,11 +190,7 @@ func (r *OpenAIRouter) refuseFullDuplexResponse(
 	size int,
 	limit int,
 ) error {
-	logging.ComponentWarnEvent("extproc", "full_duplex_response_over_limit", map[string]interface{}{
-		"request_id": ctx.RequestID,
-		"bytes":      size,
-		"limit":      limit,
-	})
+	logFullDuplexResponseOverLimit(ctx, size, limit)
 	response := r.cutResponseBodyReply(ctx, errFullDuplexResponseTooLarge)
 	if err := sendFullDuplexResponseBodyReply(stream, response, nil, true, ctx); err != nil {
 		return err
@@ -198,9 +199,35 @@ func (r *OpenAIRouter) refuseFullDuplexResponse(
 	return nil
 }
 
+// refuseOversizedFullDuplexReply answers with a 502 in place of an answer
+// whose reply would not fit the one ExtProc message that carries it while the
+// response header reply is held. The answer's own paths call it before they
+// cache, store or record the answer as delivered.
+func (r *OpenAIRouter) refuseOversizedFullDuplexReply(ctx *RequestContext, size int) *ext_proc.ProcessingResponse {
+	if ctx == nil || ctx.fullDuplexResponse == nil || ctx.fullDuplexResponse.heldHeaders == nil {
+		return nil
+	}
+	limit := r.fullDuplexResponseLimit()
+	if size <= limit {
+		return nil
+	}
+	logFullDuplexResponseOverLimit(ctx, size, limit)
+	return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
+}
+
+func logFullDuplexResponseOverLimit(ctx *RequestContext, size int, limit int) {
+	logging.ComponentWarnEvent("extproc", "full_duplex_response_over_limit", map[string]interface{}{
+		"request_id": ctx.RequestID,
+		"bytes":      size,
+		"limit":      limit,
+	})
+}
+
 // sendFullDuplexResponseBodyReply sends a response body reply in the shape
 // FULL_DUPLEX_STREAMED requires: the bytes for the client, its mutation or
-// else the upstream part, as a streamed_response. A held header reply goes
+// else the upstream part, as a streamed_response, or as several when the
+// headers are already out and the bytes exceed fullDuplexResponseChunkBytes.
+// A held header reply goes
 // first, carrying the body reply's header mutations; an immediate response
 // replaces it. Empty parts of a held stream are not sent while the header
 // reply is held, because a body reply cannot precede it.
@@ -226,7 +253,8 @@ func sendFullDuplexResponseBodyReply(
 		common = response.GetResponseBody().GetResponse()
 	}
 	body := fullDuplexReplyBody(common, part)
-	if held := state.heldHeaders; held != nil {
+	held := state.heldHeaders
+	if held != nil {
 		if len(body) == 0 && !state.ended {
 			return nil
 		}
@@ -245,12 +273,25 @@ func sendFullDuplexResponseBodyReply(
 		logging.Debugf("[FullDuplexResponse] Omitting header mutations on body response in FULL_DUPLEX_STREAMED mode per ExtProc specification")
 	}
 	common.HeaderMutation = nil
-	common.BodyMutation = &ext_proc.BodyMutation{
+	// A held reply was checked against the message limit before its headers
+	// went out. Any other part may still outgrow one message.
+	for held == nil && len(body) > fullDuplexResponseChunkBytes {
+		chunk := buildResponseBodyContinueResponse(streamedBodyMutation(body[:fullDuplexResponseChunkBytes], false), nil)
+		if err := sendResponse(stream, chunk, "response body"); err != nil {
+			return err
+		}
+		body = body[fullDuplexResponseChunkBytes:]
+	}
+	common.BodyMutation = streamedBodyMutation(body, endOfStream)
+	return sendResponse(stream, response, "response body")
+}
+
+func streamedBodyMutation(body []byte, endOfStream bool) *ext_proc.BodyMutation {
+	return &ext_proc.BodyMutation{
 		Mutation: &ext_proc.BodyMutation_StreamedResponse{
 			StreamedResponse: &ext_proc.StreamedBodyResponse{Body: body, EndOfStream: endOfStream},
 		},
 	}
-	return sendResponse(stream, response, "response body")
 }
 
 // fullDuplexReplyBody returns the bytes a body reply gives the client: its

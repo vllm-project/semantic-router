@@ -188,7 +188,7 @@ Semantic Router 会检测协商后的 ExtProc body 模式：
 
 响应体同样遵循协商后的响应体模式：
 
-- **在 `FullDuplexStreamed` 响应体下**，它在每个 SSE 分片到达时用一条 `StreamedBodyResponse` 应答，客户端因此能按模型生成的进度收到流。JSON 回答、错误响应体，以及被 `response_guard` 保留的流式回答会先完整读取：响应头应答会等待它，并携带响应阶段的响应头修改，随后把响应体作为一条 `StreamedBodyResponse` 发送。完整读取的响应体若超过 Router 的读取上限，或在解压、改写后超出单条 ExtProc 消息的大小，以 502 应答。响应带有 trailers 时，trailers 标志响应体结束，并在最后应答；Envoy 在该模式下要求 `responseTrailerMode: SEND`。
+- **在 `FullDuplexStreamed` 响应体下**，它在每个 SSE 分片到达时用一条 `StreamedBodyResponse` 应答，客户端因此能按模型生成的进度收到流。大于 64 KiB 的分片会拆成多条 `StreamedBodyResponse` 返回。JSON 回答、错误响应体，以及被 `response_guard` 保留的流式回答会先完整读取：响应头应答会等待它，并携带响应阶段的响应头修改，随后把响应体作为一条 `StreamedBodyResponse` 发送。完整读取的响应体若超过 Router 的读取上限，或被保留的应答在解压、改写后超出单条 ExtProc 消息的大小，以 502 应答，该回答不会被缓存、存储或记录为已送达。被保留的流在到达过程中超过 guard 的保留上限时，仍以 HTTP 200 结束，并以拦截消息作为回答，与 `response_guard` 对流式回答的说明一致。响应带有 trailers 时，trailers 标志响应体结束，并在最后应答；Envoy 在该模式下要求 `responseTrailerMode: SEND`。
 - **在 `Buffered` 响应体下**，它通过 `mode_override` 为 SSE 回答请求 `STREAMED`。agentgateway 未实现 `Streamed`，而 Envoy 在任一 body 模式为 `FULL_DUPLEX_STREAMED` 时会忽略所有 `mode_override`，因此在这些网关下，SSE 回答要等完整后才会到达客户端。如需流式返回，请使用 `FullDuplexStreamed` 响应体。
 
 ## 配置立即流式执行器响应 {#configure-an-immediate-streamed-executor-response}

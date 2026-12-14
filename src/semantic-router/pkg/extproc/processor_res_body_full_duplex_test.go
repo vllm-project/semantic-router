@@ -17,6 +17,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
 // runFullDuplexResponse delivers msgs to the Router as a gateway that
@@ -107,6 +108,30 @@ func TestFullDuplexResponseStreamsSSEParts(t *testing.T) {
 	}
 	assert.Equal(t, streamedThroughUnguarded(t, format, parts), client)
 	assert.True(t, ctx.responseComplete)
+}
+
+// A streamed part larger than one reply should carry goes back in several
+// bounded streamed_response replies, since its headers are already out.
+func TestFullDuplexResponseSplitsALargeStreamedPart(t *testing.T) {
+	format := llmprotocol.OpenAIChatV1
+	delta := `data: {"id":"response_1","model":"source-model","choices":[{"index":0,"delta":{"content":"` + strings.Repeat("a", 200<<10) + `"}}]}` + "\n\n"
+	parts := append([][]byte{[]byte(delta)}, streamOf(format, benignAnswer)...)
+	ctx := &RequestContext{Headers: map[string]string{}, TraceContext: t.Context()}
+	streamingClient(ctx, format)
+
+	msgs := []*ext_proc.ProcessingRequest{fullDuplexResponseHeaders("text/event-stream", "")}
+	for i, part := range parts {
+		msgs = append(msgs, fullDuplexResponseBody(part, i == len(parts)-1))
+	}
+	replies := runFullDuplexResponse(t, &OpenAIRouter{}, ctx, msgs...)
+
+	streamed, client := streamedParts(t, replies)
+	require.Greater(t, len(streamed), len(parts))
+	for i, part := range streamed {
+		assert.LessOrEqual(t, len(part.GetBody()), fullDuplexResponseChunkBytes, "part %d", i)
+		assert.Equal(t, i == len(streamed)-1, part.GetEndOfStream(), "part %d end_of_stream", i)
+	}
+	assert.Equal(t, streamedThroughUnguarded(t, format, parts), client)
 }
 
 func TestFullDuplexResponseReadsJSONWhole(t *testing.T) {
@@ -316,6 +341,8 @@ func TestFullDuplexResponseDecodedOverTheMessageLimitIsRefused(t *testing.T) {
 	require.Less(t, len(compressed), router.fullDuplexResponseLimit())
 	ctx := looperTransportContext(llmprotocol.OpenAIChatV1, false)
 
+	openReplay(t, router, ctx, "public-model", "all")
+
 	replies := runFullDuplexResponse(t, router, ctx,
 		fullDuplexResponseHeaders("application/json", "gzip"),
 		fullDuplexResponseBody(compressed, true),
@@ -325,6 +352,56 @@ func TestFullDuplexResponseDecodedOverTheMessageLimitIsRefused(t *testing.T) {
 	immediate := replies[0].GetImmediateResponse()
 	require.NotNil(t, immediate)
 	assert.EqualValues(t, 502, immediate.GetStatus().GetCode())
+	requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, "upstream_invalid_response", http.StatusBadGateway)
+}
+
+// An answer refused for the size of its reply leaves no trace of being
+// delivered: no cache entry, and a replay record of the 502 the client got.
+func TestFullDuplexResponseRefusedForItsSizeKeepsNoAnswer(t *testing.T) {
+	small := extProcResponseFixture(llmprotocol.OpenAIChatV1)
+	large := bytes.Replace(small, []byte("hello"), bytes.Repeat([]byte("a"), 2<<20), 1)
+	for name, tc := range map[string]struct {
+		reply  []byte
+		status int
+		state  string
+		reason string
+	}{
+		"fits":                   {small, http.StatusOK, routerreplay.LifecycleCompleted, "response_complete"},
+		"decoded over the limit": {large, http.StatusBadGateway, routerreplay.LifecycleFailed, "upstream_invalid_response"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cache, router, decision := cacheRouterForDecision(config.Decision{
+				Name:      "cache-decision",
+				ModelRefs: []config.ModelRef{{Model: "test"}},
+				Plugins: []config.DecisionPlugin{{
+					Type:          config.DecisionPluginResponseCache,
+					Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": true}),
+				}},
+			})
+			router.Config.Looper.GRPCMaxMsgSizeMB = 1
+			ctx := withSelectedDecision(&RequestContext{
+				RequestID: "req-1", RequestModel: "test", RequestQuery: "hello", TraceContext: t.Context(),
+				SourceFormat: llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
+				SemanticRequest: testNeutralRequest("test", "hello"),
+			}, decision)
+			openReplay(t, router, ctx, "test", decision.Name)
+
+			replies := runFullDuplexResponse(t, router, ctx,
+				fullDuplexResponseHeaders("application/json", "gzip"),
+				fullDuplexResponseBody(gzipBytes(t, tc.reply), true),
+			)
+
+			if tc.status == http.StatusOK {
+				require.Len(t, replies, 2)
+				require.NotNil(t, replies[0].GetResponseHeaders())
+			} else {
+				require.Len(t, replies, 1)
+				assert.EqualValues(t, tc.status, replies[0].GetImmediateResponse().GetStatus().GetCode())
+			}
+			assert.Equal(t, tc.status == http.StatusOK, cache.addEntryCalled || cache.updateCalled, "cache write")
+			requireReplayEnd(t, router, ctx, tc.state, tc.reason, tc.status)
+		})
+	}
 }
 
 func TestFullDuplexResponseHoldsAGuardedStream(t *testing.T) {
@@ -355,6 +432,7 @@ func TestFullDuplexResponseGuardedStreamOverTheMessageLimitIsRefused(t *testing.
 	server, _ := newHallucinationDecider([]string{"450 meters"}, false)
 	router, ctx := newHallucinationSignalRouter(t, server, groundedGuard(config.ResponseGuardAnnotate, true, ""))
 	router.Config.Looper.GRPCMaxMsgSizeMB = 1
+	startResponseStageReplay(t, router, ctx)
 	streamingClient(ctx, llmprotocol.OpenAIChatV1)
 	delta := `data: {"id":"response_1","model":"source-model","choices":[{"index":0,"delta":{"content":"` + strings.Repeat("a", 64<<10) + `"}}]}` + "\n\n"
 	var parts [][]byte
@@ -373,6 +451,7 @@ func TestFullDuplexResponseGuardedStreamOverTheMessageLimitIsRefused(t *testing.
 	immediate := replies[0].GetImmediateResponse()
 	require.NotNil(t, immediate)
 	assert.EqualValues(t, 502, immediate.GetStatus().GetCode())
+	requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, "upstream_invalid_response", http.StatusBadGateway)
 }
 
 func TestBufferedResponseKeepsItsReplies(t *testing.T) {

@@ -2,20 +2,26 @@
 
 from fastapi.responses import StreamingResponse
 
-from . import looper
-from .chat_wire import build_chat_response, build_chat_usage, generate_chat_stream
+from . import held_stream, looper
+from .chat_wire import (
+    build_chat_response,
+    build_chat_usage,
+    chat_contains,
+    generate_chat_stream,
+)
 from .demo_fixtures import hallucination_text, toolcall_message
 from .memory import MemoryScenario
+from .provider_boundary import SESSION_HEADER
 
 
-def scenario_response(req, content, created, usage=None):
+def scenario_response(req, content, created, usage=None, hold_session=None):
     usage = usage or build_chat_usage(req, content)
     response = build_chat_response(req, content, usage, created)
     if req.stream:
-        return StreamingResponse(
-            generate_chat_stream(req, response, content, usage, created),
-            media_type="text/event-stream",
-        )
+        chunks = generate_chat_stream(req, response, content, usage, created)
+        if hold_session is not None and chat_contains(req, held_stream.MARKER):
+            chunks = held_stream.hold(hold_session, chunks)
+        return StreamingResponse(chunks, media_type="text/event-stream")
     return response
 
 
@@ -37,7 +43,8 @@ async def respond_to_scenario(request, req, created):
         }
         return scenario_response(req, content, created, usage)
     if settings.scenario == "cli":
-        return scenario_response(req, "ok", created)
+        session = request.headers.get(SESSION_HEADER, "")
+        return scenario_response(req, "ok", created, hold_session=session)
     if settings.scenario == "hallucination":
         return scenario_response(
             req,
