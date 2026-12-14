@@ -91,9 +91,12 @@ func testLooperReMoMStreamingNativeFinal(
 		return fmt.Errorf("ReMoM final response appears buffered: first=%v done=%v tail=%s",
 			capture.FirstContentAt, capture.DoneAt, streamTail)
 	}
-	if len(summary.UsageFrames) != 1 || summary.UsageFrames[0].PromptTokens != 28 ||
-		summary.UsageFrames[0].CompletionTokens != 8 {
-		return fmt.Errorf("ReMoM client usage = %+v, want aggregate 28/8/36", summary.UsageFrames)
+	// Match the established Fusion public contract: the SSE usage frame is the
+	// final provider call, while Replay and internal accounting include every
+	// buffered intermediate call.
+	if len(summary.UsageFrames) != 1 || summary.UsageFrames[0].PromptTokens != 17 ||
+		summary.UsageFrames[0].CompletionTokens != 5 {
+		return fmt.Errorf("ReMoM client usage = %+v, want final synthesis usage 17/5/22", summary.UsageFrames)
 	}
 
 	calls, err := counters.snapshot(ctx)
