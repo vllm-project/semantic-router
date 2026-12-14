@@ -3404,3 +3404,332 @@
     verification: imported
     source: https://arxiv.org/html/2601.15621
     redistributable: true
+
+- id: independent/qwen3-omni-30b-a3b-thinking-daily-omni@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B-Thinking
+    source_model_slug: qwen3-omni-30b-a3b-thinking
+    run_kind: independent
+  metrics:
+    accuracy: 0.736
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-mmstar@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.749
+  status: available
+  observed_at: 2025-09-22
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-hallusion-bench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: hallusionlab/hallusion-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.628
+  status: available
+  observed_at: 2025-09-22
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-mmmu@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.756
+  status: available
+  observed_at: 2025-09-22
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-mmmu-pro@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: mmmu-benchmark/mmmu-pro@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.605
+  status: available
+  observed_at: 2025-09-22
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-video-mme@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.697
+  status: available
+  observed_at: 2025-09-22
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-daily-omni@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B-Instruct
+    source_model_slug: qwen2-5-omni-7b-instruct
+    run_kind: independent
+  metrics:
+    accuracy: 0.6207
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-worldsense@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B
+    source_model_slug: qwen2-5-omni-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.454
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mmstar@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.64
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mmmu@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.592
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mmmu-pro@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mmmu-benchmark/mmmu-pro@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.366
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mathvista@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mathvista/mathvista@1.0.0
+  benchmark_profile: mini
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.679
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: independent/qwen2.5-omni-3b-daily-omni@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-3B-Instruct
+    source_model_slug: qwen2-5-omni-3b-instruct
+    run_kind: independent
+  metrics:
+    accuracy: 0.6023
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mmstar@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.557
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mmmu@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.531
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mmmu-pro@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mmmu-benchmark/mmmu-pro@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.297
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mathvista@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mathvista/mathvista@1.0.0
+  benchmark_profile: mini
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.594
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-ai2d@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: ai2d/ai2d@1.0.0
+  benchmark_profile: test
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.795
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+
+- id: qwen/qwen2.5-omni-7b-ai2d@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: ai2d/ai2d@1.0.0
+  benchmark_profile: test
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.832
+  status: available
+  observed_at: 2025-03-27
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true

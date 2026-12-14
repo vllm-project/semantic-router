@@ -10391,6 +10391,52 @@ const builtInCatalogJSON = `{
       }
     },
     {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/seed-2.0-lite-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.8212
+      },
+      "model": "bytedance/seed-2.0-lite",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "unspecified",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Doubao Seed 2.0 Lite",
+        "source_model_slug": "doubao-seed-2-0-lite"
+      }
+    },
+    {
+      "benchmark": "worldsense/worldsense@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/",
+        "verification": "imported"
+      },
+      "id": "independent/seed-2.0-lite-worldsense@1.0.0",
+      "metrics": {
+        "accuracy": 0.673
+      },
+      "model": "bytedance/seed-2.0-lite",
+      "observed_at": "2026-04-28",
+      "reasoning_effort": "unspecified",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Seed2.0 Lite (0428)",
+        "source_model_slug": "seed-2-0-lite"
+      }
+    },
+    {
       "benchmark": "chartqa/chartqa@1.0.0",
       "benchmark_profile": "test",
       "evidence": {
@@ -17104,6 +17150,52 @@ const builtInCatalogJSON = `{
         "run_kind": "independent",
         "source_model": "Gemma 3 12B Instruct",
         "source_model_slug": "gemma-3-12b"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-3.1-pro-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.8279
+      },
+      "model": "google/gemini-3.1-pro",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "high",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 3.1 Pro Preview",
+        "source_model_slug": "gemini-3-1-pro-preview"
+      }
+    },
+    {
+      "benchmark": "worldsense/worldsense@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/",
+        "verification": "imported"
+      },
+      "id": "independent/gemini-3.1-pro-worldsense@1.0.0",
+      "metrics": {
+        "accuracy": 0.655
+      },
+      "model": "google/gemini-3.1-pro",
+      "observed_at": "2026-02-19",
+      "reasoning_effort": "high",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Gemini 3.1 Pro",
+        "source_model_slug": "gemini-3-1-pro"
       }
     },
     {
@@ -27552,6 +27644,52 @@ const builtInCatalogJSON = `{
         "source_kind": "official_model_card",
         "swe_harness": "Agentless",
         "variant": "Nemotron-Cascade-8B"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/nemotron-3-nano-omni-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.7452
+      },
+      "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "enabled",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "NVIDIA Nemotron 3 Nano Omni 30B A3B",
+        "source_model_slug": "nemotron-3-nano-omni-30b-a3b"
+      }
+    },
+    {
+      "benchmark": "worldsense/worldsense@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/",
+        "verification": "imported"
+      },
+      "id": "independent/nemotron-3-nano-omni-worldsense@1.0.0",
+      "metrics": {
+        "accuracy": 0.554
+      },
+      "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "observed_at": "2026-04-29",
+      "reasoning_effort": "enabled",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Nemotron 3 Nano Omni 30B-A3B",
+        "source_model_slug": "nemotron-3-nano-omni-30b-a3b"
       }
     },
     {
@@ -39444,6 +39582,428 @@ const builtInCatalogJSON = `{
       }
     },
     {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen3-omni-30b-a3b-thinking-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.736
+      },
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen3-Omni-30B-A3B-Thinking",
+        "source_model_slug": "qwen3-omni-30b-a3b-thinking"
+      }
+    },
+    {
+      "benchmark": "mmstar/mmstar@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen3-omni-30b-a3b-thinking-mmstar@1.0.0",
+      "metrics": {
+        "accuracy": 0.749
+      },
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "observed_at": "2025-09-22",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen3-Omni-30B-A3B-Thinking"
+      }
+    },
+    {
+      "benchmark": "hallusionlab/hallusion-bench@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen3-omni-30b-a3b-thinking-hallusion-bench@1.0.0",
+      "metrics": {
+        "accuracy": 0.628
+      },
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "observed_at": "2025-09-22",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen3-Omni-30B-A3B-Thinking"
+      }
+    },
+    {
+      "benchmark": "mmmu-benchmark/mmmu@1.0.0",
+      "benchmark_profile": "dev-val",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen3-omni-30b-a3b-thinking-mmmu@1.0.0",
+      "metrics": {
+        "accuracy": 0.756
+      },
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "observed_at": "2025-09-22",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen3-Omni-30B-A3B-Thinking"
+      }
+    },
+    {
+      "benchmark": "mmmu-benchmark/mmmu-pro@1.0.0",
+      "benchmark_profile": "published-unspecified",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen3-omni-30b-a3b-thinking-mmmu-pro@1.0.0",
+      "metrics": {
+        "accuracy": 0.605
+      },
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "observed_at": "2025-09-22",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen3-Omni-30B-A3B-Thinking"
+      }
+    },
+    {
+      "benchmark": "video-mme/video-mme@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen3-omni-30b-a3b-thinking-video-mme@1.0.0",
+      "metrics": {
+        "accuracy": 0.697
+      },
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "observed_at": "2025-09-22",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen3-Omni-30B-A3B-Thinking"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen2.5-omni-7b-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.6207
+      },
+      "model": "qwen/qwen2.5-omni-7b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen2.5-Omni-7B-Instruct",
+        "source_model_slug": "qwen2-5-omni-7b-instruct"
+      }
+    },
+    {
+      "benchmark": "worldsense/worldsense@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen2.5-omni-7b-worldsense@1.0.0",
+      "metrics": {
+        "accuracy": 0.454
+      },
+      "model": "qwen/qwen2.5-omni-7b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen2.5-Omni-7B",
+        "source_model_slug": "qwen2-5-omni-7b"
+      }
+    },
+    {
+      "benchmark": "mmstar/mmstar@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-7b-mmstar@1.0.0",
+      "metrics": {
+        "accuracy": 0.64
+      },
+      "model": "qwen/qwen2.5-omni-7b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-7B"
+      }
+    },
+    {
+      "benchmark": "mmmu-benchmark/mmmu@1.0.0",
+      "benchmark_profile": "dev-val",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-7b-mmmu@1.0.0",
+      "metrics": {
+        "accuracy": 0.592
+      },
+      "model": "qwen/qwen2.5-omni-7b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-7B"
+      }
+    },
+    {
+      "benchmark": "mmmu-benchmark/mmmu-pro@1.0.0",
+      "benchmark_profile": "published-unspecified",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-7b-mmmu-pro@1.0.0",
+      "metrics": {
+        "accuracy": 0.366
+      },
+      "model": "qwen/qwen2.5-omni-7b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-7B"
+      }
+    },
+    {
+      "benchmark": "mathvista/mathvista@1.0.0",
+      "benchmark_profile": "mini",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-7b-mathvista@1.0.0",
+      "metrics": {
+        "accuracy": 0.679
+      },
+      "model": "qwen/qwen2.5-omni-7b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-7B"
+      }
+    },
+    {
+      "benchmark": "llair/daily-omni@1.0.0",
+      "benchmark_profile": "published-av",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://lliar-liar.github.io/Daily-Omni/",
+        "verification": "imported"
+      },
+      "id": "independent/qwen2.5-omni-3b-daily-omni@1.0.0",
+      "metrics": {
+        "accuracy": 0.6023
+      },
+      "model": "qwen/qwen2.5-omni-3b",
+      "observed_at": "2026-03-11",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "Qwen2.5-Omni-3B-Instruct",
+        "source_model_slug": "qwen2-5-omni-3b-instruct"
+      }
+    },
+    {
+      "benchmark": "mmstar/mmstar@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-3b-mmstar@1.0.0",
+      "metrics": {
+        "accuracy": 0.557
+      },
+      "model": "qwen/qwen2.5-omni-3b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-3B"
+      }
+    },
+    {
+      "benchmark": "mmmu-benchmark/mmmu@1.0.0",
+      "benchmark_profile": "dev-val",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-3b-mmmu@1.0.0",
+      "metrics": {
+        "accuracy": 0.531
+      },
+      "model": "qwen/qwen2.5-omni-3b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-3B"
+      }
+    },
+    {
+      "benchmark": "mmmu-benchmark/mmmu-pro@1.0.0",
+      "benchmark_profile": "published-unspecified",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-3b-mmmu-pro@1.0.0",
+      "metrics": {
+        "accuracy": 0.297
+      },
+      "model": "qwen/qwen2.5-omni-3b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-3B"
+      }
+    },
+    {
+      "benchmark": "mathvista/mathvista@1.0.0",
+      "benchmark_profile": "mini",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-3b-mathvista@1.0.0",
+      "metrics": {
+        "accuracy": 0.594
+      },
+      "model": "qwen/qwen2.5-omni-3b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-3B"
+      }
+    },
+    {
+      "benchmark": "ai2d/ai2d@1.0.0",
+      "benchmark_profile": "test",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-3b-ai2d@1.0.0",
+      "metrics": {
+        "accuracy": 0.795
+      },
+      "model": "qwen/qwen2.5-omni-3b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-3B"
+      }
+    },
+    {
+      "benchmark": "ai2d/ai2d@1.0.0",
+      "benchmark_profile": "test",
+      "evidence": {
+        "provenance": "vendor_claimed",
+        "redistributable": true,
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "verification": "claimed"
+      },
+      "id": "qwen/qwen2.5-omni-7b-ai2d@1.0.0",
+      "metrics": {
+        "accuracy": 0.832
+      },
+      "model": "qwen/qwen2.5-omni-7b",
+      "observed_at": "2025-03-27",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "source_kind": "official_model_card",
+        "variant": "Qwen2.5-Omni-7B"
+      }
+    },
+    {
       "benchmark": "datacurve/deep-swe@1.1.0",
       "benchmark_profile": "published-agent",
       "evidence": {
@@ -47615,18 +48175,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -47891,18 +48440,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -48181,18 +48719,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -48457,18 +48984,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -48747,18 +49263,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -49023,18 +49528,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -49321,18 +49815,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -49611,18 +50094,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -49901,18 +50373,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -50191,18 +50652,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -50481,18 +50931,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -50757,18 +51196,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -51047,18 +51475,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -51337,18 +51754,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -51613,18 +52019,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -51889,18 +52284,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -52165,18 +52549,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -52441,18 +52814,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -52717,18 +53079,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -52993,18 +53344,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -53269,18 +53609,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -53545,18 +53874,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -53821,18 +54139,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -54097,18 +54404,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -54384,18 +54680,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -54687,18 +54972,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -54990,18 +55264,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -55293,18 +55556,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -55596,18 +55848,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -55899,18 +56140,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -56202,18 +56432,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -56505,18 +56724,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -56808,18 +57016,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -57111,18 +57308,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -57414,18 +57600,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -57690,18 +57865,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -57966,18 +58130,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -58242,18 +58395,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -58527,18 +58669,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -58830,18 +58961,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -59106,18 +59226,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -59382,18 +59491,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -59658,18 +59756,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -59934,18 +60021,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -60237,18 +60313,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -60527,18 +60592,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -60803,18 +60857,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -61079,18 +61122,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -61364,18 +61396,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -61640,18 +61661,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -61938,18 +61948,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -62228,18 +62227,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -62504,18 +62492,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -62794,18 +62771,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -63070,18 +63036,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -63360,18 +63315,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -63636,18 +63580,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -63931,18 +63864,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -64207,18 +64129,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -64497,18 +64408,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -64773,18 +64673,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -65058,18 +64947,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -65334,18 +65212,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -65619,18 +65486,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -65895,18 +65751,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -66177,18 +66022,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -66453,18 +66287,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -66728,34 +66551,30 @@ const builtInCatalogJSON = `{
       "components": [
         {
           "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
           "benchmark_profiles": [
             "published-av"
           ],
+          "evaluation": "independent/seed-2.0-lite-daily-omni@1.0.0",
           "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "normalized": 0.8212,
+          "status": "available",
+          "value": 0.8212,
+          "weight": 1.0
         }
       ],
-      "coverage": 0.0,
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 82.12
+      },
       "index": "vllm-sr/omni-chat@1.0.0",
       "model": "bytedance/seed-2.0-lite",
-      "provenance": [],
+      "provenance": [
+        "independent/seed-2.0-lite-daily-omni@1.0.0"
+      ],
       "reasoning_effort": "unspecified",
-      "score": null,
-      "status": "missing"
+      "score": 82.12,
+      "status": "available"
     },
     {
       "components": [
@@ -67025,18 +66844,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -67301,18 +67109,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -67586,18 +67383,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -67862,18 +67648,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -68160,18 +67935,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -68436,18 +68200,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -68739,18 +68492,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -69015,18 +68757,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -69305,18 +69036,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -69587,18 +69307,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -69863,18 +69572,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -70139,18 +69837,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -70429,18 +70116,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -70705,18 +70381,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -70981,18 +70646,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -71300,18 +70954,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -71576,18 +71219,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -71874,18 +71506,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -72193,18 +71814,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -72491,18 +72101,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -72781,18 +72380,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -73100,18 +72688,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -73376,18 +72953,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -73652,18 +73218,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -73971,18 +73526,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -74247,18 +73791,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -74566,18 +74099,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -74877,18 +74399,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -75153,18 +74664,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -75429,18 +74929,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -75705,18 +75194,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -75981,18 +75459,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -76257,18 +75724,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -76533,18 +75989,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -76809,18 +76254,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -77085,18 +76519,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -77361,18 +76784,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -77637,18 +77049,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -77913,18 +77314,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -78189,18 +77579,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -78465,18 +77844,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -78741,18 +78109,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -79044,18 +78401,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -79347,18 +78693,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -79650,18 +78985,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -79953,18 +79277,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -80256,18 +79569,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -80559,18 +79861,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -80835,18 +80126,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -81111,18 +80391,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -81387,18 +80656,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -81690,18 +80948,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -81966,18 +81213,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -82242,18 +81478,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -82518,18 +81743,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -82803,18 +82017,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -83079,18 +82282,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -83354,34 +82546,30 @@ const builtInCatalogJSON = `{
       "components": [
         {
           "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
           "benchmark_profiles": [
             "published-av"
           ],
+          "evaluation": "independent/gemini-3.1-pro-daily-omni@1.0.0",
           "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "normalized": 0.8279,
+          "status": "available",
+          "value": 0.8279,
+          "weight": 1.0
         }
       ],
-      "coverage": 0.0,
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 82.78999999999999
+      },
       "index": "vllm-sr/omni-chat@1.0.0",
       "model": "google/gemini-3.1-pro",
-      "provenance": [],
+      "provenance": [
+        "independent/gemini-3.1-pro-daily-omni@1.0.0"
+      ],
       "reasoning_effort": "high",
-      "score": null,
-      "status": "missing"
+      "score": 82.78999999999999,
+      "status": "available"
     },
     {
       "components": [
@@ -83680,18 +82868,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -83978,18 +83155,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -84273,18 +83439,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -84549,18 +83704,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -84844,18 +83988,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -85120,18 +84253,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -85415,18 +84537,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -85691,18 +84802,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -85986,18 +85086,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -86262,18 +85351,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -86538,18 +85616,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -86857,18 +85924,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -87133,18 +86189,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -87444,18 +86489,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -87720,18 +86754,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -88018,18 +87041,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -88294,18 +87306,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -88592,18 +87593,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -88868,18 +87858,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -89166,18 +88145,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -89442,18 +88410,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -89718,18 +88675,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -90003,18 +88949,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -90293,18 +89228,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -90569,18 +89493,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -90845,18 +89758,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -91121,18 +90023,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -91406,18 +90297,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -91682,18 +90562,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -91958,18 +90827,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -92234,18 +91092,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -92524,18 +91371,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -92800,18 +91636,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -93076,18 +91901,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -93352,18 +92166,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -93628,18 +92431,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -93904,18 +92696,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -94191,18 +92972,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -94467,18 +93237,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -94743,18 +93502,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -95019,18 +93767,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -95295,18 +94032,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -95571,18 +94297,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -95847,18 +94562,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -96123,18 +94827,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -96399,18 +95092,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -96675,18 +95357,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -96965,18 +95636,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -97241,18 +95901,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -97517,18 +96166,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -97793,18 +96431,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -98069,18 +96696,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -98372,18 +96988,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -98675,18 +97280,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -98951,18 +97545,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -99227,18 +97810,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -99503,18 +98075,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -99779,18 +98340,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -100082,18 +98632,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -100358,18 +98897,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -100634,18 +99162,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -100937,18 +99454,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -101213,18 +99719,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -101489,18 +99984,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -101808,18 +100292,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -102084,18 +100557,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -102395,18 +100857,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -102671,18 +101122,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -102966,18 +101406,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -103242,18 +101671,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -103518,18 +101936,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -103794,18 +102201,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -104070,18 +102466,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -104352,18 +102737,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -104642,18 +103016,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -104918,18 +103281,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -105194,18 +103546,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -105470,18 +103811,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -105746,18 +104076,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -106022,18 +104341,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -106304,18 +104612,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -106580,18 +104877,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -106883,18 +105169,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -107159,18 +105434,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -107435,18 +105699,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -107754,18 +106007,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -108041,18 +106283,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -108331,18 +106562,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -108607,18 +106827,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -108883,18 +107092,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -109159,18 +107357,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -109457,18 +107644,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -109747,18 +107923,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -110050,18 +108215,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -110326,18 +108480,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -110629,18 +108772,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -110905,18 +109037,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -111224,18 +109345,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -111500,18 +109610,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -111803,18 +109902,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -112079,18 +110167,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -112355,18 +110432,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -112637,18 +110703,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -112940,18 +110995,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -113216,18 +111260,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -113519,18 +111552,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -113817,18 +111839,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -114136,18 +112147,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -114426,18 +112426,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -114745,18 +112734,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -115035,18 +113013,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -115330,18 +113297,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -115633,18 +113589,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -115909,18 +113854,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -116185,18 +114119,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -116480,18 +114403,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -116756,18 +114668,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -117032,18 +114933,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -117327,18 +115217,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -117603,18 +115482,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -117914,18 +115782,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -118217,18 +116074,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -118493,18 +116339,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -118769,18 +116604,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -119088,18 +116912,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -119379,34 +117192,30 @@ const builtInCatalogJSON = `{
       "components": [
         {
           "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
           "benchmark_profiles": [
             "published-av"
           ],
+          "evaluation": "independent/nemotron-3-nano-omni-daily-omni@1.0.0",
           "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "normalized": 0.7452,
+          "status": "available",
+          "value": 0.7452,
+          "weight": 1.0
         }
       ],
-      "coverage": 0.0,
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 74.52
+      },
       "index": "vllm-sr/omni-chat@1.0.0",
       "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-      "provenance": [],
+      "provenance": [
+        "independent/nemotron-3-nano-omni-daily-omni@1.0.0"
+      ],
       "reasoning_effort": "enabled",
-      "score": null,
-      "status": "missing"
+      "score": 74.52,
+      "status": "available"
     },
     {
       "components": [
@@ -119662,18 +117471,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -119938,18 +117736,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -120214,18 +118001,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -120509,18 +118285,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -120828,18 +118593,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -121104,18 +118858,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -121380,18 +119123,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -121656,18 +119388,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -121951,18 +119672,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -122227,18 +119937,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -122503,18 +120202,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -122779,18 +120467,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -123055,18 +120732,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -123331,18 +120997,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -123607,18 +121262,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -123883,18 +121527,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -124159,18 +121792,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -124435,18 +122057,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -124711,18 +122322,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -124987,18 +122587,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -125263,18 +122852,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -125550,18 +123128,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -125826,18 +123393,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -126102,18 +123658,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -126405,18 +123950,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -126708,18 +124242,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -127011,18 +124534,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -127314,18 +124826,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -127617,18 +125118,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -127899,18 +125389,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -128202,18 +125681,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -128505,18 +125973,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -128808,18 +126265,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -129111,18 +126557,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -129414,18 +126849,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -129712,18 +127136,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -130002,18 +127415,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -130300,18 +127702,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -130598,18 +127989,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -130901,18 +128281,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -131204,18 +128573,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -131507,18 +128865,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -131805,18 +129152,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -132095,18 +129431,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -132393,18 +129718,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -132691,18 +130005,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -132989,18 +130292,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -133292,18 +130584,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -133595,18 +130876,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -133893,18 +131163,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -134183,18 +131442,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -134481,18 +131729,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -134779,18 +132016,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -135077,18 +132303,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -135375,18 +132590,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -135673,18 +132877,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -135963,18 +133156,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -136253,18 +133435,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -136529,18 +133700,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -136805,18 +133965,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -137103,18 +134252,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -137393,18 +134531,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -137675,18 +134802,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -137951,18 +135067,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -138227,18 +135332,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -138503,18 +135597,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -138785,18 +135868,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -139083,18 +136155,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -139365,18 +136426,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -139684,18 +136734,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -139974,18 +137013,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -140256,18 +137284,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -140575,18 +137592,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -140851,18 +137857,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -141127,18 +138122,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -141403,18 +138387,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -141679,18 +138652,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -141955,18 +138917,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -142258,18 +139209,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -142561,18 +139501,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -142864,18 +139793,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -143175,18 +140093,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -143451,18 +140358,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -143727,18 +140623,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -144038,18 +140923,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -144314,18 +141188,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -144590,18 +141453,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -144893,18 +141745,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -145169,18 +142010,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -145445,18 +142275,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -145743,18 +142562,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -146041,18 +142849,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -146339,18 +143136,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -146629,18 +143415,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -146927,18 +143702,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -147225,18 +143989,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -147510,18 +144263,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -147829,18 +144571,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -148105,18 +144836,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -148424,18 +145144,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -148700,18 +145409,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -149019,18 +145717,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -149338,18 +146025,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -149624,18 +146300,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -149907,18 +146572,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -150185,34 +146839,20 @@ const builtInCatalogJSON = `{
           "normalized": 0.7185,
           "status": "available",
           "value": 0.7185,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profile": "published-standard",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "evaluation": "qwen/qwen3-omni-30b-a3b-instruct-worldsense@1.0.0",
-          "metric": "accuracy",
-          "normalized": 0.54,
-          "status": "available",
-          "value": 0.54,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 1.0,
       "domains": {
-        "omni_multimodal": 64.71000000000001
+        "omni_multimodal": 71.85000000000001
       },
       "index": "vllm-sr/omni-chat@1.0.0",
       "model": "qwen/qwen3-omni-30b-a3b-instruct",
       "provenance": [
-        "independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0",
-        "qwen/qwen3-omni-30b-a3b-instruct-worldsense@1.0.0"
+        "independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0"
       ],
       "reasoning_effort": "default",
-      "score": 64.71000000000001,
+      "score": 71.85000000000001,
       "status": "available"
     },
     {
@@ -150243,6 +146883,822 @@ const builtInCatalogJSON = `{
       "coverage": 0.0,
       "index": "vllm-sr/tts@1.0.0",
       "model": "qwen/qwen3-omni-30b-a3b-instruct",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/qwen3-omni-30b-a3b-thinking-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.736,
+          "status": "available",
+          "value": 0.736,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 73.6
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [
+        "independent/qwen3-omni-30b-a3b-thinking-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 73.6,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "qwen/qwen3-omni-30b-a3b-thinking",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/qwen2.5-omni-7b-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.6207,
+          "status": "available",
+          "value": 0.6207,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 62.07
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [
+        "independent/qwen2.5-omni-7b-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 62.07,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "qwen/qwen2.5-omni-7b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profile": "published-av",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "evaluation": "independent/qwen2.5-omni-3b-daily-omni@1.0.0",
+          "metric": "accuracy",
+          "normalized": 0.6023,
+          "status": "available",
+          "value": 0.6023,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "omni_multimodal": 60.23
+      },
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
+      "provenance": [
+        "independent/qwen2.5-omni-3b-daily-omni@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 60.23,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "qwen/qwen2.5-omni-3b",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -150469,18 +147925,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -150754,18 +148199,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -151030,18 +148464,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -151306,18 +148729,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -151582,18 +148994,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -151872,18 +149273,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -152148,18 +149538,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -152424,18 +149803,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -152700,18 +150068,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -152987,18 +150344,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -153263,18 +150609,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -153539,18 +150874,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -153837,18 +151161,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -154113,18 +151426,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -154403,18 +151705,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -154679,18 +151970,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -154969,18 +152249,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -155259,18 +152528,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -155535,18 +152793,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -155811,18 +153058,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -156087,18 +153323,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -156363,18 +153588,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -156661,18 +153875,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -156937,18 +154140,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -157213,18 +154405,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -157503,18 +154684,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -157779,18 +154949,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -158061,18 +155220,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -158337,18 +155485,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -158613,18 +155750,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -158889,18 +156015,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -159165,18 +156280,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -159441,18 +156545,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -159744,18 +156837,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -160020,18 +157102,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -160296,18 +157367,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -160572,18 +157632,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -160848,18 +157897,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -161124,18 +158162,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -161400,18 +158427,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -161690,18 +158706,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -161966,18 +158971,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -162242,18 +159236,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -162532,18 +159515,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -162808,18 +159780,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -163090,18 +160051,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -163366,18 +160316,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -163656,18 +160595,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -163932,18 +160860,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -164222,18 +161139,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -164498,18 +161404,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -164774,18 +161669,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -165050,18 +161934,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -165335,18 +162208,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -165611,18 +162473,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -165887,18 +162738,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -166174,18 +163014,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -166461,18 +163290,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -166764,18 +163582,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -167067,18 +163874,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -167370,18 +164166,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -167673,18 +164458,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -167949,18 +164723,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -168225,18 +164988,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -168528,18 +165280,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -168818,18 +165559,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -169108,18 +165838,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -169406,18 +166125,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -169704,18 +166412,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -169980,18 +166677,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -170256,18 +166942,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -170541,18 +167216,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -170844,18 +167508,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -171134,18 +167787,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -171432,18 +168074,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -171708,18 +168339,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -172006,18 +168626,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -172304,18 +168913,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -172580,18 +169178,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -172856,18 +169443,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -173159,18 +169735,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -173444,18 +170009,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -173720,18 +170274,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -173996,18 +170539,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -174299,18 +170831,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -174575,18 +171096,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -174878,18 +171388,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -175176,18 +171675,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -175466,18 +171954,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -175785,18 +172262,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -176075,18 +172541,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -176351,18 +172806,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -176627,18 +173071,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -176903,18 +173336,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -177179,18 +173601,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -177455,18 +173866,7 @@ const builtInCatalogJSON = `{
           "normalized": null,
           "status": "missing",
           "value": null,
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
       "coverage": 0.0,
@@ -177797,21 +174197,10 @@ const builtInCatalogJSON = `{
           "normalization": {
             "type": "identity"
           },
-          "weight": 0.6
-        },
-        {
-          "benchmark": "worldsense/worldsense@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalization": {
-            "type": "identity"
-          },
-          "weight": 0.4
+          "weight": 1.0
         }
       ],
-      "description": "Omni multimodal audiovisual understanding measured by Daily-Omni and WorldSense.",
+      "description": "Omni multimodal audiovisual understanding measured by Daily-Omni average accuracy.",
       "display_name": "Omni Chat",
       "domains": {
         "omni_multimodal": 1.0
@@ -179080,6 +175469,7 @@ const builtInCatalogJSON = `{
       "publisher": "ByteDance / Seed",
       "released_at": "2026-02-14",
       "tags": [
+        "omni-chat",
         "proprietary",
         "multimodal",
         "agentic",
@@ -180271,6 +176661,7 @@ const builtInCatalogJSON = `{
       "publisher": "Google",
       "released_at": "2026-02-19",
       "tags": [
+        "omni-chat",
         "proprietary",
         "multimodal",
         "agentic",
@@ -182878,6 +179269,7 @@ const builtInCatalogJSON = `{
       "reasoning_family": "nemotron-thinking-toggle",
       "released_at": "2026-04-29",
       "tags": [
+        "omni-chat",
         "open_weights",
         "multimodal",
         "reasoning",
@@ -184472,6 +180864,174 @@ const builtInCatalogJSON = `{
       "verification": {
         "authority": "Qwen Team",
         "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "Native omni-modal Qwen thinking model with text, image, audio, and video input and text plus speech output for vLLM-Omni serving.",
+      "display_name": "Qwen3 Omni 30B A3B Thinking",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking",
+        "type": "open_weights"
+      },
+      "family": "qwen3-omni",
+      "id": "qwen/qwen3-omni-30b-a3b-thinking",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 65536
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text",
+          "audio"
+        ]
+      },
+      "parameter_size": "30B (3B active)",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "Q"
+      },
+      "publisher": "Alibaba / Qwen",
+      "released_at": "2025-09-22",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat",
+        "moe",
+        "reasoning",
+        "vllm-omni"
+      ],
+      "verification": {
+        "authority": "Qwen Team",
+        "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "Open-weight Qwen2.5 omni-modal instruct model with text, image, audio, and video understanding for vLLM-Omni and compatible runtimes.",
+      "display_name": "Qwen2.5 Omni 7B",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "type": "open_weights"
+      },
+      "family": "qwen2.5-omni",
+      "id": "qwen/qwen2.5-omni-7b",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 32768
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text",
+          "audio"
+        ]
+      },
+      "parameter_size": "7B",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "Q"
+      },
+      "publisher": "Alibaba / Qwen",
+      "released_at": "2025-03-27",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat",
+        "vllm-omni"
+      ],
+      "verification": {
+        "authority": "Qwen Team",
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "vision",
+        "audio",
+        "video",
+        "multimodal"
+      ],
+      "description": "Compact open-weight Qwen2.5 omni-modal instruct model for multimodal chat on vLLM-Omni and compatible runtimes.",
+      "display_name": "Qwen2.5 Omni 3B",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-3B",
+        "type": "open_weights"
+      },
+      "family": "qwen2.5-omni",
+      "id": "qwen/qwen2.5-omni-3b",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 32768
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text",
+          "audio"
+        ]
+      },
+      "parameter_size": "3B",
+      "presentation": {
+        "logo": "package:qwen",
+        "monochrome": false,
+        "monogram": "Q"
+      },
+      "publisher": "Alibaba / Qwen",
+      "released_at": "2025-03-27",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "omni-chat",
+        "vllm-omni"
+      ],
+      "verification": {
+        "authority": "Qwen Team",
+        "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-3B",
         "status": "claimed",
         "verified_at": "2026-12-14"
       }
@@ -193423,6 +189983,51 @@ const builtInCatalogJSON = `{
           "relationship": "self_hosted",
           "verification": {
             "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "qwen/qwen3-omni-30b-a3b-thinking",
+          "id": "Qwen/Qwen3-Omni-30B-A3B-Thinking",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1",
+            "openai/responses@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "qwen/qwen2.5-omni-7b",
+          "id": "Qwen/Qwen2.5-Omni-7B",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1",
+            "openai/responses@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-7B",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
+        {
+          "catalog": "qwen/qwen2.5-omni-3b",
+          "id": "Qwen/Qwen2.5-Omni-3B",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1",
+            "openai/responses@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://huggingface.co/Qwen/Qwen2.5-Omni-3B",
             "status": "claimed",
             "verified_at": "2026-12-14"
           }

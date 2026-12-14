@@ -372,7 +372,9 @@ IDs. That list is reference material for operators; it does not replace
 signal matching or force those models into a deployment.
 
 Published evaluation records feed capability indices the same way text models
-use Intelligence. For Omni and other multimodal pools, point
+use Intelligence. `vllm-sr/omni-chat@1.0.0` follows the Daily-Omni audiovisual
+leaderboard so Omni pools can rank the same models that public omni benches
+cover. For Omni and other multimodal pools, point
 `multi_factor.quality.index` at the matching catalog index:
 
 | Pool tag | Quality index |

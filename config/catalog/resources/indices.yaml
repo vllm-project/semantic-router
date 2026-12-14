@@ -146,7 +146,7 @@
 
 - id: vllm-sr/omni-chat@1.0.0
   display_name: Omni Chat
-  description: Omni multimodal audiovisual understanding measured by Daily-Omni and WorldSense.
+  description: Omni multimodal audiovisual understanding measured by Daily-Omni average accuracy.
   methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
   aggregation: weighted_mean
   scale: [0, 100]
@@ -158,12 +158,7 @@
     - benchmark: llair/daily-omni@1.0.0
       metric: accuracy
       benchmark_profiles: [published-av]
-      weight: 0.60
-      normalization: {type: identity}
-    - benchmark: worldsense/worldsense@1.0.0
-      metric: accuracy
-      benchmark_profiles: [published-standard]
-      weight: 0.40
+      weight: 1.0
       normalization: {type: identity}
 
 - id: vllm-sr/tts@1.0.0

@@ -1087,3 +1087,37 @@ models:
     status: claimed
     verified_at: 2026-12-14
     source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+- catalog: qwen/qwen3-omni-30b-a3b-thinking
+  relationship: self_hosted
+  id: Qwen/Qwen3-Omni-30B-A3B-Thinking
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking
+- catalog: qwen/qwen2.5-omni-7b
+  relationship: self_hosted
+  id: Qwen/Qwen2.5-Omni-7B
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+- catalog: qwen/qwen2.5-omni-3b
+  relationship: self_hosted
+  id: Qwen/Qwen2.5-Omni-3B
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-3B
+
