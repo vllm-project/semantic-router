@@ -4755,6 +4755,9 @@
         },
         "reasoning_effort": {
           "type": "string"
+        },
+        "system_prompt": {
+          "$ref": "#/$defs/SystemPromptPluginConfig"
         }
       },
       "additionalProperties": false,

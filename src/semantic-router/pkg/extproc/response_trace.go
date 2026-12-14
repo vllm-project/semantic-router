@@ -202,7 +202,11 @@ func addDecisionDetailTrace(trace *headers.Trace, ctx *RequestContext) {
 		trace.Set(headers.TraceModality, headers.List(items...))
 	}
 	if ctx.VSRInjectedSystemPrompt {
-		trace.Set(headers.TraceSystemPrompt, headers.Boolean(true))
+		item := headers.Boolean(true)
+		if applied := ctx.systemPromptApplied; applied != nil && applied.source == systemPromptSourceModelRef {
+			item = item.With("source", headers.Token(applied.source))
+		}
+		trace.Set(headers.TraceSystemPrompt, item)
 	}
 	if ctx.VSRCacheSimilarity > 0 {
 		trace.Set(headers.TraceCacheSimilarity, headers.Decimal(float64(ctx.VSRCacheSimilarity)))
