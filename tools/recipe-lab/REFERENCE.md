@@ -507,13 +507,18 @@ measurement:
 python recipe_lab/loop.py --workspace "$WORK" capture \
   --management-url http://127.0.0.1:8080 --output signals.json \
   --expect-config-sha256 "$CONFIG_SHA" --config parent-config.yaml \
-  --expect-decision-model vllm-sr/vela3.1-fast
+  --expect-decision-model vllm-sr/vela3.1-fast \
+  --measurement "$PARENT" --min-replay-coverage 0.95
 ```
 
 It verifies `/api/v1/config/hash` against the expected measurement, records the
 decision-model artifact and router config hash in the packet, and refuses an
-empty or mismatched capture. The packet is evidence only; pass it explicitly to
-`tree`/`state`/`decide`.
+empty or mismatched capture. With `--measurement`, the packet keeps only that
+measurement's harness request IDs, so records left in the shared replay store
+by an earlier config cannot be stamped with the current hash; capture refuses
+to write when coverage falls below `--min-replay-coverage` (default `0.95`).
+Readers reject a packet whose `router_config_sha256` names another parent. The
+packet is evidence only; pass it explicitly to `tree`/`state`/`decide`.
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development

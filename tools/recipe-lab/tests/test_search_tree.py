@@ -7,8 +7,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 import test_schedule
+import test_window_action
 from recipe_lab import loop
-from recipe_lab.search import control_map, search_tree
+from recipe_lab.actions.window_action import apply_window
+from recipe_lab.search import allocator, control_map, search_tree
 
 
 class SearchTreeTest(unittest.TestCase):
@@ -575,6 +577,136 @@ class SearchTreeTest(unittest.TestCase):
             ),
             class_id,
         )
+
+    def test_shared_window_bounds_keep_distinct_classes(self):
+        inventory = {
+            "families": {
+                "trigger": {
+                    "late_tool_results": {"parent_compatible": False},
+                    "tool_result_window_upper": {
+                        "targets": [
+                            {
+                                "decision": "fast",
+                                "lower_signal": "started",
+                                "upper_signal": "late",
+                                "current_lower": 1,
+                                "current_upper": 8,
+                                "editable": True,
+                            },
+                            {
+                                "decision": "slow",
+                                "lower_signal": "began",
+                                "upper_signal": "delayed",
+                                "current_lower": 1,
+                                "current_upper": 8,
+                                "editable": True,
+                            },
+                        ],
+                        "reason": None,
+                    },
+                },
+                "binding": {"first_tool_model": {"targets": []}},
+            },
+            "decisions": [],
+            "decision_priorities": [],
+            "choice_labels": [],
+            "projection_boundaries": [],
+        }
+        controls, _ = control_map.load()
+        rows = {row["name"]: row for row in controls["families"]}
+        classes, _, _ = search_tree._inventory_classes(inventory, "a", "b", rows)
+        ids = [item["class_id"] for item in classes if item["family"] == "trigger"]
+        self.assertEqual(
+            sorted(ids),
+            [
+                "window:fast:started:late:1:8",
+                "window:slow:began:delayed:1:8",
+            ],
+        )
+        entry = {
+            "family": "tool_result_window_upper",
+            "decision": "fast",
+            "signal": "late",
+            "class": 8,
+            "lower": 1,
+        }
+        self.assertEqual(
+            search_tree._exposure_class(entry, inventory),
+            "window:fast:started:late:1:8",
+        )
+        predicate = {
+            "feature": "tool_results",
+            "lower": 1,
+            "upper": 8,
+            "decision": "slow",
+            "signal": "delayed",
+        }
+        self.assertEqual(
+            search_tree._locate(predicate, inventory),
+            ("trigger", "window:slow:began:delayed:1:8"),
+        )
+
+    def test_unknown_window_evidence_keeps_classes_separate(self):
+        def make(class_id, representative, unknown):
+            node = search_tree._class(
+                {
+                    "class_id": class_id,
+                    "family": "trigger",
+                    "representative": representative,
+                    "ordered": True,
+                    "direction": "toward_fast",
+                    "editable": True,
+                    "source": "test",
+                }
+            )
+            node["signature"] = ["request-1"]
+            node["changed_requests"] = 1
+            node["exposure_seconds"] = 0.1
+            node["unknown_routes"] = unknown
+            return node
+
+        classes = [
+            make("window:1:5", 5, 1),
+            make("window:1:8", 8, 1),
+        ]
+        by_id = {node["class_id"]: node for node in classes}
+        families = [
+            {"family": "trigger", "classes": [node["class_id"] for node in classes]}
+        ]
+        search_tree._merge_classes(classes, by_id, families)
+        self.assertEqual(
+            sorted(node["class_id"] for node in classes), ["window:1:5", "window:1:8"]
+        )
+        self.assertEqual([node["merged_from"] for node in classes], [[], []])
+
+    def test_decide_never_picks_the_current_window_bound(self):
+        action = test_window_action.WindowTest()
+        action.setUp()
+        self.addCleanup(action.doCleanups)
+        tree = search_tree.build(
+            self.f.ledger, self.f.base, fast="B", edit_spaces=[self.f.space]
+        )
+        receipt = allocator.select(tree, {"features": {}}, {"mode": "EXPLORE"})
+        self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
+        self.assertIn(
+            {"class_id": "window:1:3", "reason": "parent_class"},
+            receipt["excluded"],
+        )
+        apply_window(
+            action.doc,
+            action.space,
+            public_model="public",
+            config_sha256=action.base_sha,
+            upper=8,
+        )
+        with self.assertRaises(ValueError):
+            apply_window(
+                action.doc,
+                action.space,
+                public_model="public",
+                config_sha256=action.base_sha,
+                upper=3,
+            )
 
     def test_edit_space_declares_untried_window_classes(self):
         tree = search_tree.build(

@@ -93,6 +93,44 @@ class CaptureTest(unittest.TestCase):
             self.run_capture([])
         self.assertFalse(self.output.exists())
 
+    def test_measurement_binding_drops_records_from_another_run(self):
+        self.args.measurement = "rec-1"
+        self.args.workspace = self.root
+        self.args.min_replay_coverage = 0.95
+        other = {**record(), "request_id": "request-2"}
+        with (
+            patch("recipe_lab.loop.Ledger") as ledger_class,
+            patch(
+                "recipe_lab.search.exposure.request_scope",
+                return_value={"request-1": "task"},
+            ),
+        ):
+            ledger_class.return_value.measure.return_value = {}
+            result = self.run_capture([record(), other])
+        packet = json.loads(self.output.read_bytes())
+        self.assertEqual(
+            [row["request_id"] for row in packet["requests"]], ["request-1"]
+        )
+        self.assertEqual(packet["coverage"]["excluded"]["outside_measurement"], 1)
+        self.assertEqual(result["measurement"], "rec-1")
+        self.assertEqual(result["measurement_coverage"], 1.0)
+
+    def test_measurement_binding_rejects_missing_requests(self):
+        self.args.measurement = "rec-1"
+        self.args.workspace = self.root
+        self.args.min_replay_coverage = 1.0
+        with (
+            patch("recipe_lab.loop.Ledger") as ledger_class,
+            patch(
+                "recipe_lab.search.exposure.request_scope",
+                return_value={"request-1": "task", "request-2": "task"},
+            ),
+        ):
+            ledger_class.return_value.measure.return_value = {}
+            with self.assertRaisesRegex(ValueError, "packet covers"):
+                self.run_capture([record()])
+        self.assertFalse(self.output.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

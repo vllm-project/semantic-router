@@ -572,6 +572,16 @@ def build_parser(*, prog=None):
     capture.add_argument("--expect-config-sha256", required=True)
     capture.add_argument("--expect-decision-model")
     capture.add_argument("--config", type=Path)
+    capture.add_argument(
+        "--measurement",
+        help="development measurement whose request IDs bind the packet",
+    )
+    capture.add_argument(
+        "--min-replay-coverage",
+        type=float,
+        default=0.95,
+        help="minimum share of the measurement's requests the packet must hold",
+    )
     decide = subs.add_parser(
         "decide", help="select the next edit class with PUCT (suggestion only)"
     )

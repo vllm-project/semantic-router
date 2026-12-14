@@ -4,6 +4,7 @@ import io
 import json
 from contextlib import redirect_stdout
 
+import pytest
 import yaml
 from recipe_lab import loop
 from recipe_lab.planning.planning_space import build_space
@@ -418,6 +419,75 @@ def window_packet(tmp_path):
         encoding="utf-8",
     )
     return path
+
+
+def test_window_edit_with_only_match_bits_is_unknown(tmp_path):
+    doc = window_fixture()
+    space = {
+        "schema": "recipe-lab-window-space-v1",
+        "action": "tool_result_window_upper",
+        "base_config_sha256": SHA,
+        "public_model": "public",
+        "recipe": "balance",
+        "decision": "fast",
+        "lower_signal": "started",
+        "upper_signal": "late",
+        "allowed_upper": [8],
+    }
+    path = tmp_path / "match-bits.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "recipe-lab-signal-evidence-v1",
+                "requests": [
+                    {
+                        "request_id": "m1",
+                        "decision": "slow",
+                        "duration_ms": 100,
+                        "signals": {"conversation": ["started", "late"]},
+                        "signal_values": {},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        path,
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        edit_spaces=[json.dumps(space).encode()],
+    )
+    entry = next(
+        item
+        for item in result["entries"]
+        if item["family"] == "tool_result_window_upper" and item["class"] == 8
+    )
+    assert entry["changed_requests"] == 0
+    assert entry["unknown_routes"] == 1
+    assert entry["unknown_conditions"] == {"conversation:late": 1}
+
+
+def test_packet_bound_to_another_parent_is_rejected(tmp_path):
+    doc = fixture()
+    bound = json.loads(packet(tmp_path).read_text(encoding="utf-8"))
+    bound["router_config_sha256"] = "b" * 64
+    path = tmp_path / "other-parent.json"
+    path.write_text(json.dumps(bound), encoding="utf-8")
+    with pytest.raises(ValueError):
+        annotate(
+            doc,
+            build_space(doc, **ARGS),
+            path,
+            public="public",
+            strong="a",
+            fast="b",
+            base_sha=SHA,
+        )
 
 
 def test_window_upper_replays_the_declared_edit_space(tmp_path):

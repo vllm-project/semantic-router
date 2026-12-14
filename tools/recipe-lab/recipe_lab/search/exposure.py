@@ -33,7 +33,7 @@ SCHEMA = "recipe-lab-exposure-v1"
 PACKET_SCHEMA = "recipe-lab-signal-evidence-v1"
 
 
-def load(path):
+def load(path, *, expected_config=None):
     """Read one signal-evidence packet and its per-request rows."""
     raw = Path(path).read_bytes()
     packet = json.loads(raw)
@@ -41,6 +41,11 @@ def load(path):
         packet.get("schema") == PACKET_SCHEMA,
         "expected a signal-evidence packet",
     )
+    if expected_config is not None:
+        check(
+            packet.get("router_config_sha256", expected_config) == expected_config,
+            "signal evidence belongs to another parent config",
+        )
     rows = packet.get("requests")
     check(isinstance(rows, list), "signal-evidence packet lacks requests")
     for row in rows:
@@ -53,6 +58,80 @@ def load(path):
             "signal-evidence rows need a request_id and a recorded decision",
         )
     return raw, rows
+
+
+def _harness_ids(path, task):
+    """Map one harness request log's join key to its task."""
+    scope = {}
+    if not path.is_file():
+        return scope
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        headers = row.get("response_headers")
+        if not isinstance(headers, dict):
+            continue
+        replay_id = headers.get("x-vsr-replay-id")
+        key = (
+            replay_id
+            if isinstance(replay_id, str) and replay_id
+            else row.get("request_id")
+        )
+        if isinstance(key, str) and key:
+            scope[key] = task
+    return scope
+
+
+def _request_ids(path, task):
+    """Read one evidence request file and its adjacent harness request logs."""
+    scope = _harness_ids(path, task)
+    seen = {path.resolve()}
+    for depth in (6, 5, 4, 7):
+        if len(path.parents) <= depth:
+            continue
+        log = path.parents[depth] / "requests.jsonl"
+        if not log.is_file() or log.resolve() in seen:
+            continue
+        seen.add(log.resolve())
+        scope.update(_harness_ids(log, task))
+    if scope:
+        return scope
+    check(path.is_file(), f"measurement request file is missing: {path}")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        request_id = row.get("request_id")
+        if isinstance(request_id, str) and request_id:
+            scope[request_id] = task
+    return scope
+
+
+def _evidence_task(path, cases):
+    """Attribute one evidence path to a task without guessing."""
+    for depth in (2, 1, 0):
+        if len(path.parents) > depth and path.parents[depth].name in cases:
+            return path.parents[depth].name
+    if len(cases) == 1:
+        return next(iter(cases))
+    return None
+
+
+def request_scope(measurement):
+    """Map the observed request IDs of one development measurement to its tasks."""
+    scope = {}
+    cases = measurement.get("cases") or {}
+    for name in measurement.get("evidence") or {}:
+        path = Path(name)
+        if path.name != "requests.jsonl" or len(path.parents) < 1:
+            continue
+        task = _evidence_task(path, cases)
+        if task is None:
+            continue
+        for request_id, task_name in _request_ids(path, task).items():
+            scope.setdefault(request_id, task_name)
+    return scope
 
 
 def _space(action, schema, base_sha, public, recipe_name, **fields):
@@ -113,6 +192,7 @@ def _window_entries(doc, recipe_name, base_sha, public, spaces):
                 {
                     "family": "tool_result_window_upper",
                     "decision": space["decision"],
+                    "signal": space["upper_signal"],
                     "class": upper,
                     "lower": lower,
                     "before": before,
@@ -362,7 +442,7 @@ def _directions(changed, strong, fast):
 def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()):
     """Count changed routes for every re-playable edit class on this parent."""
     check(strong != fast, "distinct planning models are required")
-    raw_packet, rows = load(path)
+    raw_packet, rows = load(path, expected_config=base_sha)
     inventory = space["inventory"]
     parent = route_target(doc, public)
     unknown = {}
@@ -404,6 +484,9 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
             continue
         child = route_target(changed, public)
         child_unknown = {}
+        edited_signals = (
+            {entry["signal"]} if action == "tool_result_window_upper" else ()
+        )
         changed_rows, scored, unknown_routes = [], 0, 0
         for row, before in parent_routes:
             probe = row
@@ -412,7 +495,9 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
                 if probe is None:
                     continue
                 scored += 1
-            after, undecided = rule_replay.select_status(child, probe, child_unknown)
+            after, undecided = rule_replay.select_status(
+                child, probe, child_unknown, edited_signals
+            )
             if undecided:
                 # A missing higher-priority score can fall through to a lower
                 # lane; that is not a confirmed route change.

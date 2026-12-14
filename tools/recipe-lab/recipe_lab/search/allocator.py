@@ -172,7 +172,10 @@ def _partition(tree, classes, mode, adjacent, capped):
     for node in classes:
         family = families[node["family"]]
         reason = None
-        if mode == "EXPLOIT":
+        if node.get("parent"):
+            # The current value is a reference, not an applicable edit.
+            reason = "parent_class"
+        elif mode == "EXPLOIT":
             if not family.get("ordered") or node["class_id"] not in adjacent:
                 reason = "not_adjacent"
             elif node["family"] in capped:
