@@ -139,6 +139,16 @@ func fixtureTones(at func(x, y int) bool) func(int, int) float64 {
 	}
 }
 
+// fixtureDisc is a disc of radius r centred on cx, cy.
+func fixtureDisc(cx, cy, r int, inside, outside float64) func(int, int) float64 {
+	return func(x, y int) float64 {
+		if (x-cx)*(x-cx)+(y-cy)*(y-cy) < r*r {
+			return inside
+		}
+		return outside
+	}
+}
+
 // fixtureBanner is a white band from row top to a third of a 256-pixel image,
 // on dark gray.
 func fixtureBanner(top int) func(int, int) float64 {
@@ -148,6 +158,34 @@ func fixtureBanner(top int) func(int, int) float64 {
 		}
 		return 90
 	}
+}
+
+// fixtureDetail sums waves of every period from 4 to 64 pixels, the longer
+// ones stronger, like the detail of a photo.
+func fixtureDetail() func(int, int) float64 {
+	r := rand.New(rand.NewPCG(8132, 2))
+	type wave struct{ kx, ky, phase, amplitude float64 }
+	waves := make([]wave, 48)
+	for i := range waves {
+		period, angle := 4*math.Pow(16, float64(i)/47), r.Float64()*math.Pi
+		waves[i] = wave{2 * math.Pi * math.Cos(angle) / period, 2 * math.Pi * math.Sin(angle) / period, 2 * math.Pi * r.Float64(), 3 * period / 4}
+	}
+	return func(x, y int) float64 {
+		v := 128.
+		for _, w := range waves {
+			v += w.amplitude * math.Sin(w.kx*float64(x)+w.ky*float64(y)+w.phase)
+		}
+		return v
+	}
+}
+
+// fixtureColumnText is lines of 2-pixel strokes on a 7-pixel pitch, in
+// columns 240 pixels wide.
+func fixtureColumnText(x, y int) float64 {
+	if y%24 >= 2 && y%24 < 12 && x%7 < 2 && x/60%5 != 4 {
+		return 40
+	}
+	return 230
 }
 
 // fixtureParagraph sets lines of text in the box from x0, y0 to x1, y1 of a
@@ -321,6 +359,8 @@ func TestImageQualityFeatureScoresRiseWithTheirProperty(t *testing.T) {
 		{"noise beside texture", featureNoise, fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureHatching, fixtureFlat(128))), fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureHatching, fixtureNoise(8)))},
 		{"noise on bright paper", featureNoise, fixtureURL(t, 256, 256, 0, fixtureBright(fixtureNoise(4))), fixtureURL(t, 256, 256, 0, fixtureBright(fixtureNoise(20)))},
 		{"block artifacts", featureBlockArtifacts, fixtureURL(t, 256, 256, 0, fixtureSmooth), fixtureURL(t, 256, 256, 10, fixtureSmooth)},
+		// Blocks already show on smooth shading at quality 50.
+		{"block artifacts at quality 50", featureBlockArtifacts, fixtureURL(t, 256, 256, 0, fixtureSmooth), fixtureURL(t, 256, 256, 50, fixtureSmooth)},
 		// A plain margin has no steps to compare, so even a wide one does not
 		// hide the blocks beside it, as on a page with little text.
 		{"block artifacts beside a wide plain margin", featureBlockArtifacts, fixtureURL(t, 256, 256, 0, fixtureMargin), fixtureURL(t, 256, 256, 10, fixtureMargin)},
@@ -342,6 +382,41 @@ func TestImageQualityFeatureScoresRiseWithTheirProperty(t *testing.T) {
 	// A JPEG grid that no longer starts at the origin still scores.
 	if shifted := fixtureScores(t, fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return fixtureMosaic(x+3, y+5) })); shifted.value[featureBlockArtifacts] != 1 {
 		t.Fatalf("shifted block grid = %v", shifted.value[featureBlockArtifacts])
+	}
+}
+
+// Harder compression never shows fewer blocks: on smooth shading, where they
+// show first, and on detail of every size, which hides the faint blocks of a
+// good JPEG as it does from the eye.
+func TestImageQualityBlockArtifactsGrowWithCompression(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pixel func(int, int) float64
+	}{
+		{"smooth shading", fixtureSmooth},
+		{"detail", fixtureDetail()},
+		// Blocks on most of the image score as they do alone.
+		{"beside a plain margin", func(x, y int) float64 {
+			if x < 96 {
+				return 128
+			}
+			return fixtureSmooth(x, y)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			last := 0.
+			for _, quality := range []int{90, 75, 50, 25, 10} {
+				got := fixtureScores(t, fixtureURL(t, 256, 256, quality, tc.pixel))
+				score := got.value[featureBlockArtifacts]
+				if !got.known[featureBlockArtifacts] || score < last-.02 || quality == 90 && score > .1 {
+					t.Fatalf("quality %d: %v (known %v) after %v", quality, score, got.known[featureBlockArtifacts], last)
+				}
+				last = max(last, score)
+			}
+			if last < .8 {
+				t.Fatalf("quality 10: %v", last)
+			}
+		})
 	}
 }
 
@@ -424,6 +499,30 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 		{"dark square on a light page", fixtureURL(t, 256, 256, 0, fixtureRect(170, 0, 255)), featureSparsity, 1 - 2*170.*170/256/256},
 		{"light square on a dark page", fixtureURL(t, 256, 256, 0, fixtureRect(170, 200, 60)), featureSparsity, 1 - 2*170.*170/256/256},
 		{"8 pixel mosaic", fixtureURL(t, 256, 256, 0, fixtureMosaic), featureBlockArtifacts, 1},
+		// One shape steps in only one or two tiles.
+		{"one dark disc is not a block grid", fixtureURL(t, 768, 768, 0, fixtureDisc(228, 264, 80, 30, 220)), featureBlockArtifacts, 0},
+		{"one highlight is not a block grid", fixtureURL(t, 768, 768, 0, fixtureDisc(344, 344, 76, 255, 110)), featureBlockArtifacts, 0},
+		// Grids of 4 and 2 pixels step at more than one offset of the 8-pixel grid.
+		{"4-pixel checkerboard is not an 8-pixel grid", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/4+y/4)%2 == 0 })), featureBlockArtifacts, 0},
+		{"2-pixel checkerboard is not an 8-pixel grid", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/2+y/2)%2 == 0 })), featureBlockArtifacts, 0},
+		// An edge on the grid steps at one offset, but only on its own lines.
+		{"one square on the 8-pixel grid is not a block grid", fixtureURL(t, 768, 768, 0, func(x, y int) float64 {
+			if x >= 320 && x < 384 && y >= 320 && y < 384 {
+				return 0
+			}
+			return 255
+		}), featureBlockArtifacts, 0},
+		// Blocks on under half of the image count in proportion: a quarter of it
+		// is half of the floor.
+		{"blocks on a quarter of the image", fixtureURL(t, 256, 256, 10, func(x, y int) float64 {
+			if x < 128 && y < 128 {
+				return fixtureSmooth(x, y)
+			}
+			return 128
+		}), featureBlockArtifacts, .5},
+		// Squares of 16 pixels step on every other line of the 8-pixel grid.
+		{"16-pixel checkerboard is not an 8-pixel grid", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })), featureBlockArtifacts, 0},
+		{"bands 8 pixels wide are not blocks", fixtureURL(t, 256, 256, 0, fixtureTones(func(_, y int) bool { return y/8%2 == 0 })), featureBlockArtifacts, 0},
 		// A highlight smaller than a cell scores its share of one.
 		{"small spot", fixtureURL(t, 256, 256, 0, fixtureSpotAt(144, 144, 12, 60)), featureGlare, math.Pi * 12 * 12 / 1024},
 		// Within a cell of the edge, a highlight counts in proportion to its
@@ -699,6 +798,18 @@ func TestImageQualityFeaturesIgnoreWherePatternsFall(t *testing.T) {
 		// pixels more of the scan, and its text lines miss them.
 		{"paragraph cropped by four pixels", fixtureURL(t, 1240, 1754, 0, fixtureParagraph(300, 262, 900, 562)),
 			fixturePNG(t, fixtureGray(1244, 1758, fixtureParagraph(304, 266, 904, 566)).SubImage(image.Rect(4, 4, 1244, 1758))), all},
+		// Squares of 16 pixels step on every other line of the 8-pixel grid.
+		{"16-pixel checkerboard one pixel over", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })),
+			fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return ((x+1)/16+(y+1)/16)%2 == 0 })), all},
+		{"16-pixel checkerboard seven pixels over", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })),
+			fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return ((x+7)/16+(y+7)/16)%2 == 0 })), all},
+		// The edge between the halves falls between two tiles, then inside them.
+		{"edge between two tones one pixel over", fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureFlat(40), fixtureFlat(220))),
+			fixtureURL(t, 256, 256, 0, fixtureShift(fixtureHalf(fixtureFlat(40), fixtureFlat(220)), 1, 0)), all},
+		// Text lines and a disc step on a few lines of some offsets, which
+		// change as they move.
+		{"text 16 pixels over", fixtureURL(t, 256, 256, 0, fixtureColumnText), fixtureURL(t, 256, 256, 0, fixtureShift(fixtureColumnText, -16, -16)), []int{featureBlockArtifacts}},
+		{"highlight 7 pixels over", fixtureURL(t, 256, 256, 0, fixtureDisc(128, 128, 25, 255, 110)), fixtureURL(t, 256, 256, 0, fixtureDisc(121, 121, 25, 255, 110)), all},
 		{"highlight one pixel from the edge", fixtureURL(t, 256, 256, 0, fixtureBanner(0)), fixtureURL(t, 256, 256, 0, fixtureBanner(1)), all},
 		{"rule every other cell one row lower", fixtureURL(t, 256, 256, 0, fixtureRuled(64, 32)), fixtureURL(t, 256, 256, 0, fixtureRuled(64, 33)), all},
 		// The 32-pixel squares line up with the 8×8 grid of a 256-pixel image.

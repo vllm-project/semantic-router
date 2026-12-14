@@ -536,31 +536,42 @@ func measureNoise(features *imageFeatures, tiles []featureTile) {
 }
 
 func measureBlockArtifacts(features *imageFeatures, tiles []featureTile) {
-	// Every tile has the same size, so one scratch row serves them all.
-	span := max(tiles[0].w, tiles[0].h)
-	var lines [2][8][]float64
-	for d := range lines {
-		for offset := range lines[d] {
-			lines[d][offset] = make([]float64, 0, len(tiles)*(span/8+1))
-		}
-	}
-	var measured [2]bool
-	scratch := make([]float64, tiles[0].w+tiles[0].h)
+	var blocks featureBlockLines
 	for _, tile := range tiles {
-		addFeatureBlockLines(tile, scratch, &lines, &measured)
+		blocks.add(tile)
 	}
 
 	// The strongest of the 8 offsets is the block grid, so a cropped JPEG still
-	// scores. JPEG blocks repeat along both axes; content aligned to 8 pixels
-	// rarely does, so the weaker direction counts, and both must be measured.
-	ratio := math.Inf(1)
-	for d := range lines {
-		if !measured[d] {
+	// scores, and the next strongest shows how often content alone stands out
+	// at an offset: an edge falls on a few lines of one, and grids of 4 or 2
+	// pixels stand out at two or four alike. JPEG blocks repeat along both
+	// axes; content aligned to 8 pixels rarely does, so the weaker direction
+	// counts, and both must be measured.
+	score := 1.0
+	for d := range blocks.lines {
+		if !blocks.measured[d] {
 			return
 		}
-		ratio = min(ratio, featureBlockRatio(&lines[d]))
+		// Blocks on under half of the image count in proportion to it, so
+		// the edge of one shape is not a grid. A JPEG steps on every line of
+		// its grid, so alternate lines of an offset jump about as often, while
+		// a pattern of 16 pixels steps on every other one: their mean counts,
+		// up to twice the weaker.
+		var shares [8]float64
+		for offset := range shares {
+			var half [2]float64
+			for p := range half {
+				o := offset + 8*p
+				if n := max(blocks.lines[d][o], (blocks.all[d][o]+1)/2); n > 0 {
+					half[p] = float64(blocks.jumps[d][o]) / float64(n)
+				}
+			}
+			shares[offset] = min((half[0]+half[1])/2, 2*min(half[0], half[1]))
+		}
+		slices.Sort(shares[:])
+		score = min(score, shares[7]-shares[6])
 	}
-	features.set(featureBlockArtifacts, (ratio-1)/3)
+	features.set(featureBlockArtifacts, score)
 }
 
 // featureTileSharpness re-blurs the tile: blurring removes most of a sharp
@@ -638,69 +649,64 @@ func featureBlockNoise(tile featureTile, bx, by int) (float64, bool) {
 		wide <= 2*sigma+1 && sigma <= 2*wide+1
 }
 
-// addFeatureBlockLines adds the mean step across each line of a tile, between
-// neighbouring columns or rows, to its offset on the image's 8-pixel grid. A
-// tile under 16 pixels along a direction has too few boundaries in it, and a
-// tile without steps has none to compare. scratch holds the tile's width and
-// height.
-func addFeatureBlockLines(tile featureTile, scratch []float64, lines *[2][8][]float64, measured *[2]bool) {
+// featureBlockLines counts, at each offset on a 16-pixel period of the image,
+// two of the 8-pixel grid, the lines between neighbouring columns, then rows,
+// of the tiles, and those where the gray level jumps. A JPEG block edge changes the step from one column to
+// the next by its own error, which can raise or lower the step, so a line
+// jumps where that change stands out from the lines on either side and from
+// the block centres 4 lines away: smooth content leaves a weaker kink at the
+// centres, while a pattern repeating every 4 pixels or fewer changes as much
+// there. It must exceed the strongest of them by a quarter, so texture, which
+// changes the step at every line, hides the faint blocks of a good JPEG as it
+// does from the eye. A tile where no line changes it by a quarter of a gray
+// level on average, as in a plain margin, adds no lines. The lines counted are
+// far enough from the tile's ends to have the 4 around them, as many at each
+// offset of the 8-pixel grid where the tile is long enough. A tile under 16
+// pixels along a direction has too few.
+type featureBlockLines struct {
+	all, lines, jumps [2][16]int
+	measured          [2]bool
+	change            []float64
+}
+
+func (b *featureBlockLines) add(tile featureTile) {
 	g, w, h := tile.gray, tile.w, tile.h
-	clear(scratch)
-	steps := [2][]float64{scratch[:w], scratch[w : w+h]}
-	var total [2]float64
+	b.change = slices.Grow(b.change[:0], w+h)[:w+h]
+	clear(b.change)
+	change := [2][]float64{b.change[:w], b.change[w:]}
+	// The step into a line is the difference from the pixel before it.
 	for y := range h {
 		for x := range w {
 			i := y*w + x
-			if x > 0 {
-				d := math.Abs(g[i] - g[i-1])
-				steps[0][x], total[0] = steps[0][x]+d, total[0]+d
+			if x >= 2 && x+1 < w {
+				change[0][x] += math.Abs(2*g[i]-3*g[i-1]+g[i-2]-(g[i+1]-g[i])) / 2 / float64(h)
 			}
-			if y > 0 {
-				d := math.Abs(g[i] - g[i-w])
-				steps[1][y], total[1] = steps[1][y]+d, total[1]+d
+			if y >= 2 && y+1 < h {
+				change[1][y] += math.Abs(2*g[i]-3*g[i-w]+g[i-2*w]-(g[i+w]-g[i])) / 2 / float64(w)
 			}
 		}
 	}
-	origin, across := [2]int{tile.x0, tile.y0}, [2]int{h, w}
-	for d := range steps {
-		if len(steps[d]) < 16 {
+	origin := [2]int{tile.x0, tile.y0}
+	for d, c := range change {
+		n := len(c) - 11
+		if n >= 8 {
+			n &^= 7
+		}
+		if len(c) < 16 {
 			continue
 		}
-		measured[d] = true
-		for k := 1; k < len(steps[d]) && total[d] > 0; k++ {
-			offset := (origin[d] + k) % 8
-			lines[d][offset] = append(lines[d][offset], steps[d][k]/float64(across[d]))
+		b.measured[d] = true
+		quiet := slices.Max(c) <= .25
+		for k := 6; k < 6+n; k++ {
+			offset := (origin[d] + k) % 16
+			b.all[d][offset]++
+			if quiet {
+				continue
+			}
+			b.lines[d][offset]++
+			if c[k] > 1.25*max(c[k-1], c[k+1], c[k-4], c[k+4]) {
+				b.jumps[d][offset]++
+			}
 		}
-	}
-}
-
-// featureBlockRatio compares the median line at the strongest offset with the
-// median lines at the other seven. A block grid steps on most of its lines,
-// while the median ignores an edge that happens to fall on one offset.
-func featureBlockRatio(lines *[8][]float64) float64 {
-	var medians [8]float64
-	strongest := 0
-	for offset, steps := range lines {
-		if n := len(steps); n > 0 {
-			slices.Sort(steps)
-			medians[offset] = (steps[(n-1)/2] + steps[n/2]) / 2
-		}
-		if medians[offset] > medians[strongest] {
-			strongest = offset
-		}
-	}
-	var others float64
-	for offset, median := range medians {
-		if offset != strongest {
-			others += median / 7
-		}
-	}
-	switch {
-	case others > 0:
-		return medians[strongest] / others
-	case medians[strongest] > 0:
-		return math.Inf(1)
-	default:
-		return 1
 	}
 }

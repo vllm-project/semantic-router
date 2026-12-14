@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"math"
 	"math/rand/v2"
@@ -239,6 +240,49 @@ func TestImageFeatureRoutingMeasuresSharpnessWhereTheTextIs(t *testing.T) {
 	})
 }
 
+const blockRoutingRecipe = `
+    projections:
+      scores:
+        - name: block-score
+          method: weighted_sum
+          inputs: [{type: image_features, name: block_artifacts, weight: 1, value_source: raw}]
+      mappings:
+        - name: block-band
+          source: block-score
+          outputs: [{name: blocky, gte: 0.5}, {name: unblocked, lt: 0.5}]
+`
+
+// A 16-pixel checkerboard steps on every other line of the 8-pixel grid,
+// wherever it starts, while a JPEG steps on all of them.
+func TestImageFeatureRoutingTellsCheckerboardsFromJPEGBlocks(t *testing.T) {
+	on, _ := imageFeatureRecorders(t, blockRoutingRecipe, `
+      - name: blocky-scan
+        priority: 70
+        rules: {type: projection, name: blocky, on_unknown: no_match}
+        modelRefs: [{model: general-large}]
+      - name: clean-scan
+        priority: 60
+        rules: {type: projection, name: unblocked, on_unknown: no_match}
+        modelRefs: [{model: general-small}]
+`)
+	checkerboard := func(shift int) string {
+		return imageRoutingPageURL(t, 256, func(x, y int) uint8 {
+			if ((x+shift)/16+(y+shift)/16)%2 == 0 {
+				return 40
+			}
+			return 200
+		})
+	}
+	shading := imageRoutingJPEGURL(t, 256, 10, func(x, y int) uint8 {
+		return uint8(128 + 100*math.Sin(float64(x)/9+float64(y)/14))
+	})
+	runImageRoutingCases(t, []imageRoutingCase{
+		{"heavily compressed shading", [][]string{{shading}}, "general-large", "blocky-scan", on},
+		{"16-pixel checkerboard", [][]string{{checkerboard(0)}}, "general-small", "clean-scan", on},
+		{"16-pixel checkerboard one pixel over", [][]string{{checkerboard(1)}}, "general-small", "clean-scan", on},
+	})
+}
+
 // imageFeatureRecorders returns routers with and without the recipe and its
 // decisions. Both send any other image to general-small.
 func imageFeatureRecorders(t *testing.T, recipe, decisions string) (on, off *parity.Recorder) {
@@ -345,6 +389,22 @@ func imageRoutingRuledURL(t *testing.T, side, pitch, row int) string {
 func imageRoutingPageURL(t *testing.T, side int, pixel func(x, y int) uint8) string {
 	t.Helper()
 	return imageRoutingImageURL(t, side, side, pixel)
+}
+
+// imageRoutingJPEGURL encodes a square page as a JPEG of the given quality.
+func imageRoutingJPEGURL(t *testing.T, side, quality int, pixel func(x, y int) uint8) string {
+	t.Helper()
+	im := image.NewGray(image.Rect(0, 0, side, side))
+	for y := range side {
+		for x := range side {
+			im.SetGray(x, y, color.Gray{Y: pixel(x, y)})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, im, &jpeg.Options{Quality: quality}); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 func imageRoutingImageURL(t *testing.T, w, h int, pixel func(x, y int) uint8) string {
