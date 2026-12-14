@@ -187,9 +187,10 @@ export default function InsightsSessionReplay({
   }, [index, replay, requests])
 
   // The strip groups the requests in view by their records' conversations.
+  const { ensure } = replay
   useEffect(() => {
-    replay.ensure(requests.slice(from, from + STRIP_WINDOW).map((one) => one.recordId))
-  }, [from, replay, requests])
+    ensure(requests.slice(from, from + STRIP_WINDOW).map((one) => one.recordId))
+  }, [ensure, from, requests])
 
   useEffect(() => {
     if (!autoplay || !requests.length) return
