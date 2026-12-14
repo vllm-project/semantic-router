@@ -30,6 +30,8 @@ RESPONSES = {
     "fusion-panel-valid": ("usable-fusion-panel-answer", 11, 3),
     "fusion-fallback-target": ("fusion-quorum-fallback-answer", 13, 5),
     "fusion-fallback-tiny-window": ("fusion-tiny-window-dispatched", 13, 5),
+    "workflows-worker": ("workflows-worker-answer", 7, 2),
+    "workflows-final": ("workflows-streamed-final-answer", 9, 4),
 }
 
 SSE_HEADERS = {

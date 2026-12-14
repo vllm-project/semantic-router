@@ -1166,6 +1166,17 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 	}
 	eligible := looper.StageOwnership{Eligibility: looper.StreamingEligible}
 	ineligible := looper.StageOwnership{Eligibility: looper.StreamingIneligibleBufferingRequired}
+	workflowsDecision := &config.Decision{
+		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmWorkflows},
+	}
+	producerPending := looper.StageOwnership{
+		Eligibility:     looper.StreamingIneligibleBufferingRequired,
+		BufferingReason: looper.BufferingReasonSelectionPending,
+	}
+	statefulToolUse := looper.StageOwnership{
+		Eligibility:     looper.StreamingIneligibleBufferingRequired,
+		BufferingReason: looper.BufferingReasonStatefulToolUse,
+	}
 
 	tests := []struct {
 		name      string
@@ -1243,6 +1254,60 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 			name:      "stage ownership requires buffering",
 			router:    routerEnabled,
 			ownership: ineligible,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  fusionDecision,
+			want:      false,
+		},
+		{
+			name:      "workflows enabled and eligible returns true",
+			router:    routerEnabled,
+			ownership: eligible,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  workflowsDecision,
+			want:      true,
+		},
+		{
+			name:      "workflows final producer known only after planning returns true",
+			router:    routerEnabled,
+			ownership: producerPending,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  workflowsDecision,
+			want:      true,
+		},
+		{
+			name:      "workflows with stateful tool use returns false",
+			router:    routerEnabled,
+			ownership: statefulToolUse,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  workflowsDecision,
+			want:      false,
+		},
+		{
+			name:      "workflows gate disabled returns false",
+			router:    routerDisabled,
+			ownership: eligible,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  workflowsDecision,
+			want:      false,
+		},
+		{
+			name:      "workflows non-OpenAIChat source format returns false",
+			router:    routerEnabled,
+			ownership: eligible,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.AnthropicMessagesV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  workflowsDecision,
+			want:      false,
+		},
+		{
+			name:      "fusion selection pending returns false",
+			router:    routerEnabled,
+			ownership: producerPending,
 			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
 			request:   &llmprotocol.Request{Stream: true},
 			decision:  fusionDecision,
