@@ -324,6 +324,58 @@ catalog identity, so the mapping's pricing, reasoning transport, and effort
 limits still apply. Set it the same way when a self-hosted server serves the
 model under another name, such as vLLM's `--served-model-name`.
 
+## Use catalog tags to form decision pools
+
+Signal-matched decisions choose among `modelRefs`. Build those pools from the
+built-in catalog instead of guessing: filter Model Hub cards by
+`capabilities`, `modalities`, and `tags`, then bind the selected catalog IDs.
+
+Useful multimodal pool tags on physical cards include:
+
+| Tag | Typical pool |
+| --- | --- |
+| `t2i` | Text-to-image generation |
+| `image_edit` | Instruction-guided image editing |
+| `omni-chat` | Omni multimodal chat (text, image, audio, video) |
+| `tts` | Text-to-speech |
+| `vllm-omni` | Models commonly served through vLLM-Omni |
+
+Example: a text-to-image decision whose candidates come from the `t2i` tag:
+
+```yaml
+providers:
+  models:
+    - name: painter
+      catalog: qwen/qwen-image
+      api_format: images
+      backend_refs:
+        - name: omni-t2i
+          provider: vllm
+          endpoint: http://vllm-omni-t2i:8000/v1
+recipes:
+  - name: default
+    decisions:
+      - name: draw
+        priority: 100
+        rules:
+          operator: AND
+          conditions:
+            - type: modality
+              name: wants_image
+        output: {kind: image, action: generate}
+        modelRefs:
+          - model: painter
+```
+
+Virtual MoM roles also publish an advisory `recommended_pool` of catalog model
+IDs. That list is reference material for operators; it does not replace
+signal matching or force those models into a deployment.
+
+Published Artificial Analysis and other evaluation records in the catalog still
+inform text-model quality evidence. Multimodal cards above are declared with
+capabilities and tags first; add evaluation rows when a public benchmark record
+is admitted under the same catalog rules.
+
 ## Override only operator-owned metadata
 
 You can set local tags, a description, a narrower capability list, or the

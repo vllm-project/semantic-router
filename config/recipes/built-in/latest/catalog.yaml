@@ -3929,6 +3929,17 @@ providers:
   conformance:
     status: fixture_verified
     verified_at: '2026-11-17'
+  models:
+  - catalog: qwen/qwen3-tts-12hz-1.7b-customvoice
+    relationship: self_hosted
+    id: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    protocols:
+    - openai/audio-speech@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
 - id: vllm
   display_name: vLLM
   description: Connect a private vLLM endpoint.
@@ -4980,6 +4991,37 @@ providers:
       status: claimed
       verified_at: '2026-09-27'
       source: https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct
+  - catalog: qwen/qwen-image
+    relationship: self_hosted
+    id: Qwen/Qwen-Image
+    protocols:
+    - openai/images@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen-Image
+  - catalog: qwen/qwen-image-edit-2511
+    relationship: self_hosted
+    id: Qwen/Qwen-Image-Edit-2511
+    protocols:
+    - openai/images@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  - catalog: qwen/qwen3-omni-30b-a3b-instruct
+    relationship: self_hosted
+    id: Qwen/Qwen3-Omni-30B-A3B-Instruct
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
 - id: volcengine-ark
   display_name: Volcengine Ark
   description: ByteDance Seed and Doubao models through the Ark OpenAI-compatible API.
@@ -11033,6 +11075,158 @@ models:
   - moe
   - efficient
   released_at: '2025-07-29'
+- id: qwen/qwen-image
+  display_name: Qwen Image
+  description: Open-weight Qwen text-to-image diffusion model for generation backends such as vLLM-Omni.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen-Image
+    license: Apache-2.0
+  family: qwen-image
+  parameter_size: 20B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  modalities:
+    input:
+    - text
+    output:
+    - image
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen-Image
+  tags:
+  - open_weights
+  - multimodal
+  - t2i
+  - image_generation
+  - vllm-omni
+  released_at: '2025-08-04'
+- id: qwen/qwen-image-edit-2511
+  display_name: Qwen Image Edit 2511
+  description: Open-weight Qwen image-editing model for instruction-guided edits on vLLM-Omni and compatible image backends.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    license: Apache-2.0
+  family: qwen-image
+  parameter_size: 20B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  - vision
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - image
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  tags:
+  - open_weights
+  - multimodal
+  - image_edit
+  - image_generation
+  - vllm-omni
+  released_at: '2025-12-17'
+- id: qwen/qwen3-omni-30b-a3b-instruct
+  display_name: Qwen3 Omni 30B A3B Instruct
+  description: Native omni-modal Qwen instruct model with text, image, audio, and video input and text plus speech output
+    for vLLM-Omni serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    license: Apache-2.0
+  family: qwen3-omni
+  parameter_size: 30B (3B active)
+  lifecycle: active
+  limits:
+    context_window_size: 65536
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - moe
+  - vllm-omni
+  released_at: '2025-09-22'
+- id: qwen/qwen3-tts-12hz-1.7b-customvoice
+  display_name: Qwen3 TTS 12Hz 1.7B CustomVoice
+  description: Open-weight Qwen text-to-speech model with instruction-controlled timbre for vLLM-Omni speech serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    license: Apache-2.0
+  family: qwen3-tts
+  parameter_size: 1.7B
+  lifecycle: active
+  capabilities:
+  - audio_output
+  modalities:
+    input:
+    - text
+    output:
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+  tags:
+  - open_weights
+  - multimodal
+  - tts
+  - vllm-omni
+  released_at: '2026-01-23'
 - id: reflection/beam-1.0
   display_name: Reflection Beam 1.0
   description: Open-weight Reflection MoE model for coding, agentic tool use, and reasoning with a one-million-token context.
@@ -12402,6 +12596,7 @@ models:
     - vision
     recommended_pool:
     - zai/glm-5.3-flash
+    - qwen/qwen3-omni-30b-a3b-instruct
   - name: recovery
     required: true
     minimum_candidates: 1

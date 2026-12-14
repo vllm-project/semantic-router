@@ -1056,3 +1056,34 @@ models:
     status: claimed
     verified_at: 2026-09-27
     source: https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct
+- catalog: qwen/qwen-image
+  relationship: self_hosted
+  id: Qwen/Qwen-Image
+  protocols:
+  - openai/images@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen-Image
+- catalog: qwen/qwen-image-edit-2511
+  relationship: self_hosted
+  id: Qwen/Qwen-Image-Edit-2511
+  protocols:
+  - openai/images@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+- catalog: qwen/qwen3-omni-30b-a3b-instruct
+  relationship: self_hosted
+  id: Qwen/Qwen3-Omni-30B-A3B-Instruct
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct

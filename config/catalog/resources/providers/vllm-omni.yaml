@@ -19,3 +19,14 @@ presentation:
 conformance:
   status: fixture_verified
   verified_at: 2026-11-17
+models:
+- catalog: qwen/qwen3-tts-12hz-1.7b-customvoice
+  relationship: self_hosted
+  id: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+  protocols:
+  - openai/audio-speech@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
