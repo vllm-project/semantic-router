@@ -53,6 +53,7 @@ type chatRequestWire struct {
 	ResponseFormat       *chatOutputWire        `json:"response_format,omitempty"`
 	ReasoningEffort      string                 `json:"reasoning_effort,omitempty"`
 	ReasoningBudget      *int64                 `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningDisplay     string                 `json:"reasoning_display,omitempty"`
 	Stream               bool                   `json:"stream,omitempty"`
 	StreamOptions        *chatStreamOptionsWire `json:"stream_options,omitempty"`
 	Metadata             map[string]string      `json:"metadata,omitempty"`
@@ -212,6 +213,9 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 	if err := decodeTextVerbosity(wire.Verbosity, &request.TextVerbosity); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	if err := decodePromptCacheRetention(wire.PromptCacheRetention, &request.PromptCacheRetention); err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
 	if err := decodeChatMessages(wire.Messages, &request, policy); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -264,8 +268,7 @@ func validateChatRequestWire(wire chatRequestWire) error {
 		logprobs = nil // false asks for the default: no log probabilities
 	}
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
-		"prompt_cache_retention": wire.PromptCacheRetention,
-		"prompt_cache_options":   wire.PromptCacheOptions, "safety_identifier": wire.SafetyIdentifier,
+		"prompt_cache_options": wire.PromptCacheOptions, "safety_identifier": wire.SafetyIdentifier,
 		"audio": wire.Audio, "function_call": wire.FunctionCall, "functions": wire.Functions,
 		"logprobs": logprobs, "modalities": wire.Modalities,
 		"moderation": wire.Moderation, "prediction": wire.Prediction, "service_tier": wire.ServiceTier,
@@ -307,7 +310,7 @@ func decodeChatBaseRequest(wire chatRequestWire) llmprotocol.Request {
 		Generation: 1, Model: wire.Model, Stream: wire.Stream, Metadata: wire.Metadata,
 		EndUserID: wire.User, Store: wire.Store,
 		ParallelToolCalls: wire.ParallelToolCalls, CandidateCount: wire.CandidateCount,
-		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget,
+		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget, ReasoningDisplay: wire.ReasoningDisplay,
 		Sampling: llmprotocol.Sampling{
 			Temperature: wire.Temperature, TopP: wire.TopP, Seed: wire.Seed,
 			TopK: wire.TopK, MinP: wire.MinP, LogitBias: wire.LogitBias, RepetitionPenalty: wire.RepetitionPenalty,
@@ -348,6 +351,9 @@ func decodeChatMessages(messages []chatMessageWire, request *llmprotocol.Request
 			request.Messages = append(request.Messages, message)
 		}
 	}
+	// A tool message takes only text here, so a client moves a tool result's
+	// images and files to a user message after it.
+	llmprotocol.MarkToolResultMedia(request.Messages)
 	return nil
 }
 

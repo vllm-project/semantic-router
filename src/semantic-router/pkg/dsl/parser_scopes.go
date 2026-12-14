@@ -60,6 +60,9 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 		losses = append([]string{}, losses...)
 		decl.AllowLossyTranslation = &losses
 	}
+	if policy, ok := getStringField(fields, "reasoning_effort_policy"); ok {
+		decl.ReasoningEffortPolicy = strings.TrimSpace(policy)
+	}
 	var errs []error
 	if value, exists := fields["protection"]; exists {
 		protection, err := parseEntrypointProtection(value)

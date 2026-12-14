@@ -1002,17 +1002,12 @@ def animated_image(fmt):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("fmt, name", [("PNG", "PNG"), ("WEBP", "WebP")])
-@pytest.mark.parametrize(
-    "carried", ["as an image", "in front of the state", "inside text"]
-)
-def test_an_animated_image_is_refused_however_the_request_carries_it(
-    d3_runtime, fmt, name, carried
-):
-    from starlette.testclient import TestClient
-    from vllm_srun.api.app import create_app
+CARRIED = ["as an image", "in front of the state", "inside text"]
 
-    encoded = base64.b64encode(animated_image(fmt)).decode()
+
+def carrying(carried, fmt, data):
+    """The path and body of a request that carries one image file the named way."""
+    encoded = base64.b64encode(data).decode()
     assets = {"<p>": {"type": "image", "data_base64": encoded}}
     path, body = {
         "as an image": (
@@ -1028,12 +1023,74 @@ def test_an_animated_image_is_refused_however_the_request_carries_it(
         ),
         "inside text": ("/v1/systemone", {"state": "Look: <p>", "assets": assets}),
     }[carried]
+    return path, {**body, "questions": {"q": NOUL}}
+
+
+@pytest.mark.parametrize("fmt, name", [("PNG", "PNG"), ("WEBP", "WebP")])
+@pytest.mark.parametrize("carried", CARRIED)
+def test_an_animated_image_is_refused_however_the_request_carries_it(
+    d3_runtime, fmt, name, carried
+):
+    from starlette.testclient import TestClient
+    from vllm_srun.api.app import create_app
+
+    path, body = carrying(carried, fmt, animated_image(fmt))
     with TestClient(
         create_app(d3_runtime, systemone_schema="vllm-sr/5.0")
     ) as test_client:
-        refused = test_client.post(path, json={**body, "questions": {"q": NOUL}})
+        refused = test_client.post(path, json=body)
     answer = refused.json()
     assert refused.status_code == 400, refused.text
     assert (answer["code"], answer["reason"]) == ("invalid_request", "image_format")
     assert f"an animated {name}" in answer["detail"]
     assert "send one frame" in answer["detail"]
+
+
+def blank_png(width, height):
+    """A valid PNG of black 1-bit pixels, small in bytes at any size: every row is zeros."""
+
+    def chunk(kind, data):
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    packer = zlib.compressobj()
+    row = bytes(1 + -(-width // 8))
+    rows = b"".join(packer.compress(row) for _ in range(height)) + packer.flush()
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0))
+        + chunk(b"IDAT", rows)
+        + chunk(b"IEND", b"")
+    )
+
+
+@pytest.mark.parametrize("carried", CARRIED)
+def test_an_image_pil_refuses_to_open_answers_the_pixel_limit(d3_runtime, carried):
+    from PIL import Image
+    from starlette.testclient import TestClient
+    from vllm_srun.api.app import create_app
+    from vllm_srun.families.image_decode import MAX_SOURCE_PIXELS
+
+    # PIL opens the first, which is over the runtime's limit, and refuses to open the second.
+    sizes = [(4001, 4000), (30000, 30000)]
+    assert 4001 * 4000 <= 2 * Image.MAX_IMAGE_PIXELS < 30000 * 30000
+    with TestClient(
+        create_app(d3_runtime, systemone_schema="vllm-sr/5.0")
+    ) as test_client:
+        refused = [
+            test_client.post(path, json=body)
+            for path, body in (
+                carrying(carried, "PNG", blank_png(*size)) for size in sizes
+            )
+        ]
+    for answer in refused:
+        assert answer.status_code == 400, answer.text
+        body = answer.json()
+        assert (body["code"], body["reason"]) == ("invalid_request", "image_pixels")
+        assert body["limit"] == MAX_SOURCE_PIXELS
+        assert "at most 16,000,000 pixels" in body["detail"]
+    assert refused[0].json() == refused[1].json()

@@ -22,6 +22,7 @@ import {
   SelectValue,
   cn,
 } from '../ui'
+import { useReadonly } from '../contexts/ReadonlyContext'
 import { DOCS_LINKS } from '../utils/docsLinks'
 import { TraceDetailSheet } from './TraceDetailSheet'
 import { TraceList } from './TraceList'
@@ -71,6 +72,7 @@ const withCurrent = (options: readonly string[], current: string) =>
   current && !options.includes(current) ? [current, ...options] : options
 
 export default function TracingPage() {
+  const { gateway } = useReadonly()
   const [params, setParams] = useSearchParams()
   const tracing = useRouterTracingConfig()
   const routerService = tracing?.resource?.service_name?.trim() || undefined
@@ -315,7 +317,11 @@ export default function TracingPage() {
       <PageHeader
         icon={<IconTile icon={ChartGantt} tone="violet" size="lg" />}
         title="Traces"
-        description="Follow each request through Envoy, the Router and the model backends, span by span, from Jaeger."
+        description={
+          gateway === 'standalone'
+            ? 'Follow each request through the Router and the model backends, span by span, from Jaeger.'
+            : 'Follow each request through Envoy, the Router and the model backends, span by span, from Jaeger.'
+        }
         meta={
           routerService || tracing?.enabled === false ? (
             <>

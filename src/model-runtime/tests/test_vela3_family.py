@@ -92,6 +92,50 @@ def test_detects_and_verifies_only_vela3_packages(package, tmp_path) -> None:
         family.verify(PackageRef(copy))
 
 
+def _drop_sums_entry(root: Path, name: str) -> None:
+    """Remove one file's line, keeping every other line as it was."""
+    sums = root / "SHA256SUMS"
+    kept = [
+        line
+        for line in sums.read_text(encoding="utf-8").splitlines()
+        if line.split()[-1:] != [name]
+    ]
+    sums.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [None, "", "\n\n   \n"],
+    ids=["entry-removed", "emptied", "whitespace-only"],
+)
+def test_a_present_manifest_must_cover_every_loaded_file(
+    package, tmp_path, manifest
+) -> None:
+    """A loaded file missing from SHA256SUMS is a mismatch, not an unchecked file.
+
+    The verifier compared only the names the manifest listed, so removing a line
+    hid that file from verification. An empty or whitespace-only manifest parses
+    to the same empty mapping as a missing one, so the check tests the file
+    rather than the parsed mapping.
+    """
+    copy = Path(shutil.copytree(package, tmp_path / "copy"))
+    if manifest is None:
+        _drop_sums_entry(copy, "config.json")
+    else:
+        (copy / "SHA256SUMS").write_text(manifest, encoding="utf-8")
+    config = copy / "config.json"
+    config.write_text(config.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    with pytest.raises(PackageError, match="SHA256SUMS"):
+        Vela3Family().verify(PackageRef(copy))
+
+
+def test_a_package_without_a_manifest_still_verifies(package, tmp_path) -> None:
+    """A local package that ships no SHA256SUMS keeps loading, as it did before."""
+    copy = Path(shutil.copytree(package, tmp_path / "copy"))
+    (copy / "SHA256SUMS").unlink()
+    Vela3Family().verify(PackageRef(copy))
+
+
 def test_typed_added_tokens_are_text(model, package) -> None:
     """A typed added token (the fixture's <|endoftext|>) reads as its characters: the layouts place BOS, EOS and the
     markers by ID, and no text becomes one."""

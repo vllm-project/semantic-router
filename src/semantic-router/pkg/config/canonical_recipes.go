@@ -28,6 +28,11 @@ type CanonicalEntrypoint struct {
 	// for requests to this entrypoint. Unset, the global list applies; an
 	// empty list accepts no loss.
 	AllowLossyTranslation *[]string `yaml:"allow_lossy_translation,omitempty"`
+	// ReasoningEffortPolicy replaces providers.defaults.reasoning_effort_policy
+	// for requests to this entrypoint, such as when_client_unset for one whose
+	// clients keep their own effort, or never for one that leaves every
+	// request's reasoning as its client sent it.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset,enum=never"`
 	// Protection overrides global.router.learning.protection for requests
 	// to this entrypoint. Unset, the global settings apply.
 	Protection *EntrypointProtection `yaml:"protection,omitempty"`
@@ -62,7 +67,7 @@ func recipePath(name string) string {
 // its decisions, and the default recipe mirrored in the flat routing fields.
 // A configuration without recipes routes with an empty default recipe.
 func applyCanonicalRecipeState(cfg *RouterConfig, canonical *CanonicalConfig) error {
-	if err := validateCanonicalRecipes(canonical); err != nil {
+	if err := validateCanonicalRecipes(cfg, canonical); err != nil {
 		return err
 	}
 	defaultRecipe, err := canonicalDefaultRecipe(canonical)
@@ -133,7 +138,7 @@ func (c *RouterConfig) mirrorDefaultRecipe() {
 	c.Fallback = profile.Fallback.Clone()
 }
 
-func validateCanonicalRecipes(canonical *CanonicalConfig) error {
+func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) error {
 	cards, err := canonicalModelCardIndex(canonical.Providers.Models)
 	if err != nil {
 		return err
@@ -167,7 +172,11 @@ func validateCanonicalRecipes(canonical *CanonicalConfig) error {
 		if err := validatePluginLayer(path+".plugins", recipe.Plugins); err != nil {
 			return err
 		}
-		if err := validateCanonicalDecisions(path, recipe.Decisions, aliases, cards); err != nil {
+		defaults, err := layerPlugins(cfg.GlobalPlugins, recipe.Plugins)
+		if err != nil {
+			return fmt.Errorf("%s.plugins: %w", path, err)
+		}
+		if err := validateCanonicalDecisions(path, recipe.Decisions, aliases, cards, canonicalProviderDefaults(canonical.Providers).DefaultModel, defaults); err != nil {
 			return err
 		}
 	}
@@ -245,6 +254,9 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 		if err != nil {
 			return nil, err
 		}
+		if err := validateReasoningEffortPolicy(fmt.Sprintf("entrypoints[%d].reasoning_effort_policy", index), entrypoint.ReasoningEffortPolicy); err != nil {
+			return nil, err
+		}
 
 		result = append(result, EntrypointMapping{
 			API:         entrypoint.API,
@@ -256,6 +268,7 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 			Protection:            entrypoint.Protection.Clone(),
 		})
 	}
@@ -374,6 +387,7 @@ func canonicalEntrypointsFromRouterConfig(cfg *RouterConfig) []CanonicalEntrypoi
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 			Protection:            entrypoint.Protection.Clone(),
 		})
 	}

@@ -78,3 +78,13 @@ func TestCPUThreadOverrideChangesOnlyOwnedCPUWorkerIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerAttemptTimeoutKeepsItsProcess(t *testing.T) {
+	resource := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/vela3-fast", Device: "cpu"}
+	before := planProcesses(map[string]config.ModelDeployment{"local": resource}, nil, "", 16, "cpu")[0]
+	resource.TimeoutMs = 30000
+	after := planProcesses(map[string]config.ModelDeployment{"local": resource}, nil, "", 16, "cpu")[0]
+	if before.key != after.key {
+		t.Fatal("a failover attempt timeout must not restart the worker")
+	}
+}

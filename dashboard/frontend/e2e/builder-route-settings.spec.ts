@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 // Uses the production Go compiler through its HTTP handler; only server data is a fixture.
 const config = `version: v0.5
@@ -56,7 +56,7 @@ recipes:
 
 test('keeps route settings outside the form when a Builder route is saved', async ({ page }) => {
   await mockAuthenticatedAppShell(page)
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.goto('/builder')
 
   await page.getByRole('button', { name: /^guard_route\b/ }).click()

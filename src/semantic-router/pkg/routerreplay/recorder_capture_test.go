@@ -163,7 +163,8 @@ func TestRecorderCaptureSwitchesCoverEveryTextField(t *testing.T) {
 // A fallback execution record keeps provider replies only when the response
 // is captured; one that cannot be read is not stored as it came.
 func TestRecorderCaptureOffKeepsProviderRepliesOutOfOutcomes(t *testing.T) {
-	execution := `{"request_id":"r","attempts":[{"model":"m","status_code":503,"error":"upstream returned status 503: reply-text"},{"model":"n","status_code":0,"error":""}]}`
+	execution := `{"request_id":"r","attempts":[{"model":"m","status_code":503,"error":"upstream returned status 503: reply-text"},{"model":"n","status_code":0,"error":""}],` +
+		`"skipped":[{"model":"g","reason":"unsupported_tool","error":"skip-reply-text"}]}`
 	for _, test := range []struct {
 		name, record, want string
 		capture            bool
@@ -186,6 +187,8 @@ func TestRecorderCaptureOffKeepsProviderRepliesOutOfOutcomes(t *testing.T) {
 		stored := record.Outcomes[0].Metadata
 		if got := stored[fallbackExecutionRecordKey]; !strings.Contains(got, test.want) || (!test.capture && strings.Contains(got, "reply-text")) {
 			t.Errorf("%s: execution record %q, want it to contain %q", test.name, got, test.want)
+		} else if test.name == "not captured" && !strings.Contains(got, `"reason":"unsupported_tool"`) {
+			t.Errorf("%s: execution record %q lost the skipped candidate's reason", test.name, got)
 		}
 		if stored["final_status"] != "failed" || metadata[fallbackExecutionRecordKey] != test.record {
 			t.Errorf("%s: other metadata lost or the caller's map changed: %v", test.name, stored)

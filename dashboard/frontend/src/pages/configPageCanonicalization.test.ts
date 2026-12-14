@@ -125,6 +125,14 @@ describe('manager load and save', () => {
     },
   )
 
+  it('retains the default entrypoint when it sets reasoning_effort_policy', () => {
+    const original = v05Config()
+    original.entrypoints![0].reasoning_effort_policy = 'when_client_unset'
+    const view = projectCanonicalConfigForManager(original)
+    expect(view.entrypoints?.[0].reasoning_effort_policy).toBe('when_client_unset')
+    expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+  })
+
   it.each([[{ identity: {} }], [{ identity: { headers: { session: 'x-gw-session' } } }]])(
     'retains the default entrypoint when it sets protection %j',
     (protection) => {

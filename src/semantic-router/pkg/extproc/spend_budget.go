@@ -273,10 +273,15 @@ func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Respon
 	}
 	usage := responseUsageFromSemanticUsage(response.Usage)
 	pricing, priced := r.Config.GetFullModelPricing(ctx.RequestModel)
-	if usage.invalid || !priced || !responseUsageHasPricableBreakdown(usage) {
+	if usage.invalid || usage.billedCost == nil && (!priced || !responseUsageHasPricableBreakdown(usage)) {
 		return 0, "", false
 	}
-	return costForResponseUsage(usage, pricing), normalizeReplayCurrency(pricing.Currency), true
+	var rates *config.ModelPricing
+	if priced {
+		rates = &pricing
+	}
+	cost, currency, _, _ := responseCost(usage, rates)
+	return cost, normalizeReplayCurrency(currency), true
 }
 
 // releaseFailedSpend ends the reservation of a call no provider answered as
