@@ -122,12 +122,21 @@ func TestPromptCacheKeyKeepsWarmModelAfterSideCall(t *testing.T) {
 		model string
 		usage responseUsageMetrics
 	}{
-		{`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"system","content":"Long shared instructions."},{"role":"user","content":"Main task"}]}`,
-			"model-a", responseUsageMetrics{promptTokens: 1200, completionTokens: 40}},
-		{`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"user","content":"Summarize this title"}]}`,
-			"model-b", responseUsageMetrics{promptTokens: 30, completionTokens: 5}},
-		{`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"system","content":"Long shared instructions."},{"role":"user","content":"Main task, next step"}]}`,
-			"", responseUsageMetrics{}},
+		{
+			`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"system","content":"Long shared instructions."},{"role":"user","content":"Main task"}]}`,
+			"model-a",
+			responseUsageMetrics{promptTokens: 1200, completionTokens: 40},
+		},
+		{
+			`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"user","content":"Summarize this title"}]}`,
+			"model-b",
+			responseUsageMetrics{promptTokens: 30, completionTokens: 5},
+		},
+		{
+			`{"model":"vllm-sr/auto","prompt_cache_key":"agent-1","messages":[{"role":"system","content":"Long shared instructions."},{"role":"user","content":"Main task, next step"}]}`,
+			"",
+			responseUsageMetrics{},
+		},
 	}
 	router := &OpenAIRouter{}
 	var ctx *RequestContext
