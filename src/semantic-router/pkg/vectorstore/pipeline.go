@@ -463,14 +463,17 @@ func (p *IngestionPipeline) DetachFile(ctx context.Context, vectorStoreID, vsfID
 // file and the attachment are kept and the error returned. Attachments to a
 // store that was deleted are dropped.
 func (p *IngestionPipeline) DeleteFile(ctx context.Context, fileID string) error {
-	p.mu.RLock()
+	p.mu.Lock()
 	var attached []*VectorStoreFile
 	for _, vsf := range p.fileStatuses {
 		if vsf.FileID == fileID {
 			attached = append(attached, cloneVectorStoreFile(vsf))
+			if ctrl := p.jobs[vsf.ID]; ctrl != nil && !ctrl.publishing {
+				ctrl.stop()
+			}
 		}
 	}
-	p.mu.RUnlock()
+	p.mu.Unlock()
 
 	for _, vsf := range attached {
 		if err := p.DetachFile(ctx, vsf.VectorStoreID, vsf.ID); err != nil && !errors.Is(err, ErrVectorStoreFileNotFound) {
