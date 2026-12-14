@@ -9,6 +9,7 @@
   <a href="https://app.vllm-sr.ai/">System Duo</a> |
   <a href="https://vllm-sr.ai/blog/">Blog</a> |
   <a href="https://vllm-sr.ai/publications/">Publications</a> |
+  <a href="https://vllm-sr.ai/community/contributor-guide">Contributor Guide</a> |
   <a href="https://huggingface.co/vllm-sr">Hugging Face</a> |
   <a href="https://vllm-dev.slack.com/archives/C09CTGF8KCN">Slack</a>
 </p>
@@ -37,6 +38,8 @@ Give your agent harness one API for many models. vLLM Semantic Router selects or
 
 Your harness keeps the agent loop, tools, and task state. The Router chooses among configured backends across local, private, and cloud compute.
 
+In standalone mode, the Router serves the inference API directly and can run its built-in decision model on a CPU. Use [`vllm-sr connect`](https://vllm-sr.ai/docs/installation/agent-harness/) to point coding agents at the same gateway.
+
 | Dimension | Fragmented today | With vLLM SR |
 | --- | --- | --- |
 | **Models** | Different models excel at different tasks. | Select or combine models. |
@@ -56,24 +59,32 @@ curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel stable
 
 For pip, uv, or agent-driven installation, see the **[Installation Guide](https://vllm-sr.ai/docs/installation/)**.
 
+**Upgrading from v0.4?** Follow the **[v0.5 migration guide](https://vllm-sr.ai/docs/installation/migrate-to-v0-5/)** before starting the new release.
+
+To build a routing recipe for your own model pair and evaluate changes on graded tasks, see [Recipe Lab](tools/recipe-lab/README.md).
+
 ### Try it online
 
 Try [System Duo](https://app.vllm-sr.ai/#try): pick an example and it runs live in your browser, with a free key on first run.
 
 ## Latest News
 
-- [2026/10/14] [d3](https://huggingface.co/vllm-sr/d3) ranks #1 on text and vision in the [Jev Decision Index](https://huggingface.co/spaces/multimodalart/jev-decision-index), with smaller sizes on the Pareto frontier.
-- [2026/10/14] [Decision 3.0](https://huggingface.co/collections/vllm-sr/decision-30), [Decision 2.0](https://huggingface.co/collections/vllm-sr/decision-20), and [Vela 2.0](https://huggingface.co/collections/vllm-sr/vela-20) reached Hugging Face Trending Collections.
-- [2026/10/06] [Vela 2.0: Towards Open Foundation Routing Models](https://vllm-sr.ai/blog/vela-2-0-open-foundation-routing-models/)
+- [2026/12/02] [vLLM Semantic Router v0.5 Ariadne: Routing the World's Intelligence](https://vllm.ai/blog/2026-12-02-v0.5-vllm-sr-ariadne-release) ([GitHub Release](https://github.com/vllm-project/semantic-router/releases/tag/v0.5.0))
+- [2026/11/26] [Semantic Router Labs launches](https://vllm.ai/blog/2026-12-02-v0.5-vllm-sr-ariadne-release#semantic-router-labs)
+- [2026/11/10] [vSR: vLLM Semantic Router Inside Claude Code](https://vllm-sr.ai/blog/vsr-claude-code/)
+- [2026/10/26] [Vela 3.0: name it, Vela finds it](https://vllm-sr.ai/blog/vela-3-0-name-it-vela-finds-it/)
 - [2026/09/24] [vLLM Semantic Router v0.4 Hermes: Many Models, One Improving System](https://vllm-sr.ai/blog/v0.4-vllm-sr-hermes-release/)
-- [2026/09/22] [Introducing Decision 1.0: Open Decision Foundation Models](https://vllm-sr.ai/blog/decision-models/)
-- [2026/09/18] [Introducing Vela 1.0](https://vllm-sr.ai/blog/vela-models/)
-- [2026/08/24] [Find Your Focus: How to Join and Work Together](https://vllm-sr.ai/blog/join-vllm-sr-workgroups/)
-- [2026/08/05] [LettuceDetect v2 in Semantic Router: Generative Hallucination Detection as a vLLM Endpoint](https://vllm-sr.ai/blog/lettucedetect-v2-generative-hallucination-detection/)
 
 <details>
 <summary>Earlier announcements</summary>
 
+- [2026/10/14] [d3](https://huggingface.co/vllm-sr/d3) ranks #1 on text and vision in the [Jev Decision Index](https://huggingface.co/spaces/multimodalart/jev-decision-index), with smaller sizes on the Pareto frontier.
+- [2026/10/14] [Decision 3.0](https://huggingface.co/collections/vllm-sr/decision-30), [Decision 2.0](https://huggingface.co/collections/vllm-sr/decision-20), and [Vela 2.0](https://huggingface.co/collections/vllm-sr/vela-20) reached Hugging Face Trending Collections.
+- [2026/10/06] [Vela 2.0: Towards Open Foundation Routing Models](https://vllm-sr.ai/blog/vela-2-0-open-foundation-routing-models/)
+- [2026/09/22] [Introducing Decision 1.0: Open Decision Foundation Models](https://vllm-sr.ai/blog/decision-models/)
+- [2026/09/18] [Introducing Vela 1.0](https://vllm-sr.ai/blog/vela-models/)
+- [2026/08/24] [Find Your Focus: How to Join and Work Together](https://vllm-sr.ai/blog/join-vllm-sr-workgroups/)
+- [2026/08/05] [LettuceDetect v2 in Semantic Router: Generative Hallucination Detection as a vLLM Endpoint](https://vllm-sr.ai/blog/lettucedetect-v2-generative-hallucination-detection/)
 - [2026/07/21] [Beyond a Single Model: Building Mixture-of-Models Systems with vLLM Semantic Router](https://vllm-sr.ai/blog/vllm-sr-new-chapter-mom/)
 - [2026/07/09] [Adding Cursor-Style Auto Model Selection to OpenCode with vLLM Semantic Router](https://vllm-sr.ai/blog/opencode-auto-mode/)
 - [2026/06/29] [Micro-Agent: Beat Frontier Models with Collaboration inside Model API](https://vllm-sr.ai/blog/micro-agent-frontier-models/)
@@ -101,6 +112,8 @@ More announcements are available on the **[Blog](https://vllm-sr.ai/blog/)** and
 For questions, feedback, or to contribute, please join the [`#semantic-router`](https://vllm-dev.slack.com/archives/C09CTGF8KCN) channel in vLLM Slack.
 Track contributors, workgroups, and weekly activity at [community.vllm-sr.ai](https://community.vllm-sr.ai).
 
+[Semantic Router Labs](https://semantic-router.org/) is an open research lab started by the team behind vLLM Semantic Router.
+
 ### Community Meetings
 
 We host two monthly community meetings across APAC and the Americas:
@@ -112,7 +125,9 @@ We host two monthly community meetings across APAC and the Americas:
 
 ## Contributing
 
-If you want to contribute, start with **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+New to the project? The **[Contributor Guide](https://vllm-sr.ai/community/contributor-guide)** explains how vLLM Semantic Router works, where you can help, and how to grow from your first pull request to maintainer.
+
+When you are ready to contribute, start with **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 For repository-native development workflow and validation commands, use **[AGENTS.md](AGENTS.md)** as the entrypoint and **[tools/agent/docs/README.md](tools/agent/docs/README.md)** as the canonical index.
 

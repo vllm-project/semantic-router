@@ -30,6 +30,9 @@ type ApplicationRule struct {
 	// match, which matches when its deployment gives no answer, so a guard
 	// whose model is down does not pass the request.
 	FailClosed bool
+	// MinCoverage is the share of a long input's windows a guard rule that
+	// read only some of them must have read to decide on them (0: any).
+	MinCoverage float64
 }
 
 // ApplicationCollections are the collections a configuration writes each
@@ -68,6 +71,7 @@ type applicationRuleSpec struct {
 	predicate                     *NumericPredicate
 	input                         SystemOneInput
 	onUnscanned, onUnknown        string
+	minCoverage                   float64
 	timeoutMs                     int
 }
 
@@ -125,13 +129,15 @@ func (c *RouterConfig) applicationRuleSpecs() []applicationRuleSpec {
 		specs = append(specs, applicationRuleSpec{
 			signalType: SignalTypeUserFeedback, preset: presets.Feedback, name: r.Name, description: r.Description,
 			deployment: r.Deployment, labels: r.Labels, predicate: r.Predicate, timeoutMs: r.TimeoutMs,
+			input: SystemOneInput{HistoryTurns: r.Input.HistoryTurns, Render: r.Input.Render, MaxStateBytes: r.Input.MaxStateBytes},
 		})
 	}
 	for _, r := range c.JailbreakRules {
 		specs = append(specs, applicationRuleSpec{
 			signalType: SignalTypeJailbreak, preset: presets.Jailbreak, stage: r.EffectiveStage(), name: r.Name,
-			description: r.Description, deployment: r.Deployment, predicate: r.Predicate, input: SystemOneInput{History: r.Input.History},
-			onUnscanned: cmp.Or(r.OnUnscanned, SystemOneUnscannedBestEffort), onUnknown: r.OnUnknown, timeoutMs: r.TimeoutMs,
+			description: r.Description, deployment: r.Deployment, predicate: r.Predicate,
+			input:       SystemOneInput{History: r.Input.History, ToolResults: r.Input.ToolResults},
+			onUnscanned: cmp.Or(r.OnUnscanned, SystemOneUnscannedBestEffort), onUnknown: r.OnUnknown, minCoverage: r.MinCoverage, timeoutMs: r.TimeoutMs,
 		})
 	}
 	for _, r := range c.SafetyRules {
@@ -142,7 +148,7 @@ func (c *RouterConfig) applicationRuleSpecs() []applicationRuleSpec {
 		specs = append(specs, applicationRuleSpec{
 			signalType: SignalTypeSafety, preset: preset, stage: r.EffectiveStage(), name: r.Name,
 			description: r.Description, deployment: r.Deployment, labels: r.Labels, predicate: r.Predicate,
-			onUnscanned: SystemOneUnscannedBestEffort, timeoutMs: r.TimeoutMs,
+			onUnscanned: SystemOneUnscannedBestEffort, minCoverage: r.MinCoverage, timeoutMs: r.TimeoutMs,
 		})
 	}
 	for _, r := range c.PIIRules {
@@ -150,7 +156,7 @@ func (c *RouterConfig) applicationRuleSpecs() []applicationRuleSpec {
 			signalType: SignalTypePII, preset: presets.PII, name: r.Name, description: r.Description,
 			deployment: r.Deployment, ignoreLabels: r.IgnoreLabels, predicate: r.Predicate,
 			input:       SystemOneInput{History: r.Input.History, ToolResults: r.Input.ToolResults, Request: r.Input.Request},
-			onUnscanned: cmp.Or(r.OnUnscanned, SystemOneUnscannedBestEffort), onUnknown: r.OnUnknown, timeoutMs: r.TimeoutMs,
+			onUnscanned: cmp.Or(r.OnUnscanned, SystemOneUnscannedBestEffort), onUnknown: r.OnUnknown, minCoverage: r.MinCoverage, timeoutMs: r.TimeoutMs,
 		})
 	}
 	for _, r := range c.HallucinationRules {
@@ -168,7 +174,11 @@ func (c *RouterConfig) applicationRuleSpecs() []applicationRuleSpec {
 	for _, r := range c.TurnRelationRules {
 		specs = append(specs, applicationRuleSpec{
 			signalType: SignalTypeTurnRelation, preset: presets.TurnRelation, name: r.Name, description: r.Description,
-			deployment: r.Deployment, labels: r.Labels, input: SystemOneInput{PreviousTurns: r.Input.PreviousTurns}, timeoutMs: r.TimeoutMs,
+			deployment: r.Deployment, labels: r.Labels, timeoutMs: r.TimeoutMs,
+			input: SystemOneInput{
+				PreviousTurns: r.Input.PreviousTurns, HistoryTurns: r.Input.HistoryTurns, Render: r.Input.Render,
+				MaxStateBytes: r.Input.MaxStateBytes,
+			},
 		})
 	}
 	for _, r := range c.ComplexityRules {
@@ -204,7 +214,9 @@ func (c *RouterConfig) compileApplicationRule(spec applicationRuleSpec) Applicat
 	input.Answer, input.Context = preset.Input.Answer, preset.Input.Context
 	input.PreviousAnswer = preset.Input.PreviousAnswer
 	input.ToolResults = input.ToolResults || preset.Input.ToolResults
-	if input.PreviousTurns == 0 {
+	// A rule that names its earlier instructions reads them in place of the
+	// preset's default turns.
+	if input.PreviousTurns == 0 && input.HistoryTurns == 0 {
 		input.PreviousTurns = preset.Input.PreviousTurns
 	}
 	rule := SystemOneRule{
@@ -219,7 +231,7 @@ func (c *RouterConfig) compileApplicationRule(spec applicationRuleSpec) Applicat
 	if preset.Full {
 		rule.Coverage, rule.OnUnscanned = SystemOneCoverageFull, spec.onUnscanned
 	}
-	compiled := ApplicationRule{Type: spec.signalType, Preset: spec.preset, Rule: rule, FailClosed: spec.failsClosed()}
+	compiled := ApplicationRule{Type: spec.signalType, Preset: spec.preset, Rule: rule, FailClosed: spec.failsClosed(), MinCoverage: spec.minCoverage}
 	if rule.Predicate == nil && calibratedPredicateApplies(preset, rule.Labels) {
 		threshold, calibrated := c.calibratedThreshold(c.SystemOneRuleDeployment(rule), spec.preset, preset.Stage)
 		if !calibrated {

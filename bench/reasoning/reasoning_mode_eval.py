@@ -500,20 +500,29 @@ def save_results(
     with open(output_dir / VSR_CANONICAL_PATCH_JSON, "w") as handle:
         json.dump(vsr_config, handle, indent=2, cls=NumpyEncoder)
 
-    with open(output_dir / VSR_CANONICAL_PATCH_YAML, "w") as handle:
-        yaml.dump(
-            vsr_config["suggested_vsr_patch"],
-            handle,
-            default_flow_style=False,
-            sort_keys=False,
-        )
+    yaml_path = output_dir / VSR_CANONICAL_PATCH_YAML
 
-    print("\n📝 vSR canonical patch generated:")
-    print(f"   - JSON: {output_dir / VSR_CANONICAL_PATCH_JSON}")
-    print(f"   - YAML: {output_dir / VSR_CANONICAL_PATCH_YAML}")
-    print(f"\n{vsr_config['recommendation']}")
-    if "manual_follow_up" in vsr_config:
-        print(f"\nFollow-up required: {vsr_config['manual_follow_up']}")
+    if vsr_config.get("status") == "no_data":
+        yaml_path.unlink(missing_ok=True)
+        print("\n⚠️ No comparisons available.")
+        print("   - Recommendation generation skipped.")
+        print("   - YAML patch generation skipped.")
+    else:
+        with open(yaml_path, "w") as handle:
+            yaml.dump(
+                vsr_config["suggested_vsr_patch"],
+                handle,
+                default_flow_style=False,
+                sort_keys=False,
+            )
+
+        print("\n📝 vSR canonical patch generated:")
+        print(f"   - JSON: {output_dir / VSR_CANONICAL_PATCH_JSON}")
+        print(f"   - YAML: {yaml_path}")
+        print(f"\n{vsr_config['recommendation']}")
+
+        if "manual_follow_up" in vsr_config:
+            print(f"\nFollow-up required: {vsr_config['manual_follow_up']}")
 
     summary = {
         "generated_at": datetime.now().isoformat(),
@@ -531,6 +540,38 @@ def save_results(
         _save_dataset_csvs(output_dir, comparison, standard_df, reasoning_df)
 
     print(f"\n✅ Results saved to {output_dir}")
+
+
+def _record_no_data(
+    output_dir: Path, model_name: str, reasoning_family: str | None
+) -> None:
+    """Replace a previous run's canonical outputs when nothing was evaluated.
+
+    Reusing an output directory must not leave an earlier run's patch and
+    reports looking like the result of this failed run.
+    """
+    no_data = {
+        "status": "no_data",
+        "message": (
+            "No comparisons were available. "
+            "Recommendation and canonical patch generation were skipped."
+        ),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / VSR_CANONICAL_PATCH_YAML).unlink(missing_ok=True)
+    with open(output_dir / VSR_CANONICAL_PATCH_JSON, "w") as handle:
+        json.dump(no_data, handle, indent=2)
+    summary = {
+        "generated_at": datetime.now().isoformat(),
+        "issue": "42",
+        "title": "Reasoning Mode Evaluation",
+        "model_name": model_name,
+        "reasoning_family": reasoning_family,
+        "comparisons": [],
+        "vsr_canonical_patch_recommendation": no_data,
+    }
+    with open(output_dir / "reasoning_mode_eval_summary.json", "w") as handle:
+        json.dump(summary, handle, indent=2)
 
 
 def _save_dataset_csvs(
@@ -652,11 +693,12 @@ def main() -> None:
     comparisons, all_standard_dfs, all_reasoning_dfs = _evaluate_requested_datasets(
         args, model
     )
+    output_dir = Path(args.output_dir)
     if not comparisons:
         print("❌ No successful evaluations. Exiting.")
+        _record_no_data(output_dir, model, args.reasoning_family)
         return
 
-    output_dir = Path(args.output_dir)
     save_results(
         comparisons,
         all_standard_dfs,

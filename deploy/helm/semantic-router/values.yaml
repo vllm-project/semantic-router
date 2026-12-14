@@ -86,7 +86,8 @@ service:
   grpc:
     # -- gRPC port number
     port: 50051
-    # -- gRPC target port
+    # -- gRPC target port. In extproc mode the chart passes it to the Router as
+    # `-port`, so the Router listens where the Services and probes send traffic.
     targetPort: 50051
     # -- gRPC protocol
     protocol: TCP
@@ -164,6 +165,8 @@ safetyGuards:
   # request-time local state. Disable only when accepting replica-local learning
   # divergence or when routing traffic with sticky sessions.
   rejectMultiReplicaLocalLearningState: true
+  # -- Require versioned Router and Dashboard image tags. Enabled by make helm-prod.
+  requirePinnedImages: false
 
 observability:
   alerts:
@@ -251,13 +254,26 @@ readinessProbe:
   timeoutSeconds: 10
   # -- Failure threshold
   failureThreshold: 5
+# -- (int) Seconds Kubernetes waits, once it begins to stop the Router's Pod,
+# before it kills it. 40 covers the default 5 s preStop delay, the standalone
+# gateway's default drain (config global.router.drain_timeout_seconds, 25 s)
+# and the 5 s after it, with 5 s of margin. A longer drain or preStop delay
+# needs at least preStop delay + drain + 5 s, with some margin. Set null to
+# use Kubernetes' 30 s.
+terminationGracePeriodSeconds: 40
+# -- (object) The Router container's lifecycle hooks. Unset, a preStop hook
+# runs `sleep 5`, so the Router keeps serving while load balancers and the
+# Service's endpoints take the Pod out of rotation, before its listeners
+# close; without it, a rollout can refuse new connections. Hooks set here
+# replace it; set {} for none.
+lifecycle: null
 # Persistent Volume Claim for models
 persistence:
   # -- Enable persistent volume
   enabled: true
   # -- Storage class name. Leave empty for the cluster default; use "-" to render storageClassName: "".
   storageClassName: "standard"
-  # -- Access mode
+  # -- Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce.
   accessMode: ReadWriteOnce
   # -- Storage size of the model volume. The runtime downloads the router's models here on first start; Vela Omni Mini alone takes 4.3 GB.
   size: 10Gi
@@ -302,6 +318,16 @@ configOverride: null
 decisionModel: {}
 # Runtime management APIs may update the live Router ConfigMap after install.
 configMap:
+  # -- Mount the config ConfigMap as a directory at /app/config-live instead
+  # of relying on the subPath mounts for config.yaml. The kubelet refreshes a
+  # directory mount in place, so a config saved from the Dashboard or the
+  # Router API activates without a rollout, after the cluster's kubelet sync
+  # (about a minute with the defaults). While the sync is pending, saves
+  # report pending and the next save waits for the mounted file to catch up.
+  # The subPath mounts and the checksum rollout for Helm upgrades stay; keys a
+  # save moves into the key Secret still need a rollout to reach the pods'
+  # environment. Off by default.
+  liveReload: false
   # -- Helm values seed config.yaml at install. Change this revision to
   # explicitly replace the live config.yaml with config/configOverride on an
   # upgrade; reusing the same revision preserves later management API edits.
@@ -558,6 +584,13 @@ extraEnv: []
 dashboard:
   # -- Enable the vLLM-SR dashboard
   enabled: false
+  managementApi:
+    # -- Configure authenticated management access for the Dashboard. Disable when supplying your own listener and credential.
+    enabled: true
+    # -- Existing Secret holding a 64-character lowercase hex management token. Empty lets Helm generate a release-scoped Secret.
+    existingSecret: ""
+    # -- Key holding the Dashboard management token.
+    existingSecretKey: token
   # -- Dashboard replica count. Must stay 1 until the dashboard auth/session store
   # supports a shared multi-replica backend.
   replicaCount: 1
@@ -624,7 +657,7 @@ dashboard:
     type: ClusterIP
     # -- Dashboard service port
     port: 8700
-    # -- Dashboard target port
+    # -- Port the Dashboard container listens on, always passed to the image as DASHBOARD_PORT (a DASHBOARD_PORT in extraEnv is ignored)
     targetPort: 8700
   resources:
     limits:
@@ -656,7 +689,8 @@ dashboard:
     enabled: false
     # -- Annotations to add to the HTTPRoute
     annotations: {}
-    # -- Hostname the HTTPRoute will accept traffic for
+    # -- Hostname the HTTPRoute will accept traffic for. Set to "" to omit
+    # `spec.hostnames` and accept every hostname of the parent Gateway listener.
     hostname: semantic-router-dashboard.local
     # -- Reference to the parent Gateway
     parentRef:

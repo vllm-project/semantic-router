@@ -112,6 +112,10 @@ func BlockRequestField(request *Request, field string) (bool, error) {
 		changed := request.PromptCacheKey != ""
 		request.PromptCacheKey = ""
 		return changed, nil
+	case "prompt_cache_retention":
+		changed := request.PromptCacheRetention != ""
+		request.PromptCacheRetention = ""
+		return changed, nil
 	case "top_k":
 		changed := request.Sampling.TopK != nil
 		request.Sampling.TopK = nil

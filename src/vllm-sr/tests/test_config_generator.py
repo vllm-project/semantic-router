@@ -286,9 +286,12 @@ recipes:
         )
 
 
-def test_envoy_routes_only_the_paths_of_the_apis_a_listener_serves(
+def test_envoy_listener_names_itself_to_the_router_and_leaves_it_the_apis(
     tmp_path, monkeypatch
 ):
+    # The Router applies a listener's apis to the client's path. A route that
+    # matched them would read the provider path the body phase sets instead
+    # (#7447), so every route matches any path.
     rendered = _render_envoy_config(
         tmp_path,
         monkeypatch,
@@ -318,33 +321,62 @@ recipes:
         extproc_host="localhost",
         router_api_host="localhost",
     )
-    gated, open_listener = rendered["static_resources"]["listeners"][:2]
-
-    def routes(listener):
+    listeners = rendered["static_resources"]["listeners"][:2]
+    assert [listener["name"] for listener in listeners] == ["public", "open"]
+    for listener in listeners:
         manager = listener["filter_chains"][0]["filters"][0]["typed_config"]
-        return manager["route_config"]["virtual_hosts"][0]["routes"]
+        assert _listener_name_mutations(manager) == [
+            {
+                "append": {
+                    "header": {"key": "x-vsr-listener", "value": listener["name"]},
+                    "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+                }
+            }
+        ]
+        virtual_host = manager["route_config"]["virtual_hosts"][0]
+        assert "x-vsr-listener" in virtual_host["request_headers_to_remove"]
+        routes = virtual_host["routes"]
+        assert routes and all(
+            route["match"]["prefix"] == "/" and "safe_regex" not in route["match"]
+            for route in routes
+        )
+        assert not any("direct_response" in route for route in routes)
 
-    served = routes(gated)
-    pattern = re.compile(served[0]["match"]["safe_regex"]["regex"])
-    for path in (
-        "/v1/chat/completions",
-        "/openai/deployments/gpt/chat/completions",
-        "/v1/messages",
-        "/v1/models",
-    ):
-        assert pattern.fullmatch(path), path
-    for path in ("/v1/responses", "/v1/systemone", "/v1/images/generations"):
-        assert not pattern.fullmatch(path), path
-    refused = served[-1]
-    assert (
-        refused["match"] == {"prefix": "/"}
-        and refused["direct_response"]["status"] == 404
+
+def test_default_envoy_listener_names_no_listener_to_the_router(tmp_path, monkeypatch):
+    # The Router's config has no listener of that name, and answers 503 for a
+    # listener it does not know, so a client's value is removed too.
+    rendered = _render_envoy_config(
+        tmp_path,
+        monkeypatch,
+        """
+version: v0.5
+providers:
+  defaults:
+    model: local-model
+  models:
+    - name: local-model
+      backend_refs:
+        - provider: vllm
+          endpoint: 127.0.0.1:8000
+recipes:
+  - name: default
+""",
+        extproc_host="localhost",
+        router_api_host="localhost",
     )
-    assert (
-        "chat_completions, messages"
-        in refused["direct_response"]["body"]["inline_string"]
-    )
-    assert all(route["match"].get("prefix") == "/" for route in routes(open_listener))
+    (listener,) = rendered["static_resources"]["listeners"]
+    manager = listener["filter_chains"][0]["filters"][0]["typed_config"]
+    assert _listener_name_mutations(manager) == [{"remove": "x-vsr-listener"}]
+
+
+def _listener_name_mutations(manager):
+    """The x-vsr-listener mutations of the filter that names the listener ahead of ext_proc."""
+    names = [f["name"] for f in manager["http_filters"]]
+    at = names.index("name-listener")
+    assert at < names.index("envoy.filters.http.ext_proc"), names
+    mutations = manager["http_filters"][at]["typed_config"]["mutations"]
+    return mutations["request_mutations"]
 
 
 def test_weighted_backend_refs_preserve_weights_and_shared_path(tmp_path, monkeypatch):
@@ -393,6 +425,12 @@ recipes:
     cluster = _cluster_by_name(rendered, "model_test_2dmodel_cluster")
     assert cluster["connect_timeout"] == "10s"
     assert cluster["type"] == "STATIC"
+    assert "dns_lookup_family" not in cluster
+    # an idle connection closes before a 5s keep-alive backend closes it
+    options = cluster["typed_extension_protocol_options"][
+        "envoy.extensions.upstreams.http.v3.HttpProtocolOptions"
+    ]
+    assert options["common_http_protocol_options"]["idle_timeout"] == "4s"
     lb_endpoints = cluster["load_assignment"]["endpoints"][0]["lb_endpoints"]
     assert [endpoint["load_balancing_weight"] for endpoint in lb_endpoints] == [
         75,
@@ -685,7 +723,7 @@ recipes:
     # --- cluster assertions ---
     cluster = _cluster_by_name(rendered, "model_test_2dmodel_cluster")
     assert cluster["type"] == "LOGICAL_DNS"
-    assert cluster["dns_lookup_family"] == "V4_ONLY"
+    assert cluster["dns_lookup_family"] == "V4_PREFERRED"
     ep = cluster["load_assignment"]["endpoints"][0]["lb_endpoints"][0]["endpoint"]
     assert ep["address"]["socket_address"]["address"] == "api.example.com"
     assert ep["address"]["socket_address"]["port_value"] == 443
@@ -705,6 +743,53 @@ recipes:
         default_route_action["regex_rewrite"]["substitution"]
         == "/compatible-mode/v1\\1"
     )
+
+
+def test_hostname_backend_pool_uses_strict_dns_preferring_ipv4(tmp_path, monkeypatch):
+    """Two hostname backends should render a STRICT_DNS cluster with V4_PREFERRED."""
+    rendered = _render_envoy_config(
+        tmp_path,
+        monkeypatch,
+        """
+version: v0.5
+listeners:
+  - name: "http-8899"
+    address: "0.0.0.0"
+    port: 8899
+providers:
+  defaults:
+    model: "test-model"
+  models:
+    - name: "test-model"
+      backend_refs:
+        - name: "primary"
+          endpoint: "http://host.docker.internal:8000/v1"
+          provider: "vllm"
+          weight: 1
+        - name: "secondary"
+          endpoint: "http://host.docker.internal:8001/v1"
+          provider: "vllm"
+          weight: 1
+recipes:
+  - name: default
+    decisions:
+      - name: "default-route"
+        description: "default route"
+        priority: 100
+        rules:
+          operator: "AND"
+          conditions: []
+        modelRefs:
+          - model: "test-model"
+            use_reasoning: false
+""",
+        extproc_host="localhost",
+        router_api_host="localhost",
+    )
+
+    cluster = _cluster_by_name(rendered, "model_test_2dmodel_cluster")
+    assert cluster["type"] == "STRICT_DNS"
+    assert cluster["dns_lookup_family"] == "V4_PREFERRED"
 
 
 def test_backend_ref_https_base_url_uses_tls_and_explicit_extra_headers(
@@ -764,7 +849,11 @@ recipes:
         ]
         == "/etc/ssl/certs/ca-certificates.crt"
     )
-    assert "typed_extension_protocol_options" not in cluster
+    # the TLS backend stays on HTTP/1.1: only the idle timeout is set
+    options = cluster["typed_extension_protocol_options"][
+        "envoy.extensions.upstreams.http.v3.HttpProtocolOptions"
+    ]
+    assert options["explicit_http_config"] == {"http_protocol_options": {}}
 
     route = _model_route(rendered, "test-model")
     route_action = route["route"]

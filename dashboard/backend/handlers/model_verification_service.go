@@ -34,7 +34,7 @@ type modelVerificationOptions struct {
 	loadConfig  func(string) (*routerconfig.RouterConfig, error)
 	timeout     time.Duration
 	now         func() time.Time
-	rateLimiter *modelVerificationRateLimiter
+	rateLimiter *windowRateLimiter
 	auditor     ModelVerificationAuditor
 }
 
@@ -87,7 +87,7 @@ func newModelVerificationService(configPath string, options modelVerificationOpt
 	}
 	loadConfig := options.loadConfig
 	if loadConfig == nil {
-		loadConfig = routerconfig.Parse
+		loadConfig = ReadPersistedRouterConfig
 	}
 	timeout := options.timeout
 	if timeout <= 0 || timeout > modelVerificationTimeout {

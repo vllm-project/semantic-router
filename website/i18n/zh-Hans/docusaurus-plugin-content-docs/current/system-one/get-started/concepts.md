@@ -17,10 +17,11 @@ translation:
 ```json title="One state, two questions"
 {
   "state": {"request": "My card was charged twice.", "history": "Where is my order?"},
+  "roles": {"request": "user", "history": "context"},
   "questions": {
     "team": {"type": "choice", "instructions": "Which team should handle this?",
-             "choices": [{"key": "billing", "description": "Payments and refunds"},
-                         {"key": "other", "description": "Anything else"}]},
+             "criteria": {"billing": "Payments and refunds",
+                          "other": "Anything else"}},
     "urgent": {"type": "noul", "instructions": "Does the user report a problem that blocks them?"}
   }
 }
@@ -30,11 +31,11 @@ translation:
 
 | 类型 | 问什么 | 需要写 | 答案 | 规则读取 |
 | --- | --- | --- | --- | --- |
-| `choice` | 这些选项中哪个合适？ | 2 到 255 个 `choices`，每个有 `key` 和 `description` | 选中的选项以及每个选项的概率 | P(选中选项)，或某个标签的 P(选项) |
+| `choice` | 这些选项中哪个合适？ | `criteria`：2 到 255 个选项，每个是一个键及其描述 | 选中的选项以及每个选项的概率 | P(选中选项)，或某个标签的 P(选项) |
 | `noul` | 这是否成立？ | 只需 `instructions` | P(是) | P(是) |
-| `score` | 在有序刻度上程度如何？ | 2 到 10 个 `levels` | 期望等级（从 0 开始计）以及每个等级的概率 | 期望等级 |
-| `set` | 这些标签中哪些适用？ | 1 到 255 个 `labels` | 每个标签的概率，以及模型选中的标签 | P(标签) |
-| `span` | 每个标签出现在文本的什么位置？ | 1 到 255 个 `labels` | 带标签的字符 span，每个附带概率 | 某个标签最可能的 span |
+| `score` | 在有序刻度上程度如何？ | `criteria`：2 到 10 个等级，从低到高 | 期望等级（从 0 开始计）以及每个等级的概率 | 期望等级 |
+| `set` | 这些标签中哪些适用？ | `criteria`：1 到 255 个标签，每个附带描述 | 每个标签的概率，以及模型选中的标签 | P(标签) |
+| `span` | 每个标签出现在文本的什么位置？ | `criteria`：1 到 255 个标签，每个附带描述 | 带标签的字符 span，每个附带概率 | 某个标签最可能的 span |
 
 - `noul` 是 System One 的是/否类型。
 - 没有原生 `set` 的模型，会在同一次调用中把 set 问题按每个标签一个 `noul` 来回答。
@@ -58,7 +59,7 @@ translation:
 | `candidate` | 评审打分的对象：文档、片段或缓存请求 | `relevance` 和 `same_request` 评审 |
 | `answer` | 模型的回答 | 响应阶段的规则；`answer_check` |
 | `context` | 回答的依据上下文：检索到的文档和工具结果 | 设置了 `input.context` 的响应阶段规则；`hallucination` |
-| `images`、`videos` | 当前轮次的图像和视频部分 | 设置了 `input.image` 或 `input.video` 的规则 |
+| `images`、`videos` | 请求携带的全部图像，以及当前轮次的视频部分 | 设置了 `input.image` 或 `input.video` 的规则 |
 
 内容为空的部分会被省略，因此一条读取历史的规则在第一轮时只针对请求本身提问。
 
@@ -120,7 +121,7 @@ recipes[default].signals.pii[personal_data]: span_required: resolves to deployme
 
 ## 媒体输入 {#media-inputs}
 
-规则用 `input.image` 读取当前轮次的图像，用 `input.video` 读取视频。回答的部署必须声明自己能读取该媒体，否则配置加载以 `input_modality_unsupported` 失败。
+规则用 `input.image` 读取请求携带的全部图像，用 `input.video` 读取当前轮次的视频。回答的部署必须声明自己能读取该媒体，否则配置加载以 `input_modality_unsupported` 失败。
 
 - d3 家族和 Vela 3.0 d3 规格能读取图像。
 - `input.audio` 和 `input.video` 是 schema 的一部分，声明支持它们的模型无需修改 schema 即可回答这类规则。

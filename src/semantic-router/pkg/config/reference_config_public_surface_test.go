@@ -56,11 +56,14 @@ func assertReferenceConfigProviderCoverage(t testingT, root map[string]interface
 }
 
 func assertReferenceConfigRecipeCoverage(t testingT, root map[string]interface{}) {
+	// The reference config cannot show client_auth while normalization still
+	// rejects it; it joins the reference once the Router enforces it.
 	assertSliceUnionCoversStructFields(
 		t,
 		mustSliceAt(t, root, "entrypoints"),
 		reflect.TypeOf(CanonicalEntrypoint{}),
 		"entrypoints",
+		"client_auth",
 	)
 	assertSliceUnionCoversStructFields(
 		t,
@@ -149,9 +152,10 @@ func assertReferenceConfigApplicationRuleCoverage(t testingT, signals map[string
 		assertSliceUnionCoversStructFields(t, mustSliceAt(t, signals, key), rule, "recipes[default].signals."+key)
 	}
 	for key, input := range map[string]reflect.Type{
-		"jailbreak":     reflect.TypeOf(JailbreakRuleInput{}),
-		"pii":           reflect.TypeOf(PIIRuleInput{}),
-		"turn_relation": reflect.TypeOf(TurnRelationRuleInput{}),
+		"jailbreak":      reflect.TypeOf(JailbreakRuleInput{}),
+		"pii":            reflect.TypeOf(PIIRuleInput{}),
+		"turn_relation":  reflect.TypeOf(TurnRelationRuleInput{}),
+		"user_feedbacks": reflect.TypeOf(UserFeedbackRuleInput{}),
 	} {
 		assertSliceUnionCoversStructFields(
 			t,
@@ -263,11 +267,14 @@ func assertReferenceConfigDecisionCoverage(t testingT, decisions []interface{}) 
 		reflect.TypeOf(CandidateIterationConfig{}),
 		"recipes[default].decisions[].candidateIterations",
 	)
+	// A rung places a model on a decision's modelRefs ladder; an iteration's
+	// models take none.
 	assertSliceUnionCoversStructFields(
 		t,
 		collectNestedSliceItems(t, candidateIterations, "models", "recipes[default].decisions[].candidateIterations"),
 		reflect.TypeOf(ModelRef{}),
 		"recipes[default].decisions[].candidateIterations[].models",
+		"rung",
 	)
 	assertSliceUnionCoversStructFields(
 		t,

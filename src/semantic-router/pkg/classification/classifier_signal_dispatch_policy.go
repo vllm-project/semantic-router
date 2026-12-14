@@ -39,11 +39,16 @@ func (c *Classifier) buildPolicySignalDispatchers(
 			func(context.Context) { c.evaluateInputModalitySignal(results, mu, requestFacts, usedSignals) },
 		},
 		{
+			config.SignalTypeAgent, "Agent",
+			func(context.Context) { c.evaluateAgentSignal(results, mu, requestFacts, usedSignals) },
+		},
+		{
 			config.SignalTypeSystemOne, "SystemOne",
 			func(ctx context.Context) {
 				c.evaluateSystemOneSignals(ctx, results, mu, systemOneReading{
 					request: textForSignal(systemOneQuestionText), history: priorUserMessages, turns: requestFacts.Turns,
 					toolResults: toolResultTexts, toolResultsIncomplete: toolResultsIncomplete, images: requestFacts.Images, videos: requestFacts.Videos,
+					sessionMemory: requestFacts.SessionMemory,
 				}, usedSignals)
 			},
 		},

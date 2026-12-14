@@ -57,15 +57,24 @@ func validateDelegatedUpstreams(cfg *RouterConfig) error {
 // delegatedRouterOwnError refuses a delegated upstream that a Router-own call
 // needs; reason names the call.
 func delegatedRouterOwnError(path, reason string) error {
-	return fmt.Errorf("%s: auth.credential: delegated, but %s; a Router-own call never carries a user's credential, give it a static key", path, reason)
+	return requestCredentialRouterOwnError(path, CredentialDelegated, reason)
+}
+
+// requestCredentialRouterOwnError refuses an upstream that takes a credential
+// the request brings (mode delegated or caller) when a Router-own call needs it.
+func requestCredentialRouterOwnError(path, mode, reason string) error {
+	return fmt.Errorf("%s: auth.credential: %s, but %s; a Router-own call never carries a user's credential, give it a static key", path, mode, reason)
 }
 
 // validateDelegatedCredentialHeader keeps the delegated credential off a
 // header that carries a client credential or an identity: the Router must
 // never forward a client's raw credential, nor read one authentication
-// output as another.
+// output as another. It keeps it off the gateway's listener header too.
 func validateDelegatedCredentialHeader(credential DelegatedCredentialConfig, identity IdentityConfig) error {
 	header := credential.GetHeader()
+	if err := listenerHeaderReserved("global.services.authz.delegated_credential.header", header); err != nil {
+		return err
+	}
 	reserved := IsShadowCredentialHeader(header)
 	for _, name := range []string{
 		identity.GetUserIDHeader(), identity.GetUserGroupsHeader(),

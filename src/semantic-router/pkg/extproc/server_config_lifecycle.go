@@ -279,7 +279,7 @@ func (w *warmedRouter) Activate(context.Context) error {
 	candidate := snapshot.Config()
 	source := snapshot.Origin().Source
 	w.candidate.Step("publication")
-	if source == configsnapshot.SourceFile {
+	if source == configsnapshot.SourceFile || w.candidate.HasCurrentCheck() {
 		release := s.runtime.LockConfigPublication()
 		if err := w.candidate.Current(); err != nil {
 			release()
@@ -302,7 +302,7 @@ func (w *warmedRouter) Activate(context.Context) error {
 		if router != nil {
 			router.WorkflowStateService.CommitStorePolicy()
 		}
-		publishSnapshotState(candidate, snapshot, router, s.runtime, acquire)
+		publishSnapshotState(candidate, snapshot, router, s.runtime, acquire, s.service)
 	})
 	if err != nil {
 		return configsnapshot.Reject(configsnapshot.StageActivate, configsnapshot.CodeShuttingDown, err)

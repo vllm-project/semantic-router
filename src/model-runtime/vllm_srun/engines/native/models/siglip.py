@@ -214,9 +214,14 @@ class SiglipVisionBackbone(nn.Module):
     def image_size(self) -> int:
         return int(self.config["image_size"])
 
-    def forward(self, pixel_values: torch.Tensor) -> dict[str, torch.Tensor]:
+    def trunk(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        """The layers' post-LayerNormed output (Transformers' ``last_hidden_state``), before the head."""
         assert self.kernels is not None, "bind kernels before running the backbone"
         hidden_states = self.embeddings(pixel_values)
         for layer in self.encoder.layers:
             hidden_states = layer(hidden_states, self.kernels)
-        return {"pooled": self.head(self.post_layernorm(hidden_states))}
+        normed: torch.Tensor = self.post_layernorm(hidden_states)
+        return normed
+
+    def forward(self, pixel_values: torch.Tensor) -> dict[str, torch.Tensor]:
+        return {"pooled": self.head(self.trunk(pixel_values))}

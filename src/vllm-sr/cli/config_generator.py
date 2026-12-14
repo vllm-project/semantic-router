@@ -1,13 +1,11 @@
 """Envoy configuration generator for vLLM Semantic Router."""
 
-import json
 import os
 import re
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from cli.api_registry import served_path_regex
 from cli.catalog_provider_projection import project_provider_models_for_envoy
 from cli.config_contract import iter_routing_profiles
 from cli.consts import DEFAULT_LISTENER_PORT
@@ -17,7 +15,8 @@ from cli.envoy_backend_pool import (
     is_ip_address,
     project_envoy_backend_group,
 )
-from cli.models import Model, UserConfig
+from cli.models import Model, ProviderReliability, UserConfig
+from cli.runtime_env_names import expand_router_references
 from cli.utils import get_logger
 
 log = get_logger(__name__)
@@ -55,13 +54,15 @@ _RELIABILITY_DURATIONS = (
 def _envoy_reliability(model: Model) -> dict:
     """Project a model's reliability block onto the template's inputs.
 
-    Durations take the seconds form Envoy requires. A field only the native
-    gateway can honor fails the render instead of being dropped silently.
+    Durations take the seconds form Envoy requires, and the retries are the
+    ones the Router applies, the default ones included. A field only the
+    native gateway can honor fails the render instead of being dropped
+    silently.
     """
 
-    if model.reliability is None:
-        return {}
-    reliability = model.reliability.model_dump()
+    block = model.reliability or ProviderReliability()
+    reliability = block.model_dump()
+    reliability["retry_count"] = block.retries()
     if reliability.get("first_byte_timeout"):
         raise ValueError(
             f"providers.models[{model.name!r}].reliability.first_byte_timeout is "
@@ -109,6 +110,22 @@ _DEFAULT_IDENTITY_HEADERS = (
     "x-authz-tenant-id",
 )
 _HEADER_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_LISTENER_HEADER = "x-vsr-listener"
+
+
+def _refuse_listener_header(setting: str, name: str) -> None:
+    """Refuse a configured header that is the one the listener is named in.
+
+    The Envoy listener names itself to the Router in x-vsr-listener, and the
+    Router applies that listener's apis. The listener removes a client's copy
+    of a configured header after it sets that one, which would take the apis
+    off every request.
+    """
+    if name == _LISTENER_HEADER:
+        raise ValueError(
+            f"{setting} {name!r} is reserved: the Envoy listener names itself "
+            "to the Router in that header; name a header the authenticator sets"
+        )
 
 
 def _identity_headers(user_config: UserConfig) -> list[str]:
@@ -134,6 +151,7 @@ def _identity_headers(user_config: UserConfig) -> list[str]:
                 f"global.services.authz.identity.{field} {value!r} is not a "
                 "header name the Envoy listener can remove"
             )
+        _refuse_listener_header(f"global.services.authz.identity.{field}", name)
         if name not in names:
             names.append(name)
     return names
@@ -188,9 +206,42 @@ def _delegated_credential_headers(user_config: UserConfig) -> list[str]:
                 "global.services.authz.delegated_credential.header must be a "
                 f"plain header name, got {configured!r}"
             )
+        _refuse_listener_header(
+            "global.services.authz.delegated_credential.header", header
+        )
         if header not in names:
             names.append(header)
     return names
+
+
+def _envoy_listener_keys(listener) -> list[str]:
+    """The keys Envoy's listener accepts. Envoy expands no reference, so each
+    key is read here as the Router reads it; a key that reads the environment
+    and expands to nothing stops the render."""
+
+    if listener.api_key_files:
+        raise ValueError(
+            f"listener '{listener.name}': api_key_files is read in standalone "
+            "mode, and the --gateway extproc Envoy listener holds its keys in its "
+            'own configuration; write them in api_keys, as "${NAME}" references '
+            "to the environment"
+        )
+    keys = []
+    for index, key in enumerate(listener.api_keys or []):
+        names: list[str] = []
+
+        def lookup(name: str, names=names) -> str | None:
+            names.append(name)
+            return os.environ.get(name)
+
+        value = expand_router_references(key, lookup)
+        if names and not value:
+            raise ValueError(
+                f"listener '{listener.name}': api_keys[{index}] reads "
+                f"{', '.join(names)} and expands to an empty key"
+            )
+        keys.append(value)
+    return keys
 
 
 def generate_envoy_config_from_user_config(
@@ -256,33 +307,19 @@ def generate_envoy_config_from_user_config(
                     "does not serve the System One API; serve with --gateway "
                     "standalone or remove systemone from the listener's apis"
                 )
-            gate = {}
-            if listener.apis is not None:
-                served = listener.served_apis()
-                gate = {
-                    "served_path_regex": served_path_regex(served),
-                    "unserved_body": json.dumps(
-                        {
-                            "detail": f"listener {json.dumps(listener.name)} does not serve "
-                            f"this path; it serves {', '.join(served)}"
-                        }
-                    ),
-                }
             listeners.append(
                 {
-                    **gate,
                     "name": listener.name,
                     "address": os.getenv(
                         ENVOY_CONTAINER_LISTENER_ADDRESS_ENV, listener.address
                     ),
                     "port": listener.port,
                     "timeout": envoy_duration(listener.timeout or "300s"),
-                    "api_keys": (
-                        list(listener.api_keys)
-                        if getattr(listener, "api_keys", None)
-                        else []
-                    ),
+                    "api_keys": _envoy_listener_keys(listener),
                     "trust_identity_headers": _trusts_identity_headers(listener),
+                    # The Router's config has this listener, so Envoy names it
+                    # in x-vsr-listener and the Router applies its apis.
+                    "known_to_router": True,
                 }
             )
     else:

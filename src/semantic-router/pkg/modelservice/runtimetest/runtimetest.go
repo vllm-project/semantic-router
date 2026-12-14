@@ -52,6 +52,7 @@ type Model struct {
 	Joint          bool
 	MaxInputTokens int
 	Device         string
+	Dtype          string
 	// MaxNumSeqs and MaxNumBatchedTokens replace the card's default batch
 	// limits when set.
 	MaxNumSeqs          int
@@ -78,10 +79,10 @@ type Runtime struct {
 	limits     api.ProcessLimits
 	timing     string
 	decisions  []api.DecisionRequest
-	// wordTime is how long the engine takes per word of a decisions state;
-	// engine holds it, one state at a time.
-	wordTime time.Duration
-	engine   sync.Mutex
+	// wordTime is how long the engine takes per word of a decisions state,
+	// and stateTime per state besides; engine holds it, one state at a time.
+	wordTime, stateTime time.Duration
+	engine              sync.Mutex
 	// inFlight and maxInFlight count the /v1/bundle calls being answered.
 	inFlight, maxInFlight int
 }
@@ -108,10 +109,23 @@ func New(models ...Model) *Runtime {
 		if model.Device == "" {
 			model.Device = "cpu"
 		}
+		if model.Dtype == "" {
+			model.Dtype = "float32"
+		}
 		r.models[model.ID] = model
 		r.ready[model.ID] = true
 	}
 	return r
+}
+
+// SetDtype changes the precision a served model reports without changing its weights.
+func (r *Runtime) SetDtype(id, dtype string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if model, ok := r.models[id]; ok {
+		model.Dtype = dtype
+		r.models[id] = model
+	}
 }
 
 // SetReady changes one model's readiness and clears a load failure.
@@ -155,6 +169,14 @@ func (r *Runtime) SetWordTime(perWord time.Duration) {
 	r.wordTime = perWord
 }
 
+// SetStateTime makes every decisions state take the engine perState besides
+// its words' time, one state at a time: each guard window costs the same.
+func (r *Runtime) SetStateTime(perState time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stateTime = perState
+}
+
 // MaxConcurrentBundles reports the most /v1/bundle calls answered at once.
 func (r *Runtime) MaxConcurrentBundles() int {
 	r.mu.Lock()
@@ -165,14 +187,14 @@ func (r *Runtime) MaxConcurrentBundles() int {
 // read holds the engine for a state of text, or until the call is cancelled.
 func (r *Runtime) read(ctx context.Context, text string) {
 	r.mu.Lock()
-	perWord := r.wordTime
+	perWord, perState := r.wordTime, r.stateTime
 	r.mu.Unlock()
-	if perWord <= 0 {
+	if perWord <= 0 && perState <= 0 {
 		return
 	}
 	r.engine.Lock()
 	defer r.engine.Unlock()
-	timer := time.NewTimer(time.Duration(len(strings.Fields(text))) * perWord)
+	timer := time.NewTimer(perState + time.Duration(len(strings.Fields(text)))*perWord)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
@@ -342,7 +364,7 @@ func (r *Runtime) listModels(w http.ResponseWriter, _ *http.Request) {
 
 func (r *Runtime) card(model Model, ready bool) api.ModelCard {
 	sha := strings.Repeat("0", 64-len(model.ID)%64) + strings.Repeat("a", len(model.ID)%64)
-	device, dtype, numerics := model.Device, "float32", api.ModelCardNumericsExact
+	device, dtype, numerics := model.Device, model.Dtype, api.ModelCardNumericsExact
 	args := api.EngineArgs{MaxNumSeqs: 8192, MaxNumBatchedTokens: 65536, BatchWindowMs: 2, Dtype: api.Auto}
 	if model.MaxNumSeqs != 0 {
 		args.MaxNumSeqs = model.MaxNumSeqs

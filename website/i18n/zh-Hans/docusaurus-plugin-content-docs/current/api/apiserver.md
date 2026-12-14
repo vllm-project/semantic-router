@@ -64,7 +64,7 @@ ssh -N -L 8080:127.0.0.1:8080 router-host
 Authorization: Bearer <token>
 ```
 
-`GET /health` 保持公开。启用 bearer 认证后，其他路由会强制执行其分配的权限。配置和回放响应也会脱敏敏感字段，除非主体拥有对应的 detail 权限。
+`GET /health` 保持公开。启用 bearer 认证后，其他路由会检查各自的权限，管理端口上的 `GET /v1/models` 需要 `config.read` 权限。模型列表响应带有 `Cache-Control: no-store`。配置和回放响应会根据调用者的 detail 权限对敏感字段脱敏。
 
 ## 健康与发现 {#health-and-discovery}
 
@@ -190,7 +190,9 @@ curl -i http://localhost:8080/api/v1/config \
 | `PUT` | `/api/v1/config/recipes/{name}` | 创建或替换单个配方 |
 | `DELETE` | `/api/v1/config/recipes/{name}` | 删除未被引用的命名配方 |
 
-每一次配置变更（包括回滚和配方 `PUT`/`DELETE`）都要求在 `If-Match` 中提供精确的当前 `ETag`。Router 不接受无保护的写入。变更响应和 `GET /api/v1/config/hash` 使用相同的显式运行时身份字段：`source_config_hash`、`generated_runtime_hash`、`active_runtime_hash` 和 `activation_status`。配置变更会校验、创建备份并触发重载；生效的配置仍不能证明上游模型后端健康。变更后请检查 `/ready` 并发送代表性请求。
+每一次配置变更（包括回滚和配方 `PUT`/`DELETE`）都要求在 `If-Match` 中提供精确的当前 `ETag`。Router 不接受无保护的写入。变更响应和 `GET /api/v1/config/hash` 使用相同的显式运行时身份字段：`source_config_hash`、`generated_runtime_hash`、`active_runtime_hash` 和 `activation_status`。配置变更会校验、创建备份并触发重载；生效的配置仍不能证明上游模型后端健康。变更后请检查 `/ready` 并发送代表性请求。同一时间只运行一个变更；其间的其他变更返回 `409 DEPLOY_IN_PROGRESS`。客户端在新文档通过校验之前断开连接的 `/api/v1/config` `PUT` 或 `PATCH`（例如请求中途进程重启）不会改变任何内容，并立即释放锁。
+
+对于文件配置，路径不含符号链接时，Router 会优先使用文件系统通知。如果配置文件或任一父目录是符号链接，Router 每三秒检查一次解析后的路径和文件内容。整目录挂载的 ConfigMap 更新 `..data` 链接后，即使 YAML 字节完全相同，也可能触发重载，因为相对路径引用的资源可能会从另一个目录解析。
 
 配置激活状态为 `active`、`pending`、`failed` 或 `unknown`。`activation` 报告最新候选的
 文档哈希、尝试编号、阶段、时间和脱敏错误。激活失败保留旧 generation；配置写入在等待期间
@@ -260,6 +262,11 @@ Header 预览中的值需要 `secret_view`。
 | `POST` | `/api/v1/storage/response-cache/test` | 校验并探测候选配置 |
 | `POST` | `/api/v1/storage/response-cache/invalidate` | 试运行或使范围内分区失效 |
 | `POST` | `/api/v1/storage/response-cache/flush` | 推进范围内或全局缓存 epoch |
+
+`invalidate` 推进 `selector.partition` 所指分区的 epoch，使该分区的条目变为未命中；没有分区的选择器会以 `400` 拒绝。
+`flush` 推进某个分区的 epoch，未指定分区时推进全局 epoch，需要 `cache.manage` 和
+`"confirm": "flush response cache"`。两者都不删除也不统计所涉及的条目，因此都把
+`matched_estimate` 和 `deleted` 报告为 `0`，并带有 `count_unknown: true`。
 
 破坏性缓存变更前，优先使用范围失效和试运行。Bearer 角色区分读取、失效以及更广的缓存管理权限。
 

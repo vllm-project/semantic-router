@@ -134,6 +134,18 @@ func validChatFinishReason(reason string) bool {
 	case "stop", "length", "tool_calls", "content_filter", "function_call":
 		return true
 	default:
+		return isProviderChatFinishReason(reason)
+	}
+}
+
+// isProviderChatFinishReason reports documented provider Chat finish_reason
+// extensions beyond OpenAI's canonical set: vLLM (abort, repetition, error),
+// Mistral (model_length, error), and DeepSeek (insufficient_system_resource).
+func isProviderChatFinishReason(reason string) bool {
+	switch reason {
+	case "abort", "repetition", "error", "model_length", "insufficient_system_resource":
+		return true
+	default:
 		return false
 	}
 }
@@ -283,5 +295,9 @@ func validAnthropicStopReason(reason string) bool {
 }
 
 func invalidProviderResponse(code, message string) error {
-	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, message, nil)
+	return invalidProviderResponseWithCause(code, message, nil)
+}
+
+func invalidProviderResponseWithCause(code, message string, cause error) error {
+	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, message, cause)
 }

@@ -124,8 +124,16 @@ func (c *RouterConfig) GetModelForDecisionIndex(index int) string {
 // endpoint groups) resolves to the same owner on every load instead of
 // following Go's randomized map iteration order.
 func (c *RouterConfig) resolveModelConfig(modelName string) (ModelParams, bool) {
+	_, params, ok := c.resolveModelConfigEntry(modelName)
+	return params, ok
+}
+
+// resolveModelConfigEntry is resolveModelConfig with the configured name the
+// model resolved to; an external model ID shared by several models resolves
+// to the first by name.
+func (c *RouterConfig) resolveModelConfigEntry(modelName string) (string, ModelParams, bool) {
 	if params, ok := c.ModelConfig[modelName]; ok {
-		return params, true
+		return modelName, params, true
 	}
 	owners := make([]string, 0, len(c.ModelConfig))
 	for name := range c.ModelConfig {
@@ -136,11 +144,11 @@ func (c *RouterConfig) resolveModelConfig(modelName string) (ModelParams, bool) 
 		params := c.ModelConfig[name]
 		for _, extID := range params.ExternalModelIDs {
 			if extID == modelName {
-				return params, true
+				return name, params, true
 			}
 		}
 	}
-	return ModelParams{}, false
+	return "", ModelParams{}, false
 }
 
 // GetModelPricing returns pricing per 1M tokens and its currency for the given model.
@@ -178,6 +186,17 @@ func (c *RouterConfig) GetModelAPIFormat(modelName string) string {
 		return CanonicalAPIFormat(baseConfig.APIFormat)
 	}
 	return APIFormatChatCompletions
+}
+
+// ModelPublisher is the publisher of the model card named modelName, such as
+// Anthropic or OpenAI; empty when the card names none or there is no such
+// card. An adapter's publisher is its base model's, read by the base's name:
+// adapter names are not unique across model cards.
+func (c *RouterConfig) ModelPublisher(modelName string) string {
+	if c == nil || c.ModelConfig == nil {
+		return ""
+	}
+	return c.ModelConfig[modelName].Publisher
 }
 
 // GetModelAccessKey returns the access key for the given model.

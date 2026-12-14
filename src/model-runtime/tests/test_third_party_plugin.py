@@ -24,7 +24,7 @@ import pytest
 from starlette.testclient import TestClient
 from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
-from vllm_srun.errors import PlacementError, VerificationError
+from vllm_srun.errors import PlacementError, UnsupportedDeviceError, VerificationError
 from vllm_srun.placement import auto_order
 from vllm_srun.plugins import registry
 from vllm_srun.runtime import Runtime
@@ -140,6 +140,7 @@ def test_models_describe_both_models_and_the_plugins(client):
         "example_counts": None,
         "native": 0,
         "onnxruntime": None,
+        "vllm": None,
     }
     health = client.get("/health").json()
     check("Health", health)
@@ -223,6 +224,26 @@ def test_shared_context_is_refused_on_an_engine_without_a_shared_forward(
     with pytest.raises(
         RuntimeError,
         match="enable_shared_context: the loaded engine model has no shared-context forward",
+    ):
+        runtime.start(background=False)
+    runtime.stop()
+
+
+def test_layer_yields_are_refused_on_an_unverified_accelerator(
+    example_plugin, keyword_package
+):
+    config = ModelConfig(
+        model=str(keyword_package),
+        name="keywords",
+        device="example_host",
+        engine="example_counts",
+        layer_yield_tokens=1024,
+    )
+    runtime = Runtime(ServeConfig(models=(config,)))
+    # Refused before any weights load, as a device no retry can change.
+    with pytest.raises(
+        UnsupportedDeviceError,
+        match="layer_yield_tokens: not verified on example_host yet",
     ):
         runtime.start(background=False)
     runtime.stop()
@@ -654,6 +675,91 @@ def test_a_model_that_fails_to_load_leaves_the_others_serving(
         runtime.stop()
 
 
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_worker_failure_updates_health_and_isolates_the_model(
+    example_plugin, keyword_package, monkeypatch, disconnect
+):
+    runtime = Runtime(
+        ServeConfig(
+            models=tuple(
+                ModelConfig(
+                    model=str(keyword_package),
+                    name=name,
+                    device="cpu",
+                    engine="example_counts",
+                )
+                for name in ("broken", "healthy")
+            ),
+            exit_on_device_error=False,
+        )
+    )
+    runtime.start(background=False)
+    entered, release = threading.Event(), threading.Event()
+    served = runtime.lookup("broken")
+
+    def fail_budget():
+        entered.set()
+        assert release.wait(5)
+        raise RuntimeError("injected worker planning failure")
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=create_app(runtime))
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            assert (await client.get("/health")).status_code == 200
+            monkeypatch.setattr(served.model, "forward_token_budget", fail_budget)
+            request = asyncio.create_task(
+                client.post(
+                    "/v1/classify", json={"model": "broken", "input": ["refund"]}
+                )
+            )
+            try:
+                assert await asyncio.to_thread(entered.wait, 2)
+                if disconnect:
+                    request.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await request
+                release.set()
+                if not disconnect:
+                    response = await asyncio.wait_for(request, 2)
+                    assert response.status_code == 500
+                    check("ErrorResponse", response.json())
+                    assert response.json()["error"]["code"] == "internal_error"
+                await asyncio.to_thread(served.scheduler._thread.join, 2)
+                assert not served.scheduler._thread.is_alive()
+                health = await client.get("/health")
+                assert health.status_code == 503
+                check("Health", health.json())
+                assert health.json()["models"]["broken"]["status"] == "degraded"
+                assert health.json()["reason"] == (
+                    "broken: model worker failed: "
+                    "RuntimeError: injected worker planning failure"
+                )
+                assert (await client.get("/health/live")).status_code == 200
+                refused = await client.post(
+                    "/v1/classify", json={"model": "broken", "input": ["refund"]}
+                )
+                assert refused.status_code == 503
+                assert refused.json()["error"]["code"] == "not_ready"
+                healthy = await client.post(
+                    "/v1/classify", json={"model": "healthy", "input": ["refund"]}
+                )
+                assert healthy.status_code == 200
+                check("ClassifyResponse", healthy.json())
+            finally:
+                release.set()
+                if not request.done():
+                    request.cancel()
+                    await asyncio.gather(request, return_exceptions=True)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+        runtime.stop()
+
+
 @pytest.mark.parametrize(
     ("failure", "loads", "state"),
     [
@@ -887,3 +993,92 @@ def test_stop_waits_for_a_load_in_flight_within_its_timeout(
     finally:
         release_load.set()
         runtime.stop()
+
+
+def test_runtime_stop_stops_model_when_load_finishes_after_shutdown(
+    example_plugin, keyword_package, monkeypatch
+):
+    from vllm_srun.runtime import ServedModel
+
+    load_completed = threading.Event()
+    release_loader = threading.Event()
+    stop_called = threading.Event()
+
+    original_load = ServedModel.load
+    original_stop = ServedModel.stop
+
+    def controlled_load(self):
+        # Run the real model loading and initialization.
+        original_load(self)
+
+        # The model is fully loaded, but _load_all() hasn't returned
+        # from served.load(), so self._loading still references it.
+        load_completed.set()
+
+        if not release_loader.wait(timeout=15):
+            raise TimeoutError("test did not release loader")
+
+    def observed_stop(self, timeout=10):
+        stop_called.set()
+        return original_stop(self, timeout)
+
+    monkeypatch.setattr(ServedModel, "load", controlled_load)
+    monkeypatch.setattr(ServedModel, "stop", observed_stop)
+
+    runtime = Runtime(
+        ServeConfig(
+            models=(
+                ModelConfig(
+                    model=str(keyword_package),
+                    name="keywords",
+                    device="cpu",
+                    engine="example_counts",
+                ),
+            ),
+        )
+    )
+
+    try:
+        runtime.start(background=True)
+
+        assert load_completed.wait(timeout=15), "model did not finish loading"
+
+        served = runtime.served[0]
+
+        assert served.model is not None, "model was not fully initialized"
+        assert served.scheduler is not None, "scheduler was not initialized"
+
+        # Loader is deliberately paused after successful load, while
+        # Runtime._loading still points to this model.
+        abandoned = runtime.stop(timeout=0.1)
+
+        assert abandoned == ["keywords: its load has not finished"]
+
+        # Runtime.stop() skipped the model because it considered it loading.
+        assert not stop_called.is_set(), "Runtime.stop() unexpectedly stopped the model"
+
+        # Now let _load_all() continue and exit.
+        release_loader.set()
+
+        assert runtime._thread is not None
+        runtime._thread.join(timeout=10)
+
+        assert not runtime._thread.is_alive(), "loader did not finish"
+
+        # The loader must release the model after shutdown.
+        assert stop_called.is_set(), (
+            "Model load completed successfully during shutdown, "
+            "but ServedModel.stop() was never called"
+        )
+
+        assert served.model is None, "model was not released after shutdown"
+        assert served.scheduler is None, "scheduler was not released after shutdown"
+
+    finally:
+        release_loader.set()
+
+        # Ensure the runtime is fully stopped after the test.
+        runtime.stop(timeout=10)
+
+        if runtime._thread is not None:
+            runtime._thread.join(timeout=10)
