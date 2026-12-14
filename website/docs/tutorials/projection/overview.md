@@ -134,7 +134,7 @@ of the property:
 | `sparsity` | A smaller share of foreground, such as a page with little text. The background is the tone that fills the image's outer edge. Unknown when the image does not split into two tones, or when neither tone fills the edge, as in most photos. |
 | `noise` | Stronger grain in the smoothest regions. Unknown with fewer than eight smooth 8 × 8 blocks, free of edges, strokes and texture and at most a quarter pure black or white, as in a screenshot on a pure white background or a page of fine hatching. |
 | `block_artifacts` | Stronger steps along most lines of an 8-pixel grid in both directions, as left by heavy JPEG compression, wherever the grid starts. Unknown when either side is under 64 pixels. |
-| `glare` | Clipped highlights away from the image's edges and surrounded by darker areas, such as a reflection on a photographed page. Unknown on very small or narrow images. |
+| `glare` | Clipped highlights surrounded by darker areas, such as a reflection on a photographed page. Within an eighth of the image from its edge they count in proportion to their distance from it, and not at all on it. Unknown on very small or narrow images. |
 | `uneven_lighting` | A larger brightness change across the plain background, such as a shadow or vignette. Unknown when too little of the image is plain background. |
 | `mixed_sharpness` | A larger gap between the sharpest and softest regions, as when part of a page is out of focus. Unknown when fewer than two regions have enough edges. |
 | `grayscale_entropy` | More gray levels in use: photos score high and two-tone text low. |

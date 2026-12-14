@@ -337,8 +337,10 @@ func growBackgroundGroup(cells []featureCell, gx, gy, start int, seen []bool) (i
 // measureGlare scores each region of clipped pixels in the reduced image by
 // its area, up to a cell's, and by how much darker the unclipped pixels of the
 // cells around it are. A region that reaches the image border, such as a white
-// margin or the sky, is not a localized highlight.
+// margin or the sky, is not a localized highlight, and one within a cell of
+// the border counts in proportion to its distance from it.
 func measureGlare(grid *featureGrid, gray []float64, w, h int) float64 {
+	cellSide := min(float64(w)/float64(grid.gx), float64(h)/float64(grid.gy))
 	var glare float64
 	seen := make([]bool, len(gray))
 	var queue []int
@@ -360,8 +362,8 @@ func measureGlare(grid *featureGrid, gray []float64, w, h int) float64 {
 				}
 			}
 		}
-		size := min(1, float64(len(queue)*len(grid.hists))/float64(len(gray)))
-		if x0 == 0 || y0 == 0 || x1 == w-1 || y1 == h-1 || size <= glare {
+		size := min(1, float64(len(queue)*len(grid.hists))/float64(len(gray))) * min(1, float64(min(x0, y0, w-1-x1, h-1-y1))/cellSide)
+		if size <= glare {
 			continue
 		}
 		var around [256]int

@@ -158,6 +158,46 @@ func TestImageFeatureRoutingSendsFinePatternsToTheFallback(t *testing.T) {
 	})
 }
 
+const glareRoutingRecipe = `
+    projections:
+      scores:
+        - name: glare-score
+          method: weighted_sum
+          inputs: [{type: image_features, name: glare, weight: 1, value_source: raw}]
+      mappings:
+        - name: glare-band
+          source: glare-score
+          outputs: [{name: glare, gte: 0.5}, {name: glare-free, lt: 0.5}]
+`
+
+// A highlight touching the image's edge and the same highlight a pixel away
+// from it take the same route; well inside the image it is glare.
+func TestImageFeatureRoutingTreatsHighlightsAtTheEdgeAlike(t *testing.T) {
+	on, _ := imageFeatureRecorders(t, glareRoutingRecipe, `
+      - name: glare-photo
+        priority: 70
+        rules: {type: projection, name: glare, on_unknown: no_match}
+        modelRefs: [{model: general-large}]
+      - name: plain-photo
+        priority: 60
+        rules: {type: projection, name: glare-free, on_unknown: no_match}
+        modelRefs: [{model: general-small}]
+`)
+	banner := func(top int) string {
+		return imageRoutingPageURL(t, 256, func(x, y int) uint8 {
+			if y >= top && y < 85 && x > 64 && x < 192 {
+				return 255
+			}
+			return 90
+		})
+	}
+	runImageRoutingCases(t, []imageRoutingCase{
+		{"highlight inside the image", [][]string{{banner(32)}}, "general-large", "glare-photo", on},
+		{"highlight touching the edge", [][]string{{banner(0)}}, "general-small", "plain-photo", on},
+		{"highlight a pixel from the edge", [][]string{{banner(1)}}, "general-small", "plain-photo", on},
+	})
+}
+
 // imageFeatureRecorders returns routers with and without the recipe and its
 // decisions. Both send any other image to general-small.
 func imageFeatureRecorders(t *testing.T, recipe, decisions string) (on, off *parity.Recorder) {

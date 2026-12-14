@@ -139,6 +139,17 @@ func fixtureTones(at func(x, y int) bool) func(int, int) float64 {
 	}
 }
 
+// fixtureBanner is a white band from row top to a third of a 256-pixel image,
+// on dark gray.
+func fixtureBanner(top int) func(int, int) float64 {
+	return func(x, y int) float64 {
+		if y >= top && y < 85 && x > 64 && x < 192 {
+			return 255
+		}
+		return 90
+	}
+}
+
 // fixtureWords puts one short word, 20 × 10 pixels of ink in a 40 × 10 box,
 // in each 256-pixel square of a page.
 func fixtureWords(x, y int) float64 {
@@ -404,6 +415,10 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 		{"8 pixel mosaic", fixtureURL(t, 256, 256, 0, fixtureMosaic), featureBlockArtifacts, 1},
 		// A highlight smaller than a cell scores its share of one.
 		{"small spot", fixtureURL(t, 256, 256, 0, fixtureSpotAt(144, 144, 12, 60)), featureGlare, math.Pi * 12 * 12 / 1024},
+		// Within a cell of the edge, a highlight counts in proportion to its
+		// distance from it: a cell is 32 pixels here.
+		{"highlight a pixel from the edge", fixtureURL(t, 256, 256, 0, fixtureBanner(1)), featureGlare, 1. / 32},
+		{"highlight a cell from the edge", fixtureURL(t, 256, 256, 0, fixtureBanner(32)), featureGlare, 1},
 		{"white cell in light gray", fixtureURL(t, 256, 256, 0, func(x, y int) float64 {
 			if x/32 == 3 && y/32 == 3 {
 				return 255
@@ -664,6 +679,7 @@ func TestImageQualityFeaturesIgnoreWherePatternsFall(t *testing.T) {
 		{"rule across each cell one row lower", fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 0)), fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 1)), all},
 		{"line down each cell one column over", fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 0))),
 			fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 1))), all},
+		{"highlight one pixel from the edge", fixtureURL(t, 256, 256, 0, fixtureBanner(0)), fixtureURL(t, 256, 256, 0, fixtureBanner(1)), all},
 		{"rule every other cell one row lower", fixtureURL(t, 256, 256, 0, fixtureRuled(64, 32)), fixtureURL(t, 256, 256, 0, fixtureRuled(64, 33)), all},
 		// The 32-pixel squares line up with the 8×8 grid of a 256-pixel image.
 		{"checkerboard one pixel over", fixtureURL(t, 256, 256, 0, fixtureChecker(32)), fixtureURL(t, 256, 256, 0, fixtureShift(fixtureChecker(32), 1, 1)), all},
