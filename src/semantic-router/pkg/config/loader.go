@@ -307,6 +307,9 @@ func parseValidatedRawFields(data []byte) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ValidateRawCanonicalVersion(raw); err != nil {
+		return nil, err
+	}
 	if err := validateAndNormalizeRawConfig(raw); err != nil {
 		return nil, err
 	}

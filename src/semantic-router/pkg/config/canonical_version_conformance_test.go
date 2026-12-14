@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // versionGateConformanceCase is one corpus row; Version is any so null and numbers stay distinct.
@@ -80,8 +82,33 @@ func runVersionGateConformanceContract(t *testing.T, contract versionGateConform
 				t.Fatalf("ValidateRawCanonicalVersion(present=%v, version=%#v) error = %v, want valid=%v",
 					tc.VersionPresent, tc.Version, err, tc.ExpectedValid)
 			}
+
+			document := versionGateConformanceDocument(t, tc)
+			fieldsErr := ValidateRawCanonicalFields(document)
+			if (fieldsErr == nil) != tc.ExpectedValid {
+				t.Fatalf("ValidateRawCanonicalFields(present=%v, version=%#v) error = %v, want valid=%v",
+					tc.VersionPresent, tc.Version, fieldsErr, tc.ExpectedValid)
+			}
 		})
 	}
+}
+
+// versionGateConformanceDocument is a valid canonical document with only the case's version changed.
+func versionGateConformanceDocument(t *testing.T, tc versionGateConformanceCase) []byte {
+	t.Helper()
+	var document map[string]interface{}
+	if err := yaml.Unmarshal([]byte(recipeTestBaseYAML), &document); err != nil {
+		t.Fatal(err)
+	}
+	delete(document, "version")
+	if tc.VersionPresent {
+		document["version"] = tc.Version
+	}
+	encoded, err := yaml.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }
 
 func TestVersionGateMatchesSharedCrossLanguageConformance(t *testing.T) {
