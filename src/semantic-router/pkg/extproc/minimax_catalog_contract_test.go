@@ -85,7 +85,7 @@ func TestMiniMaxFlashProviderDispatch(t *testing.T) {
 			cfg, err := config.ParseYAMLBytes(miniMaxFlashConfig(provider, fixture.URL+"/v1",
 				"use_reasoning: true\n            reasoning_effort: high"))
 			require.NoError(t, err)
-			decision := cfg.GetDecisionByName("flash_default")
+			decision := cfg.GetDecisionByName("minimax_default")
 			require.NotNil(t, decision)
 			router := &OpenAIRouter{
 				Config:             cfg,
@@ -137,6 +137,60 @@ func TestMiniMaxFlashProviderDispatch(t *testing.T) {
 	}
 }
 
+func TestMiniMaxM4ProviderRequest(t *testing.T) {
+	const catalogID = "minimax/minimax-m4"
+
+	for _, test := range []struct {
+		name       string
+		configured string
+		want       string
+	}{
+		{name: "default", want: "max"},
+		{name: "low", configured: "low", want: "low"},
+		{name: "medium", configured: "medium", want: "medium"},
+		{name: "high", configured: "high", want: "high"},
+		{name: "xhigh", configured: "xhigh", want: "xhigh"},
+		{name: "max", configured: "max", want: "max"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			control := "use_reasoning: true"
+			if test.configured != "" {
+				control += "\n            reasoning_effort: " + test.configured
+			}
+			cfg, err := config.ParseYAMLBytes(miniMaxCatalogConfig(
+				catalogID, "m4", "minimax", "http://127.0.0.1:8000/v1", control,
+			))
+			require.NoError(t, err)
+			decision := cfg.GetDecisionByName("minimax_default")
+			require.NotNil(t, decision)
+
+			router := &OpenAIRouter{
+				Config:             cfg,
+				CredentialResolver: authz.NewCredentialResolver(authz.NewStaticConfigProvider(cfg)),
+			}
+			ctx := routingTestContext(llmprotocol.OpenAIChatV1, nil)
+			ctx.VSRSelectedDecision = decision
+			input := []byte(`{"model":"m4","messages":[{"role":"user","content":"hello"}]}`)
+			request, immediate := router.prepareProtocolRequest(input, ctx)
+			require.Nil(t, immediate)
+			response, err := router.handleEntrypointModelRouting(request, "m4", decision.Name,
+				entropy.ReasoningDecision{UseReasoning: true}, "m4", ctx)
+			require.NoError(t, err)
+			require.Nil(t, response.GetImmediateResponse())
+			common := response.GetRequestBody().GetResponse()
+			require.NotNil(t, common)
+
+			wire := unmarshalReasoningRequest(t, common.GetBodyMutation().GetBody())
+			headers := headerValuesByName(common.GetHeaderMutation().GetSetHeaders())
+			assert.Equal(t, "/v1/chat/completions", headers[":path"])
+			assert.Equal(t, "MiniMax-M4", wire["model"])
+			// MiniMax always enables adaptive thinking for this model, so the
+			// documented provider request needs only the top-level effort.
+			assert.Equal(t, map[string]interface{}{"reasoning_effort": test.want}, providerReasoningControls(wire))
+		})
+	}
+}
+
 func miniMaxFlashControls(provider, effort string) map[string]interface{} {
 	controls := map[string]interface{}{"reasoning_effort": effort}
 	if provider == "vllm" {
@@ -146,10 +200,14 @@ func miniMaxFlashControls(provider, effort string) map[string]interface{} {
 }
 
 func miniMaxFlashConfig(provider, endpoint, control string) []byte {
+	return miniMaxCatalogConfig(miniMaxFlashCatalogID, "flash", provider, endpoint, control)
+}
+
+func miniMaxCatalogConfig(catalogID, name, provider, endpoint, control string) []byte {
 	return []byte(fmt.Sprintf(`version: v0.5
 providers:
   models:
-    - name: flash
+    - name: %s
       catalog: %s
       backend_refs:
         - name: primary
@@ -159,13 +217,13 @@ providers:
 recipes:
   - name: default
     decisions:
-      - name: flash_default
+      - name: minimax_default
         priority: 1
         rules:
           operator: AND
           conditions: []
         modelRefs:
-          - model: flash
+          - model: %s
             %s
-`, miniMaxFlashCatalogID, provider, endpoint, control))
+`, name, catalogID, provider, endpoint, name, control))
 }
