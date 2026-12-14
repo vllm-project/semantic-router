@@ -76,13 +76,34 @@ func (builder *responseHeaderMutationBuilder) addConfigVersion(ctx *RequestConte
 }
 
 // addPublicRoutingHeaders adds the routing facts of the public set: the
-// recipe, decision and model the Router selected, and the replay-id entry
-// point. Each is omitted when the request has none.
+// recipe, decision and model the Router selected, the effort it sent the
+// model, the move it made along the decision's ladder, and the replay-id
+// entry point. Each is omitted when the request has none.
 func (builder *responseHeaderMutationBuilder) addPublicRoutingHeaders(ctx *RequestContext) {
 	builder.addString(headers.VSRSelectedRecipe, string(ctx.Routing.RecipeName()))
 	builder.addString(headers.VSRSelectedDecision, ctx.VSRSelectedDecisionName)
 	builder.addString(headers.VSRSelectedModel, ctx.VSRSelectedModel)
+	builder.addString(headers.VSRSelectedReasoningEffort, ctx.dispatchReasoningEffort)
+	builder.addString(headers.VSRLadderMove, requestLadderMove(ctx))
 	builder.addString(headers.RouterReplayID, ctx.RouterReplayID)
+}
+
+// requestLadderMove is what the request did along its decision's ladder
+// under Router Learning protection: the move or hold that routed it, else
+// keep where protection kept the held model and fresh where the decision
+// chose; empty for a request protection did not route to a model.
+func requestLadderMove(ctx *RequestContext) string {
+	if ctx.ladderMove != "" {
+		return ctx.ladderMove
+	}
+	policy, ok := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+	switch {
+	case !ok || ctx.VSRSelectedDecision == nil || ctx.VSRSelectedModel == "":
+		return ""
+	case policy.Action == routerLearningActionHoldCurrent:
+		return headers.LadderMoveKeep
+	}
+	return headers.LadderMoveFresh
 }
 
 // addWarnings encodes the response_guard codes, the protocol diagnostics known
@@ -109,7 +130,7 @@ func responseWarnings(ctx *RequestContext) string {
 	// a refusal never changes which of them fit. At least len-1 keeps the
 	// bound with several refusals.
 	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
-	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...), diagnostics, reserve)
+	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...), fallbackWarnings(ctx), diagnostics, reserve)
 	translated := min(included, len(ctx.ProtocolDiagnostics))
 	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])
@@ -146,21 +167,24 @@ func bufferedWarnings(ctx *RequestContext) (string, bool) {
 }
 
 // formatWarnings encodes x-vsr-warnings as an RFC 8941 list: the guard codes,
-// then one protocol member per diagnostic while they fit warningsSizeLimit,
-// then a truncated member counting the diagnostics left out. It returns the
-// value and how many diagnostics it carries.
-func formatWarnings(codes []string, diagnostics llmprotocol.Diagnostics) (string, int) {
-	return formatWarningsReserving(codes, diagnostics, len(diagnostics))
+// the other warnings, then one protocol member per diagnostic while they fit
+// warningsSizeLimit, then a truncated member counting the diagnostics left
+// out. It returns the value and how many diagnostics it carries.
+func formatWarnings(codes []string, others []headers.Item, diagnostics llmprotocol.Diagnostics) (string, int) {
+	return formatWarningsReserving(codes, others, diagnostics, len(diagnostics))
 }
 
 // formatWarningsReserving is formatWarnings with room reserved for a
 // truncated member counting reserve diagnostics. Any reserve of at least
 // len(diagnostics)-1 keeps the bound: once a member is included, at most
 // that many are left out.
-func formatWarningsReserving(codes []string, diagnostics llmprotocol.Diagnostics, reserve int) (string, int) {
-	members := make([]string, 0, len(codes)+len(diagnostics))
+func formatWarningsReserving(codes []string, others []headers.Item, diagnostics llmprotocol.Diagnostics, reserve int) (string, int) {
+	members := make([]string, 0, len(codes)+len(others)+len(diagnostics))
 	for _, code := range codes {
 		members = append(members, headers.Token(code).String())
+	}
+	for _, other := range others {
+		members = append(members, other.String())
 	}
 	// Reserve the truncation member before adding entries, so one diagnostic
 	// obeys the same bound as a long list.

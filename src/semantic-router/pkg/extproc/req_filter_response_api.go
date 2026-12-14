@@ -44,6 +44,19 @@ func (f *ResponseAPIFilter) storeReady(ctx context.Context) bool {
 	return !ok || redis.StartupReady(ctx)
 }
 
+// readiness returns the Redis store's startup check for /ready, or nil when the
+// filter has no Redis store to wait for.
+func (f *ResponseAPIFilter) readiness() func() bool {
+	if f == nil {
+		return nil
+	}
+	redis, ok := f.store.(*responsestore.RedisStore)
+	if !ok {
+		return nil
+	}
+	return func() bool { return redis.StartupReady(context.Background()) }
+}
+
 // Close releases the response store.
 func (f *ResponseAPIFilter) Close() error {
 	if f == nil || f.store == nil {
@@ -107,6 +120,11 @@ type ResponseObjectState struct {
 	// PersistenceAttempted prevents multiple terminal response paths from
 	// retaining the same object twice.
 	PersistenceAttempted bool
+
+	// PersistenceErr is the store's error when this turn's write failed after
+	// its failover budget. A buffered answer then goes out as 503, not as a
+	// completed response whose id no continuation can find.
+	PersistenceErr error
 
 	// ProviderContextApplied makes conversation materialization idempotent
 	// across retries and multi-step execution. Object identifiers and store
@@ -197,7 +215,11 @@ func (r *OpenAIRouter) readStoredResponse(ctx *RequestContext, id string) (*resp
 	if err != nil {
 		return nil, r.storedResponseError(ctx, id, err)
 	}
-	if !r.responseReader(ctx).allows(record.Origin) {
+	reader := r.responseReader(ctx)
+	if !reader.owns(record.Origin) {
+		return nil, responseObjectNotFound(id)
+	}
+	if !reader.allows(record.Origin) {
 		return nil, r.responseObjectProtocolError(ctx, responseAccessDenied())
 	}
 	return record, nil
@@ -227,8 +249,12 @@ func (r *OpenAIRouter) deleteStoredResponse(ctx *RequestContext, responseID stri
 	if f == nil || !f.enabled {
 		return responseObjectNotFound(responseID), nil
 	}
+	reader := r.responseReader(ctx)
 	err := f.store.DeleteResponseIf(ctx.TraceContext, responseID, func(origin responseapi.ResponseOrigin) error {
-		if !r.responseReader(ctx).allows(origin) {
+		if !reader.owns(origin) {
+			return responsestore.ErrNotFound
+		}
+		if !reader.allows(origin) {
 			return responseAccessDenied()
 		}
 		return nil

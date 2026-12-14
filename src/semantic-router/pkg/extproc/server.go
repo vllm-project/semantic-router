@@ -838,12 +838,27 @@ func publishSnapshotState(
 			CompressionRecovery:   router.CompressionRecovery,
 			Plugins:               pluginruntime.Capabilities{Guards: router, Retrieval: router, Inspector: router},
 			NativeRouter:          router,
+			ResponseStoreReady:    router.ResponseAPIFilter.readiness(),
 		})
 		return
 	}
 	services.SetGlobalClassificationService(router.ClassificationService)
 	memory.SetGlobalMemoryStore(router.MemoryStore)
 	selection.SetGlobalRegistry(router.ModelSelector)
+}
+
+// ResponseStoreReady reports whether the serving router's Responses API store
+// has connected. A router without a Redis store is always ready.
+func (s *Server) ResponseStoreReady() bool {
+	if s == nil || s.service == nil {
+		return true
+	}
+	router := s.service.GetRouter()
+	if router == nil {
+		return true
+	}
+	ready := router.ResponseAPIFilter.readiness()
+	return ready == nil || ready()
 }
 
 func (s *Server) EmbeddingRuntimeState() modelruntime.EmbeddingRuntimeState {

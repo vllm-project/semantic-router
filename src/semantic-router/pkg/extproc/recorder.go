@@ -24,10 +24,11 @@ import (
 
 // reportedReasoningEffort is the effort a log, a metric or a trace reports for
 // a request to model, and whether the Router projected reasoning onto it. A
-// model without a reasoning family passes the request through as the client
-// sent it, so no effort was applied and none is reported.
-func (r *OpenAIRouter) reportedReasoningEffort(decision *config.Decision, model string) (string, bool) {
-	if r.getModelReasoningFamily(model) == nil {
+// model without a reasoning family, and a request whose policy is never, pass
+// the request through as the client sent it, so no effort was applied and
+// none is reported.
+func (r *OpenAIRouter) reportedReasoningEffort(ctx *RequestContext, decision *config.Decision, model string) (string, bool) {
+	if r.getModelReasoningFamily(model) == nil || r.passesReasoningThrough(ctx) {
 		return "", false
 	}
 	return r.getReasoningEffort(decision, model), true
@@ -35,7 +36,7 @@ func (r *OpenAIRouter) reportedReasoningEffort(decision *config.Decision, model 
 
 // logRoutingDecision logs routing decision with structured logging
 func (r *OpenAIRouter) logRoutingDecision(ctx *RequestContext, reasonCode string, originalModel string, selectedModel string, decisionName string, reasoningEnabled bool) {
-	effortForMetrics, projected := r.reportedReasoningEffort(ctx.VSRSelectedDecision, selectedModel)
+	effortForMetrics, projected := r.reportedReasoningEffort(ctx, ctx.VSRSelectedDecision, selectedModel)
 	if !reasoningEnabled || decisionName == "" {
 		effortForMetrics = ""
 	}
@@ -67,7 +68,7 @@ func (r *OpenAIRouter) recordRoutingDecision(ctx *RequestContext, decisionName s
 		"decision_reason":   reasoningDecision.DecisionReason,
 	})
 
-	effortForMetrics, _ := r.reportedReasoningEffort(ctx.VSRSelectedDecision, matchedModel)
+	effortForMetrics, _ := r.reportedReasoningEffort(ctx, ctx.VSRSelectedDecision, matchedModel)
 	metrics.RecordReasoningDecision(requestDecisionStateKey(ctx), matchedModel, useReasoning, effortForMetrics)
 
 	// Resolution is a point-in-time event; it does not pretend to measure backend execution.
@@ -145,6 +146,8 @@ func (r *OpenAIRouter) startRouterReplay(
 	linkReplayTitleThread(&record, ctx, prompt)
 	applyReplayFirstPromptName(&record, ctx, prompt)
 	applyReplayReviewSession(&record, headerSession)
+	record.RouteDiagnostics.SkippedQuestions = r.replaySkippedQuestions(ctx)
+	stampReplayStages(ctx, &record)
 	if !persistReplayRecord(ctx, recorder, record) {
 		return
 	}
@@ -273,6 +276,7 @@ func buildReplayRoutingRecord(
 		OriginalModel:            originalModel,
 		SelectedModel:            replaySelectedModel(selectedModel),
 		ReasoningMode:            replayReasoningMode(ctx),
+		LadderMove:               requestLadderMove(ctx),
 		ConfidenceScore:          ctx.VSRSelectedDecisionConfidence,
 		ConfidenceScoreAvailable: ctx.VSRSelectedDecisionConfidenceScored,
 		SelectionMethod:          ctx.VSRSelectionMethod,
@@ -342,6 +346,9 @@ func buildReplayRoutingRecord(
 		// are kept even when the prompt is suppressed.
 		record.ToolDefinitions = toolDefinitions
 		record.ReasoningEffort = replayReasoningEffort(ctx)
+		if record.ReasoningEffort != "" {
+			record.ReasoningEffortSource = reasoningEffortSource(ctx)
+		}
 		if !suppressBody {
 			policy := ctx.RouterReplayPluginConfig
 			if policy.CapturesRawContent() && policy.CapturesRequestText() {
@@ -526,6 +533,7 @@ func (r *OpenAIRouter) finalizeRouterReplay(
 
 	r.refreshReplayModelCalls(ctx, recorder)
 	settleReplaySessionName(ctx, recorder, state)
+	settleReplayStages(ctx, recorder)
 	if err := recorder.FinalizeLifecycle(ctx.RouterReplayID, state, reason); err != nil {
 		logging.ComponentErrorEvent("extproc", "router_replay_lifecycle_update_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,

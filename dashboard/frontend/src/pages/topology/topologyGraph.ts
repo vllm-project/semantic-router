@@ -523,10 +523,14 @@ export function buildTopology(model: TopologyModel, options: TopologyOptions) {
     const laneHeight =
       lane === 'entry' ? entryHeight : items.length * rowHeight - (rowHeight - nodeHeight)
     const top = (tallest - laneHeight) / 2
+    // Every node carries the size the layout gave it. React Flow rebuilds its nodes whenever the graph changes and
+    // hides a node until it knows its size, so without one a recipe switch could leave nodes hidden.
     nodes.push({
       id: `lane-${lane}`,
       type: 'lane',
       position: { x, y: -44 },
+      width,
+      height: 28,
       draggable: false,
       selectable: false,
       data: {
@@ -559,6 +563,8 @@ export function buildTopology(model: TopologyModel, options: TopologyOptions) {
         id: item.ref,
         type: item.kind,
         position: { x, y: top + position * rowHeight },
+        width,
+        height,
         draggable: false,
         data: { ...item, state: 'idle', compact, width, height },
       })

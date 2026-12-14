@@ -12,12 +12,17 @@ import (
 
 // observeAgentTurn reads the Codex turn a request belongs to at ingress, from
 // its turn metadata header or, for a Responses request, the client_metadata
-// the codec drops.
-func observeAgentTurn(ctx *RequestContext, body []byte) {
+// the codec drops. With identity.body: ignore its ids are left out, and only
+// what started the thread is kept.
+func observeAgentTurn(ctx *RequestContext, body []byte, ignoreIDs bool) {
 	if ctx.SourceFormat != llmprotocol.OpenAIResponsesV1 {
 		body = nil
 	}
-	ctx.AgentTurn = codexreview.ReadTurn(headerValueCI(ctx, headers.XCodexTurnMetadata), body)
+	turn := codexreview.ReadTurn(headerValueCI(ctx, headers.XCodexTurnMetadata), body)
+	if ignoreIDs {
+		turn = codexreview.Turn{ThreadSource: turn.ThreadSource}
+	}
+	ctx.AgentTurn = turn
 }
 
 // observeApprovalReview recognises a Codex approval review at ingress, while

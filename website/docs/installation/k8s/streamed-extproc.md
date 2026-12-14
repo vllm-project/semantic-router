@@ -274,6 +274,7 @@ recipes:
           escalate:
             order: size
             accept:
+              # gte is a placeholder; see the Escalate tutorial, "Choose gte".
               confidence: {method: hybrid, gte: 0.72}
 ```
 

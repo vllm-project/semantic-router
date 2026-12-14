@@ -50,6 +50,16 @@ configOverride:
           - name: provider-mocker
             endpoint: provider-mocker.default.svc.cluster.local:8000
             provider: vllm
+      # provider-mocker opens this model's stream with a role chunk and then
+      # stalls; the first-byte timeout lasts until the answer's first content.
+      - name: stalling-model
+        provider_model_id: mock-stall-after-role
+        reliability:
+          first_byte_timeout: 3s
+        backend_refs:
+          - name: provider-mocker
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            provider: vllm
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: default
@@ -64,6 +74,10 @@ configOverride:
             operator: OR
             keywords:
               - standalonefailover
+          - name: stall_marker
+            operator: OR
+            keywords:
+              - standalonestall
           # Bound to the agents listener's guard and redact; no decision
           # reads them.
           - name: prod_database
@@ -94,6 +108,21 @@ configOverride:
             type: static
           modelRefs:
             - model: unreachable-model
+              use_reasoning: false
+            - model: fallback-model
+              use_reasoning: false
+        - name: standalone_first_content_failover
+          description: The first candidate's stream opens with its role and stalls; the second serves.
+          priority: 200
+          rules:
+            operator: AND
+            conditions:
+              - type: keyword
+                name: stall_marker
+          algorithm:
+            type: static
+          modelRefs:
+            - model: stalling-model
               use_reasoning: false
             - model: fallback-model
               use_reasoning: false

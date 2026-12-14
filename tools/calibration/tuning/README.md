@@ -117,6 +117,41 @@ The hermetic CI fixture lives under
 `tests/fixtures/confidence_calibration_v1/`; it verifies the same manifest and
 artifact contract without requiring the real dataset or an API.
 
+### Margin and hybrid methods
+
+`method` can also be `margin` or `hybrid`, the other logprob-based confidence
+methods of `algorithm: escalate`. The manifest declares the normalization the
+router applies, and a mismatch is rejected:
+
+```json
+{
+  "method": "hybrid",
+  "normalization": {
+    "logprob": {"type": "linear_clamped", "min_logprob": -3.0, "max_logprob": 0.0},
+    "margin": {"type": "one_minus_exp", "scale": 3.0}
+  },
+  "hybrid_weights": {"logprob_weight": 0.65, "margin_weight": 0.35}
+}
+```
+
+`margin` declares only the margin transform,
+`{"type": "one_minus_exp", "scale": 3.0}`. Small-model records for either
+method also need `avg_margin`: the mean over content tokens of the first minus
+the second `top_logprobs` entry, as the router computes it.
+
+`hybrid_weights` applies only to `hybrid` and defaults to 0.5 and 0.5, as in
+the router. Copy the decision's `hybrid_weights`. Each weight must be within
+`(0, 1]` and the two must sum to 1; the router reads a weight of 0 as unset, so
+a declared 0 is rejected. The artifact records the weights it scored with.
+
+The collector takes `--method margin` or `--method hybrid`, with
+`--logprob-weight` and `--margin-weight` for non-default weights. It then
+requests `top_logprobs: 2` from the small model and records `avg_margin`. A
+response without two alternatives for every token fails, because the router
+cannot score it either. `self_verify` and `token_filter: tool_call_args` are
+not supported. The fixture under
+`tests/fixtures/confidence_calibration_hybrid_v1/` covers the hybrid contract.
+
 ### Collect a real MMLU-Pro artifact
 
 The repository does not check in the original calibration dataset. For a new
