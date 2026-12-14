@@ -89,9 +89,10 @@ make dashboard-test-backend
 ```
 
 The required `Dashboard` CI workflow runs `dashboard-check`, then the sr-bench
-browser acceptance target shown above. Both gates are available locally; run
-`dashboard-check` before every Dashboard change and the browser acceptance gate
-when changing sr-bench UI or workflows. `dashboard-check` runs, in order:
+and shell navigation browser acceptance target shown above. Both gates are
+available locally; run `dashboard-check` before every Dashboard change and the
+browser acceptance gate when changing sr-bench UI or workflows, or the shell's
+navigation. `dashboard-check` runs, in order:
 
 | Step | What it covers |
 | --- | --- |

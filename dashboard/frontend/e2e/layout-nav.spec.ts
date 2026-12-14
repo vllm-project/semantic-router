@@ -37,7 +37,8 @@ const minimalPermissionUser = {
   email: 'minimal@example.com',
   name: 'Minimal User',
   role: 'read',
-  permissions: ['tools.use'],
+  // Every role holds routing.preview, which opens the Playground.
+  permissions: ['tools.use', 'routing.preview'],
 }
 
 const configResponse = {
