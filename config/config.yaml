@@ -2777,6 +2777,8 @@ global:
         dial_timeout: 5
         read_timeout: 5
         write_timeout: 5
+        # Seconds one store operation waits out a failover (a Sentinel promotion, NOREPLICAS); default 10.
+        failover_budget: 10
         tls_enabled: false
         tls_cert_path: certs/redis.crt
         tls_key_path: certs/redis.key

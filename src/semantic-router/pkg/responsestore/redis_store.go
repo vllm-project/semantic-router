@@ -307,6 +307,15 @@ func createRedisClient(cfg RedisStoreConfig) (redis.UniversalClient, error) {
 	}), nil
 }
 
+// budget is how long one operation waits out a failover: failover_budget
+// when set, else failoverBudget.
+func (s *RedisStore) budget() time.Duration {
+	if s.config.FailoverBudget > 0 {
+		return time.Duration(s.config.FailoverBudget) * time.Second
+	}
+	return failoverBudget
+}
+
 // buildKey constructs a Redis key with the proper prefix.
 func (s *RedisStore) buildKey(suffix string) string {
 	return s.keyPrefix + suffix
@@ -394,7 +403,7 @@ func (s *RedisStore) StoreResponse(ctx context.Context, response *responseapi.St
 	// a conflict on the first attempt is still ErrAlreadyExists.
 	var created bool
 	attempts := 0
-	err = rideFailover(ctx, true, func(ctx context.Context) (err error) {
+	err = rideFailover(ctx, s.budget(), true, func(ctx context.Context) (err error) {
 		attempts++
 		created, err = s.client.SetNX(ctx, key, data, s.ttl).Result()
 		return err
@@ -420,7 +429,7 @@ func (s *RedisStore) GetResponse(ctx context.Context, responseID string) (*respo
 	}
 
 	var response *responseapi.StoredResponse
-	err := rideFailover(ctx, true, func(ctx context.Context) (err error) {
+	err := rideFailover(ctx, s.budget(), true, func(ctx context.Context) (err error) {
 		response, err = s.readResponse(ctx, s.client, s.buildKey(ResponseKeyPrefix+responseID))
 		return err
 	})
@@ -471,10 +480,10 @@ func (s *RedisStore) UpdateResponse(ctx context.Context, response *responseapi.S
 // mode. If the value changes or expires before EXEC, retry against the new
 // value so neither an update nor a deletion acts on a different origin.
 func (s *RedisStore) changeResponse(ctx context.Context, key string, change func(context.Context, *responseapi.StoredResponse, redis.Pipeliner) error) error {
-	ctx, cancel := context.WithTimeout(ctx, failoverBudget)
+	ctx, cancel := context.WithTimeout(ctx, s.budget())
 	defer cancel()
 	for range 3 {
-		err := rideFailover(ctx, false, func(ctx context.Context) error {
+		err := rideFailover(ctx, s.budget(), false, func(ctx context.Context) error {
 			return s.client.Watch(ctx, func(tx *redis.Tx) error {
 				current, err := s.readResponse(ctx, tx, key)
 				if err != nil {
@@ -522,7 +531,7 @@ func (s *RedisStore) DeleteResponse(ctx context.Context, responseID string) erro
 	key := s.buildKey(ResponseKeyPrefix + responseID)
 
 	var deleted int64
-	err := rideFailover(ctx, true, func(ctx context.Context) (err error) {
+	err := rideFailover(ctx, s.budget(), true, func(ctx context.Context) (err error) {
 		deleted, err = s.client.Del(ctx, key).Result()
 		return err
 	})
@@ -555,7 +564,7 @@ func (s *RedisStore) ReadAuthorizedChain(ctx context.Context, responseID string,
 
 	// A single walk both validates the links and reads the objects, so a node
 	// that expires between two passes cannot shorten the chain silently.
-	ctx, cancel := context.WithTimeout(ctx, failoverBudget)
+	ctx, cancel := context.WithTimeout(ctx, s.budget())
 	defer cancel()
 	return s.collectChainResponses(ctx, responseID, authorize)
 }
@@ -613,10 +622,10 @@ func (s *RedisStore) CreateConversation(ctx context.Context, conversation *respo
 
 	key := s.buildKey(ConversationKeyPrefix + conversation.ID)
 
-	ctx, cancel := context.WithTimeout(ctx, failoverBudget)
+	ctx, cancel := context.WithTimeout(ctx, s.budget())
 	defer cancel()
 	var exists int64
-	err := rideFailover(ctx, true, func(ctx context.Context) (err error) {
+	err := rideFailover(ctx, s.budget(), true, func(ctx context.Context) (err error) {
 		exists, err = s.client.Exists(ctx, key).Result()
 		return err
 	})
@@ -632,7 +641,7 @@ func (s *RedisStore) CreateConversation(ctx context.Context, conversation *respo
 		return fmt.Errorf("failed to serialize conversation: %w", err)
 	}
 
-	if err := rideFailover(ctx, true, func(ctx context.Context) error { return s.client.Set(ctx, key, data, s.ttl).Err() }); err != nil {
+	if err := rideFailover(ctx, s.budget(), true, func(ctx context.Context) error { return s.client.Set(ctx, key, data, s.ttl).Err() }); err != nil {
 		return fmt.Errorf("failed to store conversation in Redis: %w", err)
 	}
 
@@ -650,7 +659,7 @@ func (s *RedisStore) GetConversation(ctx context.Context, conversationID string)
 	key := s.buildKey(ConversationKeyPrefix + conversationID)
 
 	var data []byte
-	err := rideFailover(ctx, true, func(ctx context.Context) (err error) {
+	err := rideFailover(ctx, s.budget(), true, func(ctx context.Context) (err error) {
 		data, err = s.client.Get(ctx, key).Bytes()
 		return err
 	})
@@ -679,10 +688,10 @@ func (s *RedisStore) UpdateConversation(ctx context.Context, conversation *respo
 
 	key := s.buildKey(ConversationKeyPrefix + conversation.ID)
 
-	ctx, cancel := context.WithTimeout(ctx, failoverBudget)
+	ctx, cancel := context.WithTimeout(ctx, s.budget())
 	defer cancel()
 	var exists int64
-	err := rideFailover(ctx, true, func(ctx context.Context) (err error) {
+	err := rideFailover(ctx, s.budget(), true, func(ctx context.Context) (err error) {
 		exists, err = s.client.Exists(ctx, key).Result()
 		return err
 	})
@@ -698,7 +707,7 @@ func (s *RedisStore) UpdateConversation(ctx context.Context, conversation *respo
 		return fmt.Errorf("failed to serialize conversation: %w", err)
 	}
 
-	if err := rideFailover(ctx, true, func(ctx context.Context) error { return s.client.Set(ctx, key, data, s.ttl).Err() }); err != nil {
+	if err := rideFailover(ctx, s.budget(), true, func(ctx context.Context) error { return s.client.Set(ctx, key, data, s.ttl).Err() }); err != nil {
 		return fmt.Errorf("failed to update conversation in Redis: %w", err)
 	}
 

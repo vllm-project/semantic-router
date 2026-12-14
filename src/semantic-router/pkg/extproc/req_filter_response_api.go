@@ -108,6 +108,11 @@ type ResponseObjectState struct {
 	// retaining the same object twice.
 	PersistenceAttempted bool
 
+	// PersistenceErr is the store's error when this turn's write failed after
+	// its failover budget. A buffered answer then goes out as 503, not as a
+	// completed response whose id no continuation can find.
+	PersistenceErr error
+
 	// ProviderContextApplied makes conversation materialization idempotent
 	// across retries and multi-step execution. Object identifiers and store
 	// controls belong to this Router edge, not to the selected model protocol.
