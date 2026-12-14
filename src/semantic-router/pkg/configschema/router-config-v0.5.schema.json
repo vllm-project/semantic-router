@@ -4548,6 +4548,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "max_in_flight_per_key": {
+          "type": "integer",
+          "minimum": 0
+        },
         "breaker": {
           "$ref": "#/$defs/DeploymentBreaker"
         },
