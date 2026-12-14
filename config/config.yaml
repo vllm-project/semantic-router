@@ -1151,6 +1151,11 @@ recipes:
             use_reasoning: true
             reasoning_mode: enabled
             reasoning_effort: low
+            # This model's layer of the decision's system_prompt plugin: its
+            # fields merge over the plugin's when the Router dispatches the
+            # request to this model, fallback included.
+            system_prompt:
+              system_prompt: You are a senior business analyst. Lead with the recommendation, then the numbers behind it.
         candidateIterations:
           - variable: candidate
             source: models

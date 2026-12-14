@@ -170,15 +170,24 @@ type ModelDeclJSON struct {
 
 // ModelRefJSON is the JSON form of ModelRef.
 type ModelRefJSON struct {
-	Model     string   `json:"model"`
-	Reasoning *bool    `json:"reasoning,omitempty"`
-	Mode      string   `json:"mode,omitempty"`
-	Effort    string   `json:"effort,omitempty"`
-	LoRA      string   `json:"lora,omitempty"`
-	ParamSize string   `json:"paramSize,omitempty"`
-	Weight    float64  `json:"weight,omitempty"`
-	Rung      int      `json:"rung,omitempty"`
-	Pos       Position `json:"pos"`
+	Model     string  `json:"model"`
+	Reasoning *bool   `json:"reasoning,omitempty"`
+	Mode      string  `json:"mode,omitempty"`
+	Effort    string  `json:"effort,omitempty"`
+	LoRA      string  `json:"lora,omitempty"`
+	ParamSize string  `json:"paramSize,omitempty"`
+	Weight    float64 `json:"weight,omitempty"`
+	Rung      int     `json:"rung,omitempty"`
+	// SystemPrompt is the model's system_prompt, absent when it sets none.
+	SystemPrompt *ModelSystemPromptJSON `json:"systemPrompt,omitempty"`
+	Pos          Position               `json:"pos"`
+}
+
+// ModelSystemPromptJSON is the JSON form of ModelSystemPrompt.
+type ModelSystemPromptJSON struct {
+	Text    string `json:"text,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	Enabled *bool  `json:"enabled,omitempty"`
 }
 
 // AlgoSpecJSON is the JSON form of AlgoSpec.
@@ -432,15 +441,16 @@ func routeDeclToJSON(r *RouteDecl) *RouteDeclJSON {
 	}
 	for _, m := range r.Models {
 		rj.Models = append(rj.Models, &ModelRefJSON{
-			Model:     m.Model,
-			Reasoning: m.Reasoning,
-			Mode:      m.Mode,
-			Effort:    m.Effort,
-			LoRA:      m.LoRA,
-			ParamSize: m.ParamSize,
-			Weight:    m.Weight,
-			Rung:      m.Rung,
-			Pos:       m.Pos,
+			Model:        m.Model,
+			Reasoning:    m.Reasoning,
+			Mode:         m.Mode,
+			Effort:       m.Effort,
+			LoRA:         m.LoRA,
+			ParamSize:    m.ParamSize,
+			Weight:       m.Weight,
+			Rung:         m.Rung,
+			SystemPrompt: modelSystemPromptJSON(m.SystemPrompt),
+			Pos:          m.Pos,
 		})
 	}
 	if r.Algorithm != nil {
@@ -601,4 +611,11 @@ func marshalOptionalObjectFields(
 	}
 	result := marshalObjectFields(fields)
 	return &result
+}
+
+func modelSystemPromptJSON(prompt *ModelSystemPrompt) *ModelSystemPromptJSON {
+	if prompt == nil {
+		return nil
+	}
+	return &ModelSystemPromptJSON{Text: prompt.Text, Mode: prompt.Mode, Enabled: prompt.Enabled}
 }

@@ -80,7 +80,7 @@ func (r *OpenAIRouter) renderAutomaticCandidates(ctx *RequestContext, refs []con
 		if err := selectionRequestContext(ctx).Err(); err != nil {
 			return nil, nil, err
 		}
-		view, err := selection.EffectiveCandidateRequest(ctx.SemanticRequest, ctx.VSRSelectedDecision)
+		view, err := selection.EffectiveCandidateRequest(ctx.SemanticRequest, candidatePromptDecision(ctx.VSRSelectedDecision, candidateModelIdentity(ref)))
 		if err != nil {
 			return nil, nil, err
 		}

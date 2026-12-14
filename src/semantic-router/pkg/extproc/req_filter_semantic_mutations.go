@@ -207,22 +207,20 @@ func (r *OpenAIRouter) addSemanticSystemPromptIfConfigured(
 	if request == nil || ctx == nil {
 		return false, nil
 	}
-	promptConfig := config.SystemPromptPluginOf(requestPlugins(r.Config, ctx))
-	if promptConfig == nil || promptConfig.SystemPrompt == "" || !promptConfig.IsEnabled() {
+	promptConfig, source := r.candidateSystemPrompt(ctx, model)
+	ctx.systemPromptApplied = nil
+	if !promptConfig.Applies() {
 		return false, nil
 	}
 	start := time.Now()
 	_, span := tracing.StartPluginSpan(ctx.TraceContext, "system_prompt", decisionName)
 	mode := promptConfig.EffectiveMode()
-	routerContext := contextPromptBlocks(ctx, request, mode)
-	injected := llmprotocol.SetSystemInstruction(request, promptConfig.SystemPrompt, mode)
-	if len(routerContext) > 0 {
-		request.Instructions[0].Content = append(request.Instructions[0].Content, routerContext...)
-	}
+	ctx.systemPromptApplied = applySystemPrompt(ctx, request, promptConfig.SystemPrompt, mode, source)
 	latency := time.Since(start).Milliseconds()
 	tracing.SetSpanAttributes(span,
-		attribute.Bool("system_prompt.injected", injected),
+		attribute.Bool("system_prompt.injected", true),
 		attribute.String("system_prompt.mode", mode),
+		attribute.String("system_prompt.source", source),
 		attribute.String(tracing.AttrDecisionName, decisionName),
 	)
 	tracing.EndPluginSpan(span, "success", latency, "prompt_injected")

@@ -251,6 +251,10 @@ type ModelRef struct {
 	// first is its primary and the others its failover.
 	Rung                  int `yaml:"rung,omitempty" json:"rung,omitempty" jsonschema:"minimum=0"`
 	ModelReasoningControl `yaml:",inline"`
+	// SystemPrompt is this model's layer of its decision's system_prompt
+	// plugin: merged over the decision's effective plugin field by field when
+	// the Router dispatches the request to this model.
+	SystemPrompt *SystemPromptPluginConfig `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty"`
 }
 
 // RuleNode is a recursive boolean expression tree over signal references.
