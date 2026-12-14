@@ -48,6 +48,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
 	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
 	projected, capabilityDiagnostics := r.projectUnsupportedCapabilities(projected, model, target)
+	projected, watermarkingDiagnostics := r.projectWatermarking(ctx, projected, model, target)
 	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(ctx, projected, model, target)
 	if err != nil {
 		return projected, nil, err
@@ -62,7 +63,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
-		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
+		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, watermarkingDiagnostics, serverToolDiagnostics,
 		customToolDiagnostics, otherDiagnostics), err
 }
 
@@ -268,6 +269,35 @@ func (r *OpenAIRouter) projectUnsupportedCapabilities(
 	projected, samplingDiagnostics := llmprotocol.ProjectUnsupportedSampling(request, unsupported, target)
 	projected, developerDiagnostics := llmprotocol.ProjectUnsupportedDeveloperRole(projected, unsupported, target)
 	return projected, slices.Concat(samplingDiagnostics, developerDiagnostics)
+}
+
+// projectWatermarking sends watermarking only to a model that can receive it:
+// one that declares watermarking, whose backends are vLLM servers that accept
+// the field. Another model gets the request without it, reported in
+// x-vsr-warnings. Selection, dispatch and every fallback candidate project
+// through here.
+func (r *OpenAIRouter) projectWatermarking(
+	ctx *RequestContext,
+	request llmprotocol.Request,
+	model string,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if request.Watermarking == nil || r == nil || r.Config == nil || r.modelReceivesWatermarking(ctx, model, target) {
+		return request, nil
+	}
+	return llmprotocol.ProjectUndeliverableWatermarking(request, target)
+}
+
+// modelReceivesWatermarking reports whether model may receive watermarking.
+// Before the Router modelled the field, allow_request_extension_fields:
+// [watermarking] forwarded the client's value to any model on same-format
+// dispatch and dropped it across formats; a config that lists it keeps that.
+func (r *OpenAIRouter) modelReceivesWatermarking(ctx *RequestContext, model string, target llmprotocol.WireFormat) bool {
+	if params, ok := r.Config.ModelConfig[model]; ok && params.Watermarking {
+		return true
+	}
+	return ctx != nil && target == ctx.SourceFormat &&
+		slices.Contains(r.Config.AllowRequestExtensionFields, llmprotocol.WatermarkingField)
 }
 
 // projectUnstoredRequest sends store: true without it to a backend whose wire

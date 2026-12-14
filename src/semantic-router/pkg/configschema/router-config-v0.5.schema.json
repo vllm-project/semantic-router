@@ -953,6 +953,9 @@
           "type": "integer",
           "minimum": 0
         },
+        "watermarking": {
+          "type": "boolean"
+        },
         "tokenizer": {
           "type": "string"
         },

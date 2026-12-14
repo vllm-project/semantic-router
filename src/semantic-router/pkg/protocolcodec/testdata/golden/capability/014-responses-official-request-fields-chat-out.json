@@ -500,6 +500,22 @@
           "user": "user-2"
         }
       }
+    },
+    {
+      "name": "watermarking",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "watermarking": false
+        }
+      }
     }
   ]
 }

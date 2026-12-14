@@ -51,6 +51,7 @@ type anthropicRequestWire struct {
 	ServiceTier       json.RawMessage            `json:"service_tier,omitempty"`
 	ContextManagement json.RawMessage            `json:"context_management,omitempty"`
 	Safeguards        json.RawMessage            `json:"safeguards,omitempty"`
+	Watermarking      *bool                      `json:"watermarking,omitempty"`
 }
 
 type anthropicMessageWire struct {
@@ -307,6 +308,7 @@ func decodeAnthropicBaseRequest(wire anthropicRequestWire) llmprotocol.Request {
 		Trusted:           llmprotocol.TrustedMetadata{SourceFormat: llmprotocol.AnthropicMessagesV1},
 		ContextManagement: append(json.RawMessage(nil), wire.ContextManagement...),
 		Safeguards:        append(json.RawMessage(nil), wire.Safeguards...),
+		Watermarking:      wire.Watermarking,
 	}
 	if wire.Metadata != nil && wire.Metadata.UserID != "" {
 		request.EndUserID = wire.Metadata.UserID
