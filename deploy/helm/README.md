@@ -156,14 +156,16 @@ can deadlock a rolling update: Kubernetes starts the new Router Pod before it
 stops the old one, the new Pod can only run where the claim is attached, and if
 that node has no room for a second Router the rollout never progresses (a
 waiting `helm upgrade` then times out). So a `ReadWriteOncePod` claim, and a
-chart-created model PVC (`ReadWriteOnce` by default) on a single replica with
-autoscaling off, use the `Recreate` Deployment strategy. The Router is
+chart-created model PVC (`ReadWriteOnce` by default) on a single replica (one
+replica with autoscaling off, or an autoscaler capped at `maxReplicas: 1`), use
+the `Recreate` Deployment strategy. The Router is
 unavailable from the time the old Pod exits until the replacement is ready. With
 a `ReadWriteOncePod` claim, keep the Router at one replica and cap any
 autoscaler at one. Several replicas on a `ReadWriteOnce` claim already share its
 node, so they keep the rolling update instead of all stopping at once; give that
 node room for one more Router, or set `strategy`. `ReadWriteMany` and other
-access modes use Kubernetes' default rolling update.
+access modes use Kubernetes' default rolling update, including an existing claim
+that allows both `ReadWriteOnce` and `ReadWriteMany`.
 
 Set `strategy` to choose the Deployment strategy yourself; it is rendered as
 given and wins over the detection here. A `Recreate` strategy set without

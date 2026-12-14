@@ -52,7 +52,9 @@ def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> 
 
 
 @contextmanager
-def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterator[Path]:
+def claim_kubeconfig(
+    directory: Path, access_mode: str | list[str] | None = None
+) -> Iterator[Path]:
     """Expose discovery, a migrated Router Deployment, and an optional claim."""
     apps_version = {"groupVersion": "apps/v1", "version": "v1"}
     discovery = {
@@ -118,7 +120,13 @@ def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterato
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
                     "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
-                    "spec": {"accessModes": [access_mode]},
+                    "spec": {
+                        "accessModes": (
+                            access_mode
+                            if isinstance(access_mode, list)
+                            else [access_mode]
+                        )
+                    },
                 }
             else:
                 forbidden = path == claim_path
@@ -241,6 +249,12 @@ class ModelClaimRolloutTest(unittest.TestCase):
                 exclusive = {**values, "persistence": {"accessMode": EXCLUSIVE}}
                 self.assertEqual(render_spec(exclusive).get("strategy"), RECREATE)
 
+    def test_autoscaler_capped_at_one_replica_recreates_the_pod(self) -> None:
+        # maxReplicas 1 can never add a second Pod to share the node, so it is a
+        # single replica, and a surge Pod could stall on a full node.
+        values = {"autoscaling": {"enabled": True, "minReplicas": 1, "maxReplicas": 1}}
+        self.assertEqual(render_spec(values).get("strategy"), RECREATE)
+
     def test_other_model_storage_keeps_default_rollout(self) -> None:
         for values in (
             {"persistence": {"enabled": False}},
@@ -301,6 +315,8 @@ class ModelClaimRolloutTest(unittest.TestCase):
                 (EXCLUSIVE, RECREATE),
                 ("ReadWriteOnce", RECREATE),
                 ("ReadWriteMany", None),
+                # Mountable from any node: the surge Pod can schedule elsewhere.
+                (["ReadWriteOnce", "ReadWriteMany"], None),
             ):
                 with (
                     self.subTest(mode=mode),
