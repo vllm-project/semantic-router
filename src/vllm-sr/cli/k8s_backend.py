@@ -223,7 +223,7 @@ class K8sBackend:
 
     def _resolve_config_map_settings(
         self, values: dict[str, Any]
-    ) -> tuple[str, str, set[str]]:
+    ) -> tuple[str, str, set[str], set[str]]:
         """Resolve the ConfigMap name, effective revision and environment names through Helm."""
         chart_dir = self._resolve_chart_dir()
 
@@ -363,21 +363,33 @@ class K8sBackend:
                 "Helm naming template returned invalid additional environment names"
             )
 
-        additional_env_names = {
-            entry["name"]
-            for entry in additional_env_entries
-            if isinstance(entry, dict)
-            and isinstance(entry.get("name"), str)
-            and entry["name"]
-            and (
-                (isinstance(entry.get("value"), str) and entry["value"] != "")
-                or (
-                    isinstance(entry.get("valueFrom"), dict)
-                    and bool(entry["valueFrom"])
-                )
+        # Kubernetes applies explicit env entries over envFrom entries.
+        # For duplicate names, the last explicit entry wins.
+        effective_env_entries = {}
+
+        for entry in additional_env_entries:
+            if (
+                isinstance(entry, dict)
+                and isinstance(entry.get("name"), str)
+                and entry["name"]
+            ):
+                effective_env_entries[entry["name"]] = entry
+
+        additional_env_names = set()
+        masked_env_names = set()
+
+        for env_name, entry in effective_env_entries.items():
+            has_value = isinstance(entry.get("value"), str) and entry["value"] != ""
+            has_value_from = isinstance(entry.get("valueFrom"), dict) and bool(
+                entry["valueFrom"]
             )
-        }
-        return name, revision, additional_env_names
+
+            if has_value or has_value_from:
+                additional_env_names.add(env_name)
+            else:
+                masked_env_names.add(env_name)
+
+        return name, revision, additional_env_names, masked_env_names
 
     def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
         """Resolve only the ConfigMap name for existing callers."""
@@ -390,7 +402,7 @@ class K8sBackend:
         replacement_secret_plan: EnvSecretPlan | None,
     ) -> None:
         """Reject upgrades that remove credentials still required by a preserved ConfigMap."""
-        config_map_name, requested_revision, additional_env_names = (
+        config_map_name, requested_revision, additional_env_names, masked_env_names = (
             self._resolve_config_map_settings(values)
         )
 
@@ -559,6 +571,9 @@ class K8sBackend:
         replacement_keys = (
             set(replacement_secret_plan.keys) if replacement_secret_plan else set()
         )
+
+        # Empty explicit env entries override matching envFrom Secret keys.
+        replacement_keys.difference_update(masked_env_names)
 
         missing = missing_preserved_env_secret_keys(
             required_env_names=required_env_names,

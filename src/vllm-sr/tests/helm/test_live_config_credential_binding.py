@@ -310,15 +310,17 @@ def test_preflight_uses_chart_default_config_revision(
 
 
 @pytest.mark.parametrize(
-    ("extra_env_entry", "expect_missing"),
+    ("extra_env_entry", "replacement_keys", "expect_missing"),
     [
         pytest.param(
             {"name": "OLD_PROVIDER_KEY", "value": "chart-default"},
+            {"NEW_PROVIDER_KEY"},
             False,
             id="non-empty-value",
         ),
         pytest.param(
             {"name": "OLD_PROVIDER_KEY", "value": ""},
+            {"NEW_PROVIDER_KEY"},
             True,
             id="empty-value",
         ),
@@ -332,8 +334,15 @@ def test_preflight_uses_chart_default_config_revision(
                     }
                 },
             },
+            {"NEW_PROVIDER_KEY"},
             False,
             id="value-from",
+        ),
+        pytest.param(
+            {"name": "OLD_PROVIDER_KEY", "value": ""},
+            {"OLD_PROVIDER_KEY"},
+            True,
+            id="empty-value-masks-replacement-secret",
         ),
     ],
 )
@@ -341,6 +350,7 @@ def test_preflight_recognizes_chart_default_extra_env(
     dependency_free_chart,
     monkeypatch,
     extra_env_entry,
+    replacement_keys,
     expect_missing,
 ):
     if shutil.which("helm") is None:
@@ -419,8 +429,8 @@ def test_preflight_recognizes_chart_default_extra_env(
         owner=RELEASE,
         name="vllm-sr-env-new",
         manifest="",
-        key_count=1,
-        keys=frozenset({"NEW_PROVIDER_KEY"}),
+        key_count=len(replacement_keys),
+        keys=frozenset(replacement_keys),
     )
 
     if expect_missing:

@@ -124,7 +124,7 @@ def credential_validation_backend(monkeypatch):
     def resolve_config_map_settings(values):
         config_map_values = values.get("configMap") or {}
         revision = str(config_map_values.get("applyValuesRevision") or "revision-1")
-        return "test-release-semantic-router-config", revision, set()
+        return "test-release-semantic-router-config", revision, set(), set()
 
     monkeypatch.setattr(
         backend,
