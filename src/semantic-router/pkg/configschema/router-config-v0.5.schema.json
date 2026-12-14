@@ -6030,6 +6030,9 @@
         "write_timeout": {
           "type": "integer"
         },
+        "failover_budget": {
+          "type": "integer"
+        },
         "tls_enabled": {
           "type": "boolean"
         },
