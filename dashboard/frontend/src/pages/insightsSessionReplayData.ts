@@ -26,6 +26,8 @@ const RECORD_FIELDS = [
   'timestamp',
   'request_id',
   'session_id',
+  'conversation_id',
+  'thread_id',
   'turn_index',
   'recipe',
   'decision',

@@ -49,14 +49,19 @@ import {
   stageIndexAt,
   stepStage,
 } from './insightsSessionReplaySchedule'
-import InsightsSessionReplayStrip from './InsightsSessionReplayStrip'
-import { segmentTrack } from './insightsSessionReplayVisuals'
+import {
+  ROLE_TEXT,
+  agentName,
+  memoryLane,
+  placeText,
+  stripLayout,
+} from './insightsSessionReplayConversations'
+import InsightsSessionReplayStrip, { ReplayRoleGlyph } from './InsightsSessionReplayStrip'
+import { STRIP_WINDOW, segmentTrack, stripWindowStart } from './insightsSessionReplayVisuals'
 
 export const REPLAY_SPEEDS = [0.5, 1, 2, 4] as const
 /** Requests read ahead of the one playing, so playback rarely waits. */
 const READ_AHEAD = 6
-
-const KIND_LABEL = { instruction: 'Instruction', tool: 'Tool turn', side: 'Side call' } as const
 
 const KEYS: [string, string][] = [
   ['Space', 'Play or pause'],
@@ -116,6 +121,17 @@ export default function InsightsSessionReplay({
   )
   const schedule = useMemo(() => buildSchedule(stages, reduced), [reduced, stages])
   const segments = useMemo(() => segmentTrack(requests, replay.records), [replay.records, requests])
+  const layout = useMemo(() => stripLayout(requests, replay.records), [replay.records, requests])
+  const from = stripWindowStart(index, requests.length)
+  const memory = useMemo(
+    () =>
+      memoryLane(
+        requests.slice(from, from + STRIP_WINDOW),
+        replay.records,
+        segments.slice(from, from + STRIP_WINDOW),
+      ),
+    [from, replay.records, requests, segments],
+  )
   const waterfall = useMemo(
     () =>
       STAGE_IDS.flatMap((id) => {
@@ -169,6 +185,11 @@ export default function InsightsSessionReplay({
     if (!requests.length) return
     replay.ensure(requests.slice(index, index + READ_AHEAD).map((one) => one.recordId))
   }, [index, replay, requests])
+
+  // The strip groups the requests in view by their records' conversations.
+  useEffect(() => {
+    replay.ensure(requests.slice(from, from + STRIP_WINDOW).map((one) => one.recordId))
+  }, [from, replay, requests])
 
   useEffect(() => {
     if (!autoplay || !requests.length) return
@@ -264,6 +285,7 @@ export default function InsightsSessionReplay({
   const atEnd = index >= last && stageIndex >= STAGE_IDS.length
   const recorded = Object.keys(record?.route_diagnostics?.stage_timings ?? {}).length > 0
   const call = request?.call
+  const mark = request ? layout.marks[request.index] : undefined
 
   return (
     <Card className="mb-5 scroll-mt-6 overflow-hidden" id="session-replay">
@@ -394,7 +416,9 @@ export default function InsightsSessionReplay({
             <>
               <InsightsSessionReplayStrip
                 requests={requests}
+                layout={layout}
                 segments={segments}
+                memory={memory}
                 current={index}
                 onSeek={(next) => {
                   setPlaying(false)
@@ -410,22 +434,19 @@ export default function InsightsSessionReplay({
                     Request {index + 1}
                     <span className="text-subtle-foreground"> / {requests.length}</span>
                   </span>
-                  <Badge
-                    size="sm"
-                    tone={
-                      request.kind === 'instruction'
-                        ? 'brand'
-                        : request.kind === 'tool'
-                          ? 'outline'
-                          : 'neutral'
-                    }
-                  >
-                    {KIND_LABEL[request.kind]}
-                  </Badge>
+                  {mark ? (
+                    <Badge size="sm" tone="outline" className="gap-1.5">
+                      <ReplayRoleGlyph role={mark.role} />
+                      {ROLE_TEXT[mark.role]}
+                    </Badge>
+                  ) : null}
+                  {mark ? (
+                    <span className="text-muted-foreground" data-replay-place>
+                      {placeText(mark, layout.marks)}
+                    </span>
+                  ) : null}
                   <span className="text-muted-foreground">
-                    {call.agent === 'main'
-                      ? 'Main agent'
-                      : call.agent.replace(/^subagent/, 'Subagent')}
+                    {agentName(call.agent)}
                     {call.agent_type ? ` · ${call.agent_type}` : ''}
                   </span>
                   <span className="font-mono text-[11.5px] tabular-nums text-subtle-foreground">
