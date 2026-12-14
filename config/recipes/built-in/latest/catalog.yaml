@@ -14517,6 +14517,451 @@ benchmarks:
     range:
     - 0
     - 1
+- id: djghosh/geneval@1.0.0
+  display_name: GenEval
+  domain: image_generation
+  source: https://github.com/djghosh/geneval
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published GenEval overall score using the source's documented compositional generation setup.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: hu-nlp/dpg-bench@1.0.0
+  display_name: DPG-Bench
+  domain: image_generation
+  source: https://github.com/Hu-NLP/DPG
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published DPG overall prompt-adherence score on the dense-prompt generation set.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: oneig-bench/oneig@1.0.0
+  display_name: OneIG-Bench
+  domain: image_generation
+  source: https://github.com/OneIG-Bench/OneIG-Bench
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Vendor-published OneIG-Bench English-track overall average across the five published dimensions.
+  - id: published-zh
+    display_name: Published Chinese
+    description: Vendor-published OneIG-Bench Chinese-track overall average across the five published dimensions.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: geng-longtext/longtext-bench@1.0.0
+  display_name: LongText-Bench
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Vendor-published LongText-Bench English long-form text rendering accuracy.
+  - id: published-zh
+    display_name: Published Chinese
+    description: Vendor-published LongText-Bench Chinese long-form text rendering accuracy.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: qwen/chineseword@1.0.0
+  display_name: ChineseWord
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published ChineseWord overall character rendering accuracy across the three difficulty tiers.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: textcraft/cvtg-2k@1.0.0
+  display_name: CVTG-2K
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published CVTG-2K average English word-accuracy across 2-5 region prompts.
+  metrics:
+  - id: word_accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: stepfun/gedit-bench@1.0.0
+  display_name: GEdit-Bench
+  domain: image_editing
+  source: https://github.com/stepfun-ai/Step1X-Edit
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Vendor-published GEdit-Bench English overall quality (G_O) with GPT-4.1 judging.
+  - id: published-cn
+    display_name: Published Chinese
+    description: Vendor-published GEdit-Bench Chinese overall quality (G_O) with GPT-4.1 judging.
+  metrics:
+  - id: g_o
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 10
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+  - id: g_sc
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 10
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+  - id: g_pq
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 10
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+- id: imgedit/imgedit@1.0.0
+  display_name: ImgEdit
+  domain: image_editing
+  source: https://github.com/PKU-YuanGroup/ImgEdit
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published ImgEdit overall average across the nine editing tasks.
+  metrics:
+  - id: overall
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 5
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 5
+- id: red/rededit-bench@1.0.0
+  display_name: REDEdit-Bench
+  domain: image_editing
+  source: https://github.com/FireRedTeam/FireRed-Image-Edit
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Published REDEdit-Bench English overall editing score from the FireRed comparison table.
+  - id: published-cn
+    display_name: Published Chinese
+    description: Published REDEdit-Bench Chinese overall editing score from the FireRed comparison table.
+  metrics:
+  - id: overall
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 5
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 5
+- id: hongzhuyi/vdebench@1.0.0
+  display_name: VDEBench
+  domain: image_editing
+  source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  default_profile: published-local
+  profiles:
+  - id: published-local
+    display_name: Published local view
+    description: Community-published VDEBench local-view overall score with PaddleOCR-VL judging.
+  - id: published-global
+    display_name: Published global view
+    description: Community-published VDEBench global-view overall score with PaddleOCR-VL judging.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: geditbench/geditbench-v2@1.0.0
+  display_name: GEditBench v2
+  domain: image_editing
+  source: https://arxiv.org/abs/2603.28547
+  default_profile: published-overall
+  profiles:
+  - id: published-overall
+    display_name: Published overall
+    description: Published GEditBench v2 overall Elo from the OpenEdit pairwise leaderboard.
+  metrics:
+  - id: elo
+    unit: elo
+    direction: higher_is_better
+    range:
+    - -3000
+    - 3000
+    normalization:
+      type: linear_clamp
+      min: 800
+      max: 1400
+- id: llair/daily-omni@1.0.0
+  display_name: Daily-Omni
+  domain: omni_multimodal
+  source: https://github.com/Lliar-liar/Daily-Omni
+  default_profile: published-av
+  profiles:
+  - id: published-av
+    display_name: Published audiovisual
+    description: Published Daily-Omni average accuracy with both visual and audio inputs.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: worldsense/worldsense@1.0.0
+  display_name: WorldSense
+  domain: omni_multimodal
+  source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published WorldSense audiovisual understanding accuracy.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: mmstar/mmstar@1.0.0
+  display_name: MMStar
+  domain: visual_reasoning
+  source: https://github.com/MMStar-Benchmark/MMStar
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published MMStar accuracy on the vision question-answering set.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: hallusionlab/hallusion-bench@1.0.0
+  display_name: HallusionBench
+  domain: visual_reasoning
+  source: https://github.com/HallusionLab/HallusionBench
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published HallusionBench accuracy on visual hallucination questions.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: video-mme/video-mme@1.0.0
+  display_name: Video-MME
+  domain: video_understanding
+  source: https://github.com/BradyFU/Video-MME
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published Video-MME accuracy on the video understanding set.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: bytedance/seed-tts-eval@1.0.0
+  display_name: Seed-TTS Eval
+  domain: speech_generation
+  source: https://github.com/BytedanceSpeech/seed-tts-eval
+  default_profile: published-zero-shot
+  profiles:
+  - id: published-zero-shot
+    display_name: Published zero-shot
+    description: Published Seed-TTS test-set content consistency without voice cloning, as reported on the Open TTS Leaderboard.
+  metrics:
+  - id: wer_en
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+  - id: cer_zh
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: huggingface/open-tts-leaderboard@1.0.0
+  display_name: Open TTS Leaderboard
+  domain: speech_generation
+  source: https://huggingface.co/spaces/TTS-AGI/TTS-Arena
+  default_profile: published-overall
+  profiles:
+  - id: published-overall
+    display_name: Published overall
+    description: Published overall transcription error rate on Hugging Face Open TTS Leaderboard Seed-TTS-Eval aggregation.
+  metrics:
+  - id: wer
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: instructttseval/instructttseval@1.0.0
+  display_name: InstructTTSEval
+  domain: speech_generation
+  source: https://arxiv.org/abs/2506.16381
+  default_profile: published-target-speaker
+  profiles:
+  - id: published-target-speaker
+    display_name: Published target speaker
+    description: Vendor-published InstructTTSEval target-speaker instruction-following scores.
+  metrics:
+  - id: aps_zh
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: dsd_zh
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: rp_zh
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: aps_en
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: dsd_en
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: rp_en
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: minimax/tts-multilingual@1.0.0
+  display_name: TTS Multilingual
+  domain: speech_generation
+  source: https://arxiv.org/abs/2601.15621
+  default_profile: published-target-speaker
+  profiles:
+  - id: published-target-speaker
+    display_name: Published target speaker
+    description: Vendor-published average content-consistency WER across the ten-language target-speaker multilingual set.
+  metrics:
+  - id: wer
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: qwen/long-speech-eval@1.0.0
+  display_name: Long Speech Eval
+  domain: speech_generation
+  source: https://arxiv.org/abs/2601.15621
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published long-form speech content consistency on the Qwen3-TTS long-speech evaluation set.
+  metrics:
+  - id: wer_zh
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+  - id: wer_en
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: voicebench/voicebench@1.0.0
+  display_name: VoiceBench
+  domain: audio_understanding
+  source: https://github.com/MatthewCYM/VoiceBench
+  default_profile: published-overall
+  profiles:
+  - id: published-overall
+    display_name: Published overall
+    description: Vendor-published VoiceBench overall accuracy across the published spoken-instruction suite.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
 evaluations:
 - id: independent/ai21-jamba2-mini-careqa-medmarks-v1@1.0.0
   model: ai21/jamba2-mini
@@ -42770,6 +43215,492 @@ evaluations:
     verification: imported
     source: https://artificialanalysis.ai/models/qwen3-30b-a3b-2507-reasoning
     redistributable: true
+- id: qwen/qwen-image-model-card-geneval@1.0.0
+  model: qwen/qwen-image
+  benchmark: djghosh/geneval@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.87
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-dpg-bench@1.0.0
+  model: qwen/qwen-image
+  benchmark: hu-nlp/dpg-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.8832
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-oneig-en@1.0.0
+  model: qwen/qwen-image
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.539
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-oneig-zh@1.0.0
+  model: qwen/qwen-image
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.548
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-longtext-en@1.0.0
+  model: qwen/qwen-image
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    accuracy: 0.943
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-longtext-zh@1.0.0
+  model: qwen/qwen-image
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    accuracy: 0.946
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-chineseword@1.0.0
+  model: qwen/qwen-image
+  benchmark: qwen/chineseword@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.583
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-cvtg-2k@1.0.0
+  model: qwen/qwen-image
+  benchmark: textcraft/cvtg-2k@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    word_accuracy: 0.8288
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: independent/qwen-image-edit-2511-gedit-en@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    g_o: 7.877
+    g_sc: 8.297
+    g_pq: 8.202
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-gedit-cn@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-cn
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    g_o: 7.819
+    g_sc: 8.252
+    g_pq: 8.134
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-imgedit@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: imgedit/imgedit@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 4.51
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-rededit-en@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: red/rededit-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 4.23
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-rededit-cn@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: red/rededit-bench@1.0.0
+  benchmark_profile: published-cn
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 4.18
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-vdebench-local@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: hongzhuyi/vdebench@1.0.0
+  benchmark_profile: published-local
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 0.66
+  status: available
+  observed_at: '2026-11-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    redistributable: true
+- id: independent/qwen-image-edit-2511-vdebench-global@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: hongzhuyi/vdebench@1.0.0
+  benchmark_profile: published-global
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 0.7
+  status: available
+  observed_at: '2026-11-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    redistributable: true
+- id: independent/qwen-image-edit-2511-geditbench-v2@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: geditbench/geditbench-v2@1.0.0
+  benchmark_profile: published-overall
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    elo: 1038
+  status: available
+  observed_at: '2026-03-26'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/abs/2603.28547
+    redistributable: true
+- id: independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B-Instruct
+    source_model_slug: qwen3-omni-30b-a3b-instruct
+    run_kind: independent
+  metrics:
+    accuracy: 0.7185
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-worldsense@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.54
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-mmstar@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.685
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-hallusion-bench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: hallusionlab/hallusion-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.597
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-video-mme@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.705
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-voicebench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: voicebench/voicebench@1.0.0
+  benchmark_profile: published-overall
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    overall: 0.855
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: bytedance/seed-tts-eval@1.0.0
+  benchmark_profile: published-zero-shot
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+    setting: without_voice_cloning
+  metrics:
+    wer_en: 0.0094
+    cer_zh: 0.0085
+  status: available
+  observed_at: '2026-01-23'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/seed-tts-eval/
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-open-tts@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: huggingface/open-tts-leaderboard@1.0.0
+  benchmark_profile: published-overall
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+    setting: without_voice_cloning
+  metrics:
+    wer: 0.009
+  status: available
+  observed_at: '2026-01-23'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/seed-tts-eval/
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-instructttseval@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: instructttseval/instructttseval@1.0.0
+  benchmark_profile: published-target-speaker
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+  metrics:
+    aps_zh: 0.83
+    dsd_zh: 0.778
+    rp_zh: 0.612
+    aps_en: 0.773
+    dsd_en: 0.771
+    rp_en: 0.637
+  status: available
+  observed_at: '2026-01-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2601.15621
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-multilingual@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: minimax/tts-multilingual@1.0.0
+  benchmark_profile: published-target-speaker
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+  metrics:
+    wer: 0.023412
+  status: available
+  observed_at: '2026-01-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2601.15621
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-long-speech@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: qwen/long-speech-eval@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+  metrics:
+    wer_zh: 0.02356
+    wer_en: 0.02812
+  status: available
+  observed_at: '2026-01-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2601.15621
+    redistributable: true
 - id: reflection/beam-1.0-model-card-deep-swe@1.0.0
   model: reflection/beam-1.0
   benchmark: datacurve/deep-swe@1.1.0
@@ -49169,6 +50100,109 @@ indices:
     weight: 0.2
     normalization:
       type: identity
+- id: vllm-sr/t2i@1.0.0
+  display_name: Text-to-Image
+  description: Text-to-image generation quality measured by GenEval and DPG-Bench.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    image_generation: 1.0
+  components:
+  - benchmark: djghosh/geneval@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    weight: 0.5
+    normalization:
+      type: identity
+  - benchmark: hu-nlp/dpg-bench@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    weight: 0.5
+    normalization:
+      type: identity
+- id: vllm-sr/image-edit@1.0.0
+  display_name: Image Edit
+  description: Instruction-guided image editing quality measured by GEdit-Bench overall score.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    image_editing: 1.0
+  components:
+  - benchmark: stepfun/gedit-bench@1.0.0
+    metric: g_o
+    benchmark_profiles:
+    - published-en
+    weight: 1.0
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+- id: vllm-sr/omni-chat@1.0.0
+  display_name: Omni Chat
+  description: Omni multimodal audiovisual understanding measured by Daily-Omni and WorldSense.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    omni_multimodal: 1.0
+  components:
+  - benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    weight: 0.6
+    normalization:
+      type: identity
+  - benchmark: worldsense/worldsense@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-standard
+    weight: 0.4
+    normalization:
+      type: identity
+- id: vllm-sr/tts@1.0.0
+  display_name: Text-to-Speech
+  description: Speech content consistency measured by Seed-TTS Eval English WER and Chinese CER.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    speech_generation: 1.0
+  components:
+  - benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: wer_en
+    benchmark_profiles:
+    - published-zero-shot
+    weight: 0.5
+    normalization:
+      type: one_minus
+  - benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: cer_zh
+    benchmark_profiles:
+    - published-zero-shot
+    weight: 0.5
+    normalization:
+      type: one_minus
 index_results:
 - model: ai21/jamba-reasoning-3b
   reasoning_effort: enabled
@@ -58748,6 +59782,122 @@ index_results:
   - independent/qwen3-30b-a3b-2507-reasoning-terminalbench-v2-1@1.0.0
   - mmlu-pro-leaderboard/qwen3-30b-a3b-thinking-2507@1.0.0
   - qwen/qwen3-30b-thinking-2507-livecodebench-v6@1.0.0
+- model: qwen/qwen-image
+  reasoning_effort: default
+  index: vllm-sr/t2i@1.0.0
+  status: available
+  score: 87.66000000000001
+  coverage: 1.0
+  components:
+  - weight: 0.5
+    status: available
+    value: 0.87
+    normalized: 0.87
+    benchmark: djghosh/geneval@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    evaluation: qwen/qwen-image-model-card-geneval@1.0.0
+    benchmark_profile: published-standard
+  - weight: 0.5
+    status: available
+    value: 0.8832
+    normalized: 0.8832
+    benchmark: hu-nlp/dpg-bench@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    evaluation: qwen/qwen-image-model-card-dpg-bench@1.0.0
+    benchmark_profile: published-standard
+  provenance:
+  - qwen/qwen-image-model-card-dpg-bench@1.0.0
+  - qwen/qwen-image-model-card-geneval@1.0.0
+  domains:
+    image_generation: 87.66000000000001
+- model: qwen/qwen-image-edit-2511
+  reasoning_effort: default
+  index: vllm-sr/image-edit@1.0.0
+  status: available
+  score: 78.77
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 7.877
+    normalized: 0.7877
+    benchmark: stepfun/gedit-bench@1.0.0
+    metric: g_o
+    benchmark_profiles:
+    - published-en
+    evaluation: independent/qwen-image-edit-2511-gedit-en@1.0.0
+    benchmark_profile: published-en
+  provenance:
+  - independent/qwen-image-edit-2511-gedit-en@1.0.0
+  domains:
+    image_editing: 78.77
+- model: qwen/qwen3-omni-30b-a3b-instruct
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 64.71000000000001
+  coverage: 1.0
+  components:
+  - weight: 0.6
+    status: available
+    value: 0.7185
+    normalized: 0.7185
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0
+    benchmark_profile: published-av
+  - weight: 0.4
+    status: available
+    value: 0.54
+    normalized: 0.54
+    benchmark: worldsense/worldsense@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-standard
+    evaluation: qwen/qwen3-omni-30b-a3b-instruct-worldsense@1.0.0
+    benchmark_profile: published-standard
+  provenance:
+  - independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0
+  - qwen/qwen3-omni-30b-a3b-instruct-worldsense@1.0.0
+  domains:
+    omni_multimodal: 64.71000000000001
+- model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  reasoning_effort: default
+  index: vllm-sr/tts@1.0.0
+  status: available
+  score: 99.105
+  coverage: 1.0
+  components:
+  - weight: 0.5
+    status: available
+    value: 0.0094
+    normalized: 0.9906
+    benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: wer_en
+    benchmark_profiles:
+    - published-zero-shot
+    evaluation: independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+    benchmark_profile: published-zero-shot
+  - weight: 0.5
+    status: available
+    value: 0.0085
+    normalized: 0.9915
+    benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: cer_zh
+    benchmark_profiles:
+    - published-zero-shot
+    evaluation: independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+    benchmark_profile: published-zero-shot
+  provenance:
+  - independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+  domains:
+    speech_generation: 99.105
 - model: reflection/beam-1.0
   reasoning_effort: max
   index: vllm-sr/agentic@1.0.0

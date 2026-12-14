@@ -371,10 +371,30 @@ Virtual MoM roles also publish an advisory `recommended_pool` of catalog model
 IDs. That list is reference material for operators; it does not replace
 signal matching or force those models into a deployment.
 
-Published Artificial Analysis and other evaluation records in the catalog still
-inform text-model quality evidence. Multimodal cards above are declared with
-capabilities and tags first; add evaluation rows when a public benchmark record
-is admitted under the same catalog rules.
+Published evaluation records feed capability indices the same way text models
+use Intelligence. For Omni and other multimodal pools, point
+`multi_factor.quality.index` at the matching catalog index:
+
+| Pool tag | Quality index |
+| --- | --- |
+| `t2i` | `vllm-sr/t2i@1.0.0` |
+| `image_edit` | `vllm-sr/image-edit@1.0.0` |
+| `omni-chat` | `vllm-sr/omni-chat@1.0.0` |
+| `tts` | `vllm-sr/tts@1.0.0` |
+
+```yaml
+algorithm:
+  type: multi_factor
+  multi_factor:
+    quality:
+      index: vllm-sr/t2i@1.0.0
+      on_missing: exclude
+    weights:
+      quality: 0.5
+      latency: 0.2
+      cost: 0.15
+      load: 0.15
+```
 
 ## Override only operator-owned metadata
 
