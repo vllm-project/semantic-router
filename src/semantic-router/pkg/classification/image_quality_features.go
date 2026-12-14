@@ -541,7 +541,7 @@ func featureBlockNoise(tile featureTile, bx, by int) (float64, bool) {
 	if clipped > 16 {
 		return 0, false
 	}
-	var mask, xx, yy, xy, mx, my float64
+	var mask, wideMask, xx, yy, xy, mx, my float64
 	g := tile.gray
 	for y := by + 1; y < by+7; y++ {
 		for x := bx + 1; x < bx+7; x++ {
@@ -549,9 +549,15 @@ func featureBlockNoise(tile featureTile, bx, by int) (float64, bool) {
 			mask += math.Abs(4*g[i] - 2*(g[i-1]+g[i+1]+g[i-w]+g[i+w]) + g[i-w-1] + g[i-w+1] + g[i+w-1] + g[i+w+1])
 			dx, dy := (g[i+1]-g[i-1])/2, (g[i+w]-g[i-w])/2
 			xx, yy, xy, mx, my = xx+dx*dx, yy+dy*dy, xy+dx*dy, mx+dx, my+dy
+			// The same mask with its taps two pixels apart reaches the
+			// block's edge from the 4×4 centres.
+			if x >= bx+2 && x < bx+6 && y >= by+2 && y < by+6 {
+				wideMask += math.Abs(4*g[i] - 2*(g[i-2]+g[i+2]+g[i-2*w]+g[i+2*w]) + g[i-2*w-2] + g[i-2*w+2] + g[i+2*w-2] + g[i+2*w+2])
+			}
 		}
 	}
 	sigma := math.Sqrt(math.Pi/2) / (6 * 36) * mask
+	wide := math.Sqrt(math.Pi/2) / (6 * 16) * wideMask
 
 	// The gradients' covariance, without the mean gradient that a plane adds.
 	// Noise of level sigma spreads it evenly at about sigma²/2; edges, strokes
@@ -560,7 +566,11 @@ func featureBlockNoise(tile featureTile, bx, by int) (float64, bool) {
 	xx, yy, xy = xx/36-mx*mx/1296, yy/36-my*my/1296, xy/36-mx*my/1296
 	mid, spread := (xx+yy)/2, math.Hypot((xx-yy)/2, xy)
 	strongest, weakest := mid+spread, mid-spread
-	return sigma, strongest <= 16 || 4*weakest >= strongest && strongest <= 2*sigma*sigma
+	// Grain is white, so the two tap spacings agree on it. A pattern that
+	// repeats every pixel or two, such as a checkerboard or a dot screen,
+	// responds to them very differently.
+	return sigma, (strongest <= 16 || 4*weakest >= strongest && strongest <= 2*sigma*sigma) &&
+		wide <= 2*sigma+1 && sigma <= 2*wide+1
 }
 
 // addFeatureBlockLines adds the mean step across each line of a tile, between

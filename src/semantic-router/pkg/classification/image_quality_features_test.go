@@ -128,6 +128,17 @@ func fixtureTransposed(pixel func(int, int) float64) func(int, int) float64 {
 	return func(x, y int) float64 { return pixel(y, x) }
 }
 
+// fixtureTones draws ink where at holds and paper elsewhere. Neither tone is
+// pure black or white, so no block is skipped as clipped.
+func fixtureTones(at func(x, y int) bool) func(int, int) float64 {
+	return func(x, y int) float64 {
+		if at(x, y) {
+			return 40
+		}
+		return 200
+	}
+}
+
 // fixtureWords puts one short word, 20 × 10 pixels of ink in a 40 × 10 box,
 // in each 256-pixel square of a page.
 func fixtureWords(x, y int) float64 {
@@ -281,6 +292,8 @@ func TestImageQualityFeatureScoresRiseWithTheirProperty(t *testing.T) {
 		// foreground even though it is the larger class.
 		{"sparsity of a growing mark", featureSparsity, fixtureURL(t, 256, 256, 0, fixtureRect(224, 0, 255)), fixtureURL(t, 256, 256, 0, fixtureRect(170, 0, 255))},
 		{"noise", featureNoise, fixtureURL(t, 256, 256, 0, fixtureNoise(4)), fixtureURL(t, 256, 256, 0, fixtureNoise(12))},
+		// Nine whole 8×8 blocks, every one of them needed.
+		{"noise on the smallest image", featureNoise, fixtureURL(t, 24, 24, 0, fixtureNoise(4)), fixtureURL(t, 24, 24, 0, fixtureNoise(12))},
 		// Strong grain clips some pixels of every block on bright paper.
 		// Only the smooth half shows noise; the hatching beside it has none.
 		{"noise beside texture", featureNoise, fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureHatching, fixtureFlat(128))), fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureHatching, fixtureNoise(8)))},
@@ -388,8 +401,6 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 		{"light mark on a dark page", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return 255 - fixtureSquare(32)(x, y) }), featureSparsity, 1 - 2./64},
 		{"dark square on a light page", fixtureURL(t, 256, 256, 0, fixtureRect(170, 0, 255)), featureSparsity, 1 - 2*170.*170/256/256},
 		{"light square on a dark page", fixtureURL(t, 256, 256, 0, fixtureRect(170, 200, 60)), featureSparsity, 1 - 2*170.*170/256/256},
-		// Immerkær's mask responds with 16 times a one-pixel checkerboard's amplitude.
-		{"checkerboard of ±3", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return float64(125 + (x+y)%2*6) }), featureNoise, math.Sqrt(math.Pi/2) / 6 * 16 * 3 / 16},
 		{"8 pixel mosaic", fixtureURL(t, 256, 256, 0, fixtureMosaic), featureBlockArtifacts, 1},
 		// A highlight smaller than a cell scores its share of one.
 		{"small spot", fixtureURL(t, 256, 256, 0, fixtureSpotAt(144, 144, 12, 60)), featureGlare, math.Pi * 12 * 12 / 1024},
@@ -432,6 +443,12 @@ func TestImageQualityFeaturesWithoutEnoughEvidence(t *testing.T) {
 		// Dots vary in every direction, like noise, but far more than their
 		// Immerkær estimate explains.
 		{"clean dots have no smooth region", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return float64(60 + 140*min(1, x%4/2+y%4/2)) }), featureNoise},
+		// Fine patterns respond to Immerkær's mask like strong grain, but they
+		// repeat instead of varying at random.
+		{"one-pixel checkerboard has no smooth region", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x+y)%2 == 0 })), featureNoise},
+		{"faint one-pixel checkerboard has no smooth region", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return float64(125 + (x+y)%2*6) }), featureNoise},
+		{"dot screen has no smooth region", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return x%2 == 0 && y%2 == 0 })), featureNoise},
+		{"two-pixel checkerboard has no smooth region", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/2+y/2)%2 == 0 })), featureNoise},
 		{"clipped image hides noise", fixtureURL(t, 256, 256, 0, fixtureStripes), featureNoise},
 		{"too few blocks for noise", tiny, featureNoise},
 		{"too few unclipped blocks", fixtureURL(t, 256, 256, 0, fixturePatch(fixtureNoise(8))), featureNoise},

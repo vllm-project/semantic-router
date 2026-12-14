@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -117,6 +119,42 @@ func TestImageFeatureRoutingKeepsRuledPagesMarked(t *testing.T) {
 		{"blank page", [][]string{{imageRoutingPageURL(t, 256, func(int, int) uint8 { return 230 })}}, "general-large", "blank-page", on},
 		{"ruled page", [][]string{{imageRoutingRuledURL(t, 2048, 256, 0)}}, "general-small", "marked-page", on},
 		{"ruled page one row lower", [][]string{{imageRoutingRuledURL(t, 2048, 256, 1)}}, "general-small", "marked-page", on},
+	})
+}
+
+const noiseRoutingRecipe = `
+    projections:
+      scores:
+        - name: noise-score
+          method: weighted_sum
+          inputs: [{type: image_features, name: noise, weight: 1, value_source: raw}]
+      mappings:
+        - name: noise-band
+          source: noise-score
+          outputs: [{name: noisy, gte: 0.5}, {name: clean, lt: 0.5}]
+`
+
+// A fine checkerboard repeats rather than varying at random, and it has no
+// smooth region, so noise is unknown and the image fallback decides.
+func TestImageFeatureRoutingSendsFinePatternsToTheFallback(t *testing.T) {
+	on, _ := imageFeatureRecorders(t, noiseRoutingRecipe, `
+      - name: noisy-scan
+        priority: 70
+        rules: {type: projection, name: noisy, on_unknown: no_match}
+        modelRefs: [{model: general-large}]
+      - name: clean-scan
+        priority: 60
+        rules: {type: projection, name: clean, on_unknown: no_match}
+        modelRefs: [{model: general-small}]
+`)
+	grain := rand.New(rand.NewPCG(8132, 24))
+	runImageRoutingCases(t, []imageRoutingCase{
+		{"grainy page", [][]string{{imageRoutingPageURL(t, 256, func(int, int) uint8 {
+			return uint8(min(255, max(0, math.Round(128+24*grain.NormFloat64()))))
+		})}}, "general-large", "noisy-scan", on},
+		{"plain page", [][]string{{imageRoutingPageURL(t, 256, func(int, int) uint8 { return 128 })}}, "general-small", "clean-scan", on},
+		{"one-pixel checkerboard", [][]string{{imageRoutingPageURL(t, 256, func(x, y int) uint8 { return uint8(40 + 160*((x+y)%2)) })}},
+			"general-small", "image-fallback", on},
 	})
 }
 
