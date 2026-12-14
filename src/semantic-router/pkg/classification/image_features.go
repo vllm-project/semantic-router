@@ -117,7 +117,7 @@ func measureImageFeatures(ctx context.Context, im image.Image) (imageFeatures, b
 	if side := max(w, h); side > featureImageSide {
 		w, h = max(3, w*featureImageSide/side), max(3, h*featureImageSide/side)
 	}
-	grid := newFeatureGrid(w, h)
+	grid := newFeatureGrid(w, h, b.Dx(), b.Dy())
 	gray, ok := averageFeaturePixels(ctx, im, b, w, h, grid)
 	if !ok {
 		return imageFeatures{}, false
@@ -179,9 +179,6 @@ func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle
 		for x := range row {
 			row[x] /= float64((xBounds[x+1] - xBounds[x]) * (y1 - y0))
 		}
-	}
-	if grid != nil {
-		grid.addBorders(grayAt, b, xBounds, h)
 	}
 	return gray, true
 }

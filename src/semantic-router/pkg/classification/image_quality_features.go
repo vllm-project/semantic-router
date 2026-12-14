@@ -23,75 +23,87 @@ const (
 type featureGrid struct {
 	gx, gy int
 	hists  [][256]int
-	// borders counts the first column of the cell to the right and the first
-	// row of the cell below, so a step along a cell border still marks a cell.
-	borders [][256]int
+	// side is the full-resolution length of a cell's shorter side.
+	side int
 }
 
-func newFeatureGrid(w, h int) *featureGrid {
+// newFeatureGrid lays the cells over a w×h reduction of an image of
+// width×height pixels.
+func newFeatureGrid(w, h, width, height int) *featureGrid {
 	gx, gy := max(1, min(8, w/4)), max(1, min(8, h/4))
-	return &featureGrid{gx: gx, gy: gy, hists: make([][256]int, gx*gy), borders: make([][256]int, gx*gy)}
+	return &featureGrid{gx: gx, gy: gy, hists: make([][256]int, gx*gy), side: max(1, min(width/gx, height/gy))}
 }
 
-// addBorders reads the pixels just past each cell's right and bottom edges.
-// b and xBounds give the boxes of the reduced image, which has h rows.
-func (g *featureGrid) addBorders(grayAt func(int, int) float64, b image.Rectangle, xBounds []int, h int) {
-	w := len(xBounds) - 1
-	xs, ys := make([]int, g.gx+1), make([]int, g.gy+1)
-	for cx := range xs {
-		xs[cx] = xBounds[(cx*w+g.gx-1)/g.gx]
-	}
-	for cy := range ys {
-		ys[cy] = b.Min.Y + (cy*h+g.gy-1)/g.gy*b.Dy()/h
-	}
-	for cy := range g.gy {
-		for cx := range g.gx {
-			border := &g.borders[cy*g.gx+cx]
-			for sy := ys[cy]; cx+1 < g.gx && sy < ys[cy+1]; sy++ {
-				border[featureGrayBin(grayAt(xs[cx+1], sy))]++
-			}
-			for sx := xs[cx]; cy+1 < g.gy && sx < xs[cx+1]; sx++ {
-				border[featureGrayBin(grayAt(sx, ys[cy+1]))]++
-			}
-		}
-	}
-}
-
-// cells summarizes each cell from its histogram and its border.
+// cells summarizes each cell from its histogram.
 func (g *featureGrid) cells() []featureCell {
 	cells := make([]featureCell, len(g.hists))
 	for i := range g.hists {
-		hist, border := &g.hists[i], &g.borders[i]
+		hist := &g.hists[i]
 		var cell featureCell
-		for bin := range hist {
-			cell.count += hist[bin]
-			cell.seen += hist[bin] + border[bin]
+		for _, count := range hist {
+			cell.count += count
 		}
 		median := featureHistogramRank(hist, cell.count, .5)
-		cell.median, cell.far = float64(median), cell.seen
-		for bin := max(0, median-featureUniformRange); bin <= min(255, median+featureUniformRange); bin++ {
-			cell.near += hist[bin]
-			cell.far -= hist[bin] + border[bin]
+		cell.median = float64(median)
+		cell.near = featureCountWithin(hist, median, featureUniformRange)
+
+		// Grain spreads a plain cell's pixels around its median, and the
+		// median absolute deviation gives its level whatever marks the cell
+		// holds. Grain all but never reaches four standard deviations.
+		deviation, within := 0, hist[median]
+		for 2*within < cell.count {
+			deviation++
+			if median >= deviation {
+				within += hist[median-deviation]
+			}
+			if median+deviation <= 255 {
+				within += hist[median+deviation]
+			}
 		}
+		reach := max(featureUniformRange, int(4*1.4826*float64(deviation)))
+		cell.marked = 200*(cell.count-cell.near) > cell.count || 4*(cell.count-featureCountWithin(hist, median, reach)) >= g.side
 		for _, count := range hist[250:] {
 			cell.clip += count
 		}
 		cells[i] = cell
 	}
+	// An edge between two plain cells of different grays lies in neither; it
+	// marks the cell right of or below it.
+	plain := make([]bool, len(cells))
+	for i := range cells {
+		plain[i] = !cells[i].marked
+	}
+	edge := func(i, j int) bool {
+		return plain[i] && plain[j] && math.Abs(cells[i].median-cells[j].median) > 2*featureUniformRange
+	}
+	for i := range cells {
+		if x, y := i%g.gx, i/g.gx; x > 0 && edge(i, i-1) || y > 0 && edge(i, i-g.gx) {
+			cells[i].marked = true
+		}
+	}
 	return cells
 }
 
-// featureCell summarizes one cell of the grid: its pixels near the median,
-// clipped, and, with its border, further from the median than
-// featureUniformRange.
-type featureCell struct {
-	median                       float64
-	count, near, clip, far, seen int
+// featureCountWithin counts the pixels of hist at most reach gray levels from
+// bin.
+func featureCountWithin(hist *[256]int, bin, reach int) int {
+	n := 0
+	for _, count := range hist[max(0, bin-reach):min(256, bin+reach+1)] {
+		n += count
+	}
+	return n
 }
 
-// uniform allows one pixel in 200 off the median, so light grain does not
-// mark a plain cell but a faint rule across it does.
-func (c *featureCell) uniform() bool { return 200*c.far <= c.seen }
+// featureCell summarizes one cell of the grid: its pixels, those within
+// featureUniformRange of the median and those clipped, and whether it holds a
+// mark. More than one pixel in 200 off the median marks a cell, and so do
+// pixels beyond its grain as many as a quarter of the cell's side, as one thin
+// rule across a large cell is.
+type featureCell struct {
+	median            float64
+	count, near, clip int
+	marked            bool
+}
 
 // featureTile is a full-resolution region at x0, y0 in the image.
 type featureTile struct {
@@ -266,13 +278,13 @@ func measureSkew(features *imageFeatures, gray []float64, w, h int) {
 
 func measureGrid(features *imageFeatures, grid *featureGrid, gray []float64, w, h int) {
 	cells := grid.cells()
-	uniform := 0
+	plain := 0
 	for _, cell := range cells {
-		if cell.uniform() {
-			uniform++
+		if !cell.marked {
+			plain++
 		}
 	}
-	features.set(featureBlankness, float64(uniform)/float64(len(cells)))
+	features.set(featureBlankness, float64(plain)/float64(len(cells)))
 	if lit, ok := measureLighting(cells, grid.gx, grid.gy); ok {
 		features.set(featureUnevenLighting, lit)
 	}

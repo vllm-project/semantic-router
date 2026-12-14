@@ -113,14 +113,28 @@ func fixtureShift(pixel func(int, int) float64, dx, dy int) func(int, int) float
 	return func(x, y int) float64 { return pixel(x-dx, y-dy) }
 }
 
-// fixtureRuled draws a dark rule on every 16th row, starting at row.
-func fixtureRuled(row int) func(int, int) float64 {
+// fixtureRuled draws a dark rule on every pitch-th row, starting at row.
+func fixtureRuled(pitch, row int) func(int, int) float64 {
 	return func(_, y int) float64 {
-		if y%16 == row {
+		if y%pitch == row {
 			return 40
 		}
 		return 230
 	}
+}
+
+// fixtureTransposed swaps a pattern's rows and columns.
+func fixtureTransposed(pixel func(int, int) float64) func(int, int) float64 {
+	return func(x, y int) float64 { return pixel(y, x) }
+}
+
+// fixtureWords puts one short word, 20 × 10 pixels of ink in a 40 × 10 box,
+// in each 256-pixel square of a page.
+func fixtureWords(x, y int) float64 {
+	if x%256 >= 108 && x%256 < 148 && y%256 >= 123 && y%256 < 133 && x%4 < 2 {
+		return 40
+	}
+	return 230
 }
 
 // fixtureFaintRules draws a light gray rule on every 16th row of white paper.
@@ -309,6 +323,16 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 		{"stripes have no blank cells", fixtureURL(t, 256, 256, 0, fixtureStripes), featureBlankness, 0},
 		// One rule across each 32-pixel cell is 3% of its pixels.
 		{"one faint rule per cell is a mark", fixtureURL(t, 256, 256, 0, func(_, y int) float64 { return float64(255 - 55*(1-min(1, (y+16)%32))) }), featureBlankness, 0},
+		// In a 256-pixel cell, one rule or one word is under 1% of the pixels.
+		{"a rule across each cell of a large page is a mark", fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 1)), featureBlankness, 0},
+		{"a word in each cell of a large page is a mark", fixtureURL(t, 2048, 2048, 0, fixtureWords), featureBlankness, 0},
+		// A full stop is 6 of a 32-pixel cell's 1024 pixels.
+		{"a dot in each cell is a mark", fixtureURL(t, 256, 256, 0, func(x, y int) float64 {
+			if x%32 >= 15 && x%32 < 18 && y%32 >= 15 && y%32 < 17 {
+				return 40
+			}
+			return 230
+		}), featureBlankness, 0},
 		{"large image is not small", fixtureURL(t, 384, 400, 0, fixtureStripes), featureSmallDimensions, 0},
 		{"black and white is full contrast", fixtureURL(t, 256, 256, 0, fixtureStripes), featureLowContrast, 0},
 		{"one dark mark is full contrast", fixtureURL(t, 256, 256, 0, fixtureSquare(16)), featureLowContrast, 0},
@@ -346,6 +370,17 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 		{"45 degrees is the most skew", fixtureURL(t, 256, 256, 0, fixtureRamp(45)), featureSkew, 1},
 		{"flat image is blank", fixtureURL(t, 256, 256, 0, fixtureFlat(200)), featureBlankness, 1},
 		{"light grain leaves a page blank", fixtureURL(t, 256, 256, 0, fixtureNoise(5)), featureBlankness, 1},
+		// The grain's cells are marked already; the paper beside them is plain.
+		{"paper beside a grainy half stays blank", fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureNoise(30), fixtureFlat(230))), featureBlankness, .5},
+		{"faint speckle leaves paper blank", fixtureURL(t, 256, 256, 0, func(x, y int) float64 {
+			if (x*7919+y*104729)%10 == 0 {
+				return 222
+			}
+			return 230
+		}), featureBlankness, 1},
+		// Grain of 5.5 puts 1 pixel in 370 more than 16 levels from the
+		// median, so only its own spread keeps a large cell plain.
+		{"light grain leaves a large page blank", fixtureURL(t, 1400, 1400, 0, fixtureNoise(5.5)), featureBlankness, 1},
 		{"96 pixel side", fixtureURL(t, 96, 400, 0, fixtureStripes), featureSmallDimensions, .75},
 		{"40 gray levels", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return 150 + fixtureStripes(x, y)*40/255 }), featureLowContrast, 1 - 40./255},
 		{"flat image is all low contrast", fixtureURL(t, 256, 256, 0, fixtureFlat(128)), featureLowContrast, 1},
@@ -606,7 +641,13 @@ func TestImageQualityFeaturesIgnoreWherePatternsFall(t *testing.T) {
 	}{
 		// A 768-pixel page is reduced 2×2, so the rules fall on the first or
 		// the second row of each box.
-		{"ruled page one row lower", fixtureURL(t, 768, 768, 0, fixtureRuled(0)), fixtureURL(t, 768, 768, 0, fixtureRuled(1)), all},
+		{"ruled page one row lower", fixtureURL(t, 768, 768, 0, fixtureRuled(16, 0)), fixtureURL(t, 768, 768, 0, fixtureRuled(16, 1)), all},
+		// One rule across each 256-pixel cell: on a cell's first row or its
+		// second, every cell holds a rule.
+		{"rule across each cell one row lower", fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 0)), fixtureURL(t, 2048, 2048, 0, fixtureRuled(256, 1)), all},
+		{"line down each cell one column over", fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 0))),
+			fixtureURL(t, 2048, 2048, 0, fixtureTransposed(fixtureRuled(256, 1))), all},
+		{"rule every other cell one row lower", fixtureURL(t, 256, 256, 0, fixtureRuled(64, 32)), fixtureURL(t, 256, 256, 0, fixtureRuled(64, 33)), all},
 		// The 32-pixel squares line up with the 8×8 grid of a 256-pixel image.
 		{"checkerboard one pixel over", fixtureURL(t, 256, 256, 0, fixtureChecker(32)), fixtureURL(t, 256, 256, 0, fixtureShift(fixtureChecker(32), 1, 1)), all},
 		{"spot one pixel over", fixtureURL(t, 256, 256, 0, fixtureSpotAt(128, 128, 12, 60)), fixtureURL(t, 256, 256, 0, fixtureSpotAt(129, 129, 12, 60)), all},

@@ -74,8 +74,8 @@ func TestImageFeatureRoutingSendsFadedScansToLargerModel(t *testing.T) {
 		{"clear", [][]string{{clear}}, "general-small", "clear-scan", on},
 		{"faded", [][]string{{faded}}, "general-large", "faded-scan", on},
 		// Moving thin rules down one row changes nothing about the page.
-		{"ruled page", [][]string{{imageRoutingRuledURL(t, 0)}}, "general-small", "clear-scan", on},
-		{"ruled page one row lower", [][]string{{imageRoutingRuledURL(t, 1)}}, "general-small", "clear-scan", on},
+		{"ruled page", [][]string{{imageRoutingRuledURL(t, 768, 16, 0)}}, "general-small", "clear-scan", on},
+		{"ruled page one row lower", [][]string{{imageRoutingRuledURL(t, 768, 16, 1)}}, "general-small", "clear-scan", on},
 		// The most faded image of the turn decides, and one that cannot be read
 		// does not hide the others.
 		{"clear and faded", [][]string{{clear, faded}}, "general-large", "faded-scan", on},
@@ -85,6 +85,38 @@ func TestImageFeatureRoutingSendsFadedScansToLargerModel(t *testing.T) {
 		// An 8×8 image has other scores but too few pixels for contrast.
 		{"too small to measure", [][]string{{imageRoutingScanURL(t, 8, 150, 190)}}, "general-small", "image-fallback", on},
 		{"disabled", [][]string{{faded}}, "general-small", "image-fallback", off},
+	})
+}
+
+const blanknessRoutingRecipe = `
+    projections:
+      scores:
+        - name: blank-score
+          method: weighted_sum
+          inputs: [{type: image_features, name: blankness, weight: 1, value_source: raw}]
+      mappings:
+        - name: blank-band
+          source: blank-score
+          outputs: [{name: blank, gte: 0.5}, {name: marked, lt: 0.5}]
+`
+
+// A rule across each cell of a large page marks every cell, whichever row of
+// the cell it is on.
+func TestImageFeatureRoutingKeepsRuledPagesMarked(t *testing.T) {
+	on, _ := imageFeatureRecorders(t, blanknessRoutingRecipe, `
+      - name: blank-page
+        priority: 70
+        rules: {type: projection, name: blank, on_unknown: no_match}
+        modelRefs: [{model: general-large}]
+      - name: marked-page
+        priority: 60
+        rules: {type: projection, name: marked, on_unknown: no_match}
+        modelRefs: [{model: general-small}]
+`)
+	runImageRoutingCases(t, []imageRoutingCase{
+		{"blank page", [][]string{{imageRoutingPageURL(t, 256, func(int, int) uint8 { return 230 })}}, "general-large", "blank-page", on},
+		{"ruled page", [][]string{{imageRoutingRuledURL(t, 2048, 256, 0)}}, "general-small", "marked-page", on},
+		{"ruled page one row lower", [][]string{{imageRoutingRuledURL(t, 2048, 256, 1)}}, "general-small", "marked-page", on},
 	})
 }
 
@@ -179,12 +211,12 @@ func imageRoutingScanURL(t *testing.T, side int, ink, paper uint8) string {
 	})
 }
 
-// imageRoutingRuledURL draws a one-pixel rule on every 16th row of a page
-// large enough to be reduced, starting at row.
-func imageRoutingRuledURL(t *testing.T, row int) string {
+// imageRoutingRuledURL draws a one-pixel rule on every pitch-th row of a
+// square page, starting at row.
+func imageRoutingRuledURL(t *testing.T, side, pitch, row int) string {
 	t.Helper()
-	return imageRoutingPageURL(t, 768, func(_, y int) uint8 {
-		if y%16 == row {
+	return imageRoutingPageURL(t, side, func(_, y int) uint8 {
+		if y%pitch == row {
 			return 40
 		}
 		return 230
