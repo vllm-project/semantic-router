@@ -184,6 +184,12 @@ func (r *OpenAIRouter) executeContextRecoveryFollowup(
 	if model == "" {
 		model = strings.TrimSpace(requestCtx.RequestModel)
 	}
+	// The follow-up re-enters the Router as a Chat request for the model that
+	// answered. It keeps watermarking only when that model declares it; the
+	// dispatch to it already reported any drop.
+	if params, ok := r.Config.ModelConfig[model]; !ok || !params.Watermarking {
+		followupRequest.Watermarking = nil
+	}
 	engine, err := r.protocolEngine(requestCtx)
 	if err != nil {
 		return nil, err

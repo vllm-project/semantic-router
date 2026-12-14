@@ -770,7 +770,19 @@ func (r *OpenAIRouter) buildLooperRequest(
 	engine, err := r.protocolEngine(reqCtx)
 	if err == nil {
 		var encoded protocolcodec.RequestResult
-		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, chat, llmprotocol.Envelope{})
+		// Looper hops re-enter the Router as Chat requests, where an
+		// allowlisted watermarking would reach models that do not declare it;
+		// as before the Router modelled it, Looper calls do not carry it.
+		looperRequest := chat
+		if looperRequest.Watermarking != nil {
+			looperRequest.Watermarking = nil
+			reqCtx.ProtocolDiagnostics = append(reqCtx.ProtocolDiagnostics, llmprotocol.Diagnostic{
+				Source: request.Trusted.SourceFormat, Target: llmprotocol.OpenAIChatV1,
+				Field: llmprotocol.WatermarkingField, Action: llmprotocol.DiagnosticDropped,
+				Reason: "Looper calls do not carry watermarking",
+			})
+		}
+		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, looperRequest, llmprotocol.Envelope{})
 		if err == nil {
 			appendRequestProjectionDiagnostics(reqCtx, slices.Concat(signatureDiagnostics, chatDiagnostics))
 			// Chat drops a Responses blob the client replayed; the reply says so.

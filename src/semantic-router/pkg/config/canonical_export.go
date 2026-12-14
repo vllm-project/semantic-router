@@ -308,6 +308,7 @@ func canonicalProviderModelFromRuntime(
 	providerModel.SealedReasoning = append([]string(nil), params.SealedReasoning...)
 	providerModel.MaxTools = params.MaxTools
 	providerModel.PromptCache = params.PromptCache
+	providerModel.Watermarking = params.Watermarking
 	if params.Catalog == "" {
 		providerModel.ModelFacts = ModelFacts{
 			ParamSize:         params.ParamSize,
