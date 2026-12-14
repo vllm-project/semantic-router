@@ -53339,8 +53339,52 @@
               }
             }
           },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "500": {
-            "description": "Management authentication configuration is invalid",
+            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {
@@ -53733,7 +53777,7 @@
             }
           },
           "500": {
-            "description": "Management authentication configuration is invalid",
+            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {

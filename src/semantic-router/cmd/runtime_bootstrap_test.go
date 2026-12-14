@@ -231,15 +231,15 @@ func TestInitializeRuntimeDependenciesReportsInitializedOnlyAfterSuccess(t *test
 	}
 }
 
-func TestRunShutdownHooksCompletesInRegistrationOrder(t *testing.T) {
+func TestRunShutdownHooksCompletesInReverseRegistrationOrder(t *testing.T) {
 	completed := make([]string, 0, 2)
 	hooks := []func(context.Context) error{
 		func(context.Context) error {
-			completed = append(completed, "replay-and-vector-stores")
+			completed = append(completed, "model-runtime")
 			return nil
 		},
 		func(context.Context) error {
-			completed = append(completed, "runtime-resources")
+			completed = append(completed, "vector-store")
 			return nil
 		},
 	}
@@ -248,9 +248,23 @@ func TestRunShutdownHooksCompletesInRegistrationOrder(t *testing.T) {
 		t.Fatalf("runShutdownHooks() error = %v", err)
 	}
 
-	want := []string{"replay-and-vector-stores", "runtime-resources"}
+	want := []string{"vector-store", "model-runtime"}
 	if !reflect.DeepEqual(completed, want) {
 		t.Fatalf("shutdown hook order = %v, want %v", completed, want)
+	}
+}
+
+func TestRunShutdownHooksJoinsFailures(t *testing.T) {
+	modelErr := errors.New("model shutdown")
+	storeErr := errors.New("store shutdown")
+	hooks := []func(context.Context) error{
+		func(context.Context) error { return modelErr },
+		func(context.Context) error { return nil },
+		func(context.Context) error { return storeErr },
+	}
+	err := runShutdownHooks(t.Context(), &hooks)
+	if !errors.Is(err, storeErr) || !errors.Is(err, modelErr) {
+		t.Fatalf("expected both failures, got %v", err)
 	}
 }
 
