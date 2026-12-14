@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiserver"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
@@ -304,8 +306,9 @@ func metricsServerEnabled(cfg *config.RouterConfig, metricsPort int) bool {
 }
 
 // startMetricsServerIfEnabled serves Prometheus metrics on metricsPort, on
-// every interface or only on bind when it is set.
-func startMetricsServerIfEnabled(cfg *config.RouterConfig, bind string, metricsPort int) *http.Server {
+// every interface or only on bind when it is set. Extra collectors are
+// sampled alongside the process registry.
+func startMetricsServerIfEnabled(cfg *config.RouterConfig, bind string, metricsPort int, collectors ...prometheus.Collector) *http.Server {
 	if !metricsServerEnabled(cfg, metricsPort) {
 		logging.ComponentEvent("router", "metrics_server_disabled", map[string]interface{}{
 			"metrics_port": metricsPort,
@@ -324,7 +327,7 @@ func startMetricsServerIfEnabled(cfg *config.RouterConfig, bind string, metricsP
 	}
 	server := &http.Server{
 		Addr:              metricsAddr,
-		Handler:           metrics.NewServeMux(),
+		Handler:           metrics.NewServeMux(collectors...),
 		ReadHeaderTimeout: metricsReadHeaderTimeout,
 	}
 	logging.ComponentEvent("router", "metrics_server_starting", map[string]interface{}{
