@@ -35,3 +35,7 @@ families:
     ordered: true
     direction: "fixed:ambiguous"
     check: none
+  - name: condition
+    ordered: false
+    direction: target_lane
+    check: target_binding

@@ -209,6 +209,7 @@ func pageVectorStores(all []*VectorStore, params ListStoresParams) []*VectorStor
 	if params.Before != "" {
 		for i, vs := range all {
 			if vs.ID == params.Before {
+				startIdx = max(0, i-params.Limit)
 				endIdx = i
 				break
 			}

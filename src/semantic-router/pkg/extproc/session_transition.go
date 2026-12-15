@@ -62,6 +62,7 @@ func populateSessionTransitionFields(ctx *RequestContext) {
 	}
 	// Protection may key on it later, after routing has edited the request.
 	ctx.conversationStart()
+	pinHarnessSession(ctx)
 
 	if ctx.SessionID == "" {
 		if sid := deriveSessionIDFromAnthropicSignals(ctx); sid != "" {
@@ -103,10 +104,22 @@ func populatePinnedSessionFromHeaders(ctx *RequestContext) {
 		ctx.SessionID = sid
 		ctx.SessionProvenance, ctx.SessionIDHeader = SessionProvenanceHeader, header
 	}
+	pinHarnessSession(ctx)
 	if ctx.SessionID == "" {
 		return
 	}
 	populateLastSessionObservation(ctx)
+}
+
+// pinHarnessSession takes the session a harness declares in the request body,
+// Antigravity's conversation, when no header pinned one.
+func pinHarnessSession(ctx *RequestContext) {
+	if ctx.SessionID != "" && ctx.SessionProvenance != SessionProvenanceHarness {
+		return
+	}
+	if session := antigravitySession(ctx); session != "" {
+		ctx.SessionID, ctx.SessionProvenance, ctx.SessionIDHeader = session, SessionProvenanceHarness, ""
+	}
 }
 
 // pinnedSessionID is the session id a request pins and the header that

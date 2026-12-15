@@ -478,6 +478,18 @@ type ExecutionRecord struct {
 	Skipped []SkippedCandidate `json:"skipped,omitempty"`
 }
 
+// candidateAttempts is how many of the record's attempts max_attempts
+// counts: every call but the routed model's same-model retry.
+func (exec *ExecutionRecord) candidateAttempts() int {
+	count := 0
+	for _, attempt := range exec.Attempts {
+		if !attempt.RetrySameModel {
+			count++
+		}
+	}
+	return count
+}
+
 // SkippedCandidate is a fallback candidate the Router dropped before calling
 // it. Reason is a stable code: the protocol error's code when preparation
 // failed on the request, else the class of the failure.
