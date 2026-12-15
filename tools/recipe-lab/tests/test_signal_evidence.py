@@ -28,6 +28,20 @@ def record(**overrides):
     return base
 
 
+def test_completion_log_and_store_join_the_same_request():
+    stored = record(signals={"decision": ["task:code"]})
+    logged = dict(stored, event="router_replay_complete")
+    logged["replay_id"] = logged.pop("id")
+    packet = signal_evidence.normalize([logged])
+    assert packet == signal_evidence.normalize([stored])
+    assert signal_evidence.request_key(packet["requests"][0]) == "replay-1"
+
+
+def test_conflicting_replay_identities_are_rejected():
+    with pytest.raises(ValueError, match="conflicting replay"):
+        signal_evidence.normalize([record(replay_id="another-replay")])
+
+
 def test_empty_decision_matches_survive_packet_normalization():
     packet = signal_evidence.normalize([record(signals={"decision": []})])
     assert packet["requests"][0]["signals"] == {"decision": []}

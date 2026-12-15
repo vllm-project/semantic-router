@@ -659,7 +659,10 @@ It verifies `/api/v1/config/hash` against the expected measurement, records the
 decision-model artifact and router config hash in the packet, and refuses an
 empty or mismatched capture. With `--measurement`, capture verifies the recorded
 config hash and keeps only requests from that measurement's harness logs.
-It matches replay IDs when available and falls back to request IDs. Missing
+It matches replay IDs when available and falls back to request IDs. A
+stored record uses `id` and a Router completion log uses `replay_id`.
+Conflicting values in a single record are rejected. Use the original store
+export if an older log omits `signals.decision` for a choice rule. Missing
 logs or coverage below `--min-replay-coverage` (default `0.95`) block capture.
 Readers reject a packet whose `router_config_sha256` names another parent.
 Pass the packet explicitly to `tree`/`state`/`decide`. Missing projection scores
@@ -684,9 +687,10 @@ step after prediction, then compares both the decision and the model.
 Inspect `coverage`, `unknown_reasons`, `actions` and the per-request `rows`.
 Use `matched / included` alongside the count of undecidable requests.
 Lifecycle exclusions are reported separately. With scoped parent evidence,
-`tree` also reports the audit summary in
-`evidence.parent_diagnostics.window_audit`. The surrounding condition
-impact report still requires enough evidence to replay an edited rule.
+the Python `search_tree.build` result includes the audit summary in
+`evidence.parent_diagnostics.window_audit`. The `tree`, `state` and `decide`
+commands reject insufficient candidate evidence before printing a result.
+Use `audit-tool-windows` directly to inspect the parent in that case.
 
 This check covers priority routing with one static model per selected
 decision. Missing prefixes, ambiguous order, unsupported selections and

@@ -261,6 +261,18 @@ def _diagnostic_fields(record):
     return extra
 
 
+def _replay_id(record):
+    """Store exports use id and Router completion logs use replay_id."""
+    identities = {
+        value
+        for value in (record.get("id"), record.get("replay_id"))
+        if isinstance(value, str) and value
+    }
+    if len(identities) > 1:
+        raise ValueError("conflicting replay IDs on one request")
+    return next(iter(identities), None)
+
+
 def normalize(records):
     """Return one packet with the observed routing facts per request."""
     rows, excluded, seen = [], {}, set()
@@ -280,11 +292,7 @@ def normalize(records):
         rows.append(
             {
                 "request_id": request_id,
-                "replay_id": (
-                    record["id"]
-                    if isinstance(record.get("id"), str) and record["id"]
-                    else None
-                ),
+                "replay_id": _replay_id(record),
                 "decision": record["decision"],
                 "decision_priority": record.get("decision_priority"),
                 "selected_model": record["selected_model"],
