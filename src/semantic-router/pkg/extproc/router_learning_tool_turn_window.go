@@ -41,7 +41,7 @@ func (r *OpenAIRouter) heldWindowToolTurn(
 		listed.Action != nil || r.shouldUseLooper(listed) {
 		return toolTurnHold{}, false
 	}
-	if r.holdRepaired(window, facts, listed, ctx) {
+	if toolWindowComplete(window, listed, ctx.toolEvidence()) {
 		return toolTurnHold{}, false
 	}
 	candidate := *window.HeldCandidate
@@ -59,6 +59,7 @@ func (r *OpenAIRouter) heldWindowToolTurn(
 		rung:        rung,
 		windowStep:  step,
 		windowLimit: window.HeldLimit,
+		windowStart: window.HeldStartBatch,
 	}
 	logging.ComponentEvent("extproc", "tool_turn_window_held", map[string]interface{}{
 		"request_id": ctx.RequestID,
@@ -100,7 +101,9 @@ func (r *OpenAIRouter) instructionEscalationWindow(
 	}
 	snapshot, ok := routerSessionSnapshotForKey(ctx, key)
 	if !ok || snapshot.HeldLimit <= 0 || snapshot.HeldCandidate == nil ||
-		snapshot.HeldUserTurn != facts.TurnIndex+1 || ctx.toolEvidence == nil || !ctx.toolEvidence().IncludesBatch(snapshot.HeldBatch) || strings.TrimSpace(snapshot.HeldCandidate.Model) == "" {
+		snapshot.HeldUserTurn != facts.TurnIndex+1 || strings.TrimSpace(snapshot.HeldCandidate.Model) == "" ||
+		ctx.toolEvidence == nil || !ctx.toolEvidence().IncludesBatch(snapshot.HeldStartBatch) ||
+		!ctx.toolEvidence().IncludesBatch(snapshot.HeldBatch) {
 		return sessiontelemetry.RouterSessionSnapshot{}, false
 	}
 	return snapshot, true
@@ -192,15 +195,27 @@ func freshToolRule(node config.RuleNode, stale map[string]bool) (config.RuleNode
 	return node, len(children) > 0
 }
 
-func (r *OpenAIRouter) holdRepaired(window sessiontelemetry.RouterSessionSnapshot, facts classification.ConversationFacts, listed *config.Decision, ctx *RequestContext) bool {
-	p := ctx.toolEvidence().Progress()
-	if p.Incomplete || p.NewFailures != 0 || p.UnresolvedTests != 0 || p.RecentErrors != 0 {
+// The opening evidence determines what can end this window. A resend has
+// no new evidence. A hard failure during a stall also needs a matching retry.
+func toolWindowComplete(window sessiontelemetry.RouterSessionSnapshot, listed *config.Decision, evidence *classification.ToolEvidence) bool {
+	p := evidence.Progress()
+	if p.BatchKey == window.HeldBatch || p.Incomplete || p.NewFailures != 0 {
 		return false
 	}
+	feedback := evidence.FeedbackSince(window.HeldStartBatch)
 	if listed.ToolTurnHold.ExitMode() == config.ToolTurnHoldExitRepair {
-		return !p.HasOpenFailures && p.RecoveredFailures > 0
+		return feedback.Recovered && !p.HasOpenFailures
 	}
-	return p.RecoveredFailures > 0 || (window.HeldSteps > 0 && facts.FailedToolResults == 0)
+	switch {
+	case feedback.OpenFailure:
+		return false
+	case feedback.OpenTimeout:
+		// A successful alternative lets ordinary routing resume. This
+		// does not mark the timed-out operation as recovered.
+		return feedback.Changed && feedback.Succeeded
+	default:
+		return feedback.Recovered || feedback.Changed
+	}
 }
 
 func (r *OpenAIRouter) observeToolTurnWindow(event string, snapshot sessiontelemetry.RouterSessionSnapshot, ctx *RequestContext) {
@@ -290,12 +305,13 @@ func stagedToolTurnWindow(
 			return nil
 		}
 		return &sessiontelemetry.SessionHoldWindow{
-			Decision:  selectionDecisionStateKey(selCtx),
-			Candidate: hold.candidate,
-			Steps:     hold.windowStep,
-			Limit:     hold.windowLimit,
-			UserTurn:  userTurn,
-			Batch:     ctx.toolEvidence().Progress().BatchKey,
+			Decision:   selectionDecisionStateKey(selCtx),
+			Candidate:  hold.candidate,
+			StartBatch: hold.windowStart,
+			Steps:      hold.windowStep,
+			Limit:      hold.windowLimit,
+			UserTurn:   userTurn,
+			Batch:      ctx.toolEvidence().Progress().BatchKey,
 		}
 	}
 	steps := ctx.VSRSelectedDecision.ToolTurnHoldSteps()

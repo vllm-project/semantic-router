@@ -53,6 +53,14 @@ func TestToolWindowConsumesOneContinuousRun(t *testing.T) {
 	}
 }
 
+func TestToolWindowUsesOneBudgetAcrossLongRuns(t *testing.T) {
+	for _, exit := range []string{"failure_clear", "repair"} {
+		checkWindowRoutes(t, toolTurnWindowRouter(t, 6, exit), "wpppppppwww",
+			readPassed, readPassed, readPassed, readPassed, readPassed, readPassed,
+			readPassed, readPassed, readPassed, readPassed, readPassed)
+	}
+}
+
 func TestToolWindowAllowsNewRunsAndNewEvidence(t *testing.T) {
 	changed := claudeCodeStep{"Read", readPassed.input, map[string]any{"content": "new information"}}
 	checkWindowRoutes(t, toolTurnWindowRouter(t, 1, "repair"), "wppwwppwwp",

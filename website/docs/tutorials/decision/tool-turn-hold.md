@@ -41,13 +41,28 @@ The DSL equivalent is `TOOL_TURN_HOLD { steps: 2 exit: "repair" }`.
 
 ## When a hold ends
 
-- `failure_clear` is the default. After a held turn, return to ordinary
-  routing when the current failure signals clear. A matching verified retry
-  can end the window earlier.
-- `repair` requires positive evidence that a failed operation recovered.
-  Edits, silent output and a successful unrelated command do not prove this.
-- Both modes stop at the bound, at a new user instruction or when continuity
-  is lost. A consumed failure cannot block an independent new timeout.
+The default `failure_clear` tracks feedback from the opening batch through
+the latest served turn.
+
+- An operation failure needs a successful retry of that operation. A failed
+  test needs a passing check. Two unrelated successes or the disappearance
+  of a recent error do not clear the original failure.
+- For a timeout alone, a later successful alternative can also end the hold.
+  The original timeout remains unresolved in the evidence.
+- For repetition alone, different nonempty feedback from a completed,
+  sequential operation can end the hold. Background acknowledgements,
+  incomplete results and parallel siblings do not establish progress.
+
+The stricter `repair` mode requires a matching recovery during this window
+and no outstanding failure in the instruction. Both modes stop at the
+bound, at a new user instruction or when continuity is lost. Ordinary
+routing resumes and another decision can still select the same model.
+
+A resend of a served prefix does not spend an extra step. Consecutive calls
+with identical operations and results do not keep reopening a spent window
+on the same evidence, even with new call IDs. A new run crossing the
+configured threshold or an independent timeout can still trigger routing.
+Other decisions continue to see the raw counts.
 
 A single-request preview cannot determine prior dispatch state. It shows
 request signals and reports model selection as unavailable. Stateless

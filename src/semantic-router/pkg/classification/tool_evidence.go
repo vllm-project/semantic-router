@@ -13,7 +13,8 @@ import (
 
 // ToolEvidence is reconstructed from the request. It is never shared between sessions.
 type ToolEvidence struct {
-	batches      map[string]int
+	batches      map[string]toolBatch
+	outcomes     toolOutcomeTimeline
 	replyRepeats int
 	calls        []toolObservation
 	active       []toolObservation
@@ -37,6 +38,7 @@ type completedCall struct {
 	result                                       *llmprotocol.ToolResult
 	issued, completed                            int
 	ambiguous                                    bool
+	requiresRetry                                bool
 	view                                         toolObservation
 	batch                                        int
 	operation                                    [sha256.Size]byte

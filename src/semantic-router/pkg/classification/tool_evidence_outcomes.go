@@ -90,6 +90,8 @@ func (p toolFailures) observe(format llmprotocol.WireFormat, item *completedCall
 		(!incomplete && (failureTrailer.MatchString(strings.TrimSpace(text)) || strings.HasPrefix(text, "Error: ")))
 	if test == TestRunFailed || failed {
 		item.failed = true
+		// A timeout on a later attempt cannot erase an earlier hard failure.
+		item.requiresRetry = item.view.Timeout == nil || test == TestRunFailed || (prior != nil && prior.requiresRetry)
 		item.repeated = sequential
 		item.view.Outcome = "failed"
 		if test == TestRunFailed || (prior != nil && prior.view.Outcome == "test_failed") {
@@ -101,7 +103,7 @@ func (p toolFailures) observe(format llmprotocol.WireFormat, item *completedCall
 		p[key] = item
 		return
 	}
-	if incomplete || runsInBackground(item.call.Arguments) {
+	if incomplete || strings.TrimSpace(text) == "" || runsInBackground(item.call.Arguments) {
 		return
 	}
 	if test == TestRunPassed {

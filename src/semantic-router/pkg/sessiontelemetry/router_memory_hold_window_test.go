@@ -50,7 +50,7 @@ func TestRecordSessionDecisionKeepsTheToolTurnHoldOfItsInstruction(t *testing.T)
 	}
 	record(1, 1, 1)
 	record(1, 2, 2)
-	if snapshot := holdOf(); snapshot.HeldSteps != 2 || snapshot.HeldBatch != "2" {
+	if snapshot := holdOf(); snapshot.HeldSteps != 2 || snapshot.HeldBatch != "2" || snapshot.HeldStartBatch != "0" {
 		t.Fatalf("served hold: %+v", snapshot)
 	}
 	// A later step never moves the hold back within its instruction.
@@ -61,12 +61,48 @@ func TestRecordSessionDecisionKeepsTheToolTurnHoldOfItsInstruction(t *testing.T)
 	// A new escalation carries the evidence that justified it, so it replaces
 	// the hold rather than inheriting the bound the previous one used.
 	record(1, 0, 3)
-	if snapshot := holdOf(); snapshot.HeldSteps != 0 || snapshot.HeldLimit != 2 || snapshot.HeldBatch != "3" {
+	if snapshot := holdOf(); snapshot.HeldSteps != 0 || snapshot.HeldLimit != 2 || snapshot.HeldBatch != "3" || snapshot.HeldStartBatch != "3" {
 		t.Fatalf("reopened hold = %+v", snapshot)
 	}
 	record(2, 0, 0)
 	if snapshot := holdOf(); snapshot.HeldSteps != 0 || snapshot.HeldUserTurn != 2 {
 		t.Fatalf("next instruction's hold = %+v", snapshot)
+	}
+}
+
+func TestToolWindowAnchorsSurviveSharedStoreRestore(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	SetRouterSessionStateStore(&fakeRouterSessionStateStore{})
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	var start string
+	for i, batch := range []string{"original", "latest"} {
+		if i > 0 {
+			// Preview reads shared state without hydrating the local cache.
+			previous, ok := PeekRouterSessionSnapshot("restore", time.Now())
+			if !ok || previous.HeldStartBatch != "original" {
+				t.Fatalf("missing opening prefix: %+v", previous)
+			}
+			start = previous.HeldStartBatch
+			previous.HeldCandidate.Model = "changed"
+			if saved, ok := PeekRouterSessionSnapshot("restore", time.Now()); !ok || saved.HeldCandidate.Model != "premium" {
+				t.Fatal("preview mutated the shared held candidate")
+			}
+		}
+		RecordSessionDecision(SessionDecisionParams{
+			SessionID: "restore", SelectedModel: "premium", Timestamp: time.Now(),
+			HoldWindow: &SessionHoldWindow{
+				Decision: "recover", Candidate: config.ModelRef{Model: "premium"},
+				Steps: i, Limit: 3, UserTurn: 1, Batch: batch, StartBatch: start,
+			},
+		})
+		ResetRouterSessionMemoryForTesting()
+	}
+	got, ok := GetRouterSessionSnapshot("restore", time.Now())
+	if !ok || got.HeldStartBatch != "original" || got.HeldBatch != "latest" || got.HeldSteps != 1 {
+		t.Fatalf("restored window: %+v", got)
 	}
 }
 

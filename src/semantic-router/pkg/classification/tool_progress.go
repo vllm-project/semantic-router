@@ -90,7 +90,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			p.Incomplete = true
 		}
 	}
-	e.batches = make(map[string]int)
+	e.batches = make(map[string]toolBatch)
 	for i, item := range calls {
 		if item.ambiguous || item.result == nil {
 			continue
@@ -105,7 +105,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		_ = encoder.Encode([]any{item.batch, item.issued, item.completed, item.call.ID, item.resultKey})
 		if i+1 == len(calls) || calls[i+1].batch != item.batch {
 			key := fmt.Sprintf("%x", h.Sum(nil))
-			e.batches[key] = p.CompletedToolCalls
+			e.batches[key] = toolBatch{calls: p.CompletedToolCalls, message: item.batch + 1, result: item.resultKey}
 			if item.batch == latest {
 				p.BatchKey = key
 			}
@@ -127,10 +127,15 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 				p.RepairFailures++
 			}
 		}
+		e.outcomes.observe(item)
 		if parallel || item.partial || strings.TrimSpace(item.view.Result) == "" || runsInBackground(item.call.Arguments) {
 			previous = nil
 			p.RepeatedToolResults = 0
 			continue
+		}
+		if item.batch == latest {
+			e.outcomes.feedback = true
+			e.outcomes.success = item.view.Outcome == "verified" || item.view.Outcome == "succeeded"
 		}
 		if previous != nil && previous.resultKey == item.resultKey {
 			p.RepeatedToolResults++
@@ -163,7 +168,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 // IncludesBatch checks continuity without retaining any tool arguments or text
 // in session memory.
 func (e *ToolEvidence) IncludesBatch(key string) bool {
-	return e != nil && e.progress.BatchKey != "" && e.batches[key] != 0
+	return e != nil && e.progress.BatchKey != "" && e.batches[key].calls != 0
 }
 
 // RepetitionAt projects the current uninterrupted run back to a completed
@@ -174,6 +179,6 @@ func (e *ToolEvidence) RepetitionAt(key string) (results int, reply bool) {
 	if !e.IncludesBatch(key) {
 		return -1, false
 	}
-	distance := e.progress.CompletedToolCalls - e.batches[key]
+	distance := e.progress.CompletedToolCalls - e.batches[key].calls
 	return e.progress.RepeatedToolResults - distance, e.replyRepeats > distance
 }

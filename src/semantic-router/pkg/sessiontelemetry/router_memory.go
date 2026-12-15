@@ -78,8 +78,10 @@ type RouterSessionSnapshot struct {
 	HeldSteps        int              `json:"held_steps,omitempty"`
 	HeldLimit        int              `json:"held_limit,omitempty"`
 	HeldUserTurn     int              `json:"held_user_turn,omitempty"`
-	// HeldBatch identifies the last completed prefix served by this window.
-	HeldBatch string `json:"held_batch,omitempty"`
+	// The opening prefix scopes recovery. The last served prefix tracks the
+	// budget and the events already consumed. Neither stores tool payloads.
+	HeldStartBatch string `json:"held_start_batch,omitempty"`
+	HeldBatch      string `json:"held_batch,omitempty"`
 
 	// RequestFingerprint identifies the last request of the session, and
 	// RequestRepeats counts how many times in a row the session has received
@@ -130,6 +132,9 @@ type SessionHoldWindow struct {
 	Limit     int
 	UserTurn  int
 	Batch     string
+	// StartBatch carries the opening prefix across selection and dispatch,
+	// even if the local cache was evicted between the two.
+	StartBatch string
 }
 
 // SessionUsageParams records response-side usage into router-owned session
@@ -196,6 +201,7 @@ type routerSessionState struct {
 	heldSteps        int
 	heldLimit        int
 	heldUserTurn     int
+	heldStartBatch   string
 	heldBatch        string
 
 	requestFingerprint string
@@ -320,6 +326,11 @@ func recordSessionHoldWindow(st *routerSessionState, window *SessionHoldWindow) 
 	if window.Steps > 0 && st.heldLimit > 0 && st.heldUserTurn == window.UserTurn &&
 		window.Steps <= st.heldSteps {
 		return
+	}
+	if window.Steps == 0 {
+		st.heldStartBatch = window.Batch
+	} else if window.StartBatch != "" {
+		st.heldStartBatch = window.StartBatch
 	}
 	st.heldDecisionName = window.Decision
 	st.heldCandidate = cloneSessionCandidate(&window.Candidate)
@@ -468,6 +479,7 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		HeldSteps:                       st.heldSteps,
 		HeldLimit:                       st.heldLimit,
 		HeldUserTurn:                    st.heldUserTurn,
+		HeldStartBatch:                  st.heldStartBatch,
 		HeldBatch:                       st.heldBatch,
 		RequestFingerprint:              st.requestFingerprint,
 		RequestRepeats:                  st.requestRepeats,

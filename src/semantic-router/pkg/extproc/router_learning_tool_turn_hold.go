@@ -41,6 +41,7 @@ type toolTurnHold struct {
 	// under a decision's tool_turn_hold; both zero under protection.
 	windowStep  int
 	windowLimit int
+	windowStart string
 }
 
 // holdOn is the decision a tool turn held on step routes by: decision, or a
