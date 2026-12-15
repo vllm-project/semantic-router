@@ -272,7 +272,7 @@ func TestViewAndWindowBudgetsComeFromTheDeploymentAndTheCard(t *testing.T) {
 		"local":     {32_768, 0.25, 32_768, 2048, 65_536 - routingViewReserveTokens},
 		"bounded":   {8192, 0.5, 8192, 2048, 32_768 - routingViewReserveTokens},
 		"small":     {4096 - routingViewReserveTokens, 0.25, 4096 - routingViewReserveTokens, (4096-routingViewReserveTokens)/2 - 1, 4096 - routingViewReserveTokens},
-		"hosted-d3": {16_384, 0.25, 16_384, 1024, 16_384},
+		"hosted-d3": {4096, 0.25, 16_384, 1024, 16_384},
 		"unknown":   {32_768, 0.25, 32_768, 2048, 32_768},
 	} {
 		budget, share := classifier.routingViewBudget(deployment)
