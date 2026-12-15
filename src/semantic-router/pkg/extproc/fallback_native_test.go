@@ -54,10 +54,22 @@ func TestNativeFallbackTakesTheResponsePhaseFallbackOff(t *testing.T) {
 
 func TestNativeFallbackCanUsePrimaryStatus(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
-	policy.RetryableStatusCodes = []int{400, 413, 429}
+	policy.RetryableStatusCodes = []int{400, 413, 429, 500, 503}
 	session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
 	f := session.Fallback().(routing.PrimaryStatusFallback)
 	require.True(t, f.CanUsePrimaryStatus(http.StatusTooManyRequests))
+	require.True(t, f.CanUsePrimaryStatus(http.StatusInternalServerError))
+	require.True(t, f.CanUsePrimaryStatus(http.StatusServiceUnavailable))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusBadRequest))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusRequestEntityTooLarge))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusBadGateway))
+
+	enabled := true
+	session.router.Config.RouterLearning.Protection.SessionPolicy = &config.SessionPolicyConfig{
+		Enabled: &enabled, Failover: config.SessionFailoverConfig{Enabled: &enabled},
+	}
+	require.True(t, f.CanUsePrimaryStatus(http.StatusTooManyRequests))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusInternalServerError))
 	require.False(t, f.CanUsePrimaryStatus(http.StatusServiceUnavailable))
 	require.False(t, f.CanUsePrimaryStatus(http.StatusBadRequest))
 	require.False(t, f.CanUsePrimaryStatus(http.StatusRequestEntityTooLarge))

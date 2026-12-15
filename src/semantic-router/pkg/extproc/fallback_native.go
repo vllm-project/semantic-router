@@ -67,6 +67,11 @@ func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
 	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
 		return false
 	}
+	// Under the failover, only an empty 5xx failed before any answer byte and
+	// gets a same-model retry; read the body before judging.
+	if _, failover := f.session.router.failoverPolicy(); failover && serverError(status) {
+		return false
+	}
 	ctx := f.session.ctx
 	orch := f.session.router.fallbackOrchestratorForContext(ctx)
 	return nativeFallbackApplies(orch, ctx) && slices.Contains(orch.Policy().RetryableStatusCodes, status)

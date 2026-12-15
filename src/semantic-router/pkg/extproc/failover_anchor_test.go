@@ -214,6 +214,54 @@ func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 	}
 }
 
+// Under the failover, a 5xx that already carries an error body did not fail
+// before any answer byte: the native chain reads the body instead of judging
+// from the status alone, skips the same-model retry so a two-attempt budget
+// reaches the fallback, and still keeps the session off the failed vendor.
+func TestAFailoverSkipsSameModelRetryOnNonEmpty5xx(t *testing.T) {
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	advance := fakeFailoverClock(t)
+	h := newServedModelHarness(t, func(cfg string) string {
+		return strings.Replace(cfg, "protection: {enabled: true, scope: session}",
+			"protection: {enabled: true, scope: session, session_policy: {enabled: true, failover: {enabled: true}}}", 1)
+	})
+	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: t.Name()}
+	send := func(messages []map[string]any) servedCall {
+		body, err := json.Marshal(map[string]any{"model": "vllm-sr/auto", "max_tokens": 50, "messages": messages})
+		require.NoError(t, err)
+		return h.send(t, "/v1/chat/completions", string(body), session)
+	}
+
+	history := []map[string]any{agentUserText("FAILOVER plan the cache")}
+	served := send(history)
+	require.Equal(t, http.StatusOK, served.status)
+	require.Equal(t, []string{"fail-model", "cheap-model"}, served.called, "a non-empty 503 goes straight to the fallback without spending max_attempts on a same-model retry")
+	require.Equal(t, "cheap-model", served.record.SelectedModel)
+	outcome := fallbackOutcome(t, served.record)
+	require.Equal(t, "fail-model", outcome["anchor_model"])
+	require.Equal(t, "cheap-model", outcome["served_by_fallback"])
+	require.NotContains(t, outcome, "retry_same_model")
+	require.Equal(t, sessionpolicy.ShortCooldown, avoidedCooldown(t, outcome))
+
+	advance(30 * time.Second)
+	history = append(history, agentAssistantText("Done."), agentUserText("FAILOVER add the tests"))
+	cooling := send(history)
+	require.Equal(t, []string{"cheap-model"}, cooling.called, "inside the cool-down the session stays on the fallback")
+	require.Equal(t, replaySessionReasonAnchorCoolingDown, cooling.record.RouteDiagnostics.SessionReason)
+
+	advance(time.Minute)
+	history = append(history, agentAssistantText("Done."), agentUserText("FAILOVER release it"))
+	restored := send(history)
+	require.Equal(t, http.StatusOK, restored.status)
+	require.Equal(t, []string{"fail-model", "cheap-model"}, restored.called, "after the cool-down the anchor is tried once and falls back without a same-model retry")
+	require.Equal(t, replaySessionActionRestoreAnchor, restored.record.RouteDiagnostics.SessionAction)
+	require.Equal(t, anchorRestoredVendorCooledDown, restored.record.RouteDiagnostics.SessionReason)
+	restoredOutcome := fallbackOutcome(t, restored.record)
+	require.NotContains(t, restoredOutcome, "retry_same_model")
+	require.Equal(t, 10*time.Minute, avoidedCooldown(t, restoredOutcome))
+}
+
 // avoidedCooldown is how long the failover kept the session off the vendor
 // its fallback outcome names.
 func avoidedCooldown(t *testing.T, outcome map[string]string) time.Duration {
