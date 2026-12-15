@@ -27127,6 +27127,9 @@
                     "object": {
                       "type": "string"
                     },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
                     "run": {
                       "type": "object",
                       "properties": {

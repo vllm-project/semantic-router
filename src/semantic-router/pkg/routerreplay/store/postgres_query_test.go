@@ -76,12 +76,33 @@ func TestPostgresReplayWhereHasSession(t *testing.T) {
 }
 
 // The run projection keeps every column of a full record, in order, but
-// reads the bodies, prompt and tool definitions as empty and each tool step
+// reads the bodies, prompt and tool definitions as empty, the documents the
+// run doesn't read as NULL, the route diagnostics narrowed, and each tool step
 // without its payload.
 func TestPostgresRunColumnsLeaveTheBodiesOut(t *testing.T) {
 	run := postgresRunSelectColumns()
-	if got := strings.Count(run, "''"); got != 4 {
-		t.Fatalf("run projection blanks %d text columns, want 4", got)
+	columns := postgresTopLevelColumns(run)
+	names := strings.Split(postgresRecordSelectColumns, ",")
+	if len(columns) != len(names) {
+		t.Fatalf("run projection has %d columns, want %d", len(columns), len(names))
+	}
+	for index, raw := range names {
+		name, column := strings.TrimSpace(raw), strings.TrimSpace(columns[index])
+		switch name {
+		case "request_body", "response_body", "prompt", "tool_definitions":
+			if column != "''" {
+				t.Fatalf("run projection reads %s as %s, want ''", name, column)
+			}
+		case "projection_trace", "projections", "projection_scores", "signal_confidences", "signal_values", "session_policy",
+			"learning", "hallucination_spans", "hallucination_span_details", "provider_cache":
+			if column != "NULL" {
+				t.Fatalf("run projection reads %s as %s, want NULL", name, column)
+			}
+		case "route_diagnostics":
+			if !strings.Contains(column, "'looper'") || !strings.Contains(column, "'session_action'") || strings.Contains(column, "'learning'") {
+				t.Fatalf("run projection reads the route diagnostics as %s", column)
+			}
+		}
 	}
 	for _, key := range []string{"'type'", "'source'", "'tool_name'", "'tool_call_id'", "'status'", "WITH ORDINALITY"} {
 		if !strings.Contains(run, key) {
@@ -96,6 +117,28 @@ func TestPostgresRunColumnsLeaveTheBodiesOut(t *testing.T) {
 	if strings.Contains(postgresSummarySelectColumns(), "tool_call_id") {
 		t.Fatal("the list projection changed: it keeps tool names only")
 	}
+}
+
+// postgresTopLevelColumns splits a projection at the commas outside
+// parentheses and quotes.
+func postgresTopLevelColumns(projection string) []string {
+	var columns []string
+	depth, quoted, start := 0, false, 0
+	for index, char := range projection {
+		switch {
+		case char == '\'':
+			quoted = !quoted
+		case quoted:
+		case char == '(':
+			depth++
+		case char == ')':
+			depth--
+		case char == ',' && depth == 0:
+			columns = append(columns, projection[start:index])
+			start = index + 1
+		}
+	}
+	return append(columns, projection[start:])
 }
 
 // A harness filter matches the harness in a record's routing metadata, each
