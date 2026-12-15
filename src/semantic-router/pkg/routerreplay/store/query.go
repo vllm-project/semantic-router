@@ -61,8 +61,9 @@ type RunReader interface {
 type RoutingMemoryReader interface {
 	// ScanRoutingMemory visits the records the filters select, in no set
 	// order, with their ID, session, turn index, time, recipe, decision,
-	// selected model, tokens and cost, session policy, agent identity and
-	// reasoning effort filled; their other fields stay empty.
+	// selected model, tokens and cost, the session policy's "utility" trace
+	// (it may be a json.RawMessage), agent identity and reasoning effort
+	// filled; their other fields stay empty.
 	ScanRoutingMemory(ctx context.Context, filters QueryFilters, visit func(Record) error) error
 	// SessionIDs lists the distinct sessions of the records the filters select.
 	SessionIDs(ctx context.Context, filters QueryFilters) ([]string, error)

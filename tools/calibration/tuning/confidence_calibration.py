@@ -8,22 +8,61 @@ constraints so that a candidate threshold can be reviewed and reproduced.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .analyzer import OfflineAnalyzer
-from .scenarios.confidence import normalize_logprob, question_severity
+from .scenarios.confidence import (
+    DEFAULT_HYBRID_WEIGHT,
+    hybrid_confidence,
+    normalize_logprob,
+    normalize_margin,
+    question_severity,
+)
 
 ARTIFACT_SCHEMA_VERSION = "confidence-calibration-artifact/v1"
 MANIFEST_SCHEMA_VERSION = "confidence-calibration/v1"
 SPLITS = ("train", "calibration", "held_out")
 DEFAULT_BIN_COUNT = 10
+
+# Confidence methods of `algorithm: escalate` that read token logprobs, and the
+# normalization each one applies at runtime (pkg/looper/escalate.go).
+SUPPORTED_METHODS = ("avg_logprob", "margin", "hybrid")
+METHODS_WITH_MARGIN = frozenset({"margin", "hybrid"})
+_LOGPROB_NORMALIZATION = {
+    "type": "linear_clamped",
+    "min_logprob": -3.0,
+    "max_logprob": 0.0,
+}
+_MARGIN_NORMALIZATION = {"type": "one_minus_exp", "scale": 3.0}
+_RUNTIME_NORMALIZATIONS: dict[str, dict[str, Any]] = {
+    "avg_logprob": _LOGPROB_NORMALIZATION,
+    "margin": _MARGIN_NORMALIZATION,
+    "hybrid": {"logprob": _LOGPROB_NORMALIZATION, "margin": _MARGIN_NORMALIZATION},
+}
+_NORMALIZATION_DESCRIPTIONS = {
+    "avg_logprob": "linear_clamped, -3.0 to 0.0",
+    "margin": "one_minus_exp, scale 3.0",
+    "hybrid": "linear_clamped logprob and one_minus_exp margin",
+}
+_HYBRID_WEIGHT_FIELDS = ("logprob_weight", "margin_weight")
+_WEIGHT_SUM_TOLERANCE = 1e-9
+
+
+def runtime_normalization(method: str) -> dict[str, Any]:
+    """Return the normalization a manifest must declare for a confidence method."""
+    if method not in _RUNTIME_NORMALIZATIONS:
+        raise ConfidenceCalibrationError(
+            f"method must be one of {', '.join(SUPPORTED_METHODS)}"
+        )
+    return copy.deepcopy(_RUNTIME_NORMALIZATIONS[method])
 
 
 class ConfidenceCalibrationError(ValueError):
@@ -58,6 +97,7 @@ def load_confidence_inputs(
     """Load and validate the manifest, paired results, and source digests."""
     manifest = _load_json_object(manifest_path, "manifest")
     _validate_manifest(manifest, manifest_path)
+    score = _confidence_scorer(manifest)
 
     split_records: dict[str, list[ConfidenceRecord]] = {}
     source_digests: dict[str, Any] = {}
@@ -68,7 +108,7 @@ def load_confidence_inputs(
         large_path = _resolve_input_path(manifest_path, split_spec["large_results"])
         small_results = _load_result_list(small_path, "small")
         large_results = _load_result_list(large_path, "large")
-        records = _pair_results(small_results, large_results, split)
+        records = _pair_results(small_results, large_results, split, score)
         if not records:
             raise ConfidenceCalibrationError(
                 f"{split} split must contain at least one paired result"
@@ -325,9 +365,15 @@ def build_artifact(manifest_path: Path) -> dict[str, Any]:
         },
         "unsupported_regions": manifest.get(
             "unsupported_regions",
-            ["confidence methods other than avg_logprob"],
+            [f"confidence methods other than {manifest['method']}"],
         ),
     }
+    if manifest["method"] == "hybrid":
+        logprob_weight, margin_weight = hybrid_weights(manifest)
+        artifact["hybrid_weights"] = {
+            "logprob_weight": logprob_weight,
+            "margin_weight": margin_weight,
+        }
     artifact["artifact_id"] = _artifact_id(artifact)
     return artifact
 
@@ -365,10 +411,15 @@ def _validate_manifest(manifest: Mapping[str, Any], path: Path) -> None:
         raise ConfidenceCalibrationError(
             f"{path} schema_version must be {MANIFEST_SCHEMA_VERSION!r}"
         )
-    if manifest["method"] != "avg_logprob":
-        raise ConfidenceCalibrationError("T9 only supports method='avg_logprob'")
-    _validate_score_domain(manifest["score_domain"])
-    _validate_normalization(manifest["normalization"])
+    method = manifest["method"]
+    if method not in SUPPORTED_METHODS:
+        raise ConfidenceCalibrationError(
+            f"method must be one of {', '.join(SUPPORTED_METHODS)}, got {method!r}"
+        )
+    _validate_score_domain(manifest["score_domain"], method)
+    _validate_normalization(manifest["normalization"], method)
+    if "hybrid_weights" in manifest:
+        _validate_hybrid_weights(manifest["hybrid_weights"], method)
     _validate_dataset(manifest["dataset"])
     _validate_description(manifest["population"], "population")
     _validate_description(manifest["outcome"], "outcome")
@@ -385,22 +436,79 @@ def _validate_manifest(manifest: Mapping[str, Any], path: Path) -> None:
         )
 
 
-def _validate_score_domain(domain: Any) -> None:
+def _validate_score_domain(domain: Any, method: str) -> None:
     if not isinstance(domain, Mapping):
         raise ConfidenceCalibrationError("score_domain must be an object")
     if domain.get("min") != 0.0 or domain.get("max") != 1.0:
-        raise ConfidenceCalibrationError("avg_logprob score_domain must be [0.0, 1.0]")
+        raise ConfidenceCalibrationError(f"{method} score_domain must be [0.0, 1.0]")
 
 
-def _validate_normalization(normalization: Any) -> None:
+def _validate_normalization(normalization: Any, method: str) -> None:
     if not isinstance(normalization, Mapping):
         raise ConfidenceCalibrationError("normalization must be an object")
-    expected = {"type": "linear_clamped", "min_logprob": -3.0, "max_logprob": 0.0}
-    if dict(normalization) != expected:
+    if json.loads(json.dumps(normalization)) != _RUNTIME_NORMALIZATIONS[method]:
         raise ConfidenceCalibrationError(
-            "normalization must match the runtime avg_logprob transform "
-            "(linear_clamped, -3.0 to 0.0)"
+            f"normalization must match the runtime {method} transform "
+            f"({_NORMALIZATION_DESCRIPTIONS[method]})"
         )
+
+
+def _validate_hybrid_weights(weights: Any, method: str) -> None:
+    if method != "hybrid":
+        raise ConfidenceCalibrationError(
+            "hybrid_weights applies only to method 'hybrid'"
+        )
+    if not isinstance(weights, Mapping) or set(weights) != set(_HYBRID_WEIGHT_FIELDS):
+        raise ConfidenceCalibrationError(
+            "hybrid_weights must set exactly logprob_weight and margin_weight"
+        )
+    for field in _HYBRID_WEIGHT_FIELDS:
+        weight = _number(weights[field], f"hybrid_weights.{field}")
+        # The runtime reads a zero weight as unset and applies the 0.5 default,
+        # so a declared zero would calibrate a different score than it serves.
+        if weight <= 0.0 or weight > 1.0:
+            raise ConfidenceCalibrationError(
+                f"hybrid_weights.{field} must be within (0, 1]; "
+                "the runtime treats 0 as the 0.5 default"
+            )
+    total = float(weights["logprob_weight"]) + float(weights["margin_weight"])
+    if abs(total - 1.0) > _WEIGHT_SUM_TOLERANCE:
+        raise ConfidenceCalibrationError(f"hybrid_weights must sum to 1, got {total:g}")
+
+
+def hybrid_weights(manifest: Mapping[str, Any]) -> tuple[float, float]:
+    """Return the hybrid weights a manifest declares, or the runtime defaults."""
+    weights = manifest.get("hybrid_weights")
+    if weights is None:
+        return DEFAULT_HYBRID_WEIGHT, DEFAULT_HYBRID_WEIGHT
+    return float(weights["logprob_weight"]), float(weights["margin_weight"])
+
+
+def _confidence_scorer(
+    manifest: Mapping[str, Any],
+) -> Callable[[Mapping[str, Any], str], float]:
+    """Return the runtime confidence of one small-model result for the manifest method."""
+    method = manifest["method"]
+
+    def avg_logprob(item: Mapping[str, Any], question_id: str) -> float:
+        return _number(item.get("avg_logprob"), f"{question_id}.avg_logprob")
+
+    def avg_margin(item: Mapping[str, Any], question_id: str) -> float:
+        return _number(item.get("avg_margin"), f"{question_id}.avg_margin")
+
+    if method == "avg_logprob":
+        return lambda item, question_id: normalize_logprob(
+            avg_logprob(item, question_id)
+        )
+    if method == "margin":
+        return lambda item, question_id: normalize_margin(avg_margin(item, question_id))
+    logprob_weight, margin_weight = hybrid_weights(manifest)
+    return lambda item, question_id: hybrid_confidence(
+        avg_logprob(item, question_id),
+        avg_margin(item, question_id),
+        logprob_weight,
+        margin_weight,
+    )
 
 
 def _validate_dataset(dataset: Any) -> None:
@@ -530,6 +638,7 @@ def _pair_results(
     small_results: Sequence[Mapping[str, Any]],
     large_results: Sequence[Mapping[str, Any]],
     split: str,
+    score: Callable[[Mapping[str, Any], str], float],
 ) -> list[ConfidenceRecord]:
     small = _index_results(small_results, "small")
     large = _index_results(large_results, "large")
@@ -556,9 +665,7 @@ def _pair_results(
             raise ConfidenceCalibrationError(
                 f"{split} item {question_id} has no category"
             )
-        confidence = normalize_logprob(
-            _number(small_item.get("avg_logprob"), f"{question_id}.avg_logprob")
-        )
+        confidence = score(small_item, question_id)
         records.append(
             ConfidenceRecord(
                 question_id=question_id,

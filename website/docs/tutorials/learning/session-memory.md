@@ -355,6 +355,16 @@ recorded it, with the `replay.read` permission, labels and numbers only:
 | `GET /api/v1/observability/routing-memory/fleet` | The window's sessions: cache savings by session length, switching rates per harness (or per recipe with `group_by=recipe`), and the feedback answers binned by probability against what the judged turn's tools showed. |
 | `GET /api/v1/observability/routing-memory/mock` | A deterministic synthetic list, session and fleet view in the same shapes, for building and testing a client. |
 
+- `since` is a window back from now (`24h`, `90m`, `7d`) or an RFC 3339
+  time; the session list and the fleet default to the last 24 h, filtered in
+  the store on the record time, and any window up to the retention works. A
+  session's own view shows all of that session's turns once it was active in
+  the window.
+- The session list and the fleet answer from their window's last finished
+  scan; a read that finds it older than 30 s starts a refresh in the
+  background and still answers from it, so a read never waits on a scan. `refreshed_at` says when that scan finished and
+  `since` where its window starts. A window's very first read waits up to 2 s
+  for its scan and otherwise answers 503; retry it shortly.
 - `ref` is an HMAC of the session id under `USER_SCOPE_NAMESPACE_SECRET`, 16
   hex characters; no response carries a session id, a hash of an instruction
   or text from the conversation.

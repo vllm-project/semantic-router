@@ -37,7 +37,7 @@ import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, PRIMARY_HARNESSES, sortHarnessIds } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
 import { ModelChip, modelText, useModelLabels } from './insightsModelLabelSupport'
-import { RANGE_TEXT, REQUEST_RANGES } from './insightsRequestsData'
+import { RANGE_TEXT } from './insightsRequestsData'
 import { getSessionRequestsPath } from './insightsReviewSupport'
 import {
   API_RUN_FILTER,
@@ -60,6 +60,7 @@ import {
   runHeadline,
 } from './insightsRunSupport'
 import type { RunSummary } from './insightsRunTypes'
+import { SESSION_WINDOWS } from './sessionWindows'
 import { isDerivedSession } from './insightsSessionTree'
 import { useAuthUser } from '../contexts/AuthContext'
 import { isViewOnly } from '../utils/accessControl'
@@ -400,7 +401,7 @@ export default function InsightsRunsView() {
               aria-label="Time range"
               value={filters.range}
               onValueChange={(next) => update({ range: next })}
-              options={REQUEST_RANGES}
+              options={SESSION_WINDOWS}
             />
             <LiveToggle
               live={live}
@@ -456,7 +457,7 @@ export default function InsightsRunsView() {
             </>
           )}
           empty={
-            quiet && filters.range !== 'all' ? (
+            quiet && filters.range !== '30d' ? (
               <EmptyState
                 compact
                 icon={Bot}
@@ -464,8 +465,8 @@ export default function InsightsRunsView() {
                 title={`No sessions ${range}`}
                 description="No agent harness or keyed conversation made a call through the gateway in this range. Older sessions are under a longer range."
                 actions={
-                  <Button size="sm" variant="outline" onClick={() => update({ range: 'all' })}>
-                    Show all time
+                  <Button size="sm" variant="outline" onClick={() => update({ range: '30d' })}>
+                    Show 30 days
                   </Button>
                 }
               />
@@ -520,7 +521,7 @@ export default function InsightsRunsView() {
         total={data.total}
         noun="session"
         note={
-          filters.range === 'all' || data.total === 0
+          data.total === 0
             ? undefined
             : `Calls, cost and duration count what each session did ${range}.`
         }

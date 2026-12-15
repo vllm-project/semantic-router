@@ -3,11 +3,12 @@ package responsestore
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,35 +21,114 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
-func TestRedisStoreConcurrentStartupProbe(t *testing.T) {
-	redis := miniredis.RunT(t)
-	store, err := OpenRedisStore(StoreConfig{Redis: RedisStoreConfig{Address: redis.Addr()}})
+func fastConnectBackoff(t *testing.T) {
+	t.Helper()
+	minBackoff, maxBackoff := connectBackoffMin, connectBackoffMax
+	connectBackoffMin, connectBackoffMax = 10*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { connectBackoffMin, connectBackoffMax = minBackoff, maxBackoff })
+}
+
+func unusedAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	return addr
+}
+
+func TestRedisStoreConnectsWhenRedisAppearsLater(t *testing.T) {
+	fastConnectBackoff(t)
+	addr := unusedAddr(t)
+	store, err := OpenRedisStore(StoreConfig{Redis: RedisStoreConfig{Address: addr, DialTimeout: 1}})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	started, release := make(chan struct{}), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	defer unblock()
-	firstPing := sync.OnceFunc(func() { close(started); <-release })
-	redis.Server().SetPreHook(func(_ *server.Peer, cmd string, _ ...string) bool {
+	store.ConnectInBackground()
+	time.Sleep(200 * time.Millisecond)
+	require.False(t, store.StartupReady(t.Context()), "no Redis yet")
+
+	redis := miniredis.NewMiniRedis()
+	require.NoError(t, redis.StartAddr(addr))
+	t.Cleanup(redis.Close)
+
+	require.Eventually(t, func() bool { return store.StartupReady(t.Context()) }, 5*time.Second, 10*time.Millisecond,
+		"the store must connect once Redis appears, without a restart")
+	response := &responseapi.StoredResponse{ID: "resp_late_redis", Model: "m", Status: "completed", CreatedAt: time.Now().Unix()}
+	require.NoError(t, store.StoreResponse(t.Context(), response))
+	stored, err := store.GetResponse(t.Context(), response.ID)
+	require.NoError(t, err)
+	require.Equal(t, response.ID, stored.ID)
+
+	commands := redis.CommandCount()
+	time.Sleep(200 * time.Millisecond)
+	require.Equal(t, commands, redis.CommandCount(), "a connected store stops probing")
+}
+
+// slowProxy forwards to target after stalling each new connection, like a
+// dial that first waits out a slow name lookup.
+func slowProxy(t *testing.T, target string, stall time.Duration) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer client.Close()
+				time.Sleep(stall)
+				upstream, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer upstream.Close()
+				go func() { _, _ = io.Copy(upstream, client) }()
+				_, _ = io.Copy(client, upstream)
+			}()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+func TestRedisStoreStartupOutlastsASlowDial(t *testing.T) {
+	fastConnectBackoff(t)
+	redis := miniredis.RunT(t)
+	store, err := OpenRedisStore(StoreConfig{Redis: RedisStoreConfig{Address: slowProxy(t, redis.Addr(), 1500*time.Millisecond), DialTimeout: 2}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	store.ConnectInBackground()
+	require.Eventually(t, func() bool { return store.StartupReady(t.Context()) }, 5*time.Second, 10*time.Millisecond,
+		"a first answer slower than a second must still connect the store")
+}
+
+func TestRedisStoreStopsConnectingOnClose(t *testing.T) {
+	fastConnectBackoff(t)
+	redis := miniredis.RunT(t)
+	var pings atomic.Int64
+	redis.Server().SetPreHook(func(peer *server.Peer, cmd string, _ ...string) bool {
 		if strings.EqualFold(cmd, "ping") {
-			firstPing()
+			pings.Add(1)
+			peer.WriteError("LOADING Redis is loading the dataset in memory")
+			return true
 		}
 		return false
 	})
-	done := make(chan bool, 1)
-	go func() { done <- store.StartupReady(t.Context()) }()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no startup ping reached Redis")
-	}
-	require.False(t, store.StartupReady(t.Context()), "another arrival must not wait behind the ping")
-	unblock()
-	require.True(t, <-done)
-	commands := redis.CommandCount()
-	require.True(t, store.StartupReady(t.Context()))
-	require.Equal(t, commands, redis.CommandCount(), "healthy requests must not send another ping")
+	store, err := OpenRedisStore(StoreConfig{Redis: RedisStoreConfig{Address: redis.Addr(), MaxRetries: -1}})
+	require.NoError(t, err)
+
+	store.ConnectInBackground()
+	require.Eventually(t, func() bool { return pings.Load() >= 2 }, 5*time.Second, 10*time.Millisecond, "a failed start keeps retrying")
+	require.NoError(t, store.Close())
+	time.Sleep(100 * time.Millisecond)
+	settled := pings.Load()
+	time.Sleep(200 * time.Millisecond)
+	require.Equal(t, settled, pings.Load(), "a closed store stops dialing")
+	require.False(t, store.StartupReady(t.Context()))
 }
 
 type redisStoreConfigTestCase struct {

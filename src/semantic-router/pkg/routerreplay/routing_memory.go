@@ -57,6 +57,15 @@ type RoutingMemorySessionSummary struct {
 type RoutingMemorySessionList struct {
 	Sessions   []RoutingMemorySessionSummary `json:"sessions"`
 	NextCursor *string                       `json:"next_cursor"`
+	RoutingMemoryScanInfo
+}
+
+// RoutingMemoryScanInfo says which scan a list or fleet view comes from: when
+// it finished and the start of the window it read (empty when it read every
+// retained record). The mock carries neither.
+type RoutingMemoryScanInfo struct {
+	RefreshedAt string `json:"refreshed_at,omitempty"`
+	Since       string `json:"since,omitempty"`
 }
 
 // RoutingMemorySegment is one task of a session.
@@ -196,6 +205,7 @@ type RoutingMemoryFleetView struct {
 	RecordedTurns   int     `json:"recorded_turns"`
 	UnrecordedTurns int     `json:"unrecorded_turns"`
 	UnavailableRate float64 `json:"unavailable_rate"`
+	RoutingMemoryScanInfo
 }
 
 // RoutingMemoryStickiness is the sessions of one length bin.
