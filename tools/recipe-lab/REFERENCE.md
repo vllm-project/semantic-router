@@ -634,6 +634,12 @@ pass, the tree records `evidence.correctness_headroom.no_correctness_headroom`.
 Moving a request to the strong lane can still shorten a tool loop. The
 allocator keeps those classes eligible and caps their exposure multiplier at
 `DIRECTION_FACTOR` (0.2). The uniform exploration term still applies.
+With a scoped packet, this discount uses the candidate's replayed
+`delivery_direction`. A label on a strong lane can move requests to a
+fast model. Mixed model switches, policy-only changes, decision renames
+and unknown directions receive no directional discount. Without a packet,
+the configured direction remains a prior. Parameter ordering and pruning
+still use the edit coordinates.
 
 Inspect `tree` → `evidence.exposure.parent_choice_profile` before tuning a
 choice threshold. For each declared option this reports its probability range,

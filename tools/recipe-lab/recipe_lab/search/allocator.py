@@ -172,6 +172,36 @@ def _cap(classes):
     return capped
 
 
+def _delivery_direction(node, complete):
+    """Classify actual dispatch changes separately from parameter direction."""
+    counts = node.get("directions") or {}
+    delivery = node.get("delivery") or {}
+    if (
+        not complete
+        or node.get("partial")
+        or node.get("unknown_routes")
+        or node.get("unknown_conditions")
+        or node.get("unreplayable")
+        or not counts
+        or not delivery
+        or sum(counts.values()) != node.get("changed_requests")
+    ):
+        return "unknown"
+    fast = counts.get("toward_fast", 0)
+    strong = counts.get("toward_strong", 0)
+    if fast + strong != delivery.get("model_changes"):
+        return "unknown"
+    if fast and strong:
+        return "mixed"
+    if fast or strong:
+        return "toward_fast" if fast else "toward_strong"
+    if delivery.get("same_model_policy_changes"):
+        return "policy_only"
+    if delivery.get("decision_only"):
+        return "decision_only"
+    return "unchanged"
+
+
 def _partition(
     tree, classes, mode, adjacent, capped, zero_reason="zero_behavior_on_packet"
 ):
@@ -182,7 +212,9 @@ def _partition(
     complete = (
         evidence.get("signal_evidence_sha256") is not None
         and exposure.get("evaluated_requests", 0) > 0
-        and exposure.get("evaluated_requests", 0) >= exposure.get("rows", 0)
+        and exposure.get("evaluated_requests") == exposure.get("rows")
+        and exposure.get("sufficient") is not False
+        and not exposure.get("stateful_unknown_requests")
         and not exposure.get("parent_mismatches")
         and not exposure.get("unknown_conditions")
     )
@@ -243,23 +275,26 @@ def _partition(
             (coord for coord in eligible if coord["class_id"] == node["class_id"]),
             eligible[0],
         )
+        delivery = chosen.get(
+            "delivery",
+            node.get("delivery") if chosen["class_id"] == node["class_id"] else None,
+        )
+        observed = _delivery_direction({**node, "delivery": delivery}, complete)
         candidates.append(
             {
                 **node,
                 "behavior_class_id": node["class_id"],
                 "class_id": chosen["class_id"],
                 "parameter_key": chosen["parameter_key"],
-                "direction": chosen["direction"],
+                "direction": (
+                    chosen["direction"]
+                    if evidence.get("signal_evidence_sha256") is None
+                    else observed
+                ),
+                "delivery_direction": observed,
                 "config_sha256": chosen["config_sha256"],
                 "proposal": chosen.get("proposal"),
-                "delivery": chosen.get(
-                    "delivery",
-                    (
-                        node.get("delivery")
-                        if chosen["class_id"] == node["class_id"]
-                        else None
-                    ),
-                ),
+                "delivery": delivery,
             }
         )
     return candidates, excluded
@@ -450,6 +485,7 @@ def select(tree, state, mode):
                 "behavior_class_id": node["behavior_class_id"],
                 "score": score,
                 "delivery": node.get("delivery"),
+                "delivery_direction": node["delivery_direction"],
                 "changed_requests": node.get("changed_requests"),
                 "partial": node.get("partial", False),
                 "eligible": True,

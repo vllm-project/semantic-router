@@ -57,6 +57,85 @@ def mode(name):
     return {"mode": name}
 
 
+def replay_node(name, fast, strong=0, *, policy=0, renamed=0, **kwargs):
+    """An edit with fully observed changes in a two-lane recipe."""
+    node = cls("condition", name, "present", ordered=False, **kwargs)
+    count = fast + strong + policy
+    node.update(
+        changed_requests=count + renamed,
+        directions={
+            "toward_fast": fast,
+            "toward_strong": strong,
+            "other": policy + renamed,
+        },
+        delivery={
+            "model_changes": fast + strong,
+            "same_model_policy_changes": policy,
+            "decision_only": renamed,
+            "prefix_prior": {"changed_deliveries": count},
+        },
+    )
+    return node
+
+
+def replay_tree(nodes):
+    result = tree(nodes)
+    result["evidence"].update(
+        signal_evidence_sha256="packet",
+        exposure={"sufficient": True, "rows": 100, "evaluated_requests": 100},
+        correctness_headroom={"no_correctness_headroom": True},
+    )
+    return result
+
+
+class DeliveryEvidenceTest(unittest.TestCase):
+    def test_observed_direction_controls_bias_without_reversing_coordinates(self):
+        nodes = [
+            replay_node("label", 7, direction="toward_strong"),
+            replay_node("remove", 7),
+            replay_node("reverse", 0, 7, renamed=1),
+        ]
+        source = replay_tree(nodes)
+        before = json.dumps(source)
+        result = allocator.select(source, state(), mode("EXPLORE"))
+        label, remove, reverse = result["candidates"]
+        self.assertEqual(label["score"], remove["score"])
+        self.assertGreater(remove["score"], reverse["score"])
+        self.assertEqual(label["delivery_direction"], "toward_fast")
+        self.assertEqual(reverse["delivery_direction"], "toward_strong")
+        self.assertEqual(json.dumps(source), before)
+
+    def test_non_directional_changes_and_unknown_replay_are_distinct(self):
+        nodes = [
+            replay_node("mixed", 1, 2),
+            replay_node("rename", 0, renamed=4),
+            replay_node("policy", 0, policy=3),
+            replay_node("partial", 0, 2, direction="toward_strong"),
+            replay_node("missing", 1),
+        ]
+        nodes[3]["partial"] = True
+        nodes[4]["unknown_routes"] = 1
+        result = allocator.select(replay_tree(nodes), state(), mode("EXPLORE"))
+        self.assertIsNone(result["direction_bias"])
+        self.assertEqual(
+            {n["class_id"]: n["delivery_direction"] for n in result["candidates"]},
+            {
+                "mixed": "mixed",
+                "rename": "decision_only",
+                "policy": "policy_only",
+                "partial": "unknown",
+                "missing": "unknown",
+            },
+        )
+
+    def test_missing_coverage_cannot_certify_a_direction(self):
+        source = replay_tree([replay_node("small", 0, 3)])
+        source["evidence"]["exposure"]["evaluated_requests"] = 90
+        result = allocator.select(source, state(), mode("EXPLORE"))
+        self.assertEqual(result["candidates"][0]["delivery_direction"], "unknown")
+        self.assertIsNone(result["direction_bias"])
+
+
 class AllocatorTest(unittest.TestCase):
     def setUp(self):
         self.classes = [
