@@ -43,6 +43,30 @@ func TestPostgresRoutingMemoryQueryWindow(t *testing.T) {
 	}
 }
 
+// The runs list's scan filters its window on the indexed timestamp in SQL and
+// reads neither the provider cache nor the session policy; the metadata scan
+// keeps both, in the same place, so one row decoder reads either.
+func TestPostgresRunListQueryWindow(t *testing.T) {
+	since := time.Date(2026, 12, 14, 2, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	filters := QueryFilters{HasSession: true, Since: since}
+	runs, args := postgresMetadataQuery("replay", filters, true)
+	for _, expression := range []string{"FROM replay WHERE", "COALESCE(session_id, '') <> ''", "timestamp >= $1", "baseline_model,\n\t\tNULL::jsonb, timestamp", "''),\n\t\tNULL::jsonb, cached_prompt_tokens"} {
+		if !strings.Contains(runs, expression) {
+			t.Fatalf("missing %q in %s", expression, runs)
+		}
+	}
+	if strings.Contains(runs, "provider_cache") || strings.Contains(runs, "session_policy") {
+		t.Fatalf("the runs scan reads the provider cache or the session policy: %s", runs)
+	}
+	if !reflect.DeepEqual(args, []interface{}{since.UTC()}) {
+		t.Fatalf("args = %#v, want the window's start in UTC", args)
+	}
+	metadata, _ := postgresMetadataQuery("replay", filters, false)
+	if strings.Count(metadata, ",") != strings.Count(runs, ",") || !strings.Contains(metadata, "provider_cache, timestamp") || !strings.Contains(metadata, "session_policy, cached_prompt_tokens") {
+		t.Fatalf("the metadata scan's columns moved: %s", metadata)
+	}
+}
+
 // has_session keeps the records with a session id, with no parameter.
 func TestPostgresReplayWhereHasSession(t *testing.T) {
 	where, args := postgresReplayWhere(QueryFilters{HasSession: true})

@@ -20725,6 +20725,9 @@
                           "category": {
                             "type": "string"
                           },
+                          "client_protocol": {
+                            "type": "string"
+                          },
                           "completion_tokens": {
                             "nullable": true,
                             "type": "integer"
@@ -27409,6 +27412,9 @@
                         "prompt": {
                           "type": "string"
                         },
+                        "routing_memory_ref": {
+                          "type": "string"
+                        },
                         "session_id": {
                           "type": "string"
                         },
@@ -27764,7 +27770,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 timestamp, such as 2026-11-15T15:00:00Z; send an offset's + as %2B.",
+            "description": "Summarize the records of a window back from now (24h, 90m, 7d, up to the retention) or back to an RFC 3339 time, to the minute; defaults to 24h. The answer's since and refreshed_at say which scan it comes from.",
             "schema": {
               "type": "string"
             }
@@ -28161,6 +28167,9 @@
                           "prompt": {
                             "type": "string"
                           },
+                          "routing_memory_ref": {
+                            "type": "string"
+                          },
                           "session_id": {
                             "type": "string"
                           },
@@ -28200,6 +28209,12 @@
                     },
                     "offset": {
                       "type": "integer"
+                    },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
+                    "since": {
+                      "type": "string"
                     },
                     "total": {
                       "type": "integer"
@@ -29014,6 +29029,9 @@
                       "type": "integer"
                     },
                     "category": {
+                      "type": "string"
+                    },
+                    "client_protocol": {
                       "type": "string"
                     },
                     "completion_tokens": {
@@ -33114,6 +33132,9 @@
                                 "savings_usd"
                               ]
                             },
+                            "client_protocol": {
+                              "type": "string"
+                            },
                             "cost_usd": {
                               "type": "object",
                               "properties": {
@@ -33421,6 +33442,56 @@
                                   "interrupt"
                                 ]
                               },
+                              "failover": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "anchor": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "effort": {
+                                        "type": "string"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "model"
+                                    ]
+                                  },
+                                  "fallback_requests": {
+                                    "type": "integer"
+                                  },
+                                  "moved": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "from": {
+                                        "type": "string"
+                                      },
+                                      "to": {
+                                        "type": "string"
+                                      },
+                                      "vendor": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "vendor",
+                                      "from",
+                                      "to"
+                                    ]
+                                  },
+                                  "retried_same_model": {
+                                    "type": "boolean"
+                                  },
+                                  "served_by": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
                               "fallback_cause": {
                                 "type": "string"
                               },
@@ -33433,6 +33504,9 @@
                               },
                               "gap_s": {
                                 "type": "number"
+                              },
+                              "held_requests": {
+                                "type": "integer"
                               },
                               "hysteresis_band": {
                                 "nullable": true,
@@ -33523,6 +33597,9 @@
                               "type": {
                                 "type": "string"
                               },
+                              "unscored_reason": {
+                                "type": "string"
+                              },
                               "utilities": {
                                 "nullable": true,
                                 "type": "object",
@@ -33588,7 +33665,8 @@
                               "cost",
                               "counterfactual",
                               "outcome",
-                              "replay_ids"
+                              "replay_ids",
+                              "held_requests"
                             ]
                           }
                         }
@@ -33634,6 +33712,9 @@
                                   "write_tokens",
                                   "savings_usd"
                                 ]
+                              },
+                              "client_protocol": {
+                                "type": "string"
                               },
                               "cost_usd": {
                                 "type": "object",
@@ -34062,6 +34143,9 @@
                               "write_tokens",
                               "savings_usd"
                             ]
+                          },
+                          "client_protocol": {
+                            "type": "string"
                           },
                           "cost_usd": {
                             "type": "object",
@@ -34604,6 +34688,9 @@
                             "savings_usd"
                           ]
                         },
+                        "client_protocol": {
+                          "type": "string"
+                        },
                         "cost_usd": {
                           "type": "object",
                           "properties": {
@@ -34911,6 +34998,56 @@
                               "interrupt"
                             ]
                           },
+                          "failover": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "anchor": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "effort": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model"
+                                ]
+                              },
+                              "fallback_requests": {
+                                "type": "integer"
+                              },
+                              "moved": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "string"
+                                  },
+                                  "to": {
+                                    "type": "string"
+                                  },
+                                  "vendor": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "vendor",
+                                  "from",
+                                  "to"
+                                ]
+                              },
+                              "retried_same_model": {
+                                "type": "boolean"
+                              },
+                              "served_by": {
+                                "type": "string"
+                              }
+                            }
+                          },
                           "fallback_cause": {
                             "type": "string"
                           },
@@ -34923,6 +35060,9 @@
                           },
                           "gap_s": {
                             "type": "number"
+                          },
+                          "held_requests": {
+                            "type": "integer"
                           },
                           "hysteresis_band": {
                             "nullable": true,
@@ -35013,6 +35153,9 @@
                           "type": {
                             "type": "string"
                           },
+                          "unscored_reason": {
+                            "type": "string"
+                          },
                           "utilities": {
                             "nullable": true,
                             "type": "object",
@@ -35078,7 +35221,8 @@
                           "cost",
                           "counterfactual",
                           "outcome",
-                          "replay_ids"
+                          "replay_ids",
+                          "held_requests"
                         ]
                       }
                     }

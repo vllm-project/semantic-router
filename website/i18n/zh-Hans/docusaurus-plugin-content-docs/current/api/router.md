@@ -357,7 +357,7 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | 以其 agent 和调用构成的树读取一次 agent 运行 |
 | `GET` | `/api/v1/observability/replays/models` | 列出配置的模型，以及 Dashboard **Requests** 页面为每个模型显示的标签，任意两个都不相同 |
 
-运行列表接受列表的过滤条件、`limit` 和 `offset`；一次运行会读取其会话的每个配方。两种响应参见 [Agent 运行](../tutorials/plugin/router-replay)，标签参见[模型标签](../tutorials/plugin/router-replay)。
+运行列表接受列表的过滤条件、`limit` 和 `offset`，并读取一个时间窗口：`since` 是从现在往回的窗口（`24h`、`90m`、`7d`，最长到保留期限），或一个 RFC 3339 时间，按分钟读作回溯到该时间的窗口；默认为 `24h`。每次响应都来自该窗口最近一次完成的扫描，扫描超过 30 秒后 Router 会在后台刷新，因此只有在还没有人读过该窗口时，读取才需要等待；`refreshed_at` 表示该次扫描完成的时间，`since` 表示其窗口的起点。一次运行会读取其会话的每个配方。两种响应参见 [Agent 运行](../tutorials/plugin/router-replay)，标签参见[模型标签](../tutorials/plugin/router-replay)。
 
 列表和聚合请求接受 `recipe`、`decision`、`model`、`session_id`、`turn_id`、`cache_status` 和 `search` 等过滤条件，对于 agent 审批评审，还接受 `request_kind=codex_approval_review`、`review_status`、`review_outcome` 和 `review_risk`。`turn_id` 匹配记录的 `turn_id` 或 `parent_turn_id`：即一个 Codex 轮次发出的调用，以及它启动的审批评审和子代理调用。`has_session=true` 保留属于某个会话的记录，即运行列表合并为 agent 运行的那些记录，因此合计值可以恰好涵盖会话视图列出的内容。`since` 保留时间等于或晚于某个 RFC 3339 时间戳（例如 `2026-11-15T15:00:00Z`，偏移量中的 `+` 请写作 `%2B`）的记录，因此列表和聚合覆盖同一个时间窗口；[`vllm-sr usage`](../tutorials/plugin/router-replay) 就是这样读取两者的。分页使用 `limit` 和 `offset`；`limit` 上限为 100。`showDetails=true` 会请求较大的正文字段，因此只在需要这些字段时使用。评审记录和聚合中的 `reviews` 摘要，参见 [Agent 审批评审](../tutorials/plugin/router-replay)。
 

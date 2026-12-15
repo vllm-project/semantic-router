@@ -226,22 +226,45 @@ func (p *PostgresStore) QueryRun(ctx context.Context, filters QueryFilters) ([]R
 // select. Large request, response, tool, safety, and learning payloads never
 // cross the database wire. Its readers aggregate, so it asks for no order
 // and the database need not sort the history.
-func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, visit func(Record) error) (err error) {
+func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, visit func(Record) error) error {
+	query, args := postgresMetadataQuery(p.tableName, filters, false)
+	return p.scanMetadata(ctx, query, args, visit)
+}
+
+// ScanRunList streams what ScanMetadata does but the provider cache and the
+// session policy, which the agent runs list doesn't read and which for an
+// agent session's records are most of the metadata.
+func (p *PostgresStore) ScanRunList(ctx context.Context, filters QueryFilters, visit func(Record) error) error {
+	query, args := postgresMetadataQuery(p.tableName, filters, true)
+	return p.scanMetadata(ctx, query, args, visit)
+}
+
+// postgresMetadataQuery is ScanMetadata's query, or with runList
+// ScanRunList's, which reads the provider cache and session policy as NULL.
+// The filters, including Since on the indexed timestamp, are parameters.
+func postgresMetadataQuery(table string, filters QueryFilters, runList bool) (string, []interface{}) {
+	providerCache, sessionPolicy := "provider_cache", "session_policy"
+	if runList {
+		providerCache, sessionPolicy = "NULL::jsonb", "NULL::jsonb"
+	}
+	where, args := postgresReplayWhere(filters)
+	//nolint:gosec // table is validated during store creation; filters are parameters
+	return fmt.Sprintf(`SELECT id, COALESCE(request_id,''), COALESCE(recipe,''), COALESCE(decision,''),
+		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''), COALESCE(turn_index, 0),
+		from_cache, streaming, lifecycle_state, COALESCE(signals, '{}'::jsonb),
+		prompt_tokens, completion_tokens, total_tokens, actual_cost, baseline_cost, cost_savings, currency, baseline_model,
+		%s, timestamp, COALESCE(duration_ms, 0), request_kind, %s, COALESCE(turn_id, ''), COALESCE(parent_turn_id, ''), cost_accounting,
+		routing_metadata, COALESCE(response_status, 0), COALESCE(terminal_reason, ''),
+		%s, cached_prompt_tokens, cache_write_tokens
+		FROM %s%s`, providerCache, postgresReviewMetadataColumn, sessionPolicy, table, where), args
+}
+
+func (p *PostgresStore) scanMetadata(ctx context.Context, query string, args []interface{}, visit func(Record) error) (err error) {
 	release, err := p.lifecycle.beginMutation()
 	if err != nil {
 		return err
 	}
 	defer release()
-	where, args := postgresReplayWhere(filters)
-	//nolint:gosec // tableName is validated during store creation; filters are parameters
-	query := fmt.Sprintf(`SELECT id, COALESCE(request_id,''), COALESCE(recipe,''), COALESCE(decision,''),
-		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''), COALESCE(turn_index, 0),
-		from_cache, streaming, lifecycle_state, COALESCE(signals, '{}'::jsonb),
-		prompt_tokens, completion_tokens, total_tokens, actual_cost, baseline_cost, cost_savings, currency, baseline_model,
-		provider_cache, timestamp, COALESCE(duration_ms, 0), request_kind, %s, COALESCE(turn_id, ''), COALESCE(parent_turn_id, ''), cost_accounting,
-		routing_metadata, COALESCE(response_status, 0), COALESCE(terminal_reason, ''),
-		session_policy, cached_prompt_tokens, cache_write_tokens
-		FROM %s%s`, postgresReviewMetadataColumn, p.tableName, where)
 	rows, err := p.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -285,6 +308,39 @@ func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, 
 		}
 	}
 	return rows.Err()
+}
+
+// RecordPrompts reads only the prompt column of the records with these ids.
+func (p *PostgresStore) RecordPrompts(ctx context.Context, ids []string) (prompts map[string]string, err error) {
+	prompts = make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return prompts, nil
+	}
+	release, err := p.lifecycle.beginMutation()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids))
+	for index, id := range ids {
+		placeholders[index], args[index] = fmt.Sprintf("$%d", index+1), id
+	}
+	//nolint:gosec // tableName is validated during store creation; ids are parameters
+	query := fmt.Sprintf("SELECT id, COALESCE(prompt, '') FROM %s WHERE id IN (%s)", p.tableName, strings.Join(placeholders, ", "))
+	rows, err := p.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var id, prompt string
+		if err = rows.Scan(&id, &prompt); err != nil {
+			return nil, err
+		}
+		prompts[id] = prompt
+	}
+	return prompts, rows.Err()
 }
 
 // ScanFilterOptions reads the distinct filter values in one grouped query, so

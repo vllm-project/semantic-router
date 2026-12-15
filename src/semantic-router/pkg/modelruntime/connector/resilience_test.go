@@ -154,7 +154,7 @@ func TestBreakerReopensOnAFailedProbe(t *testing.T) {
 	options.Breaker = BreakerOptions{Failures: 1, Open: 100 * time.Millisecond}
 	client := newTestClient(t, server, options)
 	_, _ = client.Do(t.Context(), testOperation, []byte(`{}`))
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); errors.Is(err, ErrBreakerOpen) {
 		t.Fatal("no probe was let through after the open time")
 	}

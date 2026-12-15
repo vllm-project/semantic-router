@@ -46,16 +46,19 @@ const (
 )
 
 // RunListResponse lists agent runs, one per session, most recent activity
-// first.
+// first, from the scan of a window: when that scan finished and the start of
+// the window it read.
 type RunListResponse struct {
-	Object     string       `json:"object"`
-	Count      int          `json:"count"`
-	Total      int          `json:"total"`
-	Limit      int          `json:"limit"`
-	Offset     int          `json:"offset"`
-	HasMore    bool         `json:"has_more"`
-	NextOffset *int         `json:"next_offset,omitempty"`
-	Data       []RunSummary `json:"data"`
+	Object      string       `json:"object"`
+	Count       int          `json:"count"`
+	Total       int          `json:"total"`
+	Limit       int          `json:"limit"`
+	Offset      int          `json:"offset"`
+	HasMore     bool         `json:"has_more"`
+	NextOffset  *int         `json:"next_offset,omitempty"`
+	Data        []RunSummary `json:"data"`
+	RefreshedAt string       `json:"refreshed_at,omitempty"`
+	Since       string       `json:"since,omitempty"`
 }
 
 // RunSummary is one agent run at a glance: the session, the name the
@@ -63,19 +66,22 @@ type RunListResponse struct {
 // kept the prompt, its agents, the models that answered, how it ended, what
 // it cost and took, and the events worth a look.
 type RunSummary struct {
-	SessionID  string           `json:"session_id"`
-	Name       string           `json:"session_name,omitempty"`
-	Harness    string           `json:"harness,omitempty"`
-	Prompt     string           `json:"prompt,omitempty"`
-	StartedAt  time.Time        `json:"started_at"`
-	EndedAt    time.Time        `json:"ended_at"`
-	DurationMS int64            `json:"duration_ms"`
-	Calls      int              `json:"calls"`
-	Agents     []RunAgent       `json:"agents"`
-	Models     []AggregateValue `json:"models"`
-	Outcome    RunOutcome       `json:"outcome"`
-	Cost       RunCost          `json:"cost"`
-	Events     map[string]int   `json:"events,omitempty"`
+	SessionID string `json:"session_id"`
+	// RoutingMemoryRef names the session in the routing-memory API: its
+	// session_ref there.
+	RoutingMemoryRef string           `json:"routing_memory_ref,omitempty"`
+	Name             string           `json:"session_name,omitempty"`
+	Harness          string           `json:"harness,omitempty"`
+	Prompt           string           `json:"prompt,omitempty"`
+	StartedAt        time.Time        `json:"started_at"`
+	EndedAt          time.Time        `json:"ended_at"`
+	DurationMS       int64            `json:"duration_ms"`
+	Calls            int              `json:"calls"`
+	Agents           []RunAgent       `json:"agents"`
+	Models           []AggregateValue `json:"models"`
+	Outcome          RunOutcome       `json:"outcome"`
+	Cost             RunCost          `json:"cost"`
+	Events           map[string]int   `json:"events,omitempty"`
 }
 
 // RunAgent is one agent of a run. Label names it in the run, main or

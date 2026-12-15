@@ -1819,6 +1819,45 @@ OpenAI-compatible provider:
 The Router settings are those of [Pi](#router-settings-for-pi). These settings
 were checked with OpenCode 1.18.10.
 
+## Antigravity
+
+[Antigravity](https://antigravity.google) is Google's agent: the `agy` CLI,
+the Antigravity app and its IDE extensions. Its enterprise gateway mode sends
+every model call to a gateway you name instead of Google, with no Google
+sign-in, and its OpenAI wire speaks Chat Completions. Set these in the shell
+that starts `agy`:
+
+```bash
+export AGY_LLM_GATEWAY_URL=http://localhost:8899
+export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"
+export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai
+export AGY_LLM_GATEWAY_TIER_PRO=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH_LITE=vllm-sr/auto
+agy --model vllm-sr/auto
+```
+
+- `AGY_LLM_GATEWAY_URL` has no `/v1`: agy adds `/v1/chat/completions` itself.
+  It sends the key as a bearer token; when the listener has no `api_keys`,
+  any value works, but the variable must be set.
+- Leave `AGY_LLM_GATEWAY_MODELS` unset. agy then lists the gateway's models
+  from `/v1/models` and asks each for up to 65,535 output tokens; a model named
+  only in that variable gets 4,096, which cuts long file writes.
+- A subagent may ask for agy's `pro`, `flash` or `flash_lite` tier. Without the
+  three tier variables it goes to the first model `/v1/models` lists, so point
+  them at the entrypoint the session uses.
+- agy sends no session header. It names the conversation each call belongs to
+  in its system prompt, and a subagent, which runs in a conversation of its
+  own, also names the conversation that invoked it. With
+  `identity.headers` unset, protection, Replay and routing memory key every
+  call on the main agent's conversation, and a subagent's call as an agent of
+  it, as they do OpenCode's subagents.
+- The [`agent`](../tutorials/signal/heuristic/agent) signal matches it as
+  `harness: antigravity`, its subagents as `role: subagent`, and its
+  `/compact` summaries as the `compaction` request class.
+
+Its default wire, `genai`, and the JetBrains and Zed extensions, which speak
+only that wire, need Gemini's `generateContent` API, which the gateway does not
+serve. These settings were checked with agy 1.5.31.
+
 ## VS Code
 
 The [VS Code extension](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode)
