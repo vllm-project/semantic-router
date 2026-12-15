@@ -8,6 +8,7 @@ const (
 	HarnessDeepSeekHarness = "deepseek_harness"
 	HarnessCursor          = "cursor"
 	HarnessOpenClaw        = "openclaw"
+	HarnessAntigravity     = "antigravity"
 )
 
 // HarnessAPIClient stands for the records no harness sent, plain API
