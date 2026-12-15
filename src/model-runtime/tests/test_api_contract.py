@@ -524,6 +524,11 @@ def test_escaped_surrogate_pair_is_accepted(client):
         ),
         ("Embedding", {"object": "embedding", "index": 0, "embedding": [0.5, -0.5]}),
         ("Embedding", {"object": "embedding", "index": 0, "embedding": "AAAAPw=="}),
+        ("RerankRequest", {"query": "q", "documents": ["d"]}),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "reject"}},
+        ),
     ],
 )
 def test_surface_payloads_match_the_contract(name, body):
@@ -542,6 +547,14 @@ def test_surface_payloads_match_the_contract(name, body):
         (
             "RerankRequest",
             {"query": "q", "documents": ["d"], "options": {"stream": True}},
+        ),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "truncate"}},
+        ),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "window"}},
         ),
     ],
 )
