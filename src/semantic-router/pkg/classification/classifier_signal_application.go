@@ -365,6 +365,16 @@ func (c *Classifier) RuleMatches(ctx context.Context, signalType, name, text str
 	return false, fmt.Errorf("a %s rule does not say whether a text matches", signalType)
 }
 
+// RuleMatchesUnscanned reports whether the rule matches a tool result the
+// Router cannot read as text: a keyword rule with on_unscanned: match.
+func (c *Classifier) RuleMatchesUnscanned(signalType, name string) bool {
+	if signalType != config.SignalTypeKeyword {
+		return false
+	}
+	rule, err := c.keywordClassifier.ruleNamed(name)
+	return err == nil && rule.onUnscanned == config.KeywordUnscannedMatch
+}
+
 // askedSpans asks one rule that finds text about text, in windows when it is
 // longer than one, and requires every part of it to be read whole.
 func (c *Classifier) askedSpans(ctx context.Context, asked askedRule, text string) ([]modelservice.Span, error) {

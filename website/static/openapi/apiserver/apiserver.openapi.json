@@ -23513,6 +23513,16 @@
                                     ]
                                   }
                                 }
+                              },
+                              "tool_results_withheld": {
+                                "type": "integer"
+                              },
+                              "withheld_rules": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             }
                           },
@@ -31821,6 +31831,16 @@
                                 "duration_ms"
                               ]
                             }
+                          }
+                        },
+                        "tool_results_withheld": {
+                          "type": "integer"
+                        },
+                        "withheld_rules": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
                           }
                         }
                       }

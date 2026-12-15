@@ -71,6 +71,8 @@ func TestDecisionPluginActivationMatchesEveryRuntimeGetter(t *testing.T) {
 					want = decision.GetPromptCacheConfig().Enabled
 				case *MaskingPluginConfig:
 					want = decision.GetMaskingConfig().Enabled
+				case *WithholdPluginConfig:
+					want = decision.GetWithholdConfig().Enabled
 				default:
 					t.Fatalf("new plugin %q requires a runtime activation contract assertion", entry.Type)
 				}

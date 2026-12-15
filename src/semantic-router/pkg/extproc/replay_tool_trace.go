@@ -245,7 +245,14 @@ func replayToolResultStep(
 }
 
 func replayCapturesToolResults(ctx *RequestContext) bool {
-	return ctx != nil && ctx.RouterReplayPluginConfig.CapturesToolResults()
+	if ctx == nil || !ctx.RouterReplayPluginConfig.CapturesToolResults() {
+		return false
+	}
+	// A record written before the withhold plugin checked the request, or
+	// for a request it could not check, must not keep the tool results the
+	// plugin would have replaced.
+	withhold := requestWithhold(ctx)
+	return withhold == nil || !withhold.Enabled || ctx.withholdChecked
 }
 
 func replayToolResultStatus(result llmprotocol.ToolResult) string {
