@@ -405,7 +405,9 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		Segments: []routerreplay.RoutingMemorySegment{}, Turns: []routerreplay.RoutingMemoryTurn{},
 		Transitions: []routerreplay.RoutingMemoryTransition{},
 	}
-	summary := routerreplay.RoutingMemorySessionSummary{SessionRef: routingMemorySessionRef(sessionID), Recipe: records[0].Recipe}
+	summary := routerreplay.RoutingMemorySessionSummary{
+		SessionRef: routingMemorySessionRef(sessionID), Recipe: records[0].Recipe, ClientProtocol: routingMemoryClientProtocol(records),
+	}
 	if agent := records[0].Agent; agent != nil {
 		summary.Harness = agent.Harness
 	}
@@ -514,6 +516,8 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 		}
 	}
 	turn.Cost = r.routingMemoryCost(first.SelectedModel, group)
+	turn.HeldRequests, turn.Failover = routingMemoryHeldRequests(group), routingMemoryFailover(group)
+	turn.UnscoredReason = routingMemoryUnscoredReason(first, traces[index])
 	if trace := traces[index]; trace != nil {
 		if trace.Segment > 0 {
 			turn.SegmentID = trace.Segment

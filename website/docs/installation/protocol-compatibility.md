@@ -300,6 +300,20 @@ reply with no output under any other stop, such as a tool call that names no
 call, and a stream without its stop reason or its `message_stop`, are still
 invalid upstream answers.
 
+A Chat Completions backend can also end a stream with
+`finish_reason: content_filter` before any answer, while it answers the same
+request in full when it isn't streamed, as one gateway does for a whole model
+family, some of whose models stream their reasoning first. The Router holds
+what such a stream would send its client, its reasoning included, until the
+model's first answer: text, a tool call or an image. While it holds a stream,
+the client gets an SSE comment (`: keep-alive`) every 15 seconds, so a client
+or proxy that gives up a silent response keeps it while the model reasons. A
+stream that ends filtered before any answer is sent to the same model again,
+unstreamed, and the client, whatever its API, receives that answer as its
+stream, with both calls' usage and none of the held reasoning. A stream whose
+answer already reached the client is never sent again, so it ends
+`content_filter` as the backend ended it.
+
 ### Chat request fields the Router refuses
 
 The Router fails closed on a Chat Completions field it can't carry to every
