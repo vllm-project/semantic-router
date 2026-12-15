@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import type { BoolExprNode } from '@/types/dsl'
+import { astModelToInput } from '@/pages/editor/editorRoute'
+import type { ASTModelRef, BoolExprNode } from '@/types/dsl'
 
 import {
   deleteRoute,
@@ -57,6 +58,47 @@ describe('DSL string literals written by Builder mutations', () => {
       String.raw`ROUTE support (description = "Answers \"how do I\" questions") {`,
     )
     expect(updated).toContain(String.raw`MODEL "model \"a\"" (effort = "high")`)
+  })
+})
+
+describe('Builder route form keeps the model options it does not edit', () => {
+  it('keeps the rung on a MODEL declaration when another property changes', () => {
+    // The DSL carries rung on a MODEL declaration (pkg/dsl/parser.go, ast_json.go), and the
+    // retention ladder is documented on modelRefs[].rung. The form has no field for it, so the
+    // save path has to carry it through the AST mapping, the form state and the serializer.
+    const astModel = {
+      model: 'qwen3-8b',
+      reasoning: true,
+      rung: 2,
+      pos: { Line: 3, Column: 3 },
+    } as ASTModelRef
+    const source = [
+      'ROUTE support {',
+      '  PRIORITY 1',
+      '  MODEL "qwen3-8b" (reasoning = true, rung = 2)',
+      '}',
+      '',
+    ].join('\n')
+
+    const updated = updateRoute(source, 'support', {
+      priority: 5,
+      models: [astModelToInput(astModel)],
+      plugins: [],
+    })
+
+    expect(updated).toContain('PRIORITY 5')
+    expect(updated).toContain('MODEL "qwen3-8b" (reasoning = true, rung = 2)')
+  })
+
+  it('leaves a model without a rung without one', () => {
+    const updated = updateRoute('ROUTE support {\n  PRIORITY 1\n}\n', 'support', {
+      priority: 2,
+      models: [{ model: 'qwen3-8b' }],
+      plugins: [],
+    })
+
+    expect(updated).toContain('MODEL "qwen3-8b"')
+    expect(updated).not.toContain('rung')
   })
 })
 

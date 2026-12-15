@@ -495,6 +495,7 @@ export interface RouteModelInput {
   lora?: string
   paramSize?: string
   weight?: number
+  rung?: number
   reasoningFamily?: string
 }
 
@@ -540,6 +541,7 @@ function serializeRouteBody(input: RouteInput): string {
       if (m.lora) attrs.push(`lora = ${quoteDSLString(m.lora)}`)
       if (m.paramSize) attrs.push(`param_size = ${quoteDSLString(m.paramSize)}`)
       if (m.weight !== undefined) attrs.push(`weight = ${m.weight}`)
+      if (m.rung !== undefined) attrs.push(`rung = ${m.rung}`)
       if (m.reasoningFamily) attrs.push(`reasoning_family = ${quoteDSLString(m.reasoningFamily)}`)
       const attrStr = attrs.length > 0 ? ` (${attrs.join(', ')})` : ''
       return `${quoteDSLString(m.model)}${attrStr}`

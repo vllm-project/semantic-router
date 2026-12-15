@@ -126,6 +126,7 @@ export interface ASTModelRef {
   lora?: string
   paramSize?: string
   weight?: number
+  rung?: number
   reasoningFamily?: string
   pos: ASTPosition
 }
