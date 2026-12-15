@@ -580,7 +580,8 @@ func holdCurrentModelInResult(
 // protectionConversationID is the conversation id protection keys on, the
 // header it came from and whether the Router derived it: the configured
 // conversation header, else, under scope conversation and only beside a
-// session id, the thread Codex names or the request's conversation start. A
+// session id, the thread Codex names, the conversation Antigravity names or
+// the request's conversation start. A
 // session that sends no conversation header thus keeps each of its
 // conversations, such as an agent's main thread and its side calls, under its
 // own key instead of sharing one.
@@ -598,6 +599,9 @@ func protectionConversationID(
 	}
 	if thread, threadHeader := codexConversationThread(ctx); thread != "" {
 		return thread, threadHeader, false
+	}
+	if conversation := ctx.antigravity().conversation; conversation != "" {
+		return conversation, header, false
 	}
 	if root := ctx.responseChainRoot(); root != "" {
 		return root, header, true

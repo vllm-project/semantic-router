@@ -169,8 +169,8 @@ export function traceToolNames(trace?: ToolTrace | null): string[] {
   return [...names]
 }
 
-/** The tools a harness spawns a subagent with: Claude Code's Agent or Task, OpenCode's task and Codex's spawn_agent. */
-const SUBAGENT_SPAWN_TOOLS = new Set(['agent', 'task', 'spawn_agent'])
+/** The tools a harness spawns a subagent with: Claude Code's Agent or Task, OpenCode's task, Codex's spawn_agent and Antigravity's invoke_subagent. */
+const SUBAGENT_SPAWN_TOOLS = new Set(['agent', 'task', 'spawn_agent', 'invoke_subagent'])
 
 export function spawnsSubagent(record: Pick<InsightsRecord, 'tool_trace'>): boolean {
   return traceToolNames(record.tool_trace).some((name) =>
