@@ -1534,6 +1534,7 @@ def build(
                 "signature",
                 "directions",
                 "partial",
+                "unreplayable",
                 "route_digest",
                 "delivery",
                 "by_task",
@@ -1554,6 +1555,7 @@ def build(
             for key in (
                 "rows",
                 "evaluated_requests",
+                "stateful_unknown_requests",
                 "parent_mismatches",
                 "parent_rows",
                 "parent_choice_profile",
@@ -1578,6 +1580,9 @@ def build(
             mismatches=result.get("parent_mismatches") or 0,
             evaluated=result.get("evaluated_requests") or 0,
         )
+        if result.get("stateful_unknown_requests"):
+            sufficient = False
+            reason = "stateful_tool_turn_hold"
         exposure_summary["sufficient"] = sufficient
         exposure_summary["insufficient_reason"] = reason
     else:

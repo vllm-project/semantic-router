@@ -792,3 +792,26 @@ def test_plan_space_attaches_exposure_only_with_the_flag(tmp_path):
     exposure = json.loads(output.getvalue())["exposure"]
     assert exposure["schema"] == "recipe-lab-exposure-v1"
     assert exposure["evaluated_requests"] == 2
+
+
+def test_hold_window_cannot_be_pruned_as_zero_exposure(tmp_path):
+    doc = fixture()
+    doc["recipes"][0]["decisions"][0]["tool_turn_hold"] = {"steps": 1}
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+    )
+    assert result["stateful_unknown_requests"] == result["rows"] == 3
+    assert result["parent_mismatches"] == result["evaluated_requests"] == 0
+    entries = by_family(result, "decision_priority")
+    assert entries
+    for entry in entries:
+        assert entry["partial"] and entry["unreplayable"]
+        assert entry["changed_requests"] is None
+        assert entry["signature"] is None
+        assert entry["reason"] == "stateful_tool_turn_hold"

@@ -200,6 +200,21 @@ class AllocatorTest(unittest.TestCase):
             receipt["excluded"],
         )
 
+    def test_window_state_is_reported_as_unknown_and_never_inert(self):
+        item = cls("trigger", "window:1:8", 8, ordered=True, exposure=None)
+        item.update(reason="stateful_tool_turn_hold", unknown_routes=2, partial=True)
+        evidence = tree([item])
+        evidence["evidence"].update(
+            signal_evidence_sha256="a" * 64,
+            exposure={"sufficient": False, "insufficient_reason": item["reason"]},
+        )
+        receipt = allocator.select(evidence, state(), mode("EXPLORE"))
+        self.assertIsNone(receipt["selected"])
+        self.assertEqual(receipt["evidence_reason"], item["reason"])
+        self.assertIn(
+            {"class_id": "window:1:8", "reason": item["reason"]}, receipt["excluded"]
+        )
+
     def test_unrecorded_exposure_is_not_a_candidate(self):
         unrecorded = [
             cls("trigger", "window:1:8", 8, ordered=True, exposure=None),

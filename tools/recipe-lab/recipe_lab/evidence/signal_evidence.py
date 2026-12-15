@@ -132,6 +132,9 @@ def _diagnostic_fields(record):
     """Keep trace references and observed input stage without copying prompt text."""
     diagnostics = record.get("route_diagnostics") or {}
     extra = _provider_bound_demand(diagnostics)
+    method = record.get("selection_method") or diagnostics.get("selection_method")
+    if isinstance(method, str) and method:
+        extra["selection_method"] = method
     errors = diagnostics.get("signal_errors") or {}
     if errors:
         extra["signal_errors"] = {

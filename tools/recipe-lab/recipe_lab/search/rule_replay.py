@@ -254,6 +254,22 @@ class UndecidableRouteError(ValueError):
     """A higher-priority rule could match before the recorded fallback."""
 
 
+def stateful_reason(recipe, row):
+    """A wire row cannot reconstruct prior dispatches or consumed events."""
+    if any(
+        decision.get("tool_turn_hold") is not None
+        for decision in recipe.get("decisions") or []
+    ):
+        return "stateful_tool_turn_hold"
+    if row.get("selection_method") in (
+        "hold_decision",
+        "tool_turn_hold",
+        "tool_turn_hold_window",
+    ):
+        return "stateful_tool_turn_hold"
+    return None
+
+
 def select_status(
     recipe,
     row,
@@ -266,6 +282,12 @@ def select_status(
     """Return the chosen decision and whether a higher-priority rule was undecided."""
     decisions = recipe.get("decisions") or []
     unknown = {} if unknown is None else unknown
+    reason = stateful_reason(recipe, row)
+    if reason:
+        unknown[reason] = unknown.get(reason, 0) + 1
+        if require_decidable:
+            raise UndecidableRouteError(reason)
+        return None, True
     ordered = sorted(
         enumerate(decisions), key=lambda item: (-item[1].get("priority", 0), item[0])
     )
@@ -344,23 +366,39 @@ def replay(recipe, rows):
     """Route every evidence row; report rows no decision and no catch-all cover."""
     unknown = {}
     routed = []
+    undecidable = 0
     for row in rows:
-        decision = select(recipe, row, unknown)
+        decision, uncertain = select_status(recipe, row, unknown)
+        undecidable += int(uncertain)
         routed.append(
             {
                 "request_id": row.get("request_id"),
                 "decision": (decision or {}).get("name"),
+                "decidable": not uncertain,
+                "reason": stateful_reason(recipe, row)
+                or ("unknown_condition" if uncertain else None),
                 "model": _model(decision),
                 "duration_ms": row.get("duration_ms"),
             }
         )
-    return {"rows": routed, "unknown_conditions": dict(sorted(unknown.items()))}
+    return {
+        "rows": routed,
+        "unknown_conditions": dict(sorted(unknown.items())),
+        "coverage": {
+            "total": len(routed),
+            "decidable": len(routed) - undecidable,
+            "unknown": undecidable,
+        },
+    }
 
 
 def signature(before, after, rows):
     """Return the rows two recipes route differently, with decisions and models."""
     changed = []
     for row in rows:
+        reason = stateful_reason(before, row) or stateful_reason(after, row)
+        if reason:
+            raise UndecidableRouteError(reason)
         old = select(before, row)
         new = select(after, row)
         if route(old) == route(new):

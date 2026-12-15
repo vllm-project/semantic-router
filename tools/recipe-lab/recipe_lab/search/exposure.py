@@ -728,9 +728,13 @@ def annotate(
     has_timings = any(row.get("paired_prefix_timings") for row in rows)
     unknown = {}
     parent_routes = []
+    stateful = 0
     mismatches = 0
     for row in rows:
         decision = rule_replay.select(parent, row, unknown)
+        if rule_replay.stateful_reason(parent, row):
+            stateful += 1
+            continue
         before = rule_replay.route(decision)
         if not _matches_recorded_route(before, row):
             mismatches += 1
@@ -745,7 +749,7 @@ def annotate(
         # A second replay may have a different scope.
         targets = projection_targets(parent)
         projection_candidates.refine(
-            parent, targets, parent_routes, mismatches=mismatches
+            parent, targets, parent_routes, mismatches=mismatches + stateful
         )
         inventory["projection_boundaries"] = targets
     include_declared(
@@ -791,7 +795,7 @@ def annotate(
         changed_signals = (
             {entry["upper_signal"]} if action == "tool_result_window_upper" else ()
         )
-        changed_rows, scored, undecidable = [], 0, 0
+        changed_rows, scored, undecidable = [], 0, stateful
         for row, before in parent_routes:
             probe = row
             if action == "projection_boundary":
@@ -889,12 +893,27 @@ def annotate(
                 "edited route cannot be decided on some requests",
                 keep_observed_count=action != rule_branch_action.ACTION,
             )
+        if stateful or rule_replay.stateful_reason(child, {}):
+            summary["reason"] = "stateful_tool_turn_hold"
+            summary["unreplayable"] = True
+            summary["partial"] = True
+            # A partial signature cannot establish equivalent or zero exposure.
+            summary.update(
+                changed_requests=None,
+                signature=None,
+                route_digest=None,
+                exposure_seconds=None,
+                directions=None,
+                delivery=None,
+            )
+            summary.pop("by_task", None)
         entries.append(summary)
     result = {
         "schema": SCHEMA,
         "packet_sha256": digest(raw_packet),
         "rows": len(rows),
         "evaluated_requests": len(parent_routes),
+        "stateful_unknown_requests": stateful,
         "parent_mismatches": mismatches,
         "unknown_conditions": dict(sorted(unknown.items())),
         "entries": entries,
@@ -969,6 +988,7 @@ def changed_requests(
     parent = route_target(doc, public)
     unknown = {}
     parent_routes = []
+    stateful = 0
     mismatches = 0
     by_task = {}
     if scope is not None:
@@ -987,6 +1007,11 @@ def changed_requests(
         if task is not None:
             by_task[task]["dispatches"] += 1
         decision = rule_replay.select(parent, row, unknown)
+        if rule_replay.stateful_reason(parent, row):
+            stateful += 1
+            if task is not None:
+                by_task[task]["unknown"] += 1
+            continue
         before = rule_replay.route(decision)
         if not _matches_recorded_route(before, row):
             mismatches += 1
@@ -1088,6 +1113,17 @@ def changed_requests(
     }
     if summary["unknown"]:
         _mark_partial(summary, "some requests could not be replayed")
+    if stateful or rule_replay.stateful_reason(child, {}):
+        summary.update(
+            reason="stateful_tool_turn_hold",
+            unreplayable=True,
+            partial=True,
+            signature=None,
+            changed_requests=None,
+            delivery=None,
+            exposure_seconds=None,
+            directions=None,
+        )
     if scope is not None:
         summary["by_task"] = {
             task: {
