@@ -667,6 +667,7 @@ func logSignalFields(signals Signal) map[string]interface{} {
 		"jailbreak":     signals.Jailbreak,
 		"pii":           signals.PII,
 		"conversation":  signals.Conversation,
+		"decision":      signals.Decision,
 	}
 }
 
@@ -758,7 +759,6 @@ func appendUsageCostLogFields(fields map[string]interface{}, r RoutingRecord) {
 }
 
 func LogFields(r RoutingRecord, event string) map[string]interface{} {
-	signals := logSignalFields(r.Signals)
 	fields := map[string]interface{}{
 		"event":                      event,
 		"replay_id":                  r.ID,
@@ -779,7 +779,7 @@ func LogFields(r RoutingRecord, event string) map[string]interface{} {
 		"streaming":                  r.Streaming,
 		"response_status":            r.ResponseStatus,
 		"lifecycle_state":            r.LifecycleState,
-		"signals":                    signals,
+		"signals":                    logSignalFields(r.Signals),
 	}
 	if r.ConfidenceScoreAvailable {
 		fields["confidence_score"] = r.ConfidenceScore
@@ -817,7 +817,6 @@ func LogFields(r RoutingRecord, event string) map[string]interface{} {
 	}
 	if d := r.RouteDiagnostics; d != nil && d.ToolWindow != nil {
 		fields["tool_window"] = d.ToolWindow.Clone()
-		signals["decision"] = r.Signals.Decision
 		if r.Recipe != "" {
 			fields["recipe"] = r.Recipe
 		}
