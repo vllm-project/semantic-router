@@ -66,6 +66,8 @@ class StorageInventoryTests(unittest.TestCase):
                 "TestPostgresProviderCacheIntegration",
                 "TestPostgresQueryBeyondTenThousandIntegration",
                 "TestPostgresQueryRunIntegration",
+                "TestPostgresQueryRunKeepsEachCallsNewStepsIntegration",
+                "TestPostgresQueryRunKeepsTheNewStepsOfRandomTracesIntegration",
                 "TestPostgresReviewMetadataScanIntegration",
                 "TestPostgresReviewQueriesIntegration",
                 "TestPostgresRoutingMemoryScanIntegration",

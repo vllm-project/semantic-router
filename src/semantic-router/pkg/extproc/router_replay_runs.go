@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net/url"
 	"sort"
@@ -109,12 +110,35 @@ func (r *OpenAIRouter) handleRouterReplayRunAPI(ctx context.Context, method stri
 	if sessionID == "" {
 		return r.createErrorResponse(400, "session_id is required")
 	}
-	records, err := r.queryRouterReplayRun(ctx, sessionID)
+	tree, refreshedAt, err := r.replayRunTrees.getWithin(ctx, sessionID, replayRunTreeEntries, func(ctx context.Context) (routerreplay.RunResponse, error) {
+		return r.buildRouterReplayRunTree(ctx, sessionID)
+	})
+	if errors.Is(err, errReplayRunNotFound) {
+		return r.createErrorResponse(404, "run not found")
+	}
 	if err != nil {
 		return r.createErrorResponse(500, "router replay storage query failed")
 	}
+	tree.RefreshedAt = refreshedAt.UTC().Format(time.RFC3339)
+	return r.createJSONResponse(200, tree)
+}
+
+// replayRunTreeEntries is the most sessions whose run tree a router keeps: a
+// long session's tree is megabytes.
+const replayRunTreeEntries = 8
+
+// errReplayRunNotFound is a session without records, which keeps no tree, so
+// the session's first records show at the next read.
+var errReplayRunNotFound = errors.New("run not found")
+
+// buildRouterReplayRunTree reads one session's records and builds its run.
+func (r *OpenAIRouter) buildRouterReplayRunTree(ctx context.Context, sessionID string) (routerreplay.RunResponse, error) {
+	records, err := r.queryRouterReplayRun(ctx, sessionID)
+	if err != nil {
+		return routerreplay.RunResponse{}, err
+	}
 	if len(records) == 0 {
-		return r.createErrorResponse(404, "run not found")
+		return routerreplay.RunResponse{}, errReplayRunNotFound
 	}
 	builder := newReplayRunBuilder(sessionID)
 	for _, record := range records {
@@ -128,7 +152,7 @@ func (r *OpenAIRouter) handleRouterReplayRunAPI(ctx context.Context, method stri
 			summary.Prompt = looper.WithoutSystemReminders(prompt)
 		}
 	}
-	return r.createJSONResponse(200, routerreplay.RunResponse{Object: "router_replay.run", Run: summary, Calls: calls})
+	return routerreplay.RunResponse{Object: "router_replay.run", Run: summary, Calls: calls}, nil
 }
 
 // queryRouterReplayRun reads one session's records for its run. A store that
