@@ -76,7 +76,7 @@ def _matches(value, predicate):
     )
 
 
-def leaf_state(recipe, row, condition):
+def leaf_state(recipe, row, condition, changed_signals=()):
     """Return True/False, or None when the packet cannot answer the condition."""
     kind = condition.get("type")
     name = condition.get("name")
@@ -99,6 +99,9 @@ def leaf_state(recipe, row, condition):
             if feature.get("type") == "count":
                 predicate = declared.get("predicate")
                 return None if predicate is None else _matches(value, predicate)
+        if kind == "conversation" and name in changed_signals:
+            # A parent match bit cannot answer an edited count threshold.
+            return None
         if name in ((row.get("signals") or {}).get(key) or []):
             return True
         # A packet that carries numeric signal values for this kind can tell
@@ -186,7 +189,9 @@ def _decided(node, state):
     return None
 
 
-def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
+def node_state(
+    recipe, row, node, unknown, changed_signals=(), *, evaluate_leaf=leaf_state
+):
     """Evaluate one rule node; None means an unknown leaf made it undecidable."""
     if not isinstance(node, dict):
         return None
@@ -196,7 +201,12 @@ def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
         if len(children) != 1:
             return None
         inner = node_state(
-            recipe, row, children[0], unknown, evaluate_leaf=evaluate_leaf
+            recipe,
+            row,
+            children[0],
+            unknown,
+            changed_signals,
+            evaluate_leaf=evaluate_leaf,
         )
         return _decided(node, None if inner is None else not inner)
     if operator in ("AND", "OR"):
@@ -206,7 +216,14 @@ def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
             # default decision must match here too; an empty OR matches nothing.
             return operator == "AND"
         states = [
-            node_state(recipe, row, child, unknown, evaluate_leaf=evaluate_leaf)
+            node_state(
+                recipe,
+                row,
+                child,
+                unknown,
+                changed_signals,
+                evaluate_leaf=evaluate_leaf,
+            )
             for child in children
         ]
         if operator == "AND":
@@ -220,7 +237,12 @@ def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
         return _decided(node, None if any(state is None for state in states) else False)
     if operator is not None:
         return None
-    state = _decided(node, evaluate_leaf(recipe, row, node))
+    # Only edited windows require raw counts. Keep custom readers for other leaves.
+    if node.get("type") == "conversation" and node.get("name") in changed_signals:
+        value = leaf_state(recipe, row, node, changed_signals)
+    else:
+        value = evaluate_leaf(recipe, row, node)
+    state = _decided(node, value)
     if state is None:
         unknown[f"{node.get('type')}:{node.get('name')}"] = (
             unknown.get(f"{node.get('type')}:{node.get('name')}", 0) + 1
@@ -233,7 +255,13 @@ class UndecidableRouteError(ValueError):
 
 
 def select_status(
-    recipe, row, unknown=None, *, require_decidable=False, evaluate_leaf=leaf_state
+    recipe,
+    row,
+    unknown=None,
+    changed_signals=(),
+    *,
+    require_decidable=False,
+    evaluate_leaf=leaf_state,
 ):
     """Return the chosen decision and whether a higher-priority rule was undecided."""
     decisions = recipe.get("decisions") or []
@@ -246,7 +274,9 @@ def select_status(
         rules = decision.get("rules")
         if not rules:
             return decision, undecided
-        state = node_state(recipe, row, rules, unknown, evaluate_leaf=evaluate_leaf)
+        state = node_state(
+            recipe, row, rules, unknown, changed_signals, evaluate_leaf=evaluate_leaf
+        )
         if state is True:
             return decision, undecided
         if state is None:
@@ -259,13 +289,20 @@ def select_status(
 
 
 def select(
-    recipe, row, unknown=None, *, require_decidable=False, evaluate_leaf=leaf_state
+    recipe,
+    row,
+    unknown=None,
+    changed_signals=(),
+    *,
+    require_decidable=False,
+    evaluate_leaf=leaf_state,
 ):
     """Return the first matching decision in priority order, or None."""
     return select_status(
         recipe,
         row,
         unknown,
+        changed_signals,
         require_decidable=require_decidable,
         evaluate_leaf=evaluate_leaf,
     )[0]

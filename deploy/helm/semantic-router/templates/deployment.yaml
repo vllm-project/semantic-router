@@ -41,6 +41,9 @@
 {{- if hasPrefix "/app/config/" (.mountPath | default "") -}}
 {{- $customConfigMount = true -}}
 {{- end -}}
+{{- if and $.Values.configMap.liveReload (eq (toString (.mountPath | default "")) "/app/config-live") -}}
+{{- fail "extraVolumeMounts must not mount /app/config-live when configMap.liveReload is true: the chart mounts its config-volume there for kubelet-refreshed saves; remove that extraVolumeMounts entry or disable configMap.liveReload" -}}
+{{- end -}}
 {{- end }}
 {{- $dashboardManagement := eq (include "semantic-router.dashboardManagementEnabled" .) "true" -}}
 {{- range .Values.args -}}
@@ -182,7 +185,13 @@ spec:
           {{- end }}
         securityContext:
           {{- toYaml .Values.securityContext | nindent 10 }}
-        {{- with .Values.lifecycle }}
+        {{- $lifecycle := .Values.lifecycle }}
+        {{- if kindIs "invalid" $lifecycle }}
+        {{- /* Keep serving while the Service's endpoints drop the stopping Pod.
+        An exec sleep, unlike the sleep action, works before Kubernetes 1.30. */}}
+        {{- $lifecycle = dict "preStop" (dict "exec" (dict "command" (list "sleep" "5"))) }}
+        {{- end }}
+        {{- with $lifecycle }}
         lifecycle:
           {{- toYaml . | nindent 10 }}
         {{- end }}

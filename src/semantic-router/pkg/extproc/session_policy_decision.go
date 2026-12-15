@@ -50,6 +50,7 @@ func loadSessionPriors(policy config.SessionPolicy) sessionpolicy.Priors {
 func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routingMemoryRequest, decision *config.Decision, selected string,
 	signals *classification.SignalResults, facts classification.ConversationFacts, answers sessionAnswers,
 ) *sessionpolicy.Trace {
+	defer ctx.timeStage(stageSessionPolicy, time.Now(), "")
 	if decision == nil || len(decision.ModelRefs) == 0 {
 		return nil
 	}
@@ -60,6 +61,11 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	}
 	if !ok {
 		return nil
+	}
+	// While the anchor's vendor cools down, the session sits on the model a
+	// fallback served it with, and the policy scores from the anchor's step.
+	if note := ctx.anchorCoolingDown; note != nil && note.Served == held.Model {
+		held = note.Held
 	}
 	refs := decision.ModelRefs
 	place, onLadder := r.placeOnLadder(refs, held)

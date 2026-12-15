@@ -7,6 +7,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -72,13 +73,19 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 		return
 	}
 	request := &routingMemoryRequest{key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}}
-	if entry, found := routerRoutingMemories.get(request.key, policy.TTL, time.Now()); found {
+	started := time.Now()
+	loaded := routerreplay.MemoryLoadMiss
+	if entry, found := routerRoutingMemories.get(request.key, policy.TTL, started); found {
 		memory, err := sessionpolicy.Decode([]byte(entry.value))
+		loaded = routerreplay.MemoryLoadHit
 		if err != nil {
 			logging.Warnf("session routing memory: unreadable entry, starting anew: %v", err)
+			loaded = routerreplay.MemoryOutcomeError
 		}
 		request.memory = memory
 	}
+	ctx.timeStage(stageMemoryLoad, started, loaded)
+	request.memory.Bound(sessionpolicy.Limits{Records: policy.MaxInstructions, Segments: policy.MaxSegments, Warm: policy.MaxWarmModels})
 	secret, _ := stickyToolIdentitySecret()
 	request.hasher = sessionpolicy.NewOpenerHasher(secret, identity.memoryKey)
 	ctx.routingMemory = request
@@ -144,32 +151,35 @@ func recordRoutingMemoryUsage(ctx *RequestContext, usage responseUsageMetrics, c
 		return
 	}
 	request := ctx.routingMemory
+	started := time.Now()
 	request.memory.Served(sessionpolicy.Usage{
-		At: time.Now(), Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
+		At: started, Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
 		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, OutputTokens: usage.completionTokens,
 		CostMicroUSD: int64(cost * 1e6), FailedOver: request.failedOver,
 	})
-	request.store()
+	ctx.timeStage(stageMemoryUpdate, started, request.store())
 }
 
 // store writes the memory back, unless another Router already stored one of
 // a later instruction: the last writer wins, and a late response of an
-// earlier instruction does not roll the session back.
-func (request *routingMemoryRequest) store() {
+// earlier instruction does not roll the session back. It returns how it
+// went: stored, newer_kept or error.
+func (request *routingMemoryRequest) store() string {
 	if shared, ok := sessiontelemetry.GetSessionMemo(routerRoutingMemories.name, request.key.shared(), request.policy.TTL); ok {
 		var entry sharedSessionMemo
 		if json.Unmarshal(shared, &entry) == nil {
 			if stored, err := sessionpolicy.Decode([]byte(entry.Value)); err == nil && stored.Instructions > request.memory.Instructions {
-				return
+				return routerreplay.MemoryUpdateNewer
 			}
 		}
 	}
 	encoded, err := request.memory.Encode(request.policy.MaxBytes)
 	if err != nil {
 		logging.Warnf("session routing memory: not stored: %v", err)
-		return
+		return routerreplay.MemoryOutcomeError
 	}
 	routerRoutingMemories.put(request.key, string(encoded), "", request.policy.TTL, time.Now())
+	return routerreplay.MemoryUpdateStored
 }
 
 // systemOneChoice is the answer of a choice rule: its most probable option,

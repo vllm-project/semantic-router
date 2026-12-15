@@ -241,6 +241,86 @@ class SearchStateTest(unittest.TestCase):
                 self.f.ledger, self.f.base, fast="B", cards=[self.f.card] * 2
             )
 
+    def test_unscored_studies_do_not_form_a_losing_streak(self):
+        tree = search_tree.build(self.f.ledger, self.f.base, fast="B")
+        tree["root"]["unmatched_studies"] = [
+            {
+                "study": name,
+                "order": index,
+                "counted": True,
+                "decision": "drop",
+                "reward": None,
+                "reflection": {"observed_change": {}},
+            }
+            for index, name in enumerate(("a", "b", "c"))
+        ]
+        previous = mode_control.previous_from_tree(tree)
+        self.assertEqual(previous, [])
+        for study in tree["root"]["unmatched_studies"]:
+            study.update(parent=self.f.base, order_source="ledger_comparison")
+        previous = mode_control.previous_from_tree(tree)
+        self.assertEqual([item["reward"] for item in previous], [None] * 3)
+        state = search_state.build(tree)
+        self.assertNotEqual(mode_control.diagnose(state, previous)["mode"], "STOP")
+        # Even a caller that passes unscored rounds cannot form a losing streak.
+        self.assertNotEqual(
+            mode_control.diagnose(
+                state, [{"parent": self.f.base, "mode": "EXPLORE", "reward": None}] * 3
+            )["mode"],
+            "STOP",
+        )
+
+    def test_legacy_studies_cannot_look_newer_than_scheduled_ones(self):
+        tree = search_tree.build(self.f.ledger, self.f.base, fast="B")
+        tree["root"]["families"][0]["classes"] = [
+            {
+                "class_id": "window:1:3",
+                "trials": [
+                    {
+                        "study": "old-1",
+                        "order": 0,
+                        "counted": True,
+                        "decision": "revise",
+                        "reward": 0.0,
+                        "reflection": {},
+                    },
+                    {
+                        "study": "old-2",
+                        "order": 1,
+                        "counted": True,
+                        "decision": "revise",
+                        "reward": 0.0,
+                        "reflection": {},
+                    },
+                    {
+                        "study": "new",
+                        "order": 5,
+                        "counted": True,
+                        "decision": "advance",
+                        "reward": 1.0,
+                        "reflection": {},
+                    },
+                ],
+            }
+        ]
+        tree["root"]["unmatched_studies"] = []
+        tree["root"]["ancestry"] = []
+        for study in tree["root"]["families"][0]["classes"][0]["trials"]:
+            study["parent"] = self.f.base
+            study["order_source"] = (
+                "schedule_completion"
+                if study["study"] == "new"
+                else "ledger_comparison"
+            )
+        previous = mode_control.previous_from_tree(tree)
+        self.assertEqual(
+            [item["study"] for item in previous],
+            ["old-1", "old-2", "new"],
+        )
+        diagnosis = mode_control.diagnose({"features": {}}, previous)
+        self.assertNotEqual(diagnosis["mode"], "MEASURE")
+        self.assertNotEqual(diagnosis["mode"], "STOP")
+
     def test_mode_priority_and_brakes(self):
         def state(**values):
             return {

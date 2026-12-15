@@ -60,7 +60,7 @@ def load(path, *, expected_config=None):
     if expected_config is not None:
         check(
             packet.get("router_config_sha256", expected_config) == expected_config,
-            "projection signal evidence belongs to another parent config",
+            "signal evidence belongs to another parent config",
         )
     rows = packet.get("requests")
     check(isinstance(rows, list), "signal-evidence packet lacks requests")
@@ -264,6 +264,7 @@ def _window_entries(doc, recipe_name, base_sha, public, spaces):
                     "decision": space["decision"],
                     "lower_signal": space["lower_signal"],
                     "upper_signal": space["upper_signal"],
+                    "signal": space["upper_signal"],
                     "class": upper,
                     "lower": lower,
                     "before": before,
@@ -678,6 +679,17 @@ def _mark_partial(summary, reason, *, keep_observed_count=False):
         )
 
 
+def _matches_recorded_route(route, row):
+    decision, model = route
+    recorded = row.get("selected_model")
+    return decision == row["decision"] and (
+        not isinstance(recorded, str)
+        or not recorded
+        or model is None
+        or model == recorded
+    )
+
+
 def annotate(
     doc,
     space,
@@ -701,7 +713,7 @@ def annotate(
     check(strong != fast, "distinct planning models are required")
     inventory = space["inventory"]
     has_boundaries = bool(inventory.get("projection_boundaries"))
-    raw_packet, rows = load(path, expected_config=base_sha if has_boundaries else None)
+    raw_packet, rows = load(path, expected_config=base_sha)
     if scope is not None:
         check(
             all(
@@ -719,10 +731,11 @@ def annotate(
     mismatches = 0
     for row in rows:
         decision = rule_replay.select(parent, row, unknown)
-        if (decision or {}).get("name") != row["decision"]:
+        before = rule_replay.route(decision)
+        if not _matches_recorded_route(before, row):
             mismatches += 1
             continue
-        parent_routes.append((row, rule_replay.route(decision)))
+        parent_routes.append((row, before))
     entries = []
     recorded = {str(key) for row in rows for key in (row.get("signal_values") or {})}
     spaces = [
@@ -775,6 +788,9 @@ def annotate(
         read = rule_replay.edited_leaf_reader(
             {entry["signal"]} if action == "semantic_cutoff" else ()
         )
+        changed_signals = (
+            {entry["upper_signal"]} if action == "tool_result_window_upper" else ()
+        )
         changed_rows, scored, undecidable = [], 0, 0
         for row, before in parent_routes:
             probe = row
@@ -788,6 +804,7 @@ def annotate(
                     child,
                     probe,
                     child_unknown,
+                    changed_signals,
                     require_decidable=True,
                     evaluate_leaf=read,
                 )
@@ -970,12 +987,12 @@ def changed_requests(
         if task is not None:
             by_task[task]["dispatches"] += 1
         decision = rule_replay.select(parent, row, unknown)
-        if (decision or {}).get("name") != row["decision"]:
+        before = rule_replay.route(decision)
+        if not _matches_recorded_route(before, row):
             mismatches += 1
             if task is not None:
                 by_task[task]["unknown"] += 1
             continue
-        before = rule_replay.route(decision)
         parent_routes.append((row, before, task))
     changed_doc = _materialize(
         doc, action, raw_space, value, base_sha=base_sha, public=public
@@ -983,6 +1000,9 @@ def changed_requests(
     child = route_target(changed_doc, public)
     read = rule_replay.edited_leaf_reader(
         {space["signal"]} if action == "semantic_cutoff" else ()
+    )
+    changed_signals = (
+        {space["upper_signal"]} if action == "tool_result_window_upper" else ()
     )
     changed_rows = []
     observed = 0
@@ -996,7 +1016,11 @@ def changed_requests(
                 raise rule_replay.UndecidableRouteError("missing projection score")
             after = rule_replay.route(
                 rule_replay.select(
-                    child, probe, require_decidable=True, evaluate_leaf=read
+                    child,
+                    probe,
+                    changed_signals=changed_signals,
+                    require_decidable=True,
+                    evaluate_leaf=read,
                 )
             )
         except rule_replay.UndecidableRouteError:

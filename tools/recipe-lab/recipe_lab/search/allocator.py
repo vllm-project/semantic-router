@@ -163,7 +163,8 @@ def _cap(classes):
             key=lambda item: (item.get("order", 0), item.get("completed_at_ns", 0)),
         )[-CAP_STUDIES:]
         if len(recent) == CAP_STUDIES and all(
-            (item.get("reward") or 0) <= 0 for item in recent
+            type(item.get("reward")) in (int, float) and item["reward"] <= 0
+            for item in recent
         ):
             capped.setdefault(family, {})[key] = {
                 "consecutive_without_gain": CAP_STUDIES

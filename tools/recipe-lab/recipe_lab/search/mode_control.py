@@ -171,7 +171,8 @@ def diagnose(state, previous=()):
         rules.append((brake, overrides[-1]))
     if len(history) >= 3 and all(  # noqa: PLR2004
         event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
-        and (event.get("reward") or 0) <= 0
+        and type(event.get("reward")) in (int, float)
+        and event["reward"] <= 0
         for event in history[-3:]
     ):
         overrides.append("three consecutive non-positive rounds")

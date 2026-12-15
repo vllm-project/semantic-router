@@ -2673,6 +2673,11 @@ global:
             ttl_seconds: 7200
             max_bytes: 4096
             opener_excerpt_bytes: 120
+            # The latest instructions, tasks and warm models the memory keeps.
+            # max_bytes grows with them: 4096 per 16, 8 and 8.
+            max_instructions: 16
+            max_segments: 8
+            max_warm_models: 8
           # The systemone rules whose answers the memory records; empty
           # records none. complexity is a choice of easy, medium or hard, and
           # task_type of code, knowledge, writing or other.
@@ -2711,10 +2716,12 @@ global:
             top: {easy: 0.97, medium: 0.93, hard: 0.85}
           value_usd: 1.0
           margin_usd: 0.02
-          # After a vendor's upstream answers a server error, the request's
-          # fallback tries the other vendors' candidates first, nearest in
-          # rung, and the session keeps off the vendor for cooldown_seconds.
-          # It routes, so it is off by default.
+          # After the routed model fails before any answer byte, it is retried
+          # once. After a vendor's upstream answers a server error, the
+          # request's fallback tries the other vendors' candidates first,
+          # nearest in rung, and the session keeps off the vendor for a
+          # minute, or for cooldown_seconds after a second error within ten
+          # minutes. It routes, so it is off by default.
           failover:
             enabled: false
             cooldown_seconds: 600
@@ -2792,6 +2799,8 @@ global:
         dial_timeout: 5
         read_timeout: 5
         write_timeout: 5
+        # Seconds one store operation waits out a failover (a Sentinel promotion, NOREPLICAS); default 10.
+        failover_budget: 10
         tls_enabled: false
         tls_cert_path: certs/redis.crt
         tls_key_path: certs/redis.key
@@ -3386,11 +3395,13 @@ global:
           credential: delegated
         timeout_ms: 3000
         # A slow call is hedged near the deployment's p95; at most 16 calls
-        # are in flight from this Router (beyond them a request falls back as
-        # overloaded); after 3 failed calls in a row the breaker refuses calls
-        # for 5 s, then one probe tries again.
+        # are in flight from this Router, and 4 for one user's credential
+        # (beyond them a request falls back as overloaded); after 3 failed
+        # calls in a row the breaker refuses calls for 5 s plus up to 2.5 s
+        # at random, then one probe tries again.
         hedge_after_ms: 1200
         max_in_flight: 16
+        max_in_flight_per_key: 4
         breaker: {failures: 3, open_ms: 5000}
       # The same API behind a gateway with its own header and path prefix;
       # prefix "" sends the bare key. capabilities declares the question types,

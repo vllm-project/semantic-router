@@ -109,11 +109,22 @@ class CaptureTest(unittest.TestCase):
             + "\n",
             encoding="utf-8",
         )
-        measurement = {"cases": {"task": {}}, "evidence": {str(harness): "sha"}}
+        measurement = {
+            "config_sha256": self.args.expect_config_sha256,
+            "cases": {"task": {}},
+            "evidence": {str(harness): "sha"},
+        }
         self.args.measurement = "rec-test"
         with patch("recipe_lab.loop.Ledger") as ledger:
             ledger.return_value.measure.return_value = measurement
-            result = self.run_capture([dict(record(), id="rp-1")])
+            result = self.run_capture(
+                [
+                    dict(record(), id="rp-1"),
+                    dict(record(), request_id="rp-1", id="rp-other"),
+                ]
+            )
+            rows = json.loads(self.output.read_bytes())["requests"]
+            self.assertEqual([row["request_id"] for row in rows], ["request-1"])
             self.assertEqual(result["measurement"], "rec-test")
             self.assertEqual(result["measurement_coverage"], 1.0)
             with self.assertRaises(ValueError):
@@ -125,6 +136,63 @@ class CaptureTest(unittest.TestCase):
                         dict(record(), request_id="other", id="rp-other"),
                     ]
                 )
+
+    def test_measurement_binding_drops_records_from_another_run(self):
+        self.args.measurement = "rec-1"
+        self.args.workspace = self.root
+        self.args.min_replay_coverage = 0.95
+        other = {**record(), "request_id": "request-2"}
+        with (
+            patch("recipe_lab.loop.Ledger") as ledger_class,
+            patch(
+                "recipe_lab.search.exposure.request_scope",
+                return_value={"request-1": "task"},
+            ),
+        ):
+            ledger_class.return_value.measure.return_value = {
+                "config_sha256": self.args.expect_config_sha256
+            }
+            result = self.run_capture([record(), other])
+        packet = json.loads(self.output.read_bytes())
+        self.assertEqual(
+            [row["request_id"] for row in packet["requests"]], ["request-1"]
+        )
+        self.assertEqual(packet["coverage"]["excluded"]["outside_measurement"], 1)
+        self.assertEqual(result["measurement"], "rec-1")
+        self.assertEqual(result["measurement_coverage"], 1.0)
+
+    def test_measurement_binding_rejects_missing_requests(self):
+        self.args.measurement = "rec-1"
+        self.args.workspace = self.root
+        self.args.min_replay_coverage = 1.0
+        with (
+            patch("recipe_lab.loop.Ledger") as ledger_class,
+            patch(
+                "recipe_lab.search.exposure.request_scope",
+                return_value={"request-1": "task", "request-2": "task"},
+            ),
+        ):
+            ledger_class.return_value.measure.return_value = {
+                "config_sha256": self.args.expect_config_sha256
+            }
+            with self.assertRaisesRegex(ValueError, "packet covers"):
+                self.run_capture([record()])
+        self.assertFalse(self.output.exists())
+
+    def test_measurement_recorded_under_another_config_is_rejected(self):
+        self.args.measurement = "rec-1"
+        self.args.workspace = self.root
+        with (
+            patch("recipe_lab.loop.Ledger") as ledger_class,
+            patch(
+                "recipe_lab.search.exposure.request_scope",
+                return_value={"request-1": "task"},
+            ),
+        ):
+            ledger_class.return_value.measure.return_value = {"config_sha256": "f" * 64}
+            with self.assertRaisesRegex(ValueError, "another config"):
+                self.run_capture([record()])
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

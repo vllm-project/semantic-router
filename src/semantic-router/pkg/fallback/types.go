@@ -441,9 +441,12 @@ type AttemptOutcome struct {
 	ForwardedHeaders []string `json:"forwarded_headers,omitempty"`
 	// LocalReply means the gateway supplied the status before any backend answered.
 	LocalReply bool `json:"-"`
+	// RetrySameModel marks the second call of the chain's first model and
+	// publisher, sent after that model failed before any answer byte.
+	RetrySameModel bool `json:"retry_same_model,omitempty"`
 	// Publisher is the publisher of the model card that served the attempt,
 	// an adapter's base model's; empty when the card names none.
-	Publisher string `json:"-"`
+	Publisher string `json:"publisher,omitempty"`
 }
 
 // TokenUsageSummary groups billable vs discarded token counts across attempts.

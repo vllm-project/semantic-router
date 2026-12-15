@@ -18,6 +18,7 @@ def cls(
     untried=True,
     trials=(),
     direction="toward_fast",
+    parent=False,
 ):
     return {
         "class_id": class_id,
@@ -33,6 +34,7 @@ def cls(
         "changed_requests": 1 if exposure is not None else None,
         "signature": ["request-1"] if exposure is not None else None,
         "trials": list(trials),
+        "parent": parent,
     }
 
 
@@ -78,6 +80,20 @@ class AllocatorTest(unittest.TestCase):
                 exposure=0.03,
             ),
         ]
+
+    def test_current_value_is_a_reference_not_a_candidate(self):
+        classes = [
+            cls("trigger", "window:1:3", 3, ordered=True, parent=True),
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.1),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertEqual(
+            [item["class_id"] for item in receipt["candidates"]], ["window:1:8"]
+        )
+        self.assertIn(
+            {"class_id": "window:1:3", "reason": "parent_class"},
+            receipt["excluded"],
+        )
 
     def test_exploit_only_offers_adjacent_classes(self):
         receipt = allocator.select(tree(self.classes), state(), mode("EXPLOIT"))

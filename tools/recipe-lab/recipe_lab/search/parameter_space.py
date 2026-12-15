@@ -36,7 +36,19 @@ def window_class(target, lower, upper, sites):
     # Preserve enrolled class IDs when the legacy lower bound names one site.
     prefix = f"window:{lower}"
     if sum(item["current_lower"] == lower for item in sites) > 1:
-        prefix = window_key(target, lower) or prefix
+        key = window_key(target, lower)
+        if not key and target.get("signal"):
+            # Older evidence records the upper signal without the lower name.
+            matches = [
+                site
+                for site in sites
+                if site["current_lower"] == lower
+                and site.get("decision") == target.get("decision")
+                and site.get("upper_signal") == target["signal"]
+            ]
+            if len(matches) == 1:
+                key = window_key(matches[0], lower)
+        prefix = key or prefix
     return f"{prefix}:{'open' if upper is None else upper}"
 
 

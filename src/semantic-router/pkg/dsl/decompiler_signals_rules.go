@@ -235,6 +235,9 @@ func systemOneInputValue(input config.SystemOneInput) map[string]interface{} {
 	if input.Render != "" {
 		value["render"] = input.Render
 	}
+	if input.SessionMemory != "" {
+		value["session_memory"] = input.SessionMemory
+	}
 	return value
 }
 

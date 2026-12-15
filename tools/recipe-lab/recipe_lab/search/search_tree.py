@@ -347,7 +347,13 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
             grouped.setdefault(("priority_order", order), []).append(node)
             continue
         signature = node.get("signature")
-        if not replay or node.get("partial") or not signature:
+        if (
+            not replay
+            or node.get("partial")
+            or node.get("unknown_routes")
+            or node.get("unknown_conditions")
+            or not signature
+        ):
             continue
         family = node["family"]
         # Two different boundaries can move the same rows into different lanes.
@@ -1307,6 +1313,11 @@ def build(
         cursor = summary.get("completed_after_record")
         if (measurements or cursor) and not ledger_order:
             ledger_order = {row["record_id"]: i for i, row in enumerate(ledger.rows())}
+        if measurements:
+            check(
+                measurements <= set(ledger_order),
+                "scheduled measurements are absent from the ledger",
+            )
         if cursor is not None:
             check(
                 cursor in ledger_order,
@@ -1528,6 +1539,7 @@ def build(
                 "by_task",
                 "reason",
                 "unknown_routes",
+                "unknown_conditions",
                 "undecidable_requests",
                 "unscored_requests",
             ):

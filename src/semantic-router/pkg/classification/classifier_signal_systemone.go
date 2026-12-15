@@ -628,12 +628,16 @@ func (c *Classifier) askSystemOneRules(ctx context.Context, results *SignalResul
 	reading.images, reading.imagesIncomplete = decodedImages(reading.images)
 	reading.videos, reading.videosIncomplete = decodedVideos(reading.videos)
 	for _, asked := range rules {
-		if reason := reading.unread(asked.rule); reason != "" && !reading.hasInput(asked.rule) {
-			mu.Lock()
+		if reading.hasInput(asked.rule) {
+			continue
+		}
+		mu.Lock()
+		if reason := reading.unread(asked.rule); reason != "" {
 			c.recordGuardRead(results, asked, false)
 			c.resolveUnread(results, asked, c.Config.SystemOneRuleDeployment(asked.rule), reason)
-			mu.Unlock()
 		}
+		results.skipQuestion(asked, QuestionNoInput)
+		mu.Unlock()
 	}
 	calls, scans := c.systemOneCalls(rules, reading)
 	work := make([]func(), 0, len(calls))

@@ -179,7 +179,11 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
 	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
-	r.noteFailedVendor(ctx, ctx.FallbackRecord)
+	retry := evalResult.CanFallback && bodyRead &&
+		r.sameModelRetry(ctx, orch, ctx.FallbackRecord, attemptFailure{status: ctx.UpstreamStatusCode, body: body})
+	if !retry {
+		r.noteFailedVendor(ctx, ctx.FallbackRecord)
+	}
 	if !evalResult.CanFallback {
 		logging.ComponentDebugEvent("extproc", "fallback_not_allowed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -217,7 +221,24 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 		"candidates":    len(ctx.VSREligibleModelRefs),
 	})
 
-	for {
+	halted := false
+	if retry {
+		if waitSameModelRetry(callCtx) {
+			resp, retryEval, attemptErr := r.executeFallbackCandidate(callCtx, ctx.VSRSelectedCandidate, commit, ctx, orch)
+			if attemptErr == nil && resp != nil {
+				return resp
+			}
+			if !retryEval.CanFallback {
+				if ctx.FallbackRecord.FinalStatus == "" {
+					ctx.FallbackRecord.FinalStatus = fallbackHaltStatus(attemptErr)
+				}
+				halted = true
+			}
+		}
+		r.noteFailedVendor(ctx, ctx.FallbackRecord)
+	}
+
+	for !halted {
 		candIdx, err := r.nextFallbackCandidate(
 			orch,
 			ctx,
@@ -367,6 +388,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		Duration:         attemptDuration,
 		Discarded:        callErr != nil || statusCode < 200 || statusCode >= 300,
 		ForwardedHeaders: forwardedFallbackHeaders(ctx, orch),
+		RetrySameModel:   retriesRoutedModel(ctx, candidateModel),
 	}
 
 	if callErr != nil || statusCode < 200 || statusCode >= 300 {
@@ -636,6 +658,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	// after the final public wire and the attempt itself are accepted.
 	r.settleFallbackCandidateUsage(ctx, attemptDuration)
 	policyPlan.commit()
+	if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+		return unavailable, evalResult, nil
+	}
 	policyHeaders := policyPlan.headerOptions()
 
 	metrics.RecordModelRouting(primaryModel, candidateModel)
@@ -1206,6 +1231,7 @@ func (r *OpenAIRouter) recordFallbackExecution(ctx *RequestContext) {
 		"discarded_total_tokens": strconv.Itoa(record.UsageSummary.DiscardedTotalTokens),
 		"execution_record":       string(executionJSON),
 	}
+	addFailoverOutcomeMetadata(ctx, record, metadata)
 	outcome := routerreplay.Outcome{
 		Timestamp: time.Now().UTC(),
 		Source:    fallbackOutcomeSource,

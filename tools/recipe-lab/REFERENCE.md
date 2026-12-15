@@ -651,18 +651,20 @@ measurement:
 python recipe_lab/loop.py --workspace "$WORK" capture \
   --management-url http://127.0.0.1:8080 --output signals.json \
   --expect-config-sha256 "$CONFIG_SHA" --config parent-config.yaml \
-  --expect-decision-model vllm-sr/vela3.1-fast
+  --expect-decision-model vllm-sr/vela3.1-fast \
+  --measurement "$PARENT" --min-replay-coverage 0.95
 ```
 
 It verifies `/api/v1/config/hash` against the expected measurement, records the
 decision-model artifact and router config hash in the packet, and refuses an
-empty or mismatched capture. Pass `--measurement REC` to also require the packet
-to cover that record's harness replay IDs (95% by default, set with
-`--min-replay-coverage`); a measurement without harness logs is refused instead
-of silently producing an empty join. The packet is evidence only; pass it
-explicitly to `tree`/`state`/`decide`. Coverage counts only rows retained in
-the packet. A missing projection score or undecidable edited
-route leaves the signature partial and blocks structural certification.
+empty or mismatched capture. With `--measurement`, capture verifies the recorded
+config hash and keeps only requests from that measurement's harness logs.
+It matches replay IDs when available and falls back to request IDs. Missing
+logs or coverage below `--min-replay-coverage` (default `0.95`) block capture.
+Readers reject a packet whose `router_config_sha256` names another parent.
+Pass the packet explicitly to `tree`/`state`/`decide`. Missing projection scores
+or undecidable edited routes leave signatures partial and block structural
+certification.
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development

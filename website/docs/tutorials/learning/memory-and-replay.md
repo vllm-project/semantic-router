@@ -68,6 +68,10 @@ restart, even when a reload keeps the router process running. Use durable
 storage to keep session traces available in the API and Dashboard while tuning
 recipes.
 
+Postgres Replay writes its times in UTC and compares them only with UTC times,
+so its time windows and its `ttl_seconds` retention keep the same records on a
+database whose sessions default to another time zone.
+
 Learning diagnostics are written into replay records when replay is enabled:
 
 ```json

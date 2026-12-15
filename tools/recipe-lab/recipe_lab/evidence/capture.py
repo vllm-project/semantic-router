@@ -63,7 +63,12 @@ def run(args):
         from recipe_lab.loop import Ledger  # noqa: PLC0415
         from recipe_lab.search import exposure  # noqa: PLC0415
 
-        scope = exposure.request_scope(Ledger(args.workspace).measure(measurement))
+        measurement_row = Ledger(args.workspace).measure(measurement)
+        check(
+            measurement_row.get("config_sha256") == source,
+            f"measurement {measurement} was recorded under another config",
+        )
+        scope = exposure.request_scope(measurement_row)
         check(scope, f"measurement {measurement} carries no harness request log")
         matched, expected = measurement_coverage(scope, packet["requests"])
         measurement_ratio = matched / expected
@@ -73,13 +78,28 @@ def run(args):
             f"packet covers {matched} of {expected} requests from {measurement} "
             f"({measurement_ratio:.0%} < {minimum:.0%})",
         )
+        # The replay store outlives a config reload; keep only this run's rows
+        # so pre-reload records are never stamped with the current config.
+        packet["requests"] = [
+            row
+            for row in packet["requests"]
+            if signal_evidence.request_key(row) in scope
+        ]
+        packet["coverage"] = {
+            **coverage,
+            "included": len(packet["requests"]),
+            "excluded": {
+                **coverage.get("excluded", {}),
+                "outside_measurement": coverage["included"] - len(packet["requests"]),
+            },
+        }
     packet["decision_model"] = model
     packet["router_config_sha256"] = source
     signal_evidence.write(packet, args.output)
     return {
         "schema": packet["schema"],
         "output": str(Path(args.output).resolve()),
-        "coverage": coverage,
+        "coverage": packet["coverage"],
         "decision_model": model,
         "router_config_sha256": source,
         "measurement": measurement,

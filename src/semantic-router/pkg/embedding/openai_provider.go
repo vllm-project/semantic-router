@@ -478,11 +478,13 @@ func embeddingsEndpoint(baseURL string) (string, error) {
 	if parsed.Scheme == "" || parsed.Host == "" {
 		return "", fmt.Errorf("embedding endpoint base_url %q must include scheme and host", baseURL)
 	}
-	path := strings.TrimRight(parsed.Path, "/")
-	if !strings.HasSuffix(path, "/embeddings") {
-		path += "/embeddings"
+	// Trim only literal separators. EscapedPath is valid, and trimming '/' preserves every escape.
+	parsed.RawPath = strings.TrimRight(parsed.EscapedPath(), "/")
+	parsed.Path, _ = url.PathUnescape(parsed.RawPath)
+	if !strings.HasSuffix(parsed.Path, "/embeddings") {
+		parsed.RawPath += "/embeddings"
+		parsed.Path += "/embeddings"
 	}
-	parsed.Path = path
 	parsed.RawQuery = ""
 	return parsed.String(), nil
 }

@@ -375,3 +375,96 @@ def test_recorded_noul_membership_survives_branch_removal_but_not_cutoff_changes
         is True
     )
     assert rule_replay.edited_leaf_reader({"other"})(recipe, observed, leaf) is False
+
+
+def _window_recipe(upper=3):
+    return {
+        "name": "windows",
+        "strategy": "priority",
+        "signals": {
+            "conversation": [
+                {
+                    "name": "started",
+                    "feature": {
+                        "type": "count",
+                        "source": {"type": "assistant_tool_cycle"},
+                    },
+                    "predicate": {"gte": 1},
+                },
+                {
+                    "name": "late",
+                    "feature": {
+                        "type": "count",
+                        "source": {"type": "assistant_tool_cycle"},
+                    },
+                    "predicate": {"gte": upper + 1},
+                },
+            ]
+        },
+        "decisions": [
+            {
+                "name": "short",
+                "priority": 900,
+                "modelRefs": [{"model": "fast"}],
+                "rules": {
+                    "operator": "AND",
+                    "conditions": [
+                        {"type": "conversation", "name": "started"},
+                        {
+                            "operator": "NOT",
+                            "conditions": [{"type": "conversation", "name": "late"}],
+                        },
+                    ],
+                },
+            },
+            {
+                "name": "catch",
+                "priority": 100,
+                "modelRefs": [{"model": "strong"}],
+            },
+        ],
+    }
+
+
+def test_an_edited_window_needs_the_raw_count():
+    parent = _window_recipe()
+    child = _window_recipe(upper=8)
+    matched = row(signals={"conversation": ["started", "late"]})
+    assert rule_replay.select(parent, matched)["name"] == "catch"
+    unknown = {}
+    decision, undecided = rule_replay.select_status(child, matched, unknown, {"late"})
+    assert undecided is True
+    assert decision["name"] == "catch"
+    assert unknown["conversation:late"] == 1
+    counted = row(
+        signals={"conversation": ["started", "late"]},
+        signal_values={"conversation:late": 6.0},
+    )
+    assert rule_replay.select(parent, counted)["name"] == "catch"
+    assert rule_replay.select(child, counted)["name"] == "short"
+
+
+def test_window_replay_preserves_other_leaf_readers():
+    child = _window_recipe(upper=8)
+    # No match bit is not proof that a changed threshold still fails.
+    missing = row(signals={"conversation": ["started"]})
+    counted = row(signal_values={"conversation:late": 6.0})
+
+    def read(_recipe, _row, leaf):
+        assert leaf["name"] == "started"
+        return True
+
+    _, undecided = rule_replay.select_status(
+        child, missing, changed_signals={"late"}, evaluate_leaf=read
+    )
+    assert undecided
+    assert (
+        rule_replay.select(
+            child,
+            counted,
+            changed_signals={"late"},
+            evaluate_leaf=read,
+            require_decidable=True,
+        )["name"]
+        == "short"
+    )

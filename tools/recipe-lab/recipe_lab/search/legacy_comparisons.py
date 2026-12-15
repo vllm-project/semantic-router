@@ -8,6 +8,7 @@ record fingerprint. Conflicts are reported and excluded, never guessed.
 
 from __future__ import annotations
 
+import copy
 import json
 from itertools import pairwise
 from pathlib import Path
@@ -123,41 +124,41 @@ def _window_edit(parent_recipe, child_recipe, sites):
     return None
 
 
+def _added_guard(plain, guarded):
+    """Verify one new negated message guard, with an optional new declaration."""
+    signals = _signals(guarded, "conversation")
+    for index, lane in enumerate(guarded.get("decisions") or []):
+        rules = lane.get("rules") or {}
+        for offset, guard in enumerate(rules.get("conditions") or []):
+            if not isinstance(guard, dict) or guard.get("operator") != "NOT":
+                continue
+            leaves = guard.get("conditions") or []
+            if len(leaves) != 1 or leaves[0].get("type") != "conversation":
+                continue
+            name = leaves[0].get("name")
+            feature = (signals.get(name) or {}).get("feature") or {}
+            source = feature.get("source") or {}
+            if (
+                feature.get("type") != "count"
+                or source.get("type") != "message"
+                or not source.get("role")
+            ):
+                continue
+            # Revert just this guard. A predeclared signal must remain intact.
+            reverted = copy.deepcopy(guarded)
+            del reverted["decisions"][index]["rules"]["conditions"][offset]
+            if name not in _signals(plain, "conversation"):
+                reverted["signals"]["conversation"].remove(signals[name])
+            if reverted == plain:
+                decision = lane["name"]
+                return "condition", f"condition:{decision}:{name}:negated", decision
+    return None
+
+
 def _condition_edit(parent_recipe, child_recipe):
-    """One added or removed negated message condition."""
-    parent_signals = _signals(parent_recipe, "conversation")
-    child_signals = _signals(child_recipe, "conversation")
-    added = sorted(set(child_signals) - set(parent_signals))
-    removed = sorted(set(parent_signals) - set(child_signals))
-    if len(added) + len(removed) != 1 or (added and removed):
-        return None
-    state = bool(added)
-    name = (added or removed)[0]
-    signal = child_signals.get(name) or parent_signals.get(name) or {}
-    source = (signal.get("feature") or {}).get("source") or {}
-    if (signal.get("feature") or {}).get("type") != "count":
-        return None
-    if source.get("type") != "message" or not source.get("role"):
-        return None
-    recipe = child_recipe if state else parent_recipe
-    carriers = []
-    for decision in recipe.get("decisions") or []:
-        conditions = (decision.get("rules") or {}).get("conditions") or []
-        guards = [
-            item
-            for item in conditions
-            if isinstance(item, dict)
-            and item.get("operator") == "NOT"
-            and len(item.get("conditions") or []) == 1
-            and item["conditions"][0].get("type") == "conversation"
-            and item["conditions"][0].get("name") == name
-        ]
-        if guards:
-            carriers.append((decision["name"], len(guards)))
-    if len(carriers) != 1 or carriers[0][1] != 1:
-        return None
-    decision = carriers[0][0]
-    return "condition", f"condition:{decision}:{name}:negated", decision
+    return _added_guard(parent_recipe, child_recipe) or _added_guard(
+        child_recipe, parent_recipe
+    )
 
 
 def _only_change(before, after):
@@ -614,11 +615,15 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
         try:
             base_raw = Path(base["config"]).read_bytes()
             child_raw = Path(candidate["config"]).read_bytes()
-            if (
-                digest(base_raw) != base["config_sha256"]
-                or digest(child_raw) != candidate["config_sha256"]
-            ):
-                report["unmatched"][row["record_id"]] = "comparison config changed"
+            if digest(base_raw) != base.get("config_sha256"):
+                report["unmatched"][
+                    row["record_id"]
+                ] = "baseline config bytes differ from the ledger hash"
+                continue
+            if digest(child_raw) != candidate.get("config_sha256"):
+                report["unmatched"][
+                    row["record_id"]
+                ] = "candidate config bytes differ from the ledger hash"
                 continue
             base_doc, candidate_doc = (
                 yaml.safe_load(base_raw),

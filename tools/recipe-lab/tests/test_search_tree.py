@@ -7,8 +7,16 @@ from types import SimpleNamespace
 from unittest import mock
 
 import test_schedule
+import test_window_action
 from recipe_lab import loop
-from recipe_lab.search import control_map, search_protocol, search_tree
+from recipe_lab.actions.window_action import apply_window
+from recipe_lab.search import (
+    allocator,
+    control_map,
+    parameter_space,
+    search_protocol,
+    search_tree,
+)
 
 
 class SearchTreeTest(unittest.TestCase):
@@ -171,6 +179,99 @@ class SearchTreeTest(unittest.TestCase):
             )
             self.assertEqual(items, [uncertain])
             self.assertNotIn("pruned", uncertain)
+
+    def test_unknown_route_evidence_keeps_a_declared_class(self):
+        parent = {
+            "record_id": "parent",
+            "kind": "measurement",
+            "split": "dev",
+            "config_sha256": "2" * 64,
+            "public_model": "public",
+            "strong_model": "A",
+            "recipe": "r",
+            "cases": {},
+        }
+        ledger = SimpleNamespace(
+            measure=lambda ident: parent,
+            path=Path(self.f.root) / "ledger.jsonl",
+        )
+        inventory = {
+            "recipe": "r",
+            "families": {
+                "trigger": {
+                    "late_tool_results": {"parent_compatible": False},
+                    "tool_result_window_upper": {"targets": [], "reason": "none"},
+                },
+                "binding": {"first_tool_model": {"targets": []}},
+            },
+            "decisions": [{"name": "fast", "models": ["A"], "priority": 100}],
+            "decision_priorities": [
+                {
+                    "decision": "fast",
+                    "editable": True,
+                    "classes": [{"priority": 100}],
+                }
+            ],
+            "choice_labels": [],
+            "projection_boundaries": [],
+        }
+        stub = SimpleNamespace(
+            verify=lambda row: None,
+            verify_evidence=lambda row: None,
+            history_warnings=lambda row: [],
+            released_assignments=lambda ledger, paths: set(),
+            check_visible=lambda rows, released: None,
+            baseline_config=lambda row: {},
+        )
+        packet_path = Path(self.f.root) / "uncertain-packet.json"
+        packet_path.write_text(
+            json.dumps({"schema": "recipe-lab-signal-evidence-v1", "requests": []}),
+            encoding="utf-8",
+        )
+        annotated = {
+            "packet_sha256": "e" * 64,
+            "parent_diagnostics": {"status": "insufficient_evidence"},
+            "rows": 1,
+            "evaluated_requests": 1,
+            "parent_mismatches": 0,
+            "unknown_conditions": {},
+            "entries": [
+                {
+                    "family": "decision_priority",
+                    "decision": "fast",
+                    "class": 100,
+                    "changed_requests": 0,
+                    "unknown_routes": 1,
+                    "unknown_conditions": {"systemone:task": 1},
+                    "signature": [],
+                    "exposure_seconds": 0.0,
+                    "directions": {"toward_fast": 0, "toward_strong": 0, "other": 0},
+                }
+            ],
+        }
+        with (
+            mock.patch.object(
+                search_tree.exposure, "automatic_spaces", return_value=[]
+            ),
+            mock.patch.object(search_tree, "_loop", return_value=stub),
+            mock.patch.object(
+                search_tree, "build_space", return_value={"inventory": inventory}
+            ),
+            mock.patch.object(search_tree.exposure, "annotate", return_value=annotated),
+        ):
+            tree = search_tree.build(
+                ledger, "parent", fast="B", signal_evidence=packet_path
+            )
+        node = next(
+            item
+            for family in tree["root"]["families"]
+            for item in family["classes"]
+            if item["class_id"] == "priority:fast:100"
+        )
+        self.assertEqual(node["unknown_routes"], 1)
+        self.assertEqual(node["unknown_conditions"], {"systemone:task": 1})
+        self.assertNotIn("pruned", node)
+        self.assertEqual(tree["root"]["excluded_classes"], [])
 
     def test_native_edit_card_recovers_its_class_from_the_pinned_space(self):
         spaces = [
@@ -585,6 +686,149 @@ class SearchTreeTest(unittest.TestCase):
         self.assertEqual(nodes[0]["equivalence"], "priority_order")
         self.assertEqual(len(nodes[0]["trials"]), 2)
         self.assertTrue(nodes[0]["partial"])
+
+    def test_shared_window_bounds_keep_distinct_classes(self):
+        inventory = {
+            "families": {
+                "trigger": {
+                    "late_tool_results": {"parent_compatible": False},
+                    "tool_result_window_upper": {
+                        "targets": [
+                            {
+                                "decision": "fast",
+                                "lower_signal": "started",
+                                "upper_signal": "late",
+                                "current_lower": 1,
+                                "current_upper": 8,
+                                "editable": True,
+                            },
+                            {
+                                "decision": "slow",
+                                "lower_signal": "began",
+                                "upper_signal": "delayed",
+                                "current_lower": 1,
+                                "current_upper": 8,
+                                "editable": True,
+                            },
+                        ],
+                        "reason": None,
+                    },
+                },
+                "binding": {"first_tool_model": {"targets": []}},
+            },
+            "decisions": [],
+            "decision_priorities": [],
+            "choice_labels": [],
+            "projection_boundaries": [],
+        }
+        controls, _ = control_map.load()
+        rows = {row["name"]: row for row in controls["families"]}
+        classes, _, _ = search_tree._inventory_classes(inventory, "a", "b", rows)
+        ids = [item["class_id"] for item in classes if item["family"] == "trigger"]
+        self.assertEqual(
+            sorted(ids),
+            [
+                "window:fast:started:late:1:8",
+                "window:slow:began:delayed:1:8",
+            ],
+        )
+        entry = {
+            "family": "tool_result_window_upper",
+            "decision": "fast",
+            "signal": "late",
+            "class": 8,
+            "lower": 1,
+        }
+        self.assertEqual(
+            search_tree._exposure_class(
+                entry, windows=parameter_space.window_sites(inventory)
+            ),
+            "window:fast:started:late:1:8",
+        )
+        predicate = {
+            "feature": "tool_results",
+            "lower": 1,
+            "upper": 8,
+            "decision": "slow",
+            "signal": "delayed",
+        }
+        self.assertEqual(
+            search_tree._locate(predicate, parameter_space.window_sites(inventory)),
+            ("trigger", "window:slow:began:delayed:1:8"),
+        )
+
+    def test_unknown_window_evidence_keeps_classes_separate(self):
+        def make(class_id, representative, unknown):
+            node = search_tree._class(
+                {
+                    "class_id": class_id,
+                    "family": "trigger",
+                    "representative": representative,
+                    "ordered": True,
+                    "direction": "toward_fast",
+                    "editable": True,
+                    "source": "test",
+                }
+            )
+            node["signature"] = ["request-1"]
+            node["changed_requests"] = 1
+            node["exposure_seconds"] = 0.1
+            node["unknown_routes"] = unknown
+            return node
+
+        classes = [
+            make("window:1:5", 5, 1),
+            make("window:1:8", 8, 1),
+        ]
+        by_id = {node["class_id"]: node for node in classes}
+        families = [
+            {"family": "trigger", "classes": [node["class_id"] for node in classes]}
+        ]
+        search_tree._merge_classes(classes, by_id, families)
+        self.assertEqual(
+            sorted(node["class_id"] for node in classes), ["window:1:5", "window:1:8"]
+        )
+        self.assertEqual([node["merged_from"] for node in classes], [[], []])
+
+    def test_decide_never_picks_the_current_window_bound(self):
+        action = test_window_action.WindowTest()
+        action.setUp()
+        self.addCleanup(action.doCleanups)
+        tree = search_tree.build(
+            self.f.ledger, self.f.base, fast="B", edit_spaces=[self.f.space]
+        )
+        automatic = allocator.select(tree, {"features": {}}, {"mode": "EXPLORE"})
+        self.assertNotEqual(automatic["selected"]["class_id"], "window:1:3")
+        self.assertIn(
+            {"class_id": "window:1:3", "reason": "parent_class"}, automatic["excluded"]
+        )
+        # Only the frozen manifest restricts exploration to the declared upper.
+        lock = self.f.space.with_name("manifest.lock")
+        lock.write_text(json.dumps(tree["evidence"]["edit_spaces"]["manifest"]))
+        pinned = search_tree.build(
+            self.f.ledger, self.f.base, fast="B", edit_spaces=[lock]
+        )
+        receipt = allocator.select(pinned, {"features": {}}, {"mode": "EXPLORE"})
+        self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
+        self.assertIn(
+            {"class_id": "window:1:3", "reason": "parent_class"},
+            receipt["excluded"],
+        )
+        apply_window(
+            action.doc,
+            action.space,
+            public_model="public",
+            config_sha256=action.base_sha,
+            upper=8,
+        )
+        with self.assertRaises(ValueError):
+            apply_window(
+                action.doc,
+                action.space,
+                public_model="public",
+                config_sha256=action.base_sha,
+                upper=3,
+            )
 
     def test_edit_space_declares_untried_window_classes(self):
         tree = search_tree.build(
