@@ -75,6 +75,19 @@ func TestToolWindowAllowsNewRunsAndNewEvidence(t *testing.T) {
 		readPassed, readPassed, readPassed, changed, changed, changed, changed)
 }
 
+func TestToolWindowFirstFailedRetryAfterTheBound(t *testing.T) {
+	// The first failure of a different operation used the last held step.
+	// Its first failed retry is new evidence, even with identical output.
+	cfg := strings.Replace(toolTurnWindowConfig(1, "repair"), "repeated_tool_result", "tool_repair_failure", 1)
+	checkWindowRoutes(t, toolTurnWindowRouterFromConfig(t, cfg), "wppppw",
+		bashFailed, bashFailed, readMissing, readMissing, readMissing, readMissing)
+	// A fresh diagnosis of the original failed operation during the hold
+	// already counted as a failed retry. Its next copy adds nothing.
+	other := claudeCodeStep{"Bash", bashFailed.input, map[string]any{"is_error": true, "content": "different error"}}
+	checkWindowRoutes(t, toolTurnWindowRouterFromConfig(t, cfg), "wppww",
+		bashFailed, bashFailed, other, other, other)
+}
+
 func TestToolWindowRepeatDoesNotSwallowNewTimeout(t *testing.T) {
 	cfg := strings.Replace(toolTurnWindowConfig(1, "repair"), "    decisions:", `        - name: deadline
           feature: {type: exists, source: {type: tool_timeout}}

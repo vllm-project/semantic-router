@@ -105,7 +105,10 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		_ = encoder.Encode([]any{item.batch, item.issued, item.completed, item.call.ID, item.resultKey})
 		if i+1 == len(calls) || calls[i+1].batch != item.batch {
 			key := fmt.Sprintf("%x", h.Sum(nil))
-			e.batches[key] = toolBatch{calls: p.CompletedToolCalls, message: item.batch + 1, result: item.resultKey}
+			e.batches[key] = toolBatch{
+				calls: p.CompletedToolCalls, message: item.batch + 1,
+				result: item.resultKey, failedRetry: item.repeated,
+			}
 			if item.batch == latest {
 				p.BatchKey = key
 			}
@@ -175,10 +178,13 @@ func (e *ToolEvidence) IncludesBatch(key string) bool {
 // prefix. Negative means that prefix predates the run. Zero is the original
 // result, before any repeat. A change in assistant text can break the reply
 // run even when the same operation keeps returning the same result.
-func (e *ToolEvidence) RepetitionAt(key string) (results int, reply bool) {
+// The first result in a run might already be a failed retry of an earlier
+// operation, or just its first failure. Only the former consumed a retry.
+func (e *ToolEvidence) RepetitionAt(key string) (results int, reply, failedRetry bool) {
 	if !e.IncludesBatch(key) {
-		return -1, false
+		return -1, false, false
 	}
-	distance := e.progress.CompletedToolCalls - e.batches[key].calls
-	return e.progress.RepeatedToolResults - distance, e.replyRepeats > distance
+	batch := e.batches[key]
+	distance := e.progress.CompletedToolCalls - batch.calls
+	return e.progress.RepeatedToolResults - distance, e.replyRepeats > distance, batch.failedRetry
 }

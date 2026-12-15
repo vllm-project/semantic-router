@@ -138,7 +138,7 @@ func consumedToolSignals(ctx *RequestContext, batch string) map[string]bool {
 	evidence := ctx.toolEvidence()
 	p := evidence.Progress()
 	same := batch == p.BatchKey
-	repeats, reply := evidence.RepetitionAt(batch)
+	repeats, reply, failedRetry := evidence.RepetitionAt(batch)
 	signals := ctx.Routing.SelectedRecipe().Profile.Signals
 	stale := make(map[string]bool)
 	for _, rule := range signals.ConversationRules {
@@ -151,8 +151,10 @@ func consumedToolSignals(ctx *RequestContext, batch string) map[string]bool {
 			stale[key] = repeats >= 0 || p.NewFailures == 0
 		case "failed_test_result", "unresolved_test_failure":
 			stale[key] = repeats >= 0 || p.NewTestFailures == 0
-		case "tool_failure_event", "tool_timeout", "tool_repair_failure":
+		case "tool_failure_event", "tool_timeout":
 			stale[key] = repeats >= 0
+		case "tool_repair_failure":
+			stale[key] = same || (repeats >= 0 && failedRetry)
 		case "repeated_tool_result":
 			stale[key] = same || (repeats > 0 && classification.ConversationCountMatches(rule, repeats))
 		case "repeated_assistant_reply":

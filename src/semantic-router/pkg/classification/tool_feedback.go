@@ -7,6 +7,7 @@ import "crypto/sha256"
 type toolBatch struct {
 	calls, message int
 	result         [sha256.Size]byte
+	failedRetry    bool
 }
 
 // For any starting prefix the most recent still-open failure in each class
