@@ -152,8 +152,16 @@ func TestAntigravityIdentityWithoutConfig(t *testing.T) {
 			record := routerreplay.RoutingRecord{SessionID: "derived-session"}
 			r.populateReplayIdentity(&record, ctx)
 			require.Equal(t, tc.session, record.SessionID)
-			record.SessionPolicy = map[string]interface{}{"identity": newRouterLearningIdentityDiagnostics(identity).toPolicyMap()}
+			policy := newRouterLearningIdentityDiagnostics(identity).toPolicyMap()
+			record.SessionPolicy = map[string]interface{}{"identity": policy}
 			require.Equal(t, tc.insightAgent, agentOf(record) != "")
+			if strings.HasPrefix(tc.session, "antigravity-") {
+				require.Equal(t, string(SessionProvenanceHarness), policy["session"].(map[string]interface{})["source"])
+			}
+			if tc.agent != "" {
+				require.Equal(t, string(SessionProvenanceHarness), policy["agent"].(map[string]interface{})["source"])
+				require.Equal(t, shortLearningIdentityHash(tc.agent), policy["agent"].(map[string]interface{})["hash"])
+			}
 		})
 	}
 }

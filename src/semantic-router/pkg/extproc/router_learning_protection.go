@@ -601,7 +601,7 @@ func protectionConversationID(
 		return thread, threadHeader, false
 	}
 	if conversation := ctx.antigravity().conversation; conversation != "" {
-		return conversation, header, false
+		return conversation, "", false
 	}
 	if root := ctx.responseChainRoot(); root != "" {
 		return root, header, true
