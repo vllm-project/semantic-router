@@ -80,7 +80,10 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 		primaryModel = ctx.RequestModel
 	}
 	backendName := r.primaryBackendForAccounting(ctx, primaryModel)
-	orch.CircuitBreaker().RecordSessionSuccess(backendName, ctx.SessionID)
+	// StartTime tells the breaker whether this request began after the breaker
+	// opened; a late success from an older attempt must not close it. The
+	// session ends its own backoff at the same time.
+	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, ctx.SessionID, ctx.StartTime)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
