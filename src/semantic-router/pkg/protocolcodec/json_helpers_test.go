@@ -68,6 +68,30 @@ func TestWireEnvelopesRemainObjectOnly(t *testing.T) {
 	}
 }
 
+func TestIsTruncatedJSONObjectSeparatesCutsFromMalformedArguments(t *testing.T) {
+	for _, test := range []struct {
+		body string
+		want bool
+	}{
+		{body: "", want: true},
+		{body: " \n", want: true},
+		{body: `{`, want: true},
+		{body: `{"a":1`, want: true},
+		{body: `{"a": `, want: true},
+		{body: `{"a":"unterminated`, want: true},
+		{body: `{}`, want: false},
+		{body: `{"a":1} `, want: false},
+		{body: `[]`, want: false},
+		{body: `"text`, want: false},
+		{body: `{"a":1}{`, want: false},
+		{body: `{"a":1 "b":2`, want: false},
+	} {
+		if got := isTruncatedJSONObject([]byte(test.body), 32); got != test.want {
+			t.Errorf("isTruncatedJSONObject(%q) = %t, want %t", test.body, got, test.want)
+		}
+	}
+}
+
 func TestTypedWireValuesRejectCaseFoldedFieldNames(t *testing.T) {
 	type nestedWire struct {
 		Type string `json:"type"`
