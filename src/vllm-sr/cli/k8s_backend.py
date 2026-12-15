@@ -726,14 +726,17 @@ class K8sBackend:
         merged_dashboard = _dashboard_mapping(merge_helm_values(base_values, values))
 
         dashboard = dict(configured_dashboard)
-        base_extra_env = _validated_dashboard_extra_env_entries(
-            base_dashboard.get("extraEnv", [])
-        )
+        raw_base_extra_env = base_dashboard.get("extraEnv")
+        base_extra_env = [] if raw_base_extra_env is None else raw_base_extra_env
         merged_extra_env = _validated_dashboard_extra_env_entries(
             merged_dashboard.get("extraEnv", [])
         )
 
         owner = env_secret_owner(self.namespace, self.release_name)
+        management_api_nulled = (
+            "managementApi" in configured_dashboard
+            and configured_dashboard["managementApi"] is None
+        )
         management_api, _ = _validated_dashboard_management_api(
             dashboard.get("managementApi"), owner
         )
@@ -747,11 +750,18 @@ class K8sBackend:
             and merged_dashboard.get("enabled") is not False
             else None
         )
+        base_management_api = base_dashboard.get("managementApi")
         if managed_secret_name is not None and management_api_enabled:
+            if management_api_nulled and isinstance(base_management_api, dict):
+                for key, value in base_management_api.items():
+                    if value is not None:
+                        management_api.setdefault(key, None)
             management_api["existingSecret"] = managed_secret_name
             management_api["existingSecretKey"] = MANAGEMENT_CREDENTIAL_ENV
         if management_api:
             dashboard["managementApi"] = management_api
+        elif management_api_nulled and base_management_api is not None:
+            dashboard["managementApi"] = None
         else:
             dashboard.pop("managementApi", None)
 
@@ -766,8 +776,10 @@ class K8sBackend:
         if "extraEnv" in configured_dashboard:
             if extra_env:
                 dashboard["extraEnv"] = extra_env
-            elif base_extra_env:
-                dashboard["extraEnv"] = []
+            elif raw_base_extra_env not in (None, []):
+                dashboard["extraEnv"] = (
+                    None if configured_dashboard["extraEnv"] is None else []
+                )
             else:
                 dashboard.pop("extraEnv", None)
         elif extra_env != base_extra_env:

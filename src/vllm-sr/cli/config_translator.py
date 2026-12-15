@@ -407,9 +407,10 @@ def _translate_env_vars(
     dashboard = values.get("dashboard", {})
     if not isinstance(dashboard, dict):
         raise ValueError("Helm dashboard values must be a mapping")
-    _validated_env_entries(
-        dashboard.get("extraEnv", []), "dashboard.extraEnv", sensitive_names
-    )
+    if dashboard.get("extraEnv") is not None:
+        _validated_env_entries(
+            dashboard.get("extraEnv", []), "dashboard.extraEnv", sensitive_names
+        )
 
     if env_vars:
         existing_names = {e["name"] for e in (*env_list, *extra_env)}
@@ -496,7 +497,15 @@ def _translate_observability(enable: bool, values: dict) -> None:
 
 def merge_helm_values(base: dict, overrides: dict) -> dict:
     """Coalesce Helm override values onto chart defaults without mutating inputs."""
-    merged = copy.deepcopy(base)
+    merged = {
+        key: (
+            merge_helm_values(value, {})
+            if isinstance(value, dict)
+            else copy.deepcopy(value)
+        )
+        for key, value in base.items()
+        if value is not None
+    }
     for key, value in overrides.items():
         if value is None:
             merged.pop(key, None)
@@ -505,7 +514,11 @@ def merge_helm_values(base: dict, overrides: dict) -> dict:
         ):
             merged[key] = merge_helm_values(merged[key], value)
         else:
-            merged[key] = copy.deepcopy(value)
+            merged[key] = (
+                merge_helm_values({}, value)
+                if isinstance(value, dict)
+                else copy.deepcopy(value)
+            )
     return merged
 
 
