@@ -199,6 +199,8 @@ Messages 没有图像详细程度，也没有文档文件名。发往 `anthropic
 
 模型可以在无话可说时结束轮次，Anthropic 对此回复 `end_turn` 且没有内容块。Router 会把它作为空补全传递，无论非流式还是流式：Messages 客户端收到带 `end_turn` 的 `content: []`，Chat Completions 客户端收到 `content: ""` 且 `finish_reason: stop` 的助手消息，Responses 客户端收到一个没有输出的 `completed` 响应。Router Replay 把它记录为 `completed`，包含其用量和成本。在其他任何停止原因下没有输出的回复（例如没有指明任何调用的工具调用），以及缺少停止原因或 `message_stop` 的流，仍然是无效的上游回答。
 
+Chat Completions 后端也可能在任何内容之前就以 `finish_reason: content_filter` 结束流，而同一请求不走流式时却能完整回答，某个网关目前对整个模型系列都是这样。Router 会先扣住这种流要发给客户端的内容，直到模型给出第一段内容。在任何内容之前就被过滤结束的流，会以非流式方式再次发给同一模型，客户端（无论使用哪种 API）把这个回答作为自己的流收到，用量包含两次调用。内容已经到达客户端的流永远不会再次发送，因此会像后端那样以 `content_filter` 结束。
+
 ### Router 拒绝的 Chat 请求字段 {#chat-request-fields-the-router-refuses}
 
 对于无法带到每种后端的 Chat Completions 字段，Router 会失败关闭：请求收到 `400` 和下表中的错误码，不会到达任何后端。如果某个值所要求的，后端在没有该字段时也会照做，则该值会被接受。后端收到不含该字段的请求，`x-vsr-warnings` 为它报告一条 `dropped` 诊断。`null` 值视为没有该字段，`logprobs: false` 要求的是默认行为，因此两者都不会被报告。

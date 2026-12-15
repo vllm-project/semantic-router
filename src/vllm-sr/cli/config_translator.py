@@ -21,6 +21,7 @@ from cli.consts import (
     PLATFORM_CUDA,
     PLATFORM_ROCM,
     VLLM_SR_CONTAINER_IMAGE_CUDA,
+    VLLM_SR_CONTAINER_IMAGE_DEFAULT,
     VLLM_SR_CONTAINER_IMAGE_ROCM,
 )
 from cli.recipe_package import literal_credential_paths
@@ -30,7 +31,7 @@ from cli.utils import get_logger, load_config
 log = get_logger(__name__)
 
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-_ENV_REFERENCE_NAME = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
+_ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 _PURE_ENV_REFERENCE = re.compile(r"^\$\{[A-Z_][A-Z0-9_]*\}$")
 _SENSITIVE_ENV_NAME = re.compile(
     r"(?:API_?KEY|ACCESS_?KEY|CLIENT_?SECRET|PASSWORD|SECRET|TOKEN|PRIVATE_?KEY)$",
@@ -298,6 +299,7 @@ PLATFORM_HELM_VALUES = {
     PLATFORM_ROCM: (VLLM_SR_CONTAINER_IMAGE_ROCM, "amd.com/gpu"),
     PLATFORM_CUDA: (VLLM_SR_CONTAINER_IMAGE_CUDA, "nvidia.com/gpu"),
 }
+PLATFORM_CPU = "cpu"
 
 
 def _apply_gateway_and_platform(
@@ -308,17 +310,22 @@ def _apply_gateway_and_platform(
     image_overridden: bool,
     config: dict | None = None,
 ) -> None:
-    """Bind the chart's gateway mode, and a GPU platform's image and request."""
+    """Bind the chart's gateway mode, and a platform's image and GPU request."""
 
     if gateway is not None:
         values["gateway"] = {**_mapping(values, "gateway"), "mode": gateway}
-    selected = PLATFORM_HELM_VALUES.get((platform or "").strip().lower())
+    platform = (platform or "").strip().lower()
+    if platform == PLATFORM_CPU:
+        if not image_overridden:
+            _replace_platform_image(values, None)
+        _bind_platform_gpu(values, None)
+        return
+    selected = PLATFORM_HELM_VALUES.get(platform)
     if selected is None:
         return
     image, resource = selected
     if not image_overridden:
-        repository, _tag = _split_image_reference(image)
-        values["image"] = {**_mapping(values, "image"), "repository": repository}
+        _replace_platform_image(values, image)
     deployments = (((config or {}).get("global") or {}).get("model_catalog") or {}).get(
         "deployments"
     ) or {}
@@ -332,10 +339,70 @@ def _apply_gateway_and_platform(
             for device in (placement.get("device") or "auto").split(","):
                 if device.startswith(platform + ":"):
                     count = max(count, int(device.split(":", 1)[1]) + 1)
+    _bind_platform_gpu(values, (resource, count))
+
+
+def _replace_platform_image(values: dict, image: str | None) -> None:
+    """Select the platform's Router image; ``None`` selects the CPU image.
+
+    A GPU platform always uses its own build. The CPU platform keeps a profile's
+    own repository, such as a mirror, and only replaces a GPU platform build:
+    ``<prefix>/vllm-sr-cuda`` becomes ``<prefix>/vllm-sr`` in the same registry
+    path, so a mirrored GPU build selects the mirror's CPU build.
+    """
+
+    configured = _mapping(values, "image")
+    if image is None:
+        repository = configured.get("repository")
+        if not isinstance(repository, str):
+            return
+        prefix, _slash, name = repository.rpartition("/")
+        gpu_names = {
+            _split_image_reference(gpu_image)[0].rpartition("/")[2]
+            for gpu_image, _resource in PLATFORM_HELM_VALUES.values()
+        }
+        if name not in gpu_names:
+            return
+        cpu_name = _split_image_reference(VLLM_SR_CONTAINER_IMAGE_DEFAULT)[0]
+        cpu_name = cpu_name.rpartition("/")[2]
+        configured["repository"] = f"{prefix}/{cpu_name}" if prefix else cpu_name
+        values["image"] = configured
+        return
+    configured["repository"] = _split_image_reference(image)[0]
+    values["image"] = configured
+
+
+def _bind_platform_gpu(values: dict, gpu: tuple[str, int] | None) -> None:
+    """Request the platform's GPU and drop any other platform's GPU resource.
+
+    A Helm profile written for one platform must not carry its GPU request into
+    another: the Pod would wait for a device the selected platform does not
+    provide. ``None`` selects the CPU platform, which requests no GPU. Resources
+    other than the platform GPUs are kept as configured.
+    """
+
+    if gpu is None and "resources" not in values:
+        return
+    other_gpus = {
+        resource
+        for _image, resource in PLATFORM_HELM_VALUES.values()
+        if gpu is None or resource != gpu[0]
+    }
     resources = _mapping(values, "resources")
-    count = max(count, int(_mapping(resources, "limits").get(resource, 0)))
-    resources["limits"] = {**_mapping(resources, "limits"), resource: count}
-    resources["requests"] = {**_mapping(resources, "requests"), resource: count}
+    configured_limit = (
+        int(_mapping(resources, "limits").get(gpu[0], 0)) if gpu is not None else 0
+    )
+    for field in ("limits", "requests"):
+        if gpu is None and field not in resources:
+            continue
+        bound = {
+            name: quantity
+            for name, quantity in _mapping(resources, field).items()
+            if name not in other_gpus
+        }
+        if gpu is not None:
+            bound[gpu[0]] = max(gpu[1], configured_limit)
+        resources[field] = bound
     values["resources"] = resources
 
 
@@ -449,8 +516,82 @@ def _validated_env_entries(
     return entries
 
 
-def _environment_reference_names(value: object) -> set[str]:
-    """Collect exact braced environment references from in-memory Helm values."""
+def _router_environment_reference_names(
+    value: str,
+    *,
+    include_defaulted: bool = True,
+) -> set[str]:
+    """Extract environment references using the Router's expansion rules."""
+
+    names: set[str] = set()
+    index = 0
+
+    while index < len(value):
+        if value[index] != "$":
+            index += 1
+            continue
+
+        if index + 1 >= len(value):
+            index += 1
+            continue
+
+        # $$ represents a literal dollar sign.
+        if value[index + 1] == "$":
+            index += 2
+            continue
+
+        # Braced references: ${NAME}, ${NAME:-default}, ${NAME-default}.
+        if value[index + 1] == "{":
+            closing = value.find("}", index + 2)
+
+            if closing < 0:
+                index += 1
+                continue
+
+            inner = value[index + 2 : closing]
+            name, separator, default_value = inner.partition("-")
+
+            if separator and name.endswith(":"):
+                name = name[:-1]
+
+            has_usable_default = bool(separator and default_value)
+            if _ENV_NAME.fullmatch(name) and (
+                include_defaulted or not has_usable_default
+            ):
+                names.add(name)
+
+            index = closing + 1
+            continue
+
+        # Unbraced references: $NAME.
+        end = index + 1
+        while end < len(value):
+            char = value[end]
+            if not (
+                char == "_"
+                or "A" <= char <= "Z"
+                or "a" <= char <= "z"
+                or "0" <= char <= "9"
+            ):
+                break
+            end += 1
+
+        name = value[index + 1 : end]
+
+        if _ENV_NAME.fullmatch(name):
+            names.add(name)
+
+        index = end
+
+    return names
+
+
+def _environment_reference_names(
+    value: object,
+    *,
+    include_defaulted: bool = True,
+) -> set[str]:
+    """Collect Router environment references from in-memory Helm values."""
 
     names: set[str] = set()
     pending = [value]
@@ -464,7 +605,12 @@ def _environment_reference_names(value: object) -> set[str]:
         elif isinstance(node, list):
             pending.extend(node)
         elif isinstance(node, str):
-            names.update(_ENV_REFERENCE_NAME.findall(node))
+            names.update(
+                _router_environment_reference_names(
+                    node,
+                    include_defaulted=include_defaulted,
+                )
+            )
     return names
 
 

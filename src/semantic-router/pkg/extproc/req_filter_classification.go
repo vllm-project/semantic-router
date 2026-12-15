@@ -440,6 +440,7 @@ func (r *OpenAIRouter) buildCacheAffinityContext(reqCtx *RequestContext, modelRe
 	if affinity.PreviousModel == "" {
 		affinity.PreviousModel = promptCacheKeyModel(reqCtx)
 	}
+	affinity.WarmModels = warmModels(reqCtx)
 	return affinity
 }
 

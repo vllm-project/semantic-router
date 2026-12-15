@@ -120,7 +120,8 @@ func TestBreakerOpensFailsFastAndRecovers(t *testing.T) {
 		t.Fatalf("open breaker = %v with %d calls sent; want it refused unsent", err, calls.Load()-sent)
 	}
 
-	time.Sleep(200 * time.Millisecond)
+	// Past the open time and its probe jitter of up to half of it.
+	time.Sleep(275 * time.Millisecond)
 	status.Store(http.StatusOK)
 	if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); err != nil {
 		t.Fatalf("probe = %v", err)
@@ -149,7 +150,7 @@ func TestBreakerReopensOnAFailedProbe(t *testing.T) {
 	options.Breaker = BreakerOptions{Failures: 1, Open: 100 * time.Millisecond}
 	client := newTestClient(t, server, options)
 	_, _ = client.Do(t.Context(), testOperation, []byte(`{}`))
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); errors.Is(err, ErrBreakerOpen) {
 		t.Fatal("no probe was let through after the open time")
 	}
