@@ -90,7 +90,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			p.Incomplete = true
 		}
 	}
-	e.batches = make(map[string]bool)
+	e.batches = make(map[string]int)
 	for i, item := range calls {
 		if item.ambiguous || item.result == nil {
 			continue
@@ -100,10 +100,12 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		// Siblings and overlapping calls do not observe each other's output.
 		parallel := (i+1 < len(calls) && calls[i+1].issued < item.completed) || item.issued < lastCompletion
 		lastCompletion = max(lastCompletion, item.completed)
-		_ = encoder.Encode([]any{item.call.ID, item.resultKey})
+		// The same calls regrouped into parallel batches have different
+		// causal order and cannot continue a sequential prefix.
+		_ = encoder.Encode([]any{item.batch, item.issued, item.completed, item.call.ID, item.resultKey})
 		if i+1 == len(calls) || calls[i+1].batch != item.batch {
 			key := fmt.Sprintf("%x", h.Sum(nil))
-			e.batches[key] = true
+			e.batches[key] = p.CompletedToolCalls
 			if item.batch == latest {
 				p.BatchKey = key
 			}
@@ -149,7 +151,8 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		p.RepeatedToolResults, p.RepairFailures, p.RecoveredFailures = 0, 0, 0
 	}
 	if !p.Incomplete {
-		p.RepeatedReplies = repeatedReply(messages, p.RepeatedToolResults)
+		e.replyRepeats = repeatedReplyRun(messages, p.RepeatedToolResults)
+		p.RepeatedReplies = conversationBoolCount(e.replyRepeats > 0)
 	}
 	if p.Incomplete || p.NewFailures != 0 || p.RecoveredFailures != 0 {
 		e.review = nil
@@ -160,5 +163,17 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 // IncludesBatch checks continuity without retaining any tool arguments or text
 // in session memory.
 func (e *ToolEvidence) IncludesBatch(key string) bool {
-	return e != nil && e.progress.BatchKey != "" && e.batches[key]
+	return e != nil && e.progress.BatchKey != "" && e.batches[key] != 0
+}
+
+// RepetitionAt projects the current uninterrupted run back to a completed
+// prefix. Negative means that prefix predates the run. Zero is the original
+// result, before any repeat. A change in assistant text can break the reply
+// run even when the same operation keeps returning the same result.
+func (e *ToolEvidence) RepetitionAt(key string) (results int, reply bool) {
+	if !e.IncludesBatch(key) {
+		return -1, false
+	}
+	distance := e.progress.CompletedToolCalls - e.batches[key]
+	return e.progress.RepeatedToolResults - distance, e.replyRepeats > distance
 }

@@ -13,13 +13,14 @@ import (
 
 // ToolEvidence is reconstructed from the request. It is never shared between sessions.
 type ToolEvidence struct {
-	batches  map[string]bool
-	calls    []toolObservation
-	active   []toolObservation
-	task     []toolObservation
-	unpaired bool
-	progress ToolProgress
-	review   []toolObservation
+	batches      map[string]int
+	replyRepeats int
+	calls        []toolObservation
+	active       []toolObservation
+	task         []toolObservation
+	unpaired     bool
+	progress     ToolProgress
+	review       []toolObservation
 }
 
 // RequestToolEvidence defers the extra walk and argument decoding until a configured

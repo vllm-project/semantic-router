@@ -211,8 +211,11 @@ func TestToolTurnWindowDoesNotEscalateAgainWithoutNewEvidence(t *testing.T) {
 	if model := routeWindowLoop(t, router, readPassed, bashFailed, bashFailed, bashFailed); model != "worker" {
 		t.Fatalf("no new failure after the bound: %s, want worker", model)
 	}
-	if model := routeWindowLoop(t, router, readPassed, bashFailed, bashFailed, bashFailed, bashFailed); model != "premium" {
-		t.Fatalf("a new failure: %s, want premium", model)
+	if model := routeWindowLoop(t, router, readPassed, bashFailed, bashFailed, bashFailed, bashFailed); model != "worker" {
+		t.Fatalf("same failure continued: %s, want worker", model)
+	}
+	if model := routeWindowLoop(t, router, readPassed, bashFailed, bashFailed, bashFailed, bashFailed, readMissing); model != "premium" {
+		t.Fatalf("a different failure: %s, want premium", model)
 	}
 }
 

@@ -354,6 +354,12 @@ func countMessagesByRole(role string, facts ConversationFacts) int {
 	}
 }
 
+// ConversationCountMatches lets callers check the same rule at an earlier
+// observed count without re-evaluating a request or guessing its threshold.
+func ConversationCountMatches(rule config.ConversationRule, count int) bool {
+	return conversationPredicateMatches(rule, float64(count))
+}
+
 func conversationPredicateMatches(rule config.ConversationRule, value float64) bool {
 	if rule.Feature.Type == "exists" {
 		return value > 0

@@ -37,7 +37,8 @@ func (r *OpenAIRouter) heldWindowToolTurn(
 		return toolTurnHold{}, false
 	}
 	listed := decisionWithStateKey(ctx.Routing.RecipeName(), window.HeldDecisionName, candidates)
-	if listed == nil || listed.GetFastResponseConfig() != nil || listed.Action != nil || r.shouldUseLooper(listed) {
+	if listed == nil || listed.ToolTurnHoldSteps() <= 0 || listed.GetFastResponseConfig() != nil ||
+		listed.Action != nil || r.shouldUseLooper(listed) {
 		return toolTurnHold{}, false
 	}
 	if r.holdRepaired(window, facts, listed, ctx) {
@@ -112,25 +113,10 @@ func (r *OpenAIRouter) freshToolTurnCandidates(candidates []config.Decision, fac
 	if !ok {
 		return candidates
 	}
-	p := ctx.toolEvidence().Progress()
-	same := window.HeldBatch == p.BatchKey
-	stale := make(map[string]bool)
-	for _, rule := range ctx.Routing.SelectedRecipe().Profile.Signals.ConversationRules {
-		if pred := rule.Predicate; pred != nil && (pred.GTE == nil || *pred.GTE <= 0) && (pred.GT == nil || *pred.GT < 0) {
-			continue
-		}
-		switch rule.Feature.Source.Type {
-		case "failed_tool_result", "recent_tool_error":
-			stale[rule.Name] = same || p.NewFailures == 0
-		case "failed_test_result", "unresolved_test_failure":
-			stale[rule.Name] = same || p.NewTestFailures == 0
-		case "tool_failure_event", "tool_timeout", "tool_repair_failure", "tool_failure_review", "repeated_tool_result", "repeated_assistant_reply":
-			stale[rule.Name] = same
-		}
-	}
+	stale := consumedToolSignals(ctx, window.HeldBatch)
 	out := make([]config.Decision, 0, len(candidates))
 	for _, candidate := range candidates {
-		if config.RoutingDecisionKey(ctx.Routing.RecipeName(), candidate.Name) == window.HeldDecisionName {
+		if candidate.ToolTurnHoldSteps() > 0 && config.RoutingDecisionKey(ctx.Routing.RecipeName(), candidate.Name) == window.HeldDecisionName {
 			rule, keep := freshToolRule(candidate.Rules, stale)
 			if !keep {
 				continue
@@ -142,11 +128,53 @@ func (r *OpenAIRouter) freshToolTurnCandidates(candidates []config.Decision, fac
 	return out
 }
 
+// A new tool call ID proves a new dispatch, not a new cause. Compare the
+// last served prefix with the current run, without changing raw signal counts
+// for other decisions. A threshold first crossed after the bound is fresh.
+func consumedToolSignals(ctx *RequestContext, batch string) map[string]bool {
+	evidence := ctx.toolEvidence()
+	p := evidence.Progress()
+	same := batch == p.BatchKey
+	repeats, reply := evidence.RepetitionAt(batch)
+	signals := ctx.Routing.SelectedRecipe().Profile.Signals
+	stale := make(map[string]bool)
+	for _, rule := range signals.ConversationRules {
+		if classification.ConversationCountMatches(rule, 0) {
+			continue
+		}
+		key := config.SignalTypeConversation + ":" + rule.Name
+		switch rule.Feature.Source.Type {
+		case "failed_tool_result", "recent_tool_error":
+			stale[key] = repeats >= 0 || p.NewFailures == 0
+		case "failed_test_result", "unresolved_test_failure":
+			stale[key] = repeats >= 0 || p.NewTestFailures == 0
+		case "tool_failure_event", "tool_timeout", "tool_repair_failure":
+			stale[key] = repeats >= 0
+		case "repeated_tool_result":
+			stale[key] = same || (repeats > 0 && classification.ConversationCountMatches(rule, repeats))
+		case "repeated_assistant_reply":
+			stale[key] = same || reply
+		case "tool_failure_review":
+			stale[key] = same || repeats > 0
+		}
+	}
+	// This input is exclusive. Ordinary semantic questions must remain
+	// eligible, even when a conversation rule has the same name.
+	if same || repeats > 0 {
+		for _, rule := range signals.SystemOneRules {
+			if rule.Input.ToolFailureReview {
+				stale[config.SignalTypeSystemOne+":"+rule.Name] = true
+			}
+		}
+	}
+	return stale
+}
+
 // A consumed positive leaf makes its conjunction false. Removing it from
 // an OR leaves all independent alternatives intact. Never invert a guard.
 func freshToolRule(node config.RuleNode, stale map[string]bool) (config.RuleNode, bool) {
 	if node.IsLeaf() {
-		return node, node.Type != config.SignalTypeConversation || !stale[node.Name]
+		return node, !stale[node.Type+":"+node.Name]
 	}
 	if len(node.Conditions) == 0 || strings.EqualFold(node.Operator, config.RuleOperatorNot) {
 		return node, true
