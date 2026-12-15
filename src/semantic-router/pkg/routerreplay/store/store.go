@@ -35,6 +35,10 @@ type Signal struct {
 	Decision      []string `json:"decision,omitempty"`
 }
 
+// OutcomeSourceFallback is the source of the outcome a fallback chain
+// appends to the record of the request it ran for.
+const OutcomeSourceFallback = "fallback"
+
 // Outcome captures typed post-route feedback linked to a replay record.
 type Outcome struct {
 	Timestamp      time.Time         `json:"timestamp,omitempty"`
@@ -305,10 +309,13 @@ type HallucinationSpan struct {
 
 // Record represents a routing decision record with metadata and captured payloads.
 type Record struct {
-	ID                       string                 `json:"id"`
-	Timestamp                time.Time              `json:"timestamp"`
-	RequestID                string                 `json:"request_id,omitempty"`
-	RequestKind              RequestKind            `json:"request_kind,omitempty"`
+	ID          string      `json:"id"`
+	Timestamp   time.Time   `json:"timestamp"`
+	RequestID   string      `json:"request_id,omitempty"`
+	RequestKind RequestKind `json:"request_kind,omitempty"`
+	// ClientProtocol is the wire format the client called the Router with:
+	// openai.chat.v1, openai.responses.v1 or anthropic.messages.v1.
+	ClientProtocol           string                 `json:"client_protocol,omitempty"`
 	Review                   *Review                `json:"review,omitempty"`
 	SessionID                string                 `json:"session_id,omitempty"`
 	SessionName              string                 `json:"session_name,omitempty"`
