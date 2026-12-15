@@ -63,6 +63,7 @@ type Remote interface {
 // result cache.
 type RemoteSystemOne struct {
 	deployments map[string]*systemOneDeployment
+	breakerNow  func() time.Time
 	ctx         context.Context
 	cancel      context.CancelFunc
 }
@@ -75,6 +76,8 @@ type systemOneDeployment struct {
 	modalities []string
 	client     *connector.Client
 	cache      *resultCache
+	breaker    systemOneDecisionBreaker
+	breakerNow func() time.Time
 	started    atomic.Bool
 	prepared   sync.Once
 	listed     atomic.Pointer[ModelCard]
@@ -99,9 +102,12 @@ func (d *systemOneDeployment) native() bool {
 
 // NewRemoteSystemOne prepares a client for each systemone deployment of cfg.
 // Nothing is called until a question or a card needs it.
-func NewRemoteSystemOne(cfg *config.RouterConfig) (*RemoteSystemOne, error) {
+func NewRemoteSystemOne(cfg *config.RouterConfig, opts ...RemoteSystemOneOption) (*RemoteSystemOne, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	remote := &RemoteSystemOne{deployments: map[string]*systemOneDeployment{}, ctx: ctx, cancel: cancel}
+	remote := &RemoteSystemOne{deployments: map[string]*systemOneDeployment{}, ctx: ctx, cancel: cancel, breakerNow: time.Now}
+	for _, opt := range opts {
+		opt(remote)
+	}
 	if cfg == nil {
 		return remote, nil
 	}
@@ -135,7 +141,7 @@ func NewRemoteSystemOne(cfg *config.RouterConfig) (*RemoteSystemOne, error) {
 			return nil, fmt.Errorf("systemone deployment %q: %w", name, err)
 		}
 		entry := &systemOneDeployment{
-			name: name, model: deployment.Model,
+			name: name, model: deployment.Model, breakerNow: remote.breakerNow,
 			declared: deployment.DeclaredQuestionTypes(), presets: deployment.DeclaredPresets(),
 			modalities: deployment.DeclaredModalities(), client: client, cache: cache,
 			codec: codec, deviations: deviations, maxConcurrency: deployment.EffectiveMaxConcurrency(),
@@ -210,7 +216,7 @@ func (r *RemoteSystemOne) Forward(ctx context.Context, name string, body json.Ra
 	if err != nil {
 		return SystemOneResult{}, err
 	}
-	status, answer, err := d.exchange(ctx, http.MethodPost, "", encoded)
+	status, answer, _, err := d.exchange(ctx, http.MethodPost, "", encoded)
 	if err != nil {
 		return SystemOneResult{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -245,11 +251,12 @@ func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Reque
 		return Response{}, err
 	}
 	decision := &decisionCall{request: request, cache: d.cache.active(), deployment: name}
+	decision.failoverDeadline, _ = ctx.Value(decisionFailoverKey{}).(time.Time)
 	if bundle := bundleFrom(ctx); bundle != nil {
 		return bundle.decideRemote(ctx, d, decision, body)
 	}
 	call := &bundleCall{ctx: ctx, task: api.BundleTask{Decisions: &body}, done: make(chan struct{}), decision: decision}
-	for _, task := range answerCached(fuseDecisions(1, []*bundleCall{call})) {
+	for _, task := range fuseDecisions(1, []*bundleCall{call}) {
 		d.send(ctx, task)
 	}
 	<-call.done
@@ -308,11 +315,43 @@ func (d *systemOneDeployment) schemaID() systemonecodec.SchemaID {
 // vllm-sr/4.0 deployment (sendBatch), else through the deployment's codec
 // (sendCodec).
 func (d *systemOneDeployment) send(ctx context.Context, task *bundleTask) {
+	var finish func(error)
+	var probe bool
+	if !task.calls[0].decision.failoverDeadline.IsZero() {
+		if err := ctx.Err(); err != nil {
+			task.deliver(nil, err)
+			return
+		}
+		attempt, allowed := d.breaker.begin(d.breakerNow())
+		if !allowed {
+			task.deliver(nil, ErrDecisionCircuitOpen)
+			return
+		}
+		probe = attempt.probe
+		var finishOnce sync.Once
+		finish = func(err error) {
+			finishOnce.Do(func() {
+				d.breaker.finish(attempt, d.breakerNow(), err, callerEndedExchange(ctx, task, err))
+			})
+		}
+		if probe {
+			defer func() {
+				finishOnce.Do(func() {
+					d.breaker.finish(attempt, d.breakerNow(), context.Canceled, true)
+				})
+			}()
+		}
+	}
+	if probe {
+		task.decision.cache = nil
+	} else if len(answerCached([]*bundleTask{task})) == 0 {
+		return // Cached answers don't count as a deployment outcome.
+	}
 	if !d.native() {
-		d.sendCodec(ctx, task)
+		d.sendCodec(ctx, task, finish, probe)
 		return
 	}
-	d.sendBatch(ctx, task)
+	d.sendBatch(ctx, task, finish)
 }
 
 // sendBatch asks a fused task's questions in one System One call. A System
@@ -324,7 +363,7 @@ func (d *systemOneDeployment) send(ctx context.Context, task *bundleTask) {
 // same question about another entry, sendBatch asks once more without it
 // about every state. Any other failure leaves every question of the task
 // unknown.
-func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask) {
+func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask, finish func(error)) {
 	plan := sentAs(task)
 	status, data, err := d.post(ctx, *task.task.Decisions)
 	var failures []questionFailure
@@ -374,6 +413,9 @@ func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask) {
 			}
 		}
 	}
+	if finish != nil {
+		finish(err)
+	}
 	task.deliver(responses, err)
 }
 
@@ -398,7 +440,7 @@ func (d *systemOneDeployment) exchangeDecisions(ctx context.Context, body api.De
 		remaining := math.Floor(float64(time.Until(deadline)) / float64(time.Millisecond))
 		if remaining < 1 {
 			<-ctx.Done()
-			return 0, nil, ctx.Err()
+			return 0, nil, preDispatchDeadline(ctx.Err())
 		}
 		options := api.RequestOptions{}
 		if body.Options != nil {
@@ -411,14 +453,40 @@ func (d *systemOneDeployment) exchangeDecisions(ctx context.Context, body api.De
 	if err != nil {
 		return 0, nil, err
 	}
-	status, data, err := d.exchange(ctx, http.MethodPost, "", encoded)
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		return 0, nil, preDispatchDeadline(ctxErr)
+	}
+	status, data, dispatched, err := d.exchange(ctx, http.MethodPost, "", encoded)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if !dispatched {
+			return 0, nil, preDispatchDeadline(ctxErr)
+		}
 		return 0, nil, ctxErr
+	}
+	if !dispatched && errors.Is(err, context.DeadlineExceeded) {
+		return 0, nil, preDispatchDeadline(err)
 	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: systemone deployment %q: %w", ErrFailed, d.name, err)
 	}
 	return status, data, nil
+}
+
+func connectorDispatched(err error) bool {
+	var remote *connector.Error
+	if !errors.As(err, &remote) {
+		return true
+	}
+	if remote.Attempt > 1 {
+		return true
+	}
+	switch remote.Kind {
+	case connector.KindRequest, connector.KindAuthorization, connector.KindBudget,
+		connector.KindOverloaded, connector.KindBreakerOpen:
+		return false
+	default:
+		return true
+	}
 }
 
 // systemOneOperation is a call to a System One API: POST <endpoint> asks
@@ -429,22 +497,25 @@ var systemOneOperation = connector.Operation{Name: "systemone", RetrySafe: true}
 // error status's included: a System One API names a failed question in it.
 // A transport failure is reported once and never carries the request URL,
 // whose query may hold a gateway's parameters.
-func (d *systemOneDeployment) exchange(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+func (d *systemOneDeployment) exchange(ctx context.Context, method, path string, body []byte) (int, []byte, bool, error) {
 	operation := systemOneOperation
 	operation.Method, operation.Path = method, path
 	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body})
 	if err == nil {
-		return result.StatusCode, result.Body, nil
+		return result.StatusCode, result.Body, true, nil
 	}
+	dispatched := connectorDispatched(err)
 	var remote *connector.Error
 	if errors.As(err, &remote) {
 		switch remote.Kind {
 		case connector.KindStatus:
 			data, _ := remote.ResponseBody()
-			return remote.StatusCode, data, nil
+			return remote.StatusCode, data, true, nil
 		case connector.KindAuthorization:
-			d.reportFailure(0, "credential", remote.Cause)
-			return 0, nil, remote.Cause
+			if !callerCancelled(ctx, remote.Cause) && !errors.Is(remote.Cause, context.DeadlineExceeded) {
+				d.reportFailure(0, "credential", remote.Cause)
+			}
+			return 0, nil, dispatched, remote.Cause
 		}
 		cause := remote.Cause
 		if cause == nil {
@@ -456,17 +527,17 @@ func (d *systemOneDeployment) exchange(ctx context.Context, method, path string,
 		}
 		// A call its caller cancelled did not fail at the deployment; once
 		// reported, it would also hide the deployment's next real failure. A
-		// call the connector refused (in-flight bound, open breaker) never
-		// reached it.
-		if !callerCancelled(ctx, cause) && remote.Kind != connector.KindOverloaded && remote.Kind != connector.KindBreakerOpen {
+		// call the connector refused (in-flight bound, open breaker, or
+		// pre-dispatch check) never reached it.
+		if dispatched && !callerCancelled(ctx, cause) {
 			d.reportFailure(remote.StatusCode, "transport", cause)
 		}
 		if remote.Retryable {
 			cause = retryableDecisionError{cause}
 		}
-		return 0, nil, cause
+		return 0, nil, dispatched, cause
 	}
-	return 0, nil, err
+	return 0, nil, dispatched, err
 }
 
 func (d *systemOneDeployment) readListing(parent context.Context, timeout time.Duration) {
@@ -498,7 +569,7 @@ func (d *systemOneDeployment) listing(ctx context.Context) (ModelCard, error) {
 	if d.lister != nil {
 		return d.listedCard(ctx)
 	}
-	status, data, err := d.exchange(ctx, http.MethodGet, "/models", nil)
+	status, data, _, err := d.exchange(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
 		return ModelCard{}, err
 	}

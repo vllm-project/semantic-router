@@ -136,7 +136,8 @@ global:
 
 - `hedge_after_ms`：调用在此时长后仍未返回时，再发送一次尝试，取先返回的结果。将其设在 API 的 p95 延迟附近；它必须小于 `timeout_ms`。只有在 `max_in_flight` 尚有余量时才会发送对冲请求。
 - `max_in_flight`：限制单个 Router 对该部署同时进行的调用数（含对冲请求）。超出的调用不会发送：其问题为未知，原因是 `overloaded`，请求随之回退。可用它防止与生产共享该 API 的测试环境挤占生产。
-- `breaker`：停止调用持续失败的 API。连续 `failures` 次调用失败（超时、传输错误、5xx 或 429；4xx 不算 API 失败）后，在 `open_ms`（默认 5000）内调用立即以原因 `breaker_open` 失败。之后放行一次探测调用：成功则关闭断路器，失败则再次打开。
+- `max_in_flight_per_key`：限制单个 Router 对同一凭据同时进行的调用数（含对冲请求），超出的调用同样不发送。对于委托凭据的部署，它是每个调用方自己的密钥（以哈希标识），因此某个调用方的突发请求会立即回退，而不会在 API 端排在自己的密钥后面并挤占其他调用方。对于使用自身单一密钥的部署，它相当于第二个部署级上限。
+- `breaker`：停止调用持续失败的 API。连续 `failures` 次调用失败（超时、传输错误、5xx 或 429；4xx 不算 API 失败）后，在 `open_ms`（默认 5000）再加上最多其一半的随机时长内，调用立即以原因 `breaker_open` 失败，这样同时打开断路器的多个 Router 不会同时探测。之后放行一次探测调用：成功则关闭断路器，失败则再次打开。
 - 用 `global.model_catalog.signal_timeout_ms` 限定整个请求：一个请求的各问题阶段依次执行，每个阶段最长为其 `timeout_ms`，因此将请求预算设在 API 的 p99 附近，以限制请求的等待。
 
 每次回退都会记录：Router Replay 的 `signal_errors` 写明规则及原因（`systemone_timeout`、`systemone_overloaded`、`systemone_breaker_open`），`llm_remote_connector_hedges_total` 统计对冲次数。

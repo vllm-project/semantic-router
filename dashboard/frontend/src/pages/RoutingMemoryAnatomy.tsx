@@ -1,21 +1,20 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { motion, useReducedMotion } from 'framer-motion'
 import type { LucideIcon } from 'lucide-react'
 import {
+  CircleDot,
   Database,
-  ExternalLink,
   FlaskConical,
   Gauge,
   Microscope,
+  Milestone,
   RotateCcw,
-  Scale,
   Tags,
   Timer,
   Wrench,
 } from 'lucide-react'
 
-import { Card, CardContent, CardHeader, CardTitle, Segmented, cn } from '../ui'
+import { Card, CardContent, CardHeader, CardTitle, IconTile, Segmented, cn } from '../ui'
 import type { Probabilities, TurnTrace } from './routingMemoryTypes'
 import {
   FEEDBACK_COLORS,
@@ -24,43 +23,62 @@ import {
   formatDuration,
   formatPercent,
   formatTokens,
-  formatUsd,
   linear,
   niceTicks,
   rankedActions,
   utilityWaterfall,
   waterfallDomain,
 } from './routingMemoryLayout'
-import { FEEDBACK_ICONS, actionIcon, ruleInfo, sourceInfo, warmth } from './routingMemoryIcons'
+import {
+  FEEDBACK_ICONS,
+  actionIcon,
+  ruleInfo,
+  sourceInfo,
+  warmth,
+  type SourceInfo,
+} from './routingMemoryIcons'
+import {
+  isScored,
+  turnReadings,
+  unscoredReason,
+  type TurnReadings,
+  type UnscoredReason,
+} from './routingMemoryScoring'
 import { HarnessLabel, ModelLabel } from '../components/marks/BrandMarks'
 import { ChartFrame, HoverTip, TipRow } from './RoutingMemoryChart'
+import { CounterfactualCard, Fact } from './RoutingMemoryCounterfactual'
 import { EASE_OUT } from '../components/marks/MotionNumber'
 import { useElementWidth } from './useElementWidth'
+
+const SECTION_LABEL = 'text-[11px] font-semibold uppercase tracking-[0.08em] text-subtle-foreground'
 
 function ProbabilityBars({
   title,
   values,
   colors,
   icons,
-  empty,
 }: {
   title: string
   values: Probabilities
   colors?: Record<string, string>
   icons?: Record<string, LucideIcon>
-  empty: string
 }) {
   const entries = Object.entries(values).sort((a, b) => b[1] - a[1])
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-subtle-foreground">
-        {title}
+  if (entries.length === 0) {
+    return (
+      <div className="flex items-baseline gap-2">
+        <span className={SECTION_LABEL}>{title}</span>
+        <span className="text-xs text-subtle-foreground">no answer</span>
       </div>
-      {entries.length === 0 ? <div className="text-xs text-subtle-foreground">{empty}</div> : null}
+    )
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <div className={SECTION_LABEL}>{title}</div>
       {entries.map(([key, value], index) => {
         const Icon = icons?.[key]
         return (
-          <div key={key} className="grid grid-cols-[8rem_1fr_3rem] items-center gap-2 text-xs">
+          <div key={key} className="grid grid-cols-[7.5rem_1fr_2.75rem] items-center gap-2 text-xs">
             <span className="flex min-w-0 items-center gap-1.5 text-foreground">
               {Icon ? (
                 <Icon
@@ -85,26 +103,6 @@ function ProbabilityBars({
           </div>
         )
       })}
-    </div>
-  )
-}
-
-function Fact({
-  label,
-  icon: Icon,
-  value,
-}: {
-  label: string
-  icon?: LucideIcon
-  value: ReactNode
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-border/60 py-1.5 text-xs last:border-0">
-      <span className="flex items-center gap-1.5 text-muted-foreground">
-        {Icon ? <Icon aria-hidden="true" className="size-3.5" strokeWidth={2} /> : null}
-        {label}
-      </span>
-      <span className="text-right font-mono tabular-nums text-foreground">{value}</span>
     </div>
   )
 }
@@ -399,262 +397,232 @@ function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
   )
 }
 
-function CounterfactualBars({ turn }: { turn: TurnTrace }) {
-  const rows = [
-    { label: 'Actual', value: turn.cost.total, color: '#0072B2' },
-    { label: 'Always keep', value: turn.counterfactual.always_keep.cost, color: '#999999' },
-    { label: 'Always best', value: turn.counterfactual.always_best.cost, color: '#E69F00' },
-  ]
-  const max = Math.max(...rows.map((row) => row.value), 1e-9)
+/** Why the policy left the turn unscored: one line with its icon and reason code. */
+function UnscoredNote({ reason }: { reason: UnscoredReason }) {
+  const Icon = reason.icon
   return (
-    <div className="flex flex-col gap-1" aria-hidden="true">
-      {rows.map((row) => (
-        <div key={row.label} className="grid grid-cols-[5.5rem_1fr] items-center gap-2">
-          <span className="text-[11px] text-muted-foreground">{row.label}</span>
-          <span className="h-2 overflow-hidden rounded-full bg-muted">
-            <span
-              className="block h-full origin-left rounded-full transition-transform duration-500 ease-out"
-              style={{ transform: `scaleX(${row.value / max})`, background: row.color }}
-            />
-          </span>
+    <div
+      role="note"
+      aria-label={`Not scored: ${reason.label}`}
+      className="flex items-start gap-2.5 rounded-lg border border-dashed border-border-strong bg-surface-subtle/60 px-3 py-2"
+    >
+      <Icon
+        aria-hidden="true"
+        className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+        strokeWidth={2}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-[13px] font-medium text-foreground">{reason.label}</span>
+          <code className="rounded bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
+            {reason.code}
+          </code>
         </div>
-      ))}
+        <p className="text-xs leading-5 text-muted-foreground">{reason.detail}</p>
+      </div>
     </div>
   )
 }
 
-function outcomeText(outcome: TurnTrace['outcome']): string {
-  if (!outcome) return 'pending'
-  if (outcome.session_end) return 'session ended'
-  return `${outcome.feedback ?? '—'}${outcome.tool_failures ? `, ${outcome.tool_failures} tool failures` : ''}${outcome.test ? `, test ${outcome.test}` : ''}`
+/** The continuity and feedback answers the turn's trace recorded. */
+function Answers({ turn, source }: { turn: TurnTrace; source: SourceInfo }) {
+  if (Object.keys(turn.continuity).length === 0 && Object.keys(turn.feedback).length === 0) {
+    const Icon = source.icon
+    return (
+      <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
+        <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" strokeWidth={2} />
+        {source.tone === 'fallback'
+          ? `No continuity or feedback answer. ${source.detail}`
+          : 'No continuity or feedback answer was recorded.'}
+      </p>
+    )
+  }
+  return (
+    <div className="grid gap-3 @[34rem]:grid-cols-2 @[34rem]:gap-x-8">
+      <ProbabilityBars title="Continuity" values={turn.continuity} />
+      <ProbabilityBars
+        title="Feedback"
+        values={turn.feedback}
+        colors={FEEDBACK_COLORS}
+        icons={FEEDBACK_ICONS}
+      />
+    </div>
+  )
+}
+
+/** Two labelled values as one fact, naming only the ones present. */
+function pair(
+  [first, firstValue]: [string, string],
+  [second, secondValue]: [string, string],
+): { label: string; value: string } | null {
+  if (firstValue && secondValue)
+    return { label: `${first} · ${second.toLowerCase()}`, value: `${firstValue} · ${secondValue}` }
+  if (firstValue) return { label: first, value: firstValue }
+  if (secondValue) return { label: second, value: secondValue }
+  return null
+}
+
+/** The turn's facts that are readings, not the defaults the Router fills in. */
+function TurnFacts({ turn, readings }: { turn: TurnTrace; readings: TurnReadings }) {
+  const facts: { label: string; icon: LucideIcon; value: ReactNode }[] = []
+  const kind = pair(['Role', turn.role], ['Type', turn.type])
+  if (kind) facts.push({ ...kind, icon: Tags })
+  const answers = readings.trace ? pair(['Complexity', turn.complexity], ['Pace', turn.pace]) : null
+  if (answers) facts.push({ ...answers, icon: Gauge })
+  if (readings.tools) {
+    const tools = turn.deterministic
+    facts.push(
+      {
+        label: 'Tool results (failed)',
+        icon: Wrench,
+        value: `${tools.tool_results} (${tools.tool_failures})`,
+      },
+      {
+        label: 'Test',
+        icon: FlaskConical,
+        value: tools.test && tools.test !== 'none' ? tools.test : 'none',
+      },
+      {
+        label: 'Retry · interrupt',
+        icon: RotateCcw,
+        value: `${tools.retry ? 'yes' : 'no'} · ${tools.interrupt ? 'yes' : 'no'}`,
+      },
+    )
+  }
+  if (readings.cache)
+    facts.push({
+      label: 'Cache prefix',
+      icon: Database,
+      value: `${formatTokens(turn.cache.prefix_tokens)} tokens`,
+    })
+  if (turn.turn > 1)
+    facts.push({
+      label: 'Idle before · TTL',
+      icon: Timer,
+      value: `${formatDuration(turn.gap_s)} · ${formatDuration(turn.cache.ttl_s)}`,
+    })
+  if (readings.cache) {
+    const warm = warmth(turn.cache.p_warm_at_turn)
+    facts.push({
+      label: 'Warm at turn',
+      icon: warm.icon,
+      value: (
+        <span className="inline-flex items-center gap-1.5">
+          <span className="font-sans text-muted-foreground">{warm.label}</span>
+          {formatPercent(turn.cache.p_warm_at_turn)}
+        </span>
+      ),
+    })
+  }
+  if (facts.length === 0) return null
+  return (
+    <dl className="grid border-t border-border/60 pt-1.5 @[34rem]:grid-cols-2 @[34rem]:gap-x-8">
+      {facts.map((fact) => (
+        <Fact key={fact.label} label={fact.label} icon={fact.icon} value={fact.value} />
+      ))}
+    </dl>
+  )
+}
+
+function TurnCard({
+  turn,
+  harness,
+  reason,
+  readings,
+}: {
+  turn: TurnTrace
+  harness?: string
+  reason: UnscoredReason | null
+  readings: TurnReadings
+}) {
+  const source = sourceInfo(turn)
+  const rule = turn.rule_fired ? ruleInfo(turn.rule_fired) : null
+  const ActionIcon = actionIcon(turn.chosen)
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          <IconTile icon={Milestone} tone="slate" size="xs" />
+          <span className="mr-0.5 text-[15px]">Turn {turn.turn}</span>
+          {reason === null && turn.chosen ? (
+            <Pill icon={ActionIcon} color={actionColor(turn.chosen)}>
+              {actionLabel(turn.chosen)}
+            </Pill>
+          ) : (
+            <Pill icon={CircleDot}>Not scored</Pill>
+          )}
+          {rule ? (
+            <Pill icon={rule.icon} title={rule.detail}>
+              rule: {turn.rule_fired}
+            </Pill>
+          ) : null}
+          {readings.trace ? (
+            <Pill icon={source.icon} title={source.detail}>
+              {source.label}
+            </Pill>
+          ) : null}
+        </CardTitle>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {harness !== undefined ? <HarnessLabel harness={harness} size={14} /> : null}
+          <ModelLabel
+            model={turn.step.model}
+            effort={turn.step.effort}
+            size={14}
+            className="text-foreground"
+          />
+        </div>
+      </CardHeader>
+      <CardContent className="@container flex flex-col gap-3 pt-0">
+        {reason ? <UnscoredNote reason={reason} /> : null}
+        {rule ? (
+          <p className="flex items-start gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-xs leading-5 text-muted-foreground">
+            <rule.icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/70" />
+            {rule.detail}
+          </p>
+        ) : null}
+        {readings.trace ? <Answers turn={turn} source={source} /> : null}
+        <TurnFacts turn={turn} readings={readings} />
+      </CardContent>
+    </Card>
+  )
 }
 
 export default function RoutingMemoryAnatomy({
   turn,
+  next,
   scope,
   harness,
+  recordedTurns,
 }: {
   turn: TurnTrace
+  /** The turn after it, whose trace read this turn's tool results. */
+  next?: TurnTrace | null
   scope: string
   /** The session's harness, which sent every turn of it. */
   harness?: string
+  /** The turns of the session the policy recorded, when the Router counts them. */
+  recordedTurns?: number
 }) {
-  const cf = turn.counterfactual
-  const source = sourceInfo(turn)
-  const rule = turn.rule_fired ? ruleInfo(turn.rule_fired) : null
-  const warm = warmth(turn.cache.p_warm_at_turn)
-  const ActionIcon = actionIcon(turn.chosen)
-  const empty =
-    turn.source === 'unrecorded'
-      ? 'Not recorded: the session policy recorded nothing for this turn.'
-      : 'No answer: the deterministic fallback decided.'
-  const outcomeIcon = turn.outcome?.feedback ? FEEDBACK_ICONS[turn.outcome.feedback] : undefined
+  const scored = isScored(turn)
+  const reason = unscoredReason(turn, { recordedTurns })
+  const readings = turnReadings(turn, next)
   return (
-    <section
-      aria-label={`Decision at turn ${turn.turn}`}
-      className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]"
-    >
-      <Card className="gap-3">
-        <CardHeader>
-          <CardTitle className="flex flex-wrap items-center gap-2">
-            <span className="text-[15px]">Turn {turn.turn}</span>
-            {turn.chosen ? (
-              <Pill icon={ActionIcon} color={actionColor(turn.chosen)}>
-                {actionLabel(turn.chosen)}
-              </Pill>
-            ) : (
-              <Pill icon={ActionIcon}>not scored</Pill>
-            )}
-            {rule ? (
-              <Pill icon={rule.icon} title={rule.detail}>
-                rule: {turn.rule_fired}
-              </Pill>
-            ) : null}
-            <Pill icon={source.icon} title={source.detail}>
-              {source.label}
-            </Pill>
-          </CardTitle>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            {harness !== undefined ? <HarnessLabel harness={harness} size={14} /> : null}
-            <ModelLabel
-              model={turn.step.model}
-              effort={turn.step.effort}
-              size={14}
-              className="text-foreground"
-            />
-          </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {rule ? (
-            <p className="flex items-start gap-2 rounded-lg bg-surface-subtle px-2.5 py-2 text-xs text-muted-foreground">
-              <rule.icon
-                aria-hidden="true"
-                className="mt-0.5 size-3.5 shrink-0 text-foreground/70"
-              />
-              {rule.detail}
-            </p>
-          ) : null}
-          <ProbabilityBars title="Continuity" values={turn.continuity} empty={empty} />
-          <ProbabilityBars
-            title="Feedback"
-            values={turn.feedback}
-            colors={FEEDBACK_COLORS}
-            icons={FEEDBACK_ICONS}
-            empty={empty}
-          />
-          <div>
-            <Fact label="Role · type" icon={Tags} value={`${turn.role} · ${turn.type}`} />
-            <Fact
-              label="Complexity · pace"
-              icon={Gauge}
-              value={`${turn.complexity} · ${turn.pace}`}
-            />
-            <Fact
-              label="Tool results (failed)"
-              icon={Wrench}
-              value={`${turn.deterministic.tool_results} (${turn.deterministic.tool_failures})`}
-            />
-            <Fact
-              label="Test"
-              icon={FlaskConical}
-              value={
-                turn.deterministic.test && turn.deterministic.test !== 'none'
-                  ? turn.deterministic.test
-                  : '—'
-              }
-            />
-            <Fact
-              label="Retry · interrupt"
-              icon={RotateCcw}
-              value={`${turn.deterministic.retry ? 'yes' : 'no'} · ${turn.deterministic.interrupt ? 'yes' : 'no'}`}
-            />
-            <Fact
-              label="Cache prefix"
-              icon={Database}
-              value={`${formatTokens(turn.cache.prefix_tokens)} tokens`}
-            />
-            <Fact
-              label="Idle before · TTL"
-              icon={Timer}
-              value={`${formatDuration(turn.gap_s)} · ${formatDuration(turn.cache.ttl_s)}`}
-            />
-            <Fact
-              label="Warm at turn"
-              icon={warm.icon}
-              value={
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="font-sans text-muted-foreground">{warm.label}</span>
-                  {formatPercent(turn.cache.p_warm_at_turn)}
-                </span>
-              }
-            />
-          </div>
-        </CardContent>
-      </Card>
-      {Object.keys(turn.utilities).length > 0 ? (
-        <UtilityWaterfall turn={turn} scope={scope} />
-      ) : (
-        <Card className="gap-3">
-          <CardHeader>
-            <CardTitle>Decision anatomy</CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-muted-foreground">
-            The session policy has not scored this turn, so there are no utilities to break down.
-            Its inputs and costs are still recorded.
-          </CardContent>
-        </Card>
-      )}
-      <Card className="gap-3">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Scale aria-hidden="true" className="size-4 text-muted-foreground" />
-            Counterfactual
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <table className="w-full table-fixed text-xs">
-            <caption className="sr-only">
-              This turn's cost against the counterfactual policies
-            </caption>
-            <thead>
-              <tr className="text-muted-foreground">
-                <th scope="col" className="w-[28%] py-1 text-left font-medium">
-                  Policy
-                </th>
-                <th scope="col" className="py-1 text-left font-medium">
-                  Step
-                </th>
-                <th scope="col" className="w-[22%] py-1 text-right font-medium">
-                  Cost
-                </th>
-              </tr>
-            </thead>
-            <tbody className="tabular-nums">
-              {[
-                { label: 'Actual', step: turn.step, cost: turn.cost.total, strong: true },
-                { label: 'Always keep', step: cf.always_keep.step, cost: cf.always_keep.cost },
-                { label: 'Always best', step: cf.always_best.step, cost: cf.always_best.cost },
-              ].map((row) => (
-                <tr key={row.label} className="border-t border-border/60">
-                  <th
-                    scope="row"
-                    className={cn(
-                      'py-1.5 pr-2 text-left font-sans',
-                      row.strong ? 'font-medium' : 'font-normal text-muted-foreground',
-                    )}
-                  >
-                    {row.label}
-                  </th>
-                  <td className="py-1.5 pr-2">
-                    <ModelLabel
-                      model={row.step.model}
-                      effort={row.step.effort}
-                      size={13}
-                      compact
-                      className="max-w-full"
-                    />
-                  </td>
-                  <td className="py-1.5 text-right font-mono">{formatUsd(row.cost)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <CounterfactualBars turn={turn} />
-          <div>
-            <Fact
-              label="Margin over keep"
-              value={`${turn.margin >= 0 ? '+' : '−'}${Math.abs(turn.margin).toFixed(4)}`}
-            />
-            <Fact label="Requests" value={turn.requests} />
-            <Fact
-              label="Uncached · read"
-              value={`${formatUsd(turn.cost.uncached)} · ${formatUsd(turn.cost.cache_read)}`}
-            />
-            <Fact
-              label="Write · output"
-              value={`${formatUsd(turn.cost.cache_write)} · ${formatUsd(turn.cost.output)}`}
-            />
-            <Fact label="Outcome" icon={outcomeIcon} value={outcomeText(turn.outcome)} />
-          </div>
-          {turn.replay_ids.length ? (
-            <div className="flex flex-col gap-1 text-xs">
-              <span className="text-muted-foreground">Replay records</span>
-              <div className="flex flex-wrap gap-x-3 gap-y-1">
-                {turn.replay_ids.map((id) => (
-                  <Link
-                    key={id}
-                    to={`/observe/requests/${encodeURIComponent(id)}`}
-                    className="inline-flex items-center gap-1 font-mono text-primary underline-offset-4 hover:underline"
-                  >
-                    {id}
-                    <ExternalLink aria-hidden="true" className="size-3" />
-                  </Link>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
+    <section aria-label={`Decision at turn ${turn.turn}`} className="@container">
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-4',
+          scored
+            ? '@[44rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] @[88rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]'
+            : 'items-start @[40rem]:grid-cols-2',
+        )}
+      >
+        <TurnCard turn={turn} harness={harness} reason={reason} readings={readings} />
+        {scored ? <UtilityWaterfall turn={turn} scope={scope} /> : null}
+        <CounterfactualCard
+          turn={turn}
+          className={scored ? '@[44rem]:col-span-2 @[88rem]:col-span-1' : undefined}
+        />
+      </div>
     </section>
   )
 }
