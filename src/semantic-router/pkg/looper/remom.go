@@ -436,12 +436,16 @@ func (l *ReMoMLooper) runReMoMSchedule(
 		usage = usage.Add(roundExecution.attemptedResponses...)
 		totalIterations += len(roundExecution.attemptedResponses)
 		trackReMoMModelsUsed(modelsUsed, roundExecution.attemptedResponses)
+		// Caller cancellation is terminal even when on_error: skip kept a usable
+		// response from another call in the same breadth round. The round timeout
+		// uses a child context, so checking the caller context here does not turn an
+		// internal timeout into a terminal request cancellation.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return newReMoMScheduleResult(
+				allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
+			), ctxErr
+		}
 		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return newReMoMScheduleResult(
-					allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
-				), ctxErr
-			}
 			if canFallbackToPreviousReMoMRound(remomOnError(req), allRoundResponses) {
 				logging.Warnf("[ReMoM] Round %d failed; using previous round responses as fallback: %v", roundIdx+1, err)
 				break

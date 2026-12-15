@@ -320,8 +320,10 @@ func recordLooperIntermediateRejectedUsage(
 
 func applyLooperFailureEvidence(ctx *RequestContext, evidence looperFailureEvidence) {
 	switch evidence.algorithm {
-	case config.DecisionAlgorithmEscalate:
-		ctx.VSRLooperDiagnostics = looperReplayDiagnostics(evidence.executionTrace)
+	case config.DecisionAlgorithmEscalate, config.DecisionAlgorithmReMoM:
+		if evidence.algorithm == config.DecisionAlgorithmEscalate {
+			ctx.VSRLooperDiagnostics = looperReplayDiagnostics(evidence.executionTrace)
+		}
 		if evidence.iterations <= 0 {
 			return
 		}

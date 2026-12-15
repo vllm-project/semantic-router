@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/openai/openai-go"
 	"github.com/stretchr/testify/assert"
@@ -134,6 +135,7 @@ func TestReMoMPrepareStreamingSynthesisServesPriorRoundWhenLaterRoundFails(t *te
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		payload := decodeReMoMTestRequest(t, r)
 		if calls.Add(1) == 1 {
+			time.Sleep(5 * time.Millisecond)
 			writeReMoMTestCompletionWithReasoning(t, w, payload.Model, "prior round answer", "", TokenUsage{
 				PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10,
 			})
@@ -162,6 +164,9 @@ func TestReMoMPrepareStreamingSynthesisServesPriorRoundWhenLaterRoundFails(t *te
 	assert.Equal(t, "candidate", plan.BufferedResponse.Model)
 	assert.Equal(t, 1, plan.BufferedResponse.Iterations)
 	assert.Equal(t, TokenUsage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10}, plan.BufferedResponse.Usage)
+	assert.Positive(t, plan.BufferedResponse.LatencyMs)
+	assert.Equal(t, ExecutionTraceVersion, plan.BufferedResponse.ExecutionTrace.Version)
+	assert.Len(t, plan.BufferedResponse.ExecutionTrace.Attempts, 2)
 	rounds, ok := plan.BufferedResponse.IntermediateResponses.([]RoundResponse)
 	require.True(t, ok)
 	require.Len(t, rounds, 1)
@@ -212,7 +217,7 @@ func TestReMoMPrepareStreamingSynthesisFirstRoundFailureHasNoFallback(t *testing
 
 func TestReMoMPrepareStreamingSynthesisPreservesCancellationEvidence(t *testing.T) {
 	var calls atomic.Int32
-	secondStarted := make(chan struct{})
+	blockedStarted := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		payload := decodeReMoMTestRequest(t, r)
 		if calls.Add(1) == 1 {
@@ -221,13 +226,13 @@ func TestReMoMPrepareStreamingSynthesisPreservesCancellationEvidence(t *testing.
 			})
 			return
 		}
-		close(secondStarted)
+		close(blockedStarted)
 		<-r.Context().Done()
 	}))
 	defer server.Close()
 
 	req := newReMoMTestRequest(&config.ReMoMAlgorithmConfig{
-		BreadthSchedule:   []int{1, 1},
+		BreadthSchedule:   []int{2, 1},
 		ModelDistribution: remomDistributionFirstOnly,
 	}, true, []config.ModelRef{{Model: "candidate"}})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -237,7 +242,9 @@ func TestReMoMPrepareStreamingSynthesisPreservesCancellationEvidence(t *testing.
 			PrepareStreamingSynthesis(ctx, req)
 		errCh <- err
 	}()
-	<-secondStarted
+	<-blockedStarted
+	// Let the successful call reach the round collector before cancellation.
+	time.Sleep(50 * time.Millisecond)
 	cancel()
 
 	err := <-errCh
@@ -247,6 +254,7 @@ func TestReMoMPrepareStreamingSynthesisPreservesCancellationEvidence(t *testing.
 	assert.Equal(t, []string{"candidate"}, evidence.ModelsUsed)
 	assert.Equal(t, 1, evidence.Iterations)
 	assert.Equal(t, TokenUsage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10}, evidence.Usage)
+	assert.Equal(t, int32(2), calls.Load(), "caller cancellation must stop before the next round or final synthesis")
 }
 
 func TestReMoMPrepareStreamingSynthesisOmitsDisabledTrace(t *testing.T) {

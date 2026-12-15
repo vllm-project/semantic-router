@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
@@ -105,8 +106,11 @@ func (l *ReMoMLooper) PrepareStreamingSynthesis(
 		req.OriginalRequest,
 		req.OutputContract,
 	)
+	startedAt := time.Now()
+	tracker, scheduleCtx, span := newAttemptTracker(ctx, config.DecisionAlgorithmReMoM)
+	defer span.End()
 	result, err := l.runReMoMSchedule(
-		ctx,
+		scheduleCtx,
 		req,
 		cfg,
 		append([]int(nil), cfg.BreadthSchedule...),
@@ -125,6 +129,8 @@ func (l *ReMoMLooper) PrepareStreamingSynthesis(
 		if fallbackErr != nil {
 			return nil, newReMoMPartialExecutionError(fallbackErr, result)
 		}
+		fallback.LatencyMs = time.Since(startedAt).Milliseconds()
+		fallback.ExecutionTrace = tracker.snapshot()
 		return &StreamingSynthesisPlan{BufferedResponse: fallback}, nil
 	}
 
