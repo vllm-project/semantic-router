@@ -2,12 +2,12 @@
 name = "multimodal-small"
 version = "0.0.0"
 description = "Environment for the small multimodal embedding trainer under src/training/model_embeddings/multimodal/small"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     # Lower bounds are the ones in requirements.txt. The torch line stays below 2.11
     # so this project cannot resolve the modality classifier's torch==2.14.0 pin.
     "numpy>=1.26.0,<3",
-    "pillow>=10.0.0,<13",
+    "pillow>=10.0.0,<14",
     "pyyaml>=6.0,<7",
     # Shard and checkpoint loading. The import is lazy, and the published format needs it.
     "safetensors>=0.6.0,<1",
