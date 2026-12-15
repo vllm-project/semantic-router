@@ -223,6 +223,14 @@
       "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
     ]
   },
+  "config/fragments/signal/systemone/task-type.yaml": {
+    "signals": {
+      "default/systemone.task_type": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    },
+    "started": [
+      "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    ]
+  },
   "config/fragments/signal/systemone/vela2-labels-spans.yaml": {
     "signals": {
       "default/pii.personal_data": "model_runtime vllm-sr/Vela-2.0-0.3B@ cpu replicas=0",
@@ -426,6 +434,7 @@
   "config/recipes/privacy/metadata.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
   },
+  "config/recipes/standalone-greetings/config.yaml": {},
   "config/recipes/standalone-greetings/metadata.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
   },

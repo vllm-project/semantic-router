@@ -1476,6 +1476,9 @@
         },
         "half_open_probes": {
           "type": "integer"
+        },
+        "min_distinct_sessions": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -1983,6 +1986,25 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "DecisionFreshGate": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "otherwise": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "DecisionLearningAdaptationConfig": {
       "properties": {
         "mode": {
@@ -2395,6 +2417,16 @@
         "value_usd": {
           "type": "number",
           "minimum": 0
+        },
+        "fresh_gate": {
+          "$ref": "#/$defs/DecisionFreshGate"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
         }
       },
       "additionalProperties": false,
@@ -4516,6 +4548,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "max_in_flight_per_key": {
+          "type": "integer",
+          "minimum": 0
+        },
         "breaker": {
           "$ref": "#/$defs/DeploymentBreaker"
         },
@@ -5998,6 +6034,9 @@
         "write_timeout": {
           "type": "integer"
         },
+        "failover_budget": {
+          "type": "integer"
+        },
         "tls_enabled": {
           "type": "boolean"
         },
@@ -6997,6 +7036,31 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "SessionFreshGateConfig": {
+      "properties": {
+        "calibration_id": {
+          "type": "string"
+        },
+        "score_threshold": {
+          "type": "number",
+          "maximum": 2,
+          "minimum": -1
+        },
+        "type_threshold": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
+        "code_harnesses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "SessionMemoryConfig": {
       "properties": {
         "ttl_seconds": {
@@ -7013,6 +7077,21 @@
           "type": "integer",
           "maximum": 400,
           "minimum": 16
+        },
+        "max_instructions": {
+          "type": "integer",
+          "maximum": 64,
+          "minimum": 4
+        },
+        "max_segments": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 2
+        },
+        "max_warm_models": {
+          "type": "integer",
+          "maximum": 16,
+          "minimum": 1
         }
       },
       "additionalProperties": false,
@@ -7026,7 +7105,8 @@
         "mode": {
           "type": "string",
           "enum": [
-            "observe"
+            "observe",
+            "apply"
           ]
         },
         "memory": {
@@ -7057,6 +7137,9 @@
         },
         "failover": {
           "$ref": "#/$defs/SessionFailoverConfig"
+        },
+        "fresh_gate": {
+          "$ref": "#/$defs/SessionFreshGateConfig"
         }
       },
       "additionalProperties": false,
@@ -7077,6 +7160,9 @@
           "type": "string"
         },
         "wrong": {
+          "type": "string"
+        },
+        "reask": {
           "type": "string"
         },
         "faster": {
@@ -7104,6 +7190,9 @@
           "type": "string"
         },
         "complexity": {
+          "type": "string"
+        },
+        "task_type": {
           "type": "string"
         }
       },

@@ -13,8 +13,8 @@ import (
 // as none: the session starts a new one.
 const Version = 1
 
-// The memory's capacities. Every update is O(1) in them, and none grows with
-// the session.
+// The memory's default capacities, which Limits can change. Every update is
+// O(1) in them, and none grows with the session.
 const (
 	MaxRecords  = 16
 	MaxSegments = 8
@@ -51,6 +51,30 @@ type Memory struct {
 	// Avoids are the vendors the session keeps off after a server error,
 	// each until its cool-down ends.
 	Avoids []Avoid `json:"avoid,omitempty"`
+
+	limits Limits
+}
+
+// Limits are a memory's capacities: the latest Records instructions, the
+// Segments tasks and the Warm models it keeps. A field left zero keeps its
+// default capacity.
+type Limits struct {
+	Records, Segments, Warm int
+}
+
+// Bound sets the capacities the memory's updates keep it within. A memory
+// that is never bound keeps the default ones.
+func (m *Memory) Bound(limits Limits) { m.limits = limits }
+
+func (m *Memory) maxRecords() int  { return capacity(m.limits.Records, MaxRecords) }
+func (m *Memory) maxSegments() int { return capacity(m.limits.Segments, MaxSegments) }
+func (m *Memory) maxWarm() int     { return capacity(m.limits.Warm, MaxWarm) }
+
+func capacity(limit, fallback int) int {
+	if limit > 0 {
+		return limit
+	}
+	return fallback
 }
 
 // Current is the model and effort that served the session's last answer, and

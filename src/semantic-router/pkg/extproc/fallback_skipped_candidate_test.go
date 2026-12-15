@@ -28,10 +28,23 @@ func requireOneSkippedCandidate(t *testing.T, logs *observer.ObservedLogs, model
 	require.Equal(t, model, fields["candidate_model"])
 	require.Equal(t, true, fields["can_fallback"])
 	require.Contains(t, fields["error"], model)
+	require.NotEmpty(t, fields["reason"])
+}
+
+// requireSkippedInRecord checks the chain's record keeps the skipped candidate
+// and its reason, which Replay stores after the log has rotated.
+func requireSkippedInRecord(t *testing.T, ctx *RequestContext, model string) {
+	t.Helper()
+	require.NotNil(t, ctx.FallbackRecord)
+	require.Len(t, ctx.FallbackRecord.Skipped, 1)
+	skipped := ctx.FallbackRecord.Skipped[0]
+	require.Equal(t, model, skipped.Model)
+	require.NotEmpty(t, skipped.Reason)
+	require.Contains(t, skipped.ErrorMessage, model)
 }
 
 // A candidate that cannot be prepared is passed over for the next one, in
-// both gateways, and the log says which candidate and why.
+// both gateways; the log and the chain's record say which candidate and why.
 func TestFallbackLogsASkippedCandidate(t *testing.T) {
 	eligible := []string{"model-primary", "model-unknown", "model-fallback-1"}
 
@@ -43,6 +56,7 @@ func TestFallbackLogsASkippedCandidate(t *testing.T) {
 		require.NotNil(t, step.Call)
 		require.Equal(t, "model-fallback-1", step.Call.Route)
 		requireOneSkippedCandidate(t, logs, "model-unknown")
+		requireSkippedInRecord(t, session.ctx, "model-unknown")
 	})
 
 	t.Run("response phase", func(t *testing.T) {
@@ -60,5 +74,6 @@ func TestFallbackLogsASkippedCandidate(t *testing.T) {
 		require.NotNil(t, resp.GetImmediateResponse())
 		require.Contains(t, string(resp.GetImmediateResponse().GetBody()), "from the next candidate")
 		requireOneSkippedCandidate(t, logs, "model-unknown")
+		requireSkippedInRecord(t, ctx, "model-unknown")
 	})
 }

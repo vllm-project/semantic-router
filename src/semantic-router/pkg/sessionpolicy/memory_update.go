@@ -17,10 +17,21 @@ const (
 	ContinuityNew       = "new"
 )
 
-// The record sources.
+// The record sources. A turn the session policy recorded nothing for, such
+// as one before the policy was on, is unrecorded rather than a fallback.
 const (
-	SourceSystemOne = "system_one"
-	SourceFallback  = "fallback"
+	SourceSystemOne  = "system_one"
+	SourceFallback   = "fallback"
+	SourceUnrecorded = "unrecorded"
+)
+
+// Why an instruction's answers fell back: the decision model's call failed
+// (timed out, refused or behind an open breaker), it left a question it was
+// asked unanswered, or a session cue stood in where no question was asked.
+const (
+	FallbackUnavailable = "unavailable"
+	FallbackUnanswered  = "unanswered"
+	FallbackCue         = "cue"
 )
 
 // The test results an outcome records.
@@ -63,7 +74,7 @@ type Instruction struct {
 func (m *Memory) Begin(in Instruction) {
 	now := in.At.Unix()
 	if m.V != Version {
-		*m = Memory{V: Version, StartedAt: now}
+		*m = Memory{V: Version, StartedAt: now, limits: m.limits}
 	}
 	if previous := m.last(); previous != nil && !previous.Outcome.Closed {
 		previous.Outcome.Closed = true
@@ -95,8 +106,8 @@ func (m *Memory) Begin(in Instruction) {
 		Feedback: in.Feedback.Label, FeedbackP: in.Feedback.Probability,
 		Source: source,
 	})
-	if len(m.Records) > MaxRecords {
-		m.Records = m.Records[len(m.Records)-MaxRecords:]
+	if limit := m.maxRecords(); len(m.Records) > limit {
+		m.Records = m.Records[len(m.Records)-limit:]
 	}
 	m.LastAt = now
 }
@@ -129,7 +140,7 @@ func (m *Memory) assign(in Instruction) *Segment {
 		ID: m.Opened, Opened: m.Instructions, Last: m.Instructions, Open: true,
 		Decision: in.Decision, Role: in.Role, Opener: Opener{FromEnd: 1, Hash: in.Hash},
 	})
-	for len(m.Segments) > MaxSegments && m.dropClosedSegment() {
+	for len(m.Segments) > m.maxSegments() && m.dropClosedSegment() {
 	}
 	return &m.Segments[len(m.Segments)-1]
 }
@@ -307,7 +318,7 @@ func (m *Memory) warm(usage Usage, now int64) {
 		}
 	}
 	m.Warm = append(m.Warm, entry)
-	if len(m.Warm) > MaxWarm {
-		m.Warm = m.Warm[len(m.Warm)-MaxWarm:]
+	if limit := m.maxWarm(); len(m.Warm) > limit {
+		m.Warm = m.Warm[len(m.Warm)-limit:]
 	}
 }

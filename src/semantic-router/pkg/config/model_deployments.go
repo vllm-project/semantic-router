@@ -100,6 +100,11 @@ type ModelDeployment struct {
 	// Router process, hedges included; a call beyond it fails at once with
 	// reason overloaded and its request falls back.
 	MaxInFlight int `yaml:"max_in_flight,omitempty" json:"max_in_flight,omitempty" jsonschema:"minimum=0"`
+	// MaxInFlightPerKey bounds a systemone deployment's calls in flight from
+	// one Router process for one credential, hedges included: each caller's
+	// own for a delegated deployment. A call beyond it fails at once with
+	// reason overloaded and its request falls back.
+	MaxInFlightPerKey int `yaml:"max_in_flight_per_key,omitempty" json:"max_in_flight_per_key,omitempty" jsonschema:"minimum=0"`
 	// Breaker stops calling a systemone deployment that keeps failing, and
 	// tries it again shortly after.
 	Breaker *DeploymentBreaker `yaml:"breaker,omitempty" json:"breaker,omitempty"`
