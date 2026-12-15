@@ -1087,7 +1087,9 @@ assistant message (a picture the user attached or a tool returned), and
 
 Two [Replay API](../../api/router#router-replay) routes read runs. `GET /api/v1/observability/replays/runs`
 takes the list's filters, `limit` and `offset`, and returns one summary per
-session over the records the filters keep, latest activity first.
+session over the records the filters keep in a window, by default the last
+24 hours, latest activity first; `since` and `refreshed_at` say which window
+and which scan of it the list comes from.
 `GET /api/v1/observability/replays/run?session_id=...` returns one run across
 recipes: the same summary in `run` and every call in time order in `calls`.
 

@@ -46,16 +46,19 @@ const (
 )
 
 // RunListResponse lists agent runs, one per session, most recent activity
-// first.
+// first, from the scan of a window: when that scan finished and the start of
+// the window it read.
 type RunListResponse struct {
-	Object     string       `json:"object"`
-	Count      int          `json:"count"`
-	Total      int          `json:"total"`
-	Limit      int          `json:"limit"`
-	Offset     int          `json:"offset"`
-	HasMore    bool         `json:"has_more"`
-	NextOffset *int         `json:"next_offset,omitempty"`
-	Data       []RunSummary `json:"data"`
+	Object      string       `json:"object"`
+	Count       int          `json:"count"`
+	Total       int          `json:"total"`
+	Limit       int          `json:"limit"`
+	Offset      int          `json:"offset"`
+	HasMore     bool         `json:"has_more"`
+	NextOffset  *int         `json:"next_offset,omitempty"`
+	Data        []RunSummary `json:"data"`
+	RefreshedAt string       `json:"refreshed_at,omitempty"`
+	Since       string       `json:"since,omitempty"`
 }
 
 // RunSummary is one agent run at a glance: the session, the name the

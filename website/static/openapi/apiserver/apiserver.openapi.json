@@ -27764,7 +27764,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 timestamp, such as 2026-11-15T15:00:00Z; send an offset's + as %2B.",
+            "description": "Summarize the records of a window back from now (24h, 90m, 7d, up to the retention) or back to an RFC 3339 time, to the minute; defaults to 24h. The answer's since and refreshed_at say which scan it comes from.",
             "schema": {
               "type": "string"
             }
@@ -28200,6 +28200,12 @@
                     },
                     "offset": {
                       "type": "integer"
+                    },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
+                    "since": {
+                      "type": "string"
                     },
                     "total": {
                       "type": "integer"

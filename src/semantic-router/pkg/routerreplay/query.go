@@ -68,6 +68,41 @@ func (r *Recorder) ScanRoutingMemory(ctx context.Context, filters store.QueryFil
 	return reader.ScanRoutingMemory(ctx, filters, visit)
 }
 
+// ScanRunList visits what the agent runs list reads of the records the filters
+// select: a store that can leaves out what it doesn't read, any other is
+// scanned as ScanMetadata scans it.
+func (r *Recorder) ScanRunList(ctx context.Context, filters store.QueryFilters, visit func(RoutingRecord) error) error {
+	reader, ok := r.storage.(store.RunListReader)
+	if !ok {
+		return r.ScanMetadata(ctx, filters, visit)
+	}
+	ctx, cancel := r.replayReadContext(ctx)
+	defer cancel()
+	return reader.ScanRunList(ctx, filters, visit)
+}
+
+// RecordPrompts reads the prompts of the records with these ids: only the
+// prompts from a store that can, else each whole record. An id that names no
+// record is left out.
+func (r *Recorder) RecordPrompts(ctx context.Context, ids []string) (map[string]string, error) {
+	ctx, cancel := r.replayReadContext(ctx)
+	defer cancel()
+	if reader, ok := r.storage.(store.RunListReader); ok {
+		return reader.RecordPrompts(ctx, ids)
+	}
+	prompts := make(map[string]string, len(ids))
+	for _, id := range ids {
+		record, found, err := r.storage.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			prompts[id] = record.Prompt
+		}
+	}
+	return prompts, nil
+}
+
 // SessionIDs lists the sessions of the records the filters select when the
 // store can; the boolean is false when it cannot, and the caller scans.
 func (r *Recorder) SessionIDs(ctx context.Context, filters store.QueryFilters) ([]string, bool, error) {
