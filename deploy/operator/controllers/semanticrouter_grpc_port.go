@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -40,81 +41,200 @@ var routerBoolFlags = map[string]bool{
 	"migrate-config":             true,
 }
 
-// walkRouterFlags calls visit for each flag in args, in order, as the Router's
-// flag package reads them: it stops at "--", at the first non-flag argument
-// and at malformed syntax (where the Router exits). hasValue is false for a
-// non-boolean flag with no value.
-func walkRouterFlags(args []string, visit func(name, value string, hasValue bool)) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
+// routerFlag is one flag on the Router's command line.
+type routerFlag struct {
+	name     string
+	value    string
+	hasValue bool
+	// written is the value as spec.args write it, before $(VAR) expansion.
+	written string
+	// unknown is true when the value refers to an environment variable the
+	// Operator cannot read, so only the kubelet knows what the Router gets.
+	unknown bool
+}
+
+// routerFlags returns the flags the Router's flag package reads from a
+// container's args, in order, after the kubelet expands $(VAR) references
+// with the container's env. Parsing stops at "--", at the first non-flag
+// argument and at malformed syntax (where the Router exits). hasValue is
+// false for a non-boolean flag with no value.
+func routerFlags(args []string, env []corev1.EnvVar) []routerFlag {
+	expanded, unknown := expandContainerArgs(args, env)
+	var flags []routerFlag
+	for i := 0; i < len(expanded); i++ {
+		arg := expanded[i]
+		if writtenName, _, _ := strings.Cut(args[i], "="); unknown[i] && strings.Contains(writtenName, "$(") {
+			// Only the kubelet knows which flag this is. Stop here, as before
+			// the Operator expanded spec.env.
+			break
+		}
 		if len(arg) < 2 || arg[0] != '-' || arg == "--" {
-			return
+			break
 		}
 		name := strings.TrimPrefix(arg[1:], "-")
 		if name == "" || name[0] == '-' || name[0] == '=' {
-			return
+			break
 		}
-		name, value, hasValue := strings.Cut(name, "=")
-		if !hasValue && !routerBoolFlags[name] && i+1 < len(args) {
+		flag := routerFlag{unknown: unknown[i]}
+		flag.name, flag.value, flag.hasValue = strings.Cut(name, "=")
+		if flag.hasValue {
+			_, flag.written, _ = strings.Cut(args[i], "=")
+		}
+		if !flag.hasValue && !routerBoolFlags[flag.name] && i+1 < len(expanded) {
 			i++
-			value, hasValue = args[i], true
+			flag.value, flag.written, flag.hasValue, flag.unknown = expanded[i], args[i], true, unknown[i]
 		}
-		visit(name, value, hasValue)
+		flags = append(flags, flag)
 	}
+	return flags
 }
 
-// routerBoolFlag returns the last value args give the Router's boolean flag
+// expandContainerArgs expands $(VAR) references in args as the kubelet does
+// before it starts the container: $$ is a literal $, and a reference to a
+// variable the container does not define stays as written. unknown[i] is true
+// when args[i] refers to a variable whose value the Operator cannot know: one
+// set with valueFrom, or one it does not define, which the kubelet may still
+// provide (Service links).
+func expandContainerArgs(args []string, env []corev1.EnvVar) ([]string, []bool) {
+	values := map[string]string{}
+	for _, v := range env {
+		// An env value can refer to the variables defined before it.
+		value, unknown := expandContainerVars(v.Value, values)
+		delete(values, v.Name)
+		if v.ValueFrom != nil || unknown {
+			continue
+		}
+		values[v.Name] = value
+	}
+	expanded := make([]string, len(args))
+	unknown := make([]bool, len(args))
+	for i, arg := range args {
+		expanded[i], unknown[i] = expandContainerVars(arg, values)
+	}
+	return expanded, unknown
+}
+
+// expandContainerVars follows the kubelet's expansion syntax
+// (k8s.io/kubernetes third_party/forked/golang/expansion).
+func expandContainerVars(input string, values map[string]string) (string, bool) {
+	var out strings.Builder
+	unknown := false
+	for i := 0; i < len(input); i++ {
+		if input[i] != '$' || i+1 == len(input) {
+			out.WriteByte(input[i])
+			continue
+		}
+		switch input[i+1] {
+		case '$':
+			out.WriteByte('$')
+			i++
+		case '(':
+			end := strings.IndexByte(input[i+2:], ')')
+			if end < 0 {
+				out.WriteString("$(")
+				i++
+				continue
+			}
+			name := input[i+2 : i+2+end]
+			if value, ok := values[name]; ok {
+				out.WriteString(value)
+			} else {
+				// valueFrom, or not defined here: kept as written, unless the
+				// kubelet has a value for it.
+				unknown = true
+				out.WriteString("$(" + name + ")")
+			}
+			i += 2 + end
+		default:
+			out.WriteByte('$')
+		}
+	}
+	return out.String(), unknown
+}
+
+// routerBoolFlag returns the last value flags give the Router's boolean flag
 // name, or fallback. A value the Router cannot parse counts as true; the
-// Router exits on it anyway.
-func routerBoolFlag(args []string, name string, fallback bool) bool {
-	result := fallback
-	walkRouterFlags(args, func(flagName, value string, hasValue bool) {
-		if flagName != name {
-			return
+// Router exits on it anyway. known is false when the last value comes from an
+// environment variable the Operator cannot read.
+func routerBoolFlag(flags []routerFlag, name string, fallback bool) (value, known bool) {
+	value, known = fallback, true
+	for _, flag := range flags {
+		if flag.name != name {
+			continue
 		}
-		result = true
-		if hasValue {
-			parsed, err := strconv.ParseBool(value)
-			result = err != nil || parsed
+		value, known = true, !flag.unknown
+		if flag.hasValue {
+			parsed, err := strconv.ParseBool(flag.value)
+			value = err != nil || parsed
 		}
-	})
-	return result
+	}
+	return value, known
 }
 
-// routerIntFlag returns the last value args give the Router's integer flag
-// name, parsed as flag.Int parses it (base prefixes and leading-0 octal too).
-func routerIntFlag(args []string, name string) (int64, bool, error) {
-	var value string
-	found, hasValue := false, false
-	walkRouterFlags(args, func(flagName, v string, ok bool) {
-		if flagName == name {
-			found, value, hasValue = true, v, ok
+// routerIntFlag reads the Router's integer flag name as flag.Int does (base
+// prefixes and leading-0 octal too). The Router's flag package parses every
+// occurrence in order and exits on the first value it cannot parse, so each
+// one is checked; when all parse, the last one wins. known is false when the
+// last value comes from an environment variable the Operator cannot read.
+func routerIntFlag(flags []routerFlag, name string) (value int64, found, known bool, err error) {
+	for _, flag := range flags {
+		if flag.name != name {
+			continue
 		}
-	})
-	if !found {
-		return 0, false, nil
+		found = true
+		if !flag.hasValue {
+			return 0, true, true, fmt.Errorf("spec.args set -%s without a value", name)
+		}
+		if flag.unknown {
+			value, known = 0, false
+			continue
+		}
+		parsed, parseErr := strconv.ParseInt(flag.value, 0, strconv.IntSize)
+		if parseErr != nil {
+			return 0, true, true, fmt.Errorf("spec.args set -%s=%s, which is not a valid port", name, describeFlagValue(flag))
+		}
+		value, known = parsed, true
 	}
-	if !hasValue {
-		return 0, true, fmt.Errorf("spec.args set -%s without a value", name)
+	return value, found, known, nil
+}
+
+// describeFlagValue shows a value as spec.args write it, and what it expands
+// to when that differs.
+func describeFlagValue(flag routerFlag) string {
+	if flag.written == flag.value {
+		return flag.value
 	}
-	parsed, err := strconv.ParseInt(value, 0, strconv.IntSize)
-	if err != nil {
-		return 0, true, fmt.Errorf("spec.args set -%s=%s, which is not a valid port", name, value)
+	return fmt.Sprintf("%s (%q once spec.env is expanded)", flag.written, flag.value)
+}
+
+// servedExtProcPort is the port the Router in container serves ext_proc on,
+// as its own args and env say: the -port flag, else the Router's default.
+// It returns false when the Operator cannot tell.
+func servedExtProcPort(container *corev1.Container) (int32, bool) {
+	port, found, known, err := routerIntFlag(routerFlags(container.Args, container.Env), "port")
+	switch {
+	case !found:
+		return DefaultGRPCPort, true
+	case err != nil || !known || port < 1 || port > 65535:
+		return 0, false
 	}
-	return parsed, true, nil
+	return int32(port), true
 }
 
 // routerExtProcPort is the port a gateway-integration Router serves ext_proc
 // on: the -port in spec.args, else spec.service.grpc.targetPort, else 50051.
-// On an error it returns the target port; reconcileDeployment refuses the spec
-// before anything generated from it is written.
+// spec.args are read after the kubelet expands $(VAR) with spec.env. A -port
+// the Operator cannot read (a valueFrom variable, or one spec.env does not
+// define) is trusted to be the target port, as before the Operator passed
+// -port. On an error it returns the target port; reconcileDeployment refuses
+// the spec before anything generated from it is written.
 func routerExtProcPort(sr *vllmv1alpha1.SemanticRouter) (int32, error) {
 	target := servicePortOrDefault(sr.Spec.Service.GRPC.TargetPort, DefaultGRPCPort)
-	port, found, err := routerIntFlag(sr.Spec.Args, "port")
+	port, found, known, err := routerIntFlag(routerFlags(sr.Spec.Args, sr.Spec.Env), "port")
 	if err != nil {
 		return target, err
 	}
-	if !found {
+	if !found || !known {
 		return target, nil
 	}
 	if port < 1 || port > 65535 {
@@ -135,7 +255,7 @@ func routerExtProcArgs(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) []st
 	if gatewayMode == GatewayModeStandalone {
 		return nil
 	}
-	if _, found, _ := routerIntFlag(sr.Spec.Args, "port"); found {
+	if _, found, _, _ := routerIntFlag(routerFlags(sr.Spec.Args, sr.Spec.Env), "port"); found {
 		return nil
 	}
 	port, _ := routerExtProcPort(sr)
@@ -156,25 +276,24 @@ func validateRouterPorts(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) er
 	if err != nil {
 		return err
 	}
-	args := sr.Spec.Args
+	flags := routerFlags(sr.Spec.Args, sr.Spec.Env)
 
 	// The Operator's config does not set management_api.port, so the API
-	// listens on -api-port or the Router's default. Invalid values are left
-	// for the Router to report.
-	if routerBoolFlag(args, "enable-api", true) {
-		apiPort := int64(DefaultAPIPort)
-		if value, _, err := routerIntFlag(args, "api-port"); err == nil && value > 0 {
-			apiPort = value
-		}
-		if int64(port) == apiPort {
-			return fmt.Errorf("the Router's ext_proc port %d is also its management API port: choose another spec.service.grpc.targetPort", port)
-		}
+	// listens on -api-port or the Router's default. Invalid values, and values
+	// the Operator cannot read, are left for the Router to report.
+	enableAPI, enableAPIKnown := routerBoolFlag(flags, "enable-api", true)
+	apiPort, apiFound, apiKnown, apiErr := routerIntFlag(flags, "api-port")
+	if !apiFound || apiErr != nil || (apiKnown && apiPort <= 0) {
+		apiPort, apiKnown = int64(DefaultAPIPort), true
 	}
-	metricsPort := int64(DefaultMetricsPort)
-	if value, found, err := routerIntFlag(args, "metrics-port"); found && err == nil {
-		metricsPort = value
+	if enableAPI && enableAPIKnown && apiKnown && int64(port) == apiPort {
+		return fmt.Errorf("the Router's ext_proc port %d is also its management API port: choose another spec.service.grpc.targetPort", port)
 	}
-	if metricsPort > 0 && int64(port) == metricsPort {
+	metricsPort, metricsFound, metricsKnown, metricsErr := routerIntFlag(flags, "metrics-port")
+	if !metricsFound || metricsErr != nil {
+		metricsPort, metricsKnown = int64(DefaultMetricsPort), true
+	}
+	if metricsKnown && metricsPort > 0 && int64(port) == metricsPort {
 		return fmt.Errorf("the Router's ext_proc port %d is also its metrics port: choose another spec.service.grpc.targetPort", port)
 	}
 	return nil

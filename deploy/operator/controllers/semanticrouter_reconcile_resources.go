@@ -615,6 +615,12 @@ func (r *SemanticRouterReconciler) reconcileService(ctx context.Context, sr *vll
 		}
 	}
 
+	if gatewayMode != GatewayModeStandalone {
+		if err := r.keepNumericExtProcTarget(ctx, sr, svc, found); err != nil {
+			return err
+		}
+	}
+
 	if !reflect.DeepEqual(found.Spec.Ports, svc.Spec.Ports) ||
 		found.Spec.Type != svc.Spec.Type ||
 		!reflect.DeepEqual(found.Spec.Selector, svc.Spec.Selector) {
@@ -987,4 +993,73 @@ func (r *SemanticRouterReconciler) deleteOwnedPVCIfPresent(ctx context.Context, 
 		return err
 	}
 	return nil
+}
+
+// keepNumericExtProcTarget points the grpc Service port at the Router's
+// ext_proc port by number while ready Pods remain whose grpc container port is
+// not provably the port their Router serves. Operator releases before #8078
+// declared grpc on 50051 whatever -port the Router got, and a CR that worked
+// around that with -port in spec.args runs such Pods: the named target would
+// resolve to 50051 on them while they serve on the target port. Once they are
+// gone, the named target follows each Pod while a port change rolls out. A
+// -port the Operator cannot read (valueFrom) proves nothing, so such a CR keeps
+// the numeric target, as before #8078.
+//
+// The numeric target is the port the current spec gives the Router. While
+// validateRouterPorts refuses the spec, the Deployment keeps its Pods, so the
+// Service keeps its current target too.
+func (r *SemanticRouterReconciler) keepNumericExtProcTarget(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, svc, found *corev1.Service) error {
+	deployment := &appsv1.Deployment{}
+	if err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, deployment); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	replicaSets, err := r.deploymentReplicaSets(ctx, deployment)
+	if err != nil {
+		return err
+	}
+	mismatched := false
+	for i := range replicaSets {
+		if replicaSets[i].Status.ReadyReplicas > 0 && !podTemplateDeclaresServedGRPCPort(&replicaSets[i].Spec.Template) {
+			mismatched = true
+			break
+		}
+	}
+	if !mismatched {
+		return nil
+	}
+	target := intstr.FromInt32(0)
+	if validateRouterPorts(sr, GatewayModeIntegration) != nil {
+		for _, port := range found.Spec.Ports {
+			if port.Name == "grpc" {
+				target = port.TargetPort
+			}
+		}
+	}
+	if target == intstr.FromInt32(0) {
+		port, _ := routerExtProcPort(sr)
+		target = intstr.FromInt32(port)
+	}
+	for i := range svc.Spec.Ports {
+		if svc.Spec.Ports[i].Name == "grpc" {
+			svc.Spec.Ports[i].TargetPort = target
+		}
+	}
+	return nil
+}
+
+// podTemplateDeclaresServedGRPCPort reports whether the Router container's
+// grpc port is the port it serves ext_proc on. A template with no grpc port
+// does not serve ext_proc and passes.
+func podTemplateDeclaresServedGRPCPort(template *corev1.PodTemplateSpec) bool {
+	if len(template.Spec.Containers) == 0 {
+		return true
+	}
+	container := &template.Spec.Containers[0]
+	for _, port := range container.Ports {
+		if port.Name == "grpc" {
+			served, known := servedExtProcPort(container)
+			return known && served == port.ContainerPort
+		}
+	}
+	return true
 }
