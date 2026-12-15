@@ -185,8 +185,16 @@ func routerReplayListParameters() []OpenAPIParameter {
 	)
 }
 
+// routerReplayRunListParameters are the filters with since read as a window:
+// the list comes from the window's last scan, refreshed in the background.
 func routerReplayRunListParameters() []OpenAPIParameter {
-	return append(routerReplayFilterParameters(),
+	parameters := routerReplayFilterParameters()
+	for index, parameter := range parameters {
+		if parameter.Name == "since" {
+			parameters[index] = queryParameter("since", "Summarize the records of a window back from now (24h, 90m, 7d, up to the retention) or back to an RFC 3339 time, to the minute; defaults to 24h. The answer's since and refreshed_at say which scan it comes from.", "string")
+		}
+	}
+	return append(parameters,
 		queryParameter("limit", "Maximum runs; defaults to 20 and is capped at 100.", "integer"),
 		queryParameter("offset", "Zero-based result offset.", "integer"),
 	)

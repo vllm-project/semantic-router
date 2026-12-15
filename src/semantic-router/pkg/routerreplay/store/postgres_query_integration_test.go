@@ -419,3 +419,49 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 		t.Fatalf("session ids = %v, want session-a and session-b", ids)
 	}
 }
+
+// The runs list's scan reads a record as the metadata scan does but without
+// its provider cache or session policy, and a run's task comes from the
+// prompt column alone.
+//
+// StorageIntegration: postgres
+func TestPostgresRunListIntegration(t *testing.T) {
+	postgres := openPostgresReviewStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Second)
+	for id, age := range map[string]time.Duration{"recent": 0, "old": 2 * time.Hour, "no-session": 0} {
+		record := postgresMetadataFixture()
+		record.ID, record.SelectedModel, record.Timestamp = id, "qwen", now.Add(-age)
+		record.Prompt = "task of " + id
+		record.ProviderCache = &ProviderCacheAccounting{State: "complete"}
+		record.SessionPolicy = map[string]interface{}{"utility": map[string]interface{}{"chosen": "keep"}}
+		if id == "no-session" {
+			record.SessionID = ""
+		}
+		if _, err := postgres.Add(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	err := postgres.ScanRunList(ctx, QueryFilters{HasSession: true, Since: now.Add(-90 * time.Minute)}, func(record Record) error {
+		ids = append(ids, record.ID)
+		if record.ProviderCache != nil || record.SessionPolicy != nil || record.Prompt != "" {
+			return fmt.Errorf("record %s: the runs scan read the provider cache, session policy or prompt", record.ID)
+		}
+		if record.SelectedModel != "qwen" || record.SessionID != "metadata-session" || !record.Timestamp.Equal(now) {
+			return fmt.Errorf("record %s: the runs scan left out what the list reads: %+v", record.ID, record)
+		}
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(ids, []string{"recent"}) {
+		t.Fatalf("runs scan = %v, %v; want the window's record with a session", ids, err)
+	}
+	prompts, err := postgres.RecordPrompts(ctx, []string{"recent", "old", "missing"})
+	if err != nil || !reflect.DeepEqual(prompts, map[string]string{"recent": "task of recent", "old": "task of old"}) {
+		t.Fatalf("prompts = %v, %v", prompts, err)
+	}
+	if prompts, err = postgres.RecordPrompts(ctx, nil); err != nil || len(prompts) != 0 {
+		t.Fatalf("no ids read %v, %v", prompts, err)
+	}
+}
