@@ -26,6 +26,9 @@ type signalEvaluationInput struct {
 	conversationFacts        classification.ConversationFacts
 	requestFacts             classification.RequestFacts
 	compression              promptCompressionRun
+	// toolResultGuards, when set, are the only rules evaluated: the recipe's
+	// tool-result guards on a tool turn that holds its decision.
+	toolResultGuards map[string]bool
 }
 
 // promptCompressionRun reports what prompt compression did to the evaluation
@@ -65,6 +68,7 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			LastUserAfterToolResult:   history.lastUserAfterToolResult,
 			FailedToolResults:         history.failedToolResults,
 			InvalidToolCalls:          history.invalidToolCalls,
+			TurnOutcome:               history.turnOutcome,
 		},
 		requestFacts: classification.RequestFacts{
 			JailbreakInput:         history.jailbreakInput,
@@ -163,6 +167,7 @@ func (r *OpenAIRouter) applySignalResultsToContext(ctx *RequestContext, signals 
 	ctx.VSRSignalDeployments = cloneReplayStringMap(signals.SignalDeployments)
 	ctx.VSRSignalErrorMatches = cloneReplayBoolMap(signals.SignalErrorMatches)
 	ctx.VSRScanCoverage = cloneReplayStringMap(signals.ScanCoverage)
+	ctx.VSRSkippedQuestions = cloneReplayStringMap(signals.SkippedQuestions)
 	ctx.VSRProjectionTrace = cloneProjectionTraceForReplay(signals.ProjectionTrace)
 	ctx.RoutedSignals = signals.Matches()
 

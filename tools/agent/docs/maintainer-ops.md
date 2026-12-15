@@ -176,9 +176,10 @@ rather than resetting the comparison.
 ## Development Publication
 
 A merge to `main` publishes its commit once the `Main` run's automatic checks
-pass. A newer merge cancels an older merge's run while it is still queued or
-qualifying, so when merges land together only the newest publishes, and the
-cancelled commits get no SHA images; the newest run checks their changes too.
+pass. A run that started qualifying finishes; a newer merge waits behind it, and
+the newest waiting merge replaces an older waiting one. So when merges land
+together, the run in progress and the newest publish, and the replaced commits
+get no SHA images; the newest run checks their changes too.
 A publication that started always finishes. A publication is:
 
 - the six production images under the commit SHA, multi-arch where the image

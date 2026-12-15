@@ -112,6 +112,30 @@ func boundedState(request modelservice.Request, budget int, headShare float64) m
 	return request
 }
 
+// boundedTextState is a text state within budget bytes. Its sections share
+// what their labels leave as an object state's parts do, so a long earlier
+// section cannot push the current turn and its label out of the view.
+func boundedTextState(sections []textSection, budget int, headShare float64) string {
+	text := renderTextState(sections)
+	if budget <= 0 || len(text) <= budget {
+		return text
+	}
+	labels := len(text)
+	sizes := make([]int, len(sections))
+	for index, section := range sections {
+		sizes[index] = len(section.text)
+		labels -= len(section.text)
+	}
+	shares := fairShares(sizes, max(budget-labels, 0))
+	bounded := slices.Clone(sections)
+	for index := range bounded {
+		if sizes[index] > shares[index] {
+			bounded[index].text = routingView(bounded[index].text, shares[index], headShare)
+		}
+	}
+	return renderTextState(bounded)
+}
+
 // fairShares divides limit among parts of the given sizes: a part within an
 // even share of what the smaller parts leave keeps its size, and the parts
 // over it share the rest evenly.

@@ -12,13 +12,27 @@ import (
 // in its fallback outcome. The protection key the dispatch took for the routed
 // model passes to the candidate, so the next request is held on the model
 // whose prompt cache it can read rather than sent to the failing one again.
+// The session's anchor, the model its instruction was held on or routed to,
+// is noted so that its next instruction can return there (restoreHeldModel).
+// A fallback that completes after a newer decision of the session leaves
+// that decision, and notes no failover for its own instruction. A retry of
+// the routed model that answered is no fallback: the session stays put.
 func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fallbackCandidate) {
-	if ctx == nil || candidate == nil || candidate.dispatch == nil {
+	if ctx == nil || candidate == nil || candidate.dispatch == nil || retriesRoutedModel(ctx, candidate.model) {
 		return
 	}
-	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil {
-		sessiontelemetry.RecordSessionServedModel(owner.SessionID, owner.SelectedModel, candidate.ref.Model, candidate.ref)
+	if ctx.routingMemory != nil {
+		ctx.routingMemory.failedOver = true
 	}
+	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil &&
+		sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, owner.SelectedModel, candidate.ref.Model, candidate.ref) {
+		if hold := ctx.toolTurnHold; hold != nil {
+			ctx.failoverAnchor = r.rememberHeldFailover(owner, hold.candidate, candidate.ref.Model)
+		} else if owner.SelectedCandidate != nil {
+			ctx.failoverAnchor = r.rememberHeldFailover(owner, *owner.SelectedCandidate, candidate.ref.Model)
+		}
+	}
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = candidate.dispatch.reasoningMode, candidate.dispatch.reasoningEffort
 	recorder := r.responseGuardReplayRecorder(ctx)
 	if recorder == nil {
 		return

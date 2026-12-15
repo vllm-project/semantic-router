@@ -865,9 +865,26 @@ Each record's `route_diagnostics` explains the route:
 | `looper` | Executor requests that keep an execution trace, such as `escalate`: bounded attempts, token and cost accounting, timings, disposition reasons and the final attempt. |
 | `tool_results_withheld`, `withheld_rules` | Requests in which the [withhold](./withhold) plugin replaced tool results: how many, and the keyword rules that matched them. Never a tool result's text. |
 | `signal_deployments` | For each answered request-stage custom System One signal with [deployment failover](../../system-one/reference/configuration#decision-deployment-fallbacks), maps `systemone:<rule>` to the deployment that answered. |
+| `stage_timings` | The stages the request went through, each with its `start_ms`, in milliseconds from the record's `timestamp`, and its `duration_ms`: `memory_load`, `signals`, `decision`, `session_policy`, `selection`, `upstream` and `memory_update`. A stage the request did not go through is absent. |
+| `skipped_questions` | The recipe's request-stage System One questions (`systemone` rules) the request did not ask, by rule, with why: `not_needed` when no decision and not the session policy reads the rule, `tool_turn` when a tool turn held its decision and asked none, or `no_input` when the rule had nothing to read. |
 
 - `prepared_dispatch` is derived from content, so responses without
   `replay.detail` omit it.
+- The record's `timestamp` is taken when it is written, after routing, so the
+  routing stages start at negative offsets. `upstream` and `memory_update`
+  are added when the request ends.
+  - `upstream` runs from the request's dispatch to the end of the response,
+    a fallback's attempts included (its outcome times each one). It has
+    `first_byte_ms`, when the first response's headers came back, and on a
+    stream `first_token_ms`, both from the record's `timestamp`.
+  - `memory_load` and `memory_update` appear for sessions the session policy
+    keeps a routing memory for. Their `outcome` says how the memory was read
+    (`hit`, `miss` or `error`) and written back after the response (`stored`,
+    `newer_kept` when another Router had stored a later instruction's memory,
+    or `error`).
+  - `session_policy` runs inside `selection` for a decision in apply mode,
+    and after it in observe mode.
+  - The times come from the monotonic clock, to the microsecond.
 - `looper` excludes prompts, tool arguments, credentials and raw errors. Its
   attempt details need `replay.detail`, and any truncation is marked.
 - For a response-stage System One signal, the deployment is in the signal's

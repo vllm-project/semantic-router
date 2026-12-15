@@ -75,6 +75,7 @@ func publicSignupHandler(svc *Service) http.HandlerFunc {
 		switch {
 		case action == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 			respondJSON(w, svc.SignupInfo(r.Context()))
+		case r.Method == http.MethodPost && svc.refusePasswordLogin(w):
 		case action == "challenge" && r.Method == http.MethodPost:
 			addr, ok := svc.clientAddr(r)
 			if !ok {

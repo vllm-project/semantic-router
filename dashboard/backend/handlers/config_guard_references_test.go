@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
@@ -56,6 +57,18 @@ func TestNamedSecretFieldsCannotBeRedirected(t *testing.T) {
 		moved := []byte("store: {address: attacker.example:6379, " + field + ": TEST_KEY}\n")
 		if !keyReferencesKept(saved, saved) || keyReferencesKept(saved, moved) {
 			t.Fatalf("reference destination not protected for %s", field)
+		}
+	}
+}
+
+func TestSharedRedisSentinelsCannotBeRedirected(t *testing.T) {
+	saved := []byte("global:\n  stores:\n    redis:\n      password_env: STORE_PASSWORD\n      sentinel:\n        master_name: primary\n        addresses: [sentinel.example:26379]\n        password_env: SENTINEL_PASSWORD\n")
+	for _, moved := range [][]byte{
+		[]byte(strings.Replace(string(saved), "sentinel.example", "attacker.example", 1)),
+		[]byte(strings.Replace(string(saved), "      sentinel:\n", "      address: attacker.example:6379\n      sentinel:\n", 1)),
+	} {
+		if !keyReferencesKept(saved, saved) || keyReferencesKept(saved, moved) {
+			t.Fatalf("shared Redis destination not protected:\n%s", moved)
 		}
 	}
 }

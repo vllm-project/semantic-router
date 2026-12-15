@@ -115,6 +115,7 @@ describe('decision model deployment state', () => {
       tone: 'success',
       label: 'Ready',
       detail: 'rocm:0 · 2 of 2 replicas ready',
+      ready: true,
     })
     expect(
       decisionModelHealth(config, {
@@ -152,6 +153,68 @@ describe('decision model deployment state', () => {
       tone: 'neutral',
       label: 'Not reported',
       detail: 'The model runtime has not reported the judge deployment yet',
+      ready: false,
+    })
+  })
+})
+
+describe('external decision API state', () => {
+  const external = {
+    global: {
+      model_catalog: {
+        system: { decision_model: { deployment: 'remote-decider' } },
+        deployments: {
+          'remote-decider': {
+            provider: 'systemone',
+            endpoint: 'https://decisions.example.test/v1/systemone',
+            model: 'synthetic-decider',
+          },
+        },
+      },
+    },
+  } as unknown as RouterConfig
+  const observations = (requests: number, failed: number) => ({
+    records: 50,
+    requests,
+    failed,
+    timed_out: failed,
+    models: requests
+      ? [
+          { model: 'synthetic-decider', calls: requests, requests, failed, timed_out: failed },
+          { model: 'another-decider', calls: 99, requests: 99, failed: 0, timed_out: 0 },
+        ]
+      : [],
+    questions: [],
+    answers: [],
+    latency: [{ deployment: 'remote-decider', calls: 40, timeouts: 1, failures: 1, p50_ms: 240 }],
+  })
+
+  it('names an external decision API instead of waiting for the model runtime', () => {
+    expect(decisionModelHealth(external, { deployments: [] })).toMatchObject({
+      deployment: 'remote-decider',
+      tone: 'neutral',
+      label: 'External API',
+      detail: 'External decision API at decisions.example.test',
+    })
+    expect(decisionModelHealth(external, null, null, observations(0, 0))).toMatchObject({
+      label: 'External API',
+      detail:
+        'External decision API at decisions.example.test · no decision calls in recent Router Replay records',
+    })
+  })
+
+  it('states what its recent decision calls show', () => {
+    expect(decisionModelHealth(external, null, null, observations(40, 1))).toMatchObject({
+      tone: 'success',
+      label: 'Answering',
+      ready: true,
+      detail:
+        'External decision API at decisions.example.test · 97.5% of 40 recent requests answered · p50 240 ms',
+    })
+    expect(decisionModelHealth(external, null, null, observations(40, 30))).toMatchObject({
+      tone: 'danger',
+      label: 'Failing calls',
+      ready: false,
     })
   })
 })

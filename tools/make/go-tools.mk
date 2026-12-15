@@ -4,7 +4,9 @@
 # These commands have no build-tag variants. The Dashboard WASM adapter
 # selects its js/wasm sources separately in dashboard/wasm/Makefile.
 
-ROUTER_GO_TOOLS := sr-dsl classifier-operating-point fusioneval memory-coldstart systemone-judge-requests shadow-dataset
+ROUTER_GO_TOOLS := runtime-metrics-collect sr-dsl classifier-operating-point fusioneval memory-coldstart systemone-judge-requests shadow-dataset
+
+runtime-metrics-collect_DIR := bench/runtime_metrics
 
 sr-dsl_DIR := tools/dev/dsl
 classifier-operating-point_DIR := tools/models/classifier-operating-point

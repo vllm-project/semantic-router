@@ -32,6 +32,14 @@ def _too_large() -> MediaError:
     )
 
 
+def _too_many_pixels() -> MediaError:
+    return MediaError(
+        "image_pixels",
+        f"each image must have at most {MAX_SOURCE_PIXELS:,} pixels",
+        MAX_SOURCE_PIXELS,
+    )
+
+
 def _payload(value: Any) -> bytes:
     if not isinstance(value, str) or not value.startswith("data:"):
         raise MediaError(
@@ -77,20 +85,14 @@ def decode(value: Any) -> tuple[Any, str]:
             if image.format not in IMAGE_FORMATS:
                 raise MediaError("image_format", "images must be PNG, JPEG or WebP")
             if image.width * image.height > MAX_SOURCE_PIXELS:
-                raise MediaError(
-                    "image_pixels",
-                    f"each image must have at most {MAX_SOURCE_PIXELS:,} pixels",
-                    MAX_SOURCE_PIXELS,
-                )
+                raise _too_many_pixels()
             image.verify()
         with Image.open(io.BytesIO(payload)) as image:
             return image.convert("RGB"), hashlib.sha256(payload).hexdigest()
-    except (
-        OSError,
-        SyntaxError,
-        UnidentifiedImageError,
-        Image.DecompressionBombError,
-    ) as exc:
+    except Image.DecompressionBombError as exc:
+        # PIL refuses to open an image over its own pixel limit, which is above this one.
+        raise _too_many_pixels() from exc
+    except (OSError, SyntaxError, UnidentifiedImageError) as exc:
         raise MediaError(
             "image_malformed", f"invalid image data ({type(exc).__name__})"
         ) from exc

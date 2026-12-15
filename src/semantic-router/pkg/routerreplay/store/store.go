@@ -270,6 +270,11 @@ type RouteDiagnostics struct {
 	AppliedUnknownPolicies         map[string]string                    `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking                *DecisionRanking                     `json:"decision_ranking,omitempty"`
 	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
+	// SkippedQuestions are the recipe's request-stage decision-model
+	// questions (systemone rules) the request did not ask, by rule, with why:
+	// not_needed, tool_turn or no_input.
+	SkippedQuestions map[string]string `json:"skipped_questions,omitempty"`
+	StageTimings     *StageTimings     `json:"stage_timings,omitempty"`
 }
 
 // DecisionRanking records how selection ordered the matched decisions,
@@ -321,6 +326,8 @@ type Record struct {
 	SelectedModel            string                 `json:"selected_model,omitempty"`
 	ReasoningMode            string                 `json:"reasoning_mode,omitempty"`
 	ReasoningEffort          string                 `json:"reasoning_effort,omitempty"`
+	ReasoningEffortSource    string                 `json:"reasoning_effort_source,omitempty"`
+	LadderMove               string                 `json:"ladder_move,omitempty"`
 	ConfidenceScore          float64                `json:"confidence_score,omitempty"`
 	SelectionMethod          string                 `json:"selection_method,omitempty"`
 	RouteDiagnostics         *RouteDiagnostics      `json:"route_diagnostics,omitempty"`
@@ -541,6 +548,7 @@ type Storage interface {
 	Reader
 	Enricher
 	ServedModelWriter
+	StageTimingWriter
 	ReviewWriter
 	io.Closer
 }
@@ -739,6 +747,8 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)
 	cloned.AppliedUnknownPolicies = cloneStringMap(value.AppliedUnknownPolicies)
+	cloned.SkippedQuestions = cloneStringMap(value.SkippedQuestions)
+	cloned.StageTimings = value.StageTimings.clone()
 	cloned.Retention = value.Retention.Clone()
 	if value.DecisionRanking != nil {
 		ranking := *value.DecisionRanking

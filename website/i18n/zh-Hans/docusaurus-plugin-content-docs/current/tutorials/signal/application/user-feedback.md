@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/tutorials/signal/application/user-feedback.md"
   outdated: false
 ---
@@ -60,6 +60,9 @@ recipes:
 | `name` | 规则名称，供 `{type: user_feedback, name: ...}` 条件使用 |
 | `labels` | 规则匹配的反馈选项；没有 `labels` 的规则本身不匹配任何内容，由它的条件用 `label` 指定一个 |
 | `predicate` | 选中选项的最低概率；默认为模型的校准阈值（vela3-fast 上为 0.47），否则为 0.5 |
+| `input.history_turns` | 问题在回答之外读取的最近 N 条之前的用户指令（0 到 32，默认不读取） |
+| `input.render` | `text` 把该轮次、回答和这些指令作为一段带标签的文本发送，供只接受文本状态的部署使用；见[将对话作为一段文本发送](../systemone#send-the-conversation-as-one-text) |
+| `input.max_state_bytes` | 把问题读取的每个轮次限制为其最后 N 个字节（默认完整读取） |
 | `deployment`、`timeout_ms` | 回答问题的部署，以及答案的截止时间 |
 
 规则的名称不决定它的反馈：请在 `labels` 中写明。`NO_FEEDBACK` 答案只匹配列出它的规则。
