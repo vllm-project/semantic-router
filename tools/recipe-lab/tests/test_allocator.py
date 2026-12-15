@@ -129,11 +129,71 @@ class DeliveryEvidenceTest(unittest.TestCase):
         )
 
     def test_missing_coverage_cannot_certify_a_direction(self):
-        source = replay_tree([replay_node("small", 0, 3)])
-        source["evidence"]["exposure"]["evaluated_requests"] = 90
-        result = allocator.select(source, state(), mode("EXPLORE"))
-        self.assertEqual(result["candidates"][0]["delivery_direction"], "unknown")
-        self.assertIsNone(result["direction_bias"])
+        for missing in ({"evaluated_requests": 90}, {"scope": {"requests": 101}}):
+            source = replay_tree([replay_node("small", 0, 3)])
+            source["evidence"]["exposure"].update(missing)
+            result = allocator.select(source, state(), mode("EXPLORE"))
+            self.assertEqual(result["candidates"][0]["delivery_direction"], "unknown")
+            self.assertIsNone(result["direction_bias"])
+
+    def test_explore_spreads_equal_unmeasured_interventions(self):
+        nodes = [replay_node(str(n), n) for n in (1, 2, 18, 29, 50)]
+        nodes.append(replay_node("another-small", 1))
+        source = replay_tree(nodes)
+        first = allocator.select(source, state(), mode("EXPLORE"))
+        self.assertEqual(first["selected"]["class_id"], "18")
+        self.assertEqual(first["candidates"][0]["timing_evidence"], "unpaired")
+        nodes[2]["n"] = 1
+        second = allocator.select(source, state(), mode("EXPLORE"))
+        self.assertEqual(second["selected"]["class_id"], "50")
+        source["root"]["families"][1]["classes"].reverse()
+        self.assertEqual(
+            second["candidates"],
+            allocator.select(source, state(), mode("EXPLORE"))["candidates"],
+        )
+
+    def test_unpaired_scope_uses_distinct_counts_and_reports_its_basis(self):
+        nodes = [replay_node(str(n), n) for n in (1, 2, 15, 39)]
+        nodes.extend(replay_node(f"extra-{k}", 1) for k in range(4))
+        ranked = allocator.select(replay_tree(nodes), state(), mode("EXPLORE"))
+        self.assertEqual(ranked["selected"]["class_id"], "2")
+        self.assertEqual(
+            ranked["candidates"][0]["exploration_tie"],
+            {"median_changed_deliveries": 2},
+        )
+        # A partial timing pair is not a small, fully observed intervention.
+        nodes[2]["delivery"]["prefix_prior"]["paired_deliveries"] = 1
+        updated = allocator.select(replay_tree(nodes), state(), mode("EXPLORE"))
+        partial = next(x for x in updated["candidates"] if x["class_id"] == "15")
+        self.assertEqual(partial["timing_evidence"], "partial")
+        self.assertNotIn("exploration_tie", partial)
+        self.assertEqual(updated["candidates"][-1]["class_id"], "15")
+
+    def test_exploit_retains_local_order_for_complete_neighbors(self):
+        scored = [
+            {
+                **replay_node(str(n), n),
+                "score": 0.1,
+                "timing_evidence": "unpaired",
+                "partial": False,
+            }
+            for n in (35, 1, 17)
+        ]
+        allocator._rank_candidates(scored, [], explore=False)
+        self.assertEqual([n["class_id"] for n in scored], ["1", "17", "35"])
+        self.assertTrue(all("exploration_tie" not in n for n in scored))
+
+    def test_ties_do_not_reward_missing_evidence_or_override_paired_timings(self):
+        nodes = [replay_node(str(n), n) for n in (1, 2, 3, 4, 50)]
+        nodes[2]["partial"] = True
+        nodes[0]["delivery"]["prefix_prior"].update(
+            paired_deliveries=1, net_prefix_seconds=0.8
+        )
+        result = allocator.select(replay_tree(nodes), state(), mode("EXPLORE"))
+        winner = result["candidates"][0]
+        self.assertEqual(winner["class_id"], "1")
+        self.assertEqual(winner["timing_evidence"], "paired")
+        self.assertEqual(result["candidates"][-1]["class_id"], "3")
 
 
 class AllocatorTest(unittest.TestCase):

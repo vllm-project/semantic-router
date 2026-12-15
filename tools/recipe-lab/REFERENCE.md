@@ -641,6 +641,17 @@ and unknown directions receive no directional discount. Without a packet,
 the configured direction remains a prior. Parameter ordering and pruning
 still use the edit coordinates.
 
+The candidate list also reports `timing_evidence` for the changed deliveries.
+A missing or partial pair does not establish net time saved. For equal PUCT
+scores during `EXPLORE`, unpaired edits with complete replay start near the
+median distinct number of changed deliveries (lower middle for an even
+count). Once studies have been scored, prefer the count farthest from its
+nearest studied count on the current packet. The candidate field
+`exploration_tie` records the median or distance used. Resolve remaining ties by
+smaller count, then class ID. This spreads trials across different sizes
+of intervention without changing the scores or assigning a task reward.
+`EXPLOIT` retains the smaller-intervention tie break.
+
 Inspect `tree` → `evidence.exposure.parent_choice_profile` before tuning a
 choice threshold. For each declared option this reports its probability range,
 unique wins on complete rows and recorded label matches on the parent alone.

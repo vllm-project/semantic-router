@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from statistics import median_low
 
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.search.parameter_space import coordinates, measured_coordinate
@@ -213,6 +214,8 @@ def _partition(
         evidence.get("signal_evidence_sha256") is not None
         and exposure.get("evaluated_requests", 0) > 0
         and exposure.get("evaluated_requests") == exposure.get("rows")
+        and (exposure.get("scope") or {}).get("requests", exposure.get("rows"))
+        == exposure.get("rows")
         and exposure.get("sufficient") is not False
         and not exposure.get("stateful_unknown_requests")
         and not exposure.get("parent_mismatches")
@@ -279,24 +282,22 @@ def _partition(
             "delivery",
             node.get("delivery") if chosen["class_id"] == node["class_id"] else None,
         )
-        observed = _delivery_direction({**node, "delivery": delivery}, complete)
-        candidates.append(
-            {
-                **node,
-                "behavior_class_id": node["class_id"],
-                "class_id": chosen["class_id"],
-                "parameter_key": chosen["parameter_key"],
-                "direction": (
-                    chosen["direction"]
-                    if evidence.get("signal_evidence_sha256") is None
-                    else observed
-                ),
-                "delivery_direction": observed,
-                "config_sha256": chosen["config_sha256"],
-                "proposal": chosen.get("proposal"),
-                "delivery": delivery,
-            }
-        )
+        candidate = {
+            **node,
+            "behavior_class_id": node["class_id"],
+            "class_id": chosen["class_id"],
+            "parameter_key": chosen["parameter_key"],
+            "direction": chosen["direction"],
+            "partial": chosen.get("partial", False)
+            or bool(node.get("unknown_routes") or node.get("unknown_conditions")),
+            "config_sha256": chosen["config_sha256"],
+            "proposal": chosen.get("proposal"),
+            "delivery": delivery,
+        }
+        candidate["delivery_direction"] = _delivery_direction(candidate, complete)
+        if evidence.get("signal_evidence_sha256") is not None:
+            candidate["direction"] = candidate["delivery_direction"]
+        candidates.append(candidate)
     return candidates, excluded
 
 
@@ -393,6 +394,68 @@ def _empty_status(tree, excluded):
     return "exhausted_on_declared_space"
 
 
+def _timing_evidence(node):
+    if node["delivery_direction"] == "unknown":
+        return "unknown"
+    prior = (node.get("delivery") or {}).get("prefix_prior") or {}
+    if not prior.get("changed_deliveries"):
+        return "not_applicable"
+    if prior.get("net_prefix_seconds") is not None:
+        return "paired"
+    return "partial" if prior.get("paired_deliveries") else "unpaired"
+
+
+def _size(node):
+    prior = (node.get("delivery") or {}).get("prefix_prior") or {}
+    return prior.get("changed_deliveries", node.get("changed_requests"))
+
+
+def _rank_candidates(scored, classes, *, explore):
+    """Diversify tied exploration without treating changed deliveries as savings."""
+    tried = {
+        _size(node)
+        for node in classes
+        if node.get("n")
+        and not node.get("parent")
+        and _delivery_direction(node, complete=True) != "unknown"
+        and _size(node)
+    }
+    groups = {}
+    for item in scored:
+        if explore and item["timing_evidence"] == "unpaired":
+            groups.setdefault(item["score"], set()).add(_size(item))
+
+    # Identical sizes from several rules must not skew the initial median.
+    centers = {score: median_low(sizes) for score, sizes in groups.items()}
+
+    for item in scored:
+        sizes = groups.get(item["score"], ())
+        if item["timing_evidence"] != "unpaired" or len(sizes) <= 1:
+            continue
+        if tried:
+            gap = min(abs(_size(item) - seen) for seen in tried)
+            item["exploration_tie"] = {"nearest_studied_gap": gap}
+        else:
+            item["exploration_tie"] = {
+                "median_changed_deliveries": centers[item["score"]]
+            }
+
+    def rank(item):
+        size = _size(item)
+        tie = item.get("exploration_tie", {})
+        if not size or item["partial"]:
+            distance = size = math.inf
+        elif item["timing_evidence"] == "partial":
+            distance = math.inf
+        elif "nearest_studied_gap" in tie:
+            distance = -tie["nearest_studied_gap"]
+        else:
+            distance = abs(size - tie.get("median_changed_deliveries", size))
+        return -item["score"], distance, size, item["class_id"]
+
+    scored.sort(key=rank)
+
+
 def select(tree, state, mode):
     """Return one deterministic allocator receipt."""
     check(mode.get("mode") in ("STOP", "MEASURE", "EXPLORE", "EXPLOIT"), "unknown mode")
@@ -486,6 +549,7 @@ def select(tree, state, mode):
                 "score": score,
                 "delivery": node.get("delivery"),
                 "delivery_direction": node["delivery_direction"],
+                "timing_evidence": _timing_evidence(node),
                 "changed_requests": node.get("changed_requests"),
                 "partial": node.get("partial", False),
                 "eligible": True,
@@ -494,20 +558,7 @@ def select(tree, state, mode):
             }
         )
 
-    def rank(item):
-        # At equal evidence and reward, study the smaller complete intervention first.
-        size = (
-            (item.get("delivery") or {})
-            .get("prefix_prior", {})
-            .get("changed_deliveries", item["changed_requests"])
-        )
-        return (
-            -item["score"],
-            size if size and not item["partial"] else math.inf,
-            item["class_id"],
-        )
-
-    scored.sort(key=rank)
+    _rank_candidates(scored, classes, explore=current == "EXPLORE")
     selected = scored[0] if scored else None
     if insufficient:
         # A packet that does not cover the measured traffic cannot rank
