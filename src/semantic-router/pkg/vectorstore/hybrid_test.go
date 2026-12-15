@@ -276,6 +276,33 @@ func TestFuseScores_RRF(t *testing.T) {
 	}
 }
 
+func TestFuseScores_RRFTies(t *testing.T) {
+	cfg := &HybridSearchConfig{Mode: "rrf", RRFConstant: 10}
+	for _, ids := range [][]string{{"a", "b", "c"}, {"c", "b", "a"}} {
+		scores := make(map[string]float64)
+		for _, id := range ids {
+			scores[id] = 1
+		}
+		scores["c"] = 0.5
+		// Each retriever gives a and b rank 1, leaving c at rank 3.
+		got := FuseScores(scores, scores, scores, cfg)
+		if len(got) != 3 || got[0].ChunkID != "a" || got[1].ChunkID != "b" || got[2].ChunkID != "c" {
+			t.Fatalf("insertion order %v: want a, b, c, got %+v", ids, got)
+		}
+		for i, want := range []float64{3.0 / 11, 3.0 / 11, 3.0 / 13} {
+			if math.Abs(got[i].FinalScore-want) > 1e-12 {
+				t.Fatalf("%s: got %v, want %v", got[i].ChunkID, got[i].FinalScore, want)
+			}
+		}
+	}
+
+	// Opposite rankings tie only after fusion.
+	got := FuseScores(map[string]float64{"b": 2, "a": 1}, map[string]float64{"a": 2, "b": 1}, nil, cfg)
+	if len(got) != 2 || got[0].ChunkID != "a" || got[1].ChunkID != "b" || got[0].FinalScore != got[1].FinalScore {
+		t.Fatalf("want equal scores ordered by ID, got %+v", got)
+	}
+}
+
 func TestFuseScores_DefaultConfig(t *testing.T) {
 	config := &HybridSearchConfig{}
 	config.applyDefaults()
@@ -373,6 +400,40 @@ func TestMemoryBackend_HybridSearch_RRF(t *testing.T) {
 	// c1 should rank first (matches both vector and text)
 	if results[0].Content != "alpha beta gamma" {
 		t.Errorf("expected c1 first in RRF, got %q", results[0].Content)
+	}
+}
+
+func TestHybridSearch_RRFTiesAtCutoff(t *testing.T) {
+	ctx := context.Background()
+	backend := NewMemoryBackend(MemoryBackendConfig{})
+	if err := backend.CreateCollection(ctx, "vs1", 3); err != nil {
+		t.Fatal(err)
+	}
+	vector := []float32{1, 0, 0}
+	chunks := []EmbeddedChunk{
+		{ID: "c", FileID: "f", ChunkIndex: 10, Content: "c", Embedding: vector},
+		{ID: "b", FileID: "f", Content: "b", Embedding: vector},
+		{ID: "a", FileID: "f", Content: "a", Embedding: vector},
+	}
+	if err := backend.InsertChunks(ctx, "vs1", chunks); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &HybridSearchConfig{Mode: "rrf"}
+	// The threshold falls between the contributions of ranks 1 and 2.
+	for range 20 {
+		native, err := backend.HybridSearch(ctx, "vs1", "xyz", vector, 2, 0.0163, nil, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		generic, err := GenericHybridRerank(ctx, backend, "vs1", "xyz", vector, 2, 0.0163, nil, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for path, got := range map[string][]SearchResult{"native": native, "generic": generic} {
+			if len(got) != 2 || got[0].Content != "a" || got[1].Content != "b" {
+				t.Fatalf("%s: want a and b above threshold, got %+v", path, got)
+			}
+		}
 	}
 }
 
