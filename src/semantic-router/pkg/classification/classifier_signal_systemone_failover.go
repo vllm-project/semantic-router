@@ -72,7 +72,7 @@ func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string,
 		ctx = modelservice.Unbundled(ctx)
 	}
 	if !call.rules[0].rule.FullCoverage() {
-		limit, headShare := c.routingViewBudget(deployment)
+		limit, headShare := c.routingViewBudget(deployment, stateTexts(request)...)
 		request = boundedState(request, limit, headShare)
 	}
 	images, imagesLeftOut := c.newestImages(deployment, request.Images)

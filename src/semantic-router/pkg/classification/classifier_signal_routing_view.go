@@ -3,6 +3,7 @@ package classification
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -15,12 +16,13 @@ import (
 // state within the view goes as it is. The guard rules read their whole
 // input instead, in windows (classifier_signal_scan.go).
 //
-// Views and windows are sized in bytes. A configured token budget takes
-// routingViewBytesPerToken bytes a token, about what prose takes; the
-// model's own cap takes one byte a token, since a byte-level tokenizer gives
-// no byte more than one token, so no view or window overruns the model
-// however dense its text (JSON or base64 take far fewer bytes a token than
-// prose).
+// Views and windows are sized in bytes. A window's token budget takes
+// routingViewBytesPerToken bytes a token, about what prose takes. A view's
+// takes the bytes a token of the state it bounds, by the Router's estimate
+// and at most that many, so a view of logs, code or JSON holds its budget of
+// tokens too. The model's own cap takes one byte a token, since a byte-level
+// tokenizer gives no byte more than one token, so no view or window overruns
+// the model however dense its text.
 
 // routingViewReserveTokens is the part of a model's question cap a view or a
 // scan window leaves to the question itself and the model's prompt template.
@@ -37,17 +39,23 @@ const routingViewMarker = "\n\n[... %d tokens omitted ...]\n\n"
 const routingViewSnap = 64
 
 // routingViewBudget is the most bytes a routing question to deployment
-// reads of one state, and the share of them its head takes.
-func (c *Classifier) routingViewBudget(deployment string) (int, float64) {
+// reads of the state whose texts are given, and the share of them its head
+// takes.
+func (c *Classifier) routingViewBudget(deployment string, texts ...string) (int, float64) {
 	tokens, share := c.Config.ModelDeployments[deployment].RoutingViewTokens()
-	return c.budgetBytes(deployment, tokens), share
+	return c.budgetBytesAt(deployment, tokens, bytesPerToken(texts...)), share
 }
 
 // budgetBytes is a budget of tokens as bytes, at most the question cap of
 // deployment's card less the reserve (half the cap for a very small one),
 // counted a byte a token.
 func (c *Classifier) budgetBytes(deployment string, tokens int) int {
-	bytes := tokens * routingViewBytesPerToken
+	return c.budgetBytesAt(deployment, tokens, routingViewBytesPerToken)
+}
+
+// budgetBytesAt is budgetBytes for text of perToken bytes a token.
+func (c *Classifier) budgetBytesAt(deployment string, tokens int, perToken float64) int {
+	bytes := int(float64(tokens) * perToken)
 	card, known := c.deploymentCard(deployment)
 	if !known {
 		return bytes
@@ -68,6 +76,48 @@ func (c *Classifier) deploymentCard(deployment string) (modelservice.ModelCard, 
 		return modelservice.ModelCard{}, false
 	}
 	return c.decisionTaskCard(deployment)
+}
+
+// densitySample is how much of each end of a long text its density is
+// measured on.
+const densitySample = 16 << 10
+
+// bytesPerToken is how many bytes a token of texts takes, by the Router's
+// estimate, between one and routingViewBytesPerToken: prose takes about
+// four, and logs, code and JSON fewer.
+func bytesPerToken(texts ...string) float64 {
+	bytes, units := 0, 0
+	for _, text := range texts {
+		if len(text) > 2*densitySample {
+			bytes += 2 * densitySample
+			units += signalTextUnits(text[:densitySample]) + signalTextUnits(text[len(text)-densitySample:])
+			continue
+		}
+		bytes += len(text)
+		units += signalTextUnits(text)
+	}
+	if units == 0 {
+		return routingViewBytesPerToken
+	}
+	return min(max(4*float64(bytes)/float64(units), 1), routingViewBytesPerToken)
+}
+
+// stateTexts are a request's texts: its state, or its parts.
+func stateTexts(request modelservice.Request) []string {
+	texts := []string{request.State}
+	for _, text := range request.Parts {
+		texts = append(texts, text)
+	}
+	return texts
+}
+
+// sectionTexts are the texts of a text state's sections.
+func sectionTexts(sections []textSection) []string {
+	texts := make([]string, len(sections))
+	for index, section := range sections {
+		texts[index] = section.text
+	}
+	return texts
 }
 
 // stateBytes is the length of a request's text: its state, or its parts.
@@ -165,13 +215,37 @@ func routingView(text string, limit int, headShare float64) string {
 	if len(text) <= limit {
 		return text
 	}
-	// The marker never says more tokens than the text has bytes.
-	keep := max(limit-len(fmt.Sprintf(routingViewMarker, len(text))), 0)
+	// The marker never says more tokens than the text has bytes, besides
+	// those the markers it leaves out say were left out before.
+	keep := max(limit-len(fmt.Sprintf(routingViewMarker, len(text)+markedOmissions(text))), 0)
 	head := int(float64(keep) * min(max(headShare, 0), 1))
 	headEnd := snapBack(text, runeStartBefore(text, head))
 	tailStart := max(snapForward(text, runeStartAfter(text, len(text)-(keep-head))), headEnd)
-	omitted := min(signalTextUnits(text[headEnd:tailStart])/4, len(text))
+	middle := text[headEnd:tailStart]
+	omitted := min(signalTextUnits(middle)/4, len(text)) + markedOmissions(middle)
 	return text[:headEnd] + fmt.Sprintf(routingViewMarker, omitted) + text[tailStart:]
+}
+
+// markedOmissions is the tokens the view markers in text say were left out:
+// a view of a view counts what the first left out too.
+func markedOmissions(text string) int {
+	const open, closing = "[... ", " tokens omitted ...]"
+	total := 0
+	for {
+		at := strings.Index(text, open)
+		if at < 0 {
+			return total
+		}
+		text = text[at+len(open):]
+		end := strings.Index(text, closing)
+		if end < 0 {
+			return total
+		}
+		if count, err := strconv.Atoi(text[:end]); err == nil && count > 0 {
+			total += count
+		}
+		text = text[end+len(closing):]
+	}
 }
 
 // runeStartBefore is index, moved back to the start of the character it

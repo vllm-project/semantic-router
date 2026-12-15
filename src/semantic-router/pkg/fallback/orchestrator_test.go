@@ -690,6 +690,33 @@ func TestPerUserRefusalsLeaveTheSharedBreakerClosed(t *testing.T) {
 	}
 }
 
+// The session failover's retry of the routed model is no candidate's call: a
+// chain allowed one attempt per candidate still falls back after the retry
+// fails, and stops once its other candidate fails too.
+func TestTheRoutedModelsRetrySpendsNoAttempt(t *testing.T) {
+	policy := DefaultEnabledPolicy()
+	policy.MaxAttempts = 2
+	orch := NewOrchestrator(policy, nil)
+	exec := orch.NewExecutionRecord("req", "decision", "routed")
+	fail := func(model string, retry bool) EvaluationResult {
+		return orch.EvaluateAttempt(context.Background(), exec, AttemptOutcome{
+			Model: model, Backend: model, StatusCode: 503, RetrySameModel: retry,
+		}, CommitState{BodyReplayable: true})
+	}
+	if result := fail("routed", false); !result.CanFallback {
+		t.Fatalf("the routed model's failure ended the chain: %+v", result)
+	}
+	if result := fail("routed", true); !result.CanFallback {
+		t.Fatalf("the failed retry ended the chain: %+v", result)
+	}
+	if result := fail("other", false); result.CanFallback || !errors.Is(result.Err, ErrMaxAttemptsExceeded) {
+		t.Fatalf("the other candidate's failure: %+v", result)
+	}
+	if exec.FinalStatus != "max_attempts_exceeded" || len(exec.Attempts) != 3 {
+		t.Fatalf("record = %s with %d attempts", exec.FinalStatus, len(exec.Attempts))
+	}
+}
+
 // A failed answer to a request that moved up its ladder falls back though the
 // policy does not list its status, and a client's cancellation still ends the
 // request.

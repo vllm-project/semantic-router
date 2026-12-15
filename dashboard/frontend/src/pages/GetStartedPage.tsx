@@ -99,6 +99,7 @@ const AGENT_GUIDES: Partial<Record<AgentHarnessId, string>> = {
   claude_code: `${GUIDE_URL}#connect-with-vllm-sr-connect`,
   codex: `${GUIDE_URL}#connect-with-vllm-sr-connect`,
   opencode: `${GUIDE_URL}#opencode`,
+  antigravity: `${GUIDE_URL}#antigravity`,
 }
 const BASE_URL_KEY = 'vsr-get-started-base-url'
 const EASE = [0.16, 1, 0.3, 1] as const
@@ -769,7 +770,10 @@ export default function GetStartedPage() {
   const modelName = selected?.name ?? DEFAULT_PUBLIC_MODEL
   const agentParam = params.get('agent')
   const agent: AgentHarnessId =
-    agentParam === 'codex' || agentParam === 'opencode' || agentParam === 'deepseek_harness'
+    agentParam === 'codex' ||
+    agentParam === 'opencode' ||
+    agentParam === 'deepseek_harness' ||
+    agentParam === 'antigravity'
       ? agentParam
       : 'claude_code'
 
