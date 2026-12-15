@@ -8,6 +8,7 @@ record fingerprint. Conflicts are reported and excluded, never guessed.
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from urllib.parse import quote
 
@@ -297,6 +298,108 @@ def _semantic_edit(parent_recipe, child_recipe):
     )
 
 
+def _outside_target(doc, public):
+    """The document with the edited recipe removed."""
+    recipe = target(doc, public)
+    return {
+        **{key: value for key, value in doc.items() if key != "recipes"},
+        "recipes": [
+            item
+            for item in doc.get("recipes") or []
+            if item.get("name") != recipe["name"]
+        ],
+    }
+
+
+def _with_source(recipe, source, items):
+    result = copy.deepcopy(recipe)
+    result["signals"] = {**(result.get("signals") or {}), source: items}
+    return result
+
+
+def _same_after_signal_revert(parent_recipe, child_recipe, source):
+    """Whether the child differs only in one signal declaration of this source."""
+    parent_signals = (parent_recipe.get("signals") or {}).get(source) or []
+    child_signals = (child_recipe.get("signals") or {}).get(source) or []
+    names = [item.get("name") for item in parent_signals if isinstance(item, dict)]
+    if names != [item.get("name") for item in child_signals if isinstance(item, dict)]:
+        return False
+    return _with_source(
+        parent_recipe, source, copy.deepcopy(parent_signals)
+    ) == _with_source(child_recipe, source, copy.deepcopy(parent_signals))
+
+
+def _same_after_lane_revert(parent_recipe, child_recipe, name, field):
+    parent_lanes = {item["name"]: item for item in parent_recipe.get("decisions") or []}
+    if name not in parent_lanes:
+        return False
+    lanes = []
+    for lane in child_recipe.get("decisions") or []:
+        if lane.get("name") == name:
+            lanes.append({**lane, field: parent_lanes[name].get(field)})
+        else:
+            lanes.append(lane)
+    return {**parent_recipe, "decisions": lanes} == parent_recipe
+
+
+def _without_guard(recipe, signal):
+    """The recipe with one negated conversation guard and signal removed."""
+    result = copy.deepcopy(recipe)
+    result["signals"] = {
+        source: [
+            item
+            for item in (result.get("signals") or {}).get(source) or []
+            if not (isinstance(item, dict) and item.get("name") == signal)
+        ]
+        for source in (result.get("signals") or {})
+    }
+    decisions = []
+    for lane in result.get("decisions") or []:
+        updated = lane
+        rules = lane.get("rules")
+        if isinstance(rules, dict):
+            conditions = [
+                item
+                for item in rules.get("conditions") or []
+                if not (
+                    isinstance(item, dict)
+                    and item.get("operator") == "NOT"
+                    and any(
+                        isinstance(leaf, dict)
+                        and leaf.get("type") == "conversation"
+                        and leaf.get("name") == signal
+                        for leaf in item.get("conditions") or []
+                    )
+                )
+            ]
+            updated = {**lane, "rules": {**rules, "conditions": conditions}}
+        decisions.append(updated)
+    result["decisions"] = decisions
+    return result
+
+
+def _only_inferred_edit(parent_recipe, child_recipe, family, class_id):
+    """Whether the whole recipe diff is exactly the inferred edit."""
+    if family == "trigger":
+        return _same_after_signal_revert(parent_recipe, child_recipe, "conversation")
+    if family == "semantic":
+        return _same_after_signal_revert(parent_recipe, child_recipe, "systemone")
+    if family == "priority":
+        return _same_after_lane_revert(
+            parent_recipe, child_recipe, class_id.split(":")[1], "priority"
+        )
+    if family == "binding":
+        return _same_after_lane_revert(
+            parent_recipe, child_recipe, class_id.split(":")[1], "modelRefs"
+        )
+    if family == "condition":
+        signal = class_id.split(":")[2]
+        return _without_guard(parent_recipe, signal) == _without_guard(
+            child_recipe, signal
+        )
+    return False
+
+
 def _infer_edit(parent_doc, child_doc, public):
     parent_recipe, child_recipe = target(parent_doc, public), target(child_doc, public)
     condition = _condition_edit(parent_recipe, child_recipe)
@@ -317,7 +420,12 @@ def _infer_edit(parent_doc, child_doc, public):
     ]
     if len(edits) != 1:
         return None, "not a single recognized edit"
-    return edits[0][:2], None
+    family, class_id, _decision = edits[0]
+    if _outside_target(parent_doc, public) != _outside_target(child_doc, public):
+        return None, "changes outside the edited recipe"
+    if not _only_inferred_edit(parent_recipe, child_recipe, family, class_id):
+        return None, "changes outside the inferred edit"
+    return (family, class_id), None
 
 
 def _decision(base, candidate, comparison):

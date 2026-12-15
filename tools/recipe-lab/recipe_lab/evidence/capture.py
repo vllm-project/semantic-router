@@ -63,7 +63,12 @@ def run(args):
         from recipe_lab.loop import Ledger  # noqa: PLC0415
         from recipe_lab.search import exposure  # noqa: PLC0415
 
-        scope = exposure.request_scope(Ledger(args.workspace).measure(measurement))
+        measurement_row = Ledger(args.workspace).measure(measurement)
+        check(
+            measurement_row.get("config_sha256") == source,
+            f"measurement {measurement} was recorded under another config",
+        )
+        scope = exposure.request_scope(measurement_row)
         check(scope, f"measurement {measurement} carries no harness request log")
         matched, expected = measurement_coverage(scope, packet["requests"])
         measurement_ratio = matched / expected

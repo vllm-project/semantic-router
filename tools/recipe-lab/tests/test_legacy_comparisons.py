@@ -230,6 +230,26 @@ class LegacyComparisonTest(unittest.TestCase):
         self.assertEqual(studies, [])
         self.assertTrue(report["unmatched"])
 
+    def test_window_plus_positive_condition_removal_is_unmatched(self):
+        base = self.write("base.yaml", doc())
+        mixed = doc(upper=8)
+        mixed["recipes"][0]["decisions"][0]["rules"]["conditions"] = [
+            item
+            for item in mixed["recipes"][0]["decisions"][0]["rules"]["conditions"]
+            if not (
+                isinstance(item, dict)
+                and item.get("type") == "conversation"
+                and item.get("name") == "has_tools"
+            )
+        ]
+        changed = self.write("mixed-positive.yaml", mixed)
+        first = self.measurement("base", base, 10)
+        second = self.measurement("mixed", changed, 8)
+        self.comparison(first, second)
+        studies, report = legacy_comparisons.normalize(self.ledger, second["record_id"])
+        self.assertEqual(studies, [])
+        self.assertTrue(report["unmatched"])
+
     def test_guard_only_edit_keeps_its_declared_signal(self):
         base = self.write("guarded.yaml", doc(with_condition=True))
         plain = self.write(

@@ -105,7 +105,9 @@ class CaptureTest(unittest.TestCase):
                 return_value={"request-1": "task"},
             ),
         ):
-            ledger_class.return_value.measure.return_value = {}
+            ledger_class.return_value.measure.return_value = {
+                "config_sha256": self.args.expect_config_sha256
+            }
             result = self.run_capture([record(), other])
         packet = json.loads(self.output.read_bytes())
         self.assertEqual(
@@ -126,8 +128,25 @@ class CaptureTest(unittest.TestCase):
                 return_value={"request-1": "task", "request-2": "task"},
             ),
         ):
-            ledger_class.return_value.measure.return_value = {}
+            ledger_class.return_value.measure.return_value = {
+                "config_sha256": self.args.expect_config_sha256
+            }
             with self.assertRaisesRegex(ValueError, "packet covers"):
+                self.run_capture([record()])
+        self.assertFalse(self.output.exists())
+
+    def test_measurement_recorded_under_another_config_is_rejected(self):
+        self.args.measurement = "rec-1"
+        self.args.workspace = self.root
+        with (
+            patch("recipe_lab.loop.Ledger") as ledger_class,
+            patch(
+                "recipe_lab.search.exposure.request_scope",
+                return_value={"request-1": "task"},
+            ),
+        ):
+            ledger_class.return_value.measure.return_value = {"config_sha256": "f" * 64}
+            with self.assertRaisesRegex(ValueError, "another config"):
                 self.run_capture([record()])
         self.assertFalse(self.output.exists())
 
