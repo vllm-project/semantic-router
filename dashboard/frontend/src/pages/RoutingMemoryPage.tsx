@@ -478,11 +478,13 @@ function SessionDetail({
               />
             }
           />
-          {turn ? (
+          {turn && selected !== null ? (
             <RoutingMemoryAnatomy
               turn={turn}
+              next={view.turns[selected + 1]}
               scope={view.summary.session_ref}
               harness={view.summary.harness}
+              recordedTurns={view.summary.recorded_turns}
             />
           ) : null}
         </div>
