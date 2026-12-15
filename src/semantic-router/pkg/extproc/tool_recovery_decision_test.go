@@ -29,7 +29,7 @@ recipes:
         - name: observed
           feature: {type: exists, source: {type: completed_tool_call}}
         - name: argument_fix
-          feature: {type: exists, source: {type: tool_argument_repair}}
+          feature: {type: exists, source: {type: invalid_tool_call}}
         - name: test_open
           feature: {type: exists, source: {type: unresolved_test_failure}}
       systemone:
@@ -79,10 +79,10 @@ global:
 		{"task and decision", .9, .9, [][2]string{{"python reproduce.py", "expected 2, got 3"}}, "deep"},
 		{"task but determined operation", .9, .1, [][2]string{{"python reproduce.py", "expected 2, got 3"}}, "fast"},
 		{"decision without defect", .1, .9, [][2]string{{"python reproduce.py", "expected 2, got 2"}}, "fast"},
-		{"known metadata correction", .9, .9, [][2]string{{"python reproduce.py", `Error: invalid arguments: missing required property "description"`}}, "fast"},
+		{"untrusted diagnostic text", .9, .9, [][2]string{{"python reproduce.py", `Error: invalid arguments: missing required property "label"`}}, "deep"},
 		{"native failure supports decision", .1, .9, [][2]string{{"pytest tests/a.py", "1 failed in 0.1s"}}, "deep"},
 		{"unrelated pass preserves failure", .1, .9, [][2]string{{"pytest tests/a.py", "1 failed in 0.1s"}, {"pytest tests/b.py", "1 passed in 0.1s"}}, "deep"},
-		{"matching pass permits recovery", .1, .9, [][2]string{{"pytest tests/a.py", "1 failed in 0.1s"}, {"pytest -q tests/a.py", "1 passed in 0.1s"}}, "fast"},
+		{"matching pass permits recovery", .1, .9, [][2]string{{"pytest tests/a.py", "1 failed in 0.1s"}, {"pytest tests/a.py", "1 passed in 0.1s"}}, "fast"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

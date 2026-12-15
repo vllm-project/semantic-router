@@ -28,17 +28,18 @@ var validConversationSourceTypes = map[string]bool{
 	"failed_test_result":       true,
 	"interrupted_turn":         true,
 	"repeated_instruction":     true,
-	"repeated_tool_read":       true,
+	"tool_failure_event":       true,
+	"repeated_tool_result":     true,
 	"completed_tool_call":      true,
-	"tool_argument_repair":     true,
 	"tool_repair_failure":      true,
 	"tool_failure_recovered":   true,
 	"tool_failure_review":      true,
 	"tool_timeout":             true,
-	"pre_edit_repeated_output": true,
 	"unresolved_test_failure":  true,
 	"recent_tool_error":        true,
 	"tool_evidence_incomplete": true,
+	"repeated_assistant_reply": true,
+	"identical_request_repeat": true,
 }
 
 var validConversationSourceRoles = map[string]bool{

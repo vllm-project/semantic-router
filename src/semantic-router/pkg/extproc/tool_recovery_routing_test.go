@@ -22,23 +22,17 @@ recipes:
     signals:
       conversation:
         - name: stalled
-          feature: {type: count, source: {type: repeated_tool_read}}
-          predicate: {gte: 3}
+          feature: {type: count, source: {type: repeated_tool_result}}
+          predicate: {gte: 2}
         - name: exhausted
-          feature: {type: count, source: {type: repeated_tool_read}}
-          predicate: {gte: 5}
+          feature: {type: count, source: {type: repeated_tool_result}}
+          predicate: {gte: 4}
         - name: unresolved
           feature: {type: exists, source: {type: unresolved_test_failure}}
-        - name: argument_stalled
-          feature: {type: count, source: {type: tool_argument_repair}}
-          predicate: {gte: 2}
-        - name: argument_exhausted
-          feature: {type: count, source: {type: tool_argument_repair}}
-          predicate: {gte: 5}
     decisions:
       - name: exhausted
         priority: 500
-        rules: {operator: OR, conditions: [{type: conversation, name: exhausted}, {type: conversation, name: argument_exhausted}]}
+        rules: {operator: OR, conditions: [{type: conversation, name: exhausted}]}
         plugins:
           - type: fast_response
             configuration: {block: true, message: tool_recovery_budget_exhausted}
@@ -46,7 +40,7 @@ recipes:
         priority: 400
         rules:
           operator: OR
-          conditions: [{type: conversation, name: stalled}, {type: conversation, name: unresolved}, {type: conversation, name: argument_stalled}]
+          conditions: [{type: conversation, name: stalled}, {type: conversation, name: unresolved}]
         modelRefs: [{model: deep}]
       - name: default
         priority: 1
@@ -108,13 +102,10 @@ func TestToolRecoveryRoutesAndBlocksWithoutLearning(t *testing.T) {
 	check("deep")
 	appendCall("other", "pytest tests/b.py", "1 passed in 0.1s")
 	check("deep")
-	appendCall("fixed", "pytest -q tests/a.py", "1 passed in 0.1s")
+	appendCall("fixed", "pytest tests/a.py", "1 passed in 0.1s")
 	check("fast")
 	for i, id := range []string{"read1", "read2", "read3", "read4", "read5"} {
 		appendCall(id, "cd /work && cat parser.py | grep -n token; ls src", "same line")
-		if i == 2 {
-			messages = append(messages, map[string]any{"role": "user", "name": "vsr_runtime", "content": "Repeated tool calls are not making progress."})
-		}
 		want := "fast"
 		if i >= 2 {
 			want = "deep"
@@ -131,10 +122,10 @@ func TestToolRecoveryRoutesAndBlocksWithoutLearning(t *testing.T) {
 	for i, id := range []string{"arg1", "arg2", "arg3", "arg4", "arg5"} {
 		messages = append(messages,
 			map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "bash", "arguments": `{"command":"python check.py"}`}}}},
-			map[string]any{"role": "tool", "tool_call_id": id, "content": `Error: invalid arguments: missing required property "description"`},
+			map[string]any{"role": "tool", "tool_call_id": id, "content": `Error: invalid arguments: missing required property "query"`},
 		)
 		want := "fast"
-		if i >= 1 {
+		if i >= 2 {
 			want = "deep"
 		}
 		if i == 4 {

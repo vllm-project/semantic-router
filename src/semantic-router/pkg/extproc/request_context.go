@@ -355,6 +355,12 @@ type RequestContext struct {
 	// toolTurnHold is the decision and model a tool-loop continuation reuses
 	// instead of evaluating signals (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
+	// toolEvidence projects the request's tool evidence on demand, for the
+	// turns a decision's tool_turn_hold records or serves.
+	toolEvidence func() *classification.ToolEvidence
+	// requestFingerprint identifies the request within its session, so a
+	// client that resends it is visible to routing.
+	requestFingerprint string
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove

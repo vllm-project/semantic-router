@@ -107,6 +107,7 @@ Choose the smallest shape that expresses the policy clearly:
 | `NOT` | An explicit exclusion or safety guard | [NOT Decisions](./not) |
 | Composite | Nested combinations of `AND`, `OR`, and `NOT` | [Composite Decisions](./composite) |
 | Retention directives | Cache or session side effects after a decision matches | [Retention Directives](./retention) |
+| Tool turn hold | Keeping a decision's model on the tool turns that follow it | [Tool Turn Hold](./tool-turn-hold) |
 
 Add [Algorithm](../algorithm/overview) when `modelRefs` contains more than one candidate, and add [Plugin](../plugin/overview) when the route needs post-selection behavior.
 

@@ -15,10 +15,7 @@ import (
 // The production Plan path must skip inference, not merely ignore its answer.
 func TestLocalToolRecoveryRoutesWithOnDemandInference(t *testing.T) {
 	policy := strings.Replace(toolRecoveryRoutingConfig, "type: unresolved_test_failure", "type: tool_repair_failure", 1)
-	policy = strings.Replace(policy, "    decisions:", `        - name: stale_probe
-          feature: {type: count, source: {type: pre_edit_repeated_output}}
-          predicate: {gte: 2, lt: 4}
-        - name: deadline
+	policy = strings.Replace(policy, "    decisions:", `        - name: deadline
           feature: {type: exists, source: {type: tool_timeout}}
       systemone:
         - name: local_failure
@@ -27,7 +24,7 @@ func TestLocalToolRecoveryRoutesWithOnDemandInference(t *testing.T) {
           question: {type: noul, instructions: "Does this result explicitly report an actual failure?"}
           predicate: {gte: 0.5}
     decisions:`, 1)
-	policy = strings.Replace(policy, "conditions: [{type: conversation, name: stalled},", "on_unknown: no_match\n          conditions: [{type: systemone, name: local_failure}, {type: conversation, name: deadline}, {type: conversation, name: stale_probe}, {type: conversation, name: stalled},", 1)
+	policy = strings.Replace(policy, "conditions: [{type: conversation, name: stalled},", "on_unknown: no_match\n          conditions: [{type: systemone, name: local_failure}, {type: conversation, name: deadline}, {type: conversation, name: stalled},", 1)
 	policy += `global:
   model_catalog:
     deployments:
@@ -40,7 +37,7 @@ func TestLocalToolRecoveryRoutesWithOnDemandInference(t *testing.T) {
 	const failed = "1 failed in 0.1s"
 	const passed = "1 passed in 0.1s"
 	const ambiguous = "suite reports: expected 2, got 3; check failed"
-	const timeout = "[tool execution: first_exit_code=124 exit_code=0 elapsed_ms=2010]"
+	const timeout = "[timed out after 2000ms]"
 	for _, tc := range []struct {
 		name        string
 		operations  [][2]string
@@ -50,16 +47,16 @@ func TestLocalToolRecoveryRoutesWithOnDemandInference(t *testing.T) {
 		calls       int32
 	}{
 		{name: "no observations", want: "fast"},
-		{name: "masked upstream timeout", operations: [][2]string{{"timeout 2 build | head", timeout}}, want: "deep"},
-		{name: "recovered timeout", operations: [][2]string{{"timeout 2 build | head", timeout}, {"timeout 2 build | head", "done"}}, want: "fast"},
-		{name: "stalled trials", operations: [][2]string{{"runtime -e 'a'", "same"}, {"runtime -e 'b'", "same"}}, want: "deep"},
+		{name: "reported deadline", operations: [][2]string{{"timeout 2 build | head", timeout}}, want: "deep"},
+		{name: "no fresh timeout", operations: [][2]string{{"timeout 2 build | head", timeout}, {"timeout 2 build | head", "done"}}, want: "fast"},
+		{name: "different commands", operations: [][2]string{{"runtime -e 'a'", "same"}, {"runtime -e 'b'", "same"}}, want: "fast"},
 		{name: "novel observation", operations: [][2]string{{"runtime -e 'a'", "same"}, {"runtime -e 'b'", "same"}, {"runtime -e 'c'", "different"}}, want: "fast"},
 		{name: "soft limit never blocks", operations: [][2]string{{"runtime -e 'a'", "same"}, {"runtime -e 'b'", "same"}, {"runtime -e 'c'", "same"}, {"runtime -e 'd'", "same"}}, want: "fast"},
 		{name: "first baseline", operations: [][2]string{{"pytest tests/a.py", failed}}, want: "fast"},
-		{name: "failed retry", operations: [][2]string{{"pytest tests/a.py", failed}, {"pytest -q tests/a.py", failed}}, want: "deep"},
+		{name: "failed retry", operations: [][2]string{{"pytest tests/a.py", failed}, {"pytest tests/a.py", failed}}, want: "deep"},
 		{name: "ordinary read after failure", operations: [][2]string{{"pytest tests/a.py", failed}, {"pytest tests/a.py", failed}, {"cat module.py", "implementation"}}, want: "fast"},
-		{name: "verified recovery", operations: [][2]string{{"pytest tests/a.py", failed}, {"pytest -q tests/a.py", passed}}, want: "fast"},
-		{name: "unrelated pass cannot clear", operations: [][2]string{{"pytest tests/a.py", failed}, {"pytest tests/b.py", passed}, {"pytest -q tests/a.py", failed}}, want: "deep"},
+		{name: "verified recovery", operations: [][2]string{{"pytest tests/a.py", failed}, {"pytest tests/a.py", passed}}, want: "fast"},
+		{name: "unrelated pass cannot clear", operations: [][2]string{{"pytest tests/a.py", failed}, {"pytest tests/b.py", passed}, {"pytest tests/a.py", failed}}, want: "deep"},
 		{name: "exact repeated read", operations: [][2]string{{"cat module.py", "same"}, {"cat module.py", "same"}, {"cat module.py", "same"}}, want: "deep"},
 		{name: "single ambiguous baseline", operations: [][2]string{{"python verify.py", ambiguous}}, score: .9, want: "fast"},
 		{name: "local failure", operations: [][2]string{{"python verify.py", ambiguous}, {"python verify.py", ambiguous}}, score: .9, want: "deep", calls: 1},

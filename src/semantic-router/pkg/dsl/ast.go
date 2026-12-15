@@ -150,8 +150,14 @@ type rawDecisionTreeItem struct {
 	Algorithm    *rawAlgoSpec         `parser:"| 'ALGORITHM' @@"`
 	Plugin       *rawPluginRef        `parser:"| 'PLUGIN' @@"`
 	CandidateFor *rawCandidateForDecl `parser:"| @@"`
+	ToolTurnHold *rawToolTurnHold     `parser:"| @@"`
 	Retention    *rawRetentionDecl    `parser:"| @@"`
 	Output       *rawOutputDecl       `parser:"| @@"`
+}
+
+type rawToolTurnHold struct {
+	Pos    lexer.Position
+	Fields []*FieldEntry `parser:"'TOOL_TURN_HOLD' '{' @@* '}'"`
 }
 
 // rawRetentionDecl: RETENTION { fields... }, the decision's retention. The
@@ -195,6 +201,7 @@ type rawRouteItem struct {
 	Description  *string              `parser:"| 'DESCRIPTION' @String"`
 	Action       *rawActionDecl       `parser:"| 'ACTION' @@"`
 	CandidateFor *rawCandidateForDecl `parser:"| @@"`
+	ToolTurnHold *rawToolTurnHold     `parser:"| @@"`
 	Retention    *rawRetentionDecl    `parser:"| @@"`
 	Output       *rawOutputDecl       `parser:"| @@"`
 }
@@ -475,6 +482,8 @@ type RouteDecl struct {
 	Algorithm           *AlgoSpec
 	Plugins             []*PluginRef
 	CandidateIterations []*CandidateIterationDecl
+	ToolTurnHold        *config.DecisionToolTurnHold
+	toolTurnHoldError   string
 	Retention           *RetentionDecl
 	Output              *OutputDecl
 	Pos                 Position

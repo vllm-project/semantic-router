@@ -211,6 +211,14 @@ func (d *decompiler) decompileDecision(dec config.Decision) {
 	d.writeDecisionAlgorithm(dec)
 	d.writeDecisionPlugins(dec)
 	d.decompileRetention(dec.Retention)
+	if hold := dec.ToolTurnHold; hold != nil {
+		d.write("  TOOL_TURN_HOLD {\n")
+		d.write("    steps: %d\n", hold.Steps)
+		if hold.Exit != "" {
+			d.write("    exit: %q\n", hold.Exit)
+		}
+		d.write("  }\n")
+	}
 	d.decompileOutput(dec.Output)
 	d.write("}\n\n")
 }

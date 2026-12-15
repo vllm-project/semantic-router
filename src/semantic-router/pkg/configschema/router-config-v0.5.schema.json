@@ -1936,6 +1936,9 @@
         "session_policy": {
           "$ref": "#/$defs/DecisionSessionPolicy"
         },
+        "tool_turn_hold": {
+          "$ref": "#/$defs/DecisionToolTurnHold"
+        },
         "output": {
           "$ref": "#/$defs/DecisionOutput"
         },
@@ -2426,6 +2429,24 @@
           "enum": [
             "observe",
             "apply"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DecisionToolTurnHold": {
+      "properties": {
+        "steps": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 1
+        },
+        "exit": {
+          "type": "string",
+          "enum": [
+            "failure_clear",
+            "repair"
           ]
         }
       },

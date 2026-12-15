@@ -3,6 +3,7 @@ package classification
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -11,17 +12,21 @@ import (
 // ToolProgress contains observations, not a model preference. It is rebuilt
 // from visible history, so routing does not require learning or session locks.
 type ToolProgress struct {
-	CompletedToolCalls    int  `json:"completed_tool_calls"`
-	ToolArgumentRepair    int  `json:"tool_argument_repair"`
-	RepeatedReadResults   int  `json:"repeated_read_results"`
-	UnresolvedTests       int  `json:"unresolved_tests"`
-	RecentErrors          int  `json:"recent_errors"`
-	Incomplete            bool `json:"incomplete"`
-	RepairFailures        int  `json:"repair_failures"`
-	RecoveredFailures     int  `json:"recovered_failures"`
-	FailureReview         int  `json:"failure_review"`
-	ToolTimeouts          int  `json:"tool_timeouts"`
-	PreEditRepeatedOutput int  `json:"pre_edit_repeated_output"`
+	CompletedToolCalls  int  `json:"completed_tool_calls"`
+	UnresolvedTests     int  `json:"unresolved_tests"`
+	RecentErrors        int  `json:"recent_errors"`
+	Incomplete          bool `json:"incomplete"`
+	RepairFailures      int  `json:"repair_failures"`
+	RecoveredFailures   int  `json:"recovered_failures"`
+	FailureReview       int  `json:"failure_review"`
+	ToolTimeouts        int  `json:"tool_timeouts"`
+	RepeatedToolResults int  `json:"repeated_tool_results"`
+	RepeatedReplies     int  `json:"repeated_replies"`
+	NewTestFailures     int  `json:"new_test_failures"`
+	NewFailures         int  `json:"new_failures"`
+	// BatchKey is an opaque, request-local identity for window de-duplication.
+	BatchKey        string `json:"-"`
+	HasOpenFailures bool   `json:"-"`
 }
 
 func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
@@ -30,9 +35,9 @@ func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
 // conversation source that depends on paired tool results.
 func readsToolProgress(source string) bool {
 	switch source {
-	case "repeated_tool_read", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
-		"completed_tool_call", "tool_argument_repair", "tool_repair_failure", "tool_failure_recovered",
-		"tool_failure_review", "tool_timeout", "pre_edit_repeated_output":
+	case "repeated_tool_result", "repeated_assistant_reply", "tool_failure_event", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
+		"completed_tool_call", "tool_repair_failure", "tool_failure_recovered",
+		"tool_failure_review", "tool_timeout":
 		return true
 	}
 	return false
@@ -50,98 +55,110 @@ func (e *ToolEvidence) MarshalJSON() ([]byte, error) {
 	}{e.progress, e.last(2), e.active, e.task, e.review})
 }
 
-func startsToolEvidenceTurn(msg llmprotocol.Message, calls []*completedCall) bool {
-	if msg.Role != llmprotocol.RoleUser {
-		return false
-	}
-	if isToolRuntimeMessage(msg, calls) {
-		return false
-	}
-	for _, block := range msg.Content {
-		if block.Kind == llmprotocol.ContentToolResult {
-			return false
-		}
-	}
-	return true
+// Include status and the full result, not its possibly truncated display
+// string. Different call IDs are expected on a genuine retry.
+func toolResultKey(item *completedCall) ([sha256.Size]byte, bool) {
+	b, err := json.Marshal([]any{item.operation, item.result.IsError, item.result.Content})
+	return sha256.Sum256(b), err == nil
 }
 
-func projectToolProgress(calls []*completedCall, turn int, evidence *ToolEvidence) ToolProgress {
-	p := ToolProgress{Incomplete: evidence.unpaired}
-	for _, item := range evidence.active {
+func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls []*completedCall) {
+	p := &e.progress
+	p.Incomplete = e.unpaired
+	for _, item := range e.active {
 		switch item.Outcome {
 		case "test_failed":
 			p.UnresolvedTests++
 		case "failed":
 			p.RecentErrors++
 		}
-		p.Incomplete = p.Incomplete || item.incomplete
 	}
-	var previous [sha256.Size]byte
-	var previousArgumentRepair [sha256.Size]byte
-	var probes probeRun
-	lastCompletion := 0
-	var pending bool
-	for _, item := range calls {
-		if item.turn != turn {
-			continue
+	latest := -1
+	for i, msg := range messages {
+		if msg.Role == llmprotocol.RoleAssistant {
+			latest = i
 		}
-		if item.ambiguous || item.result == nil {
-			p.RepeatedReadResults = 0
+	}
+	var previous *completedCall
+	var lastCompletion int
+	// Hash each completed prefix, including the visible instruction. A
+	// compressed, replaced or truncated prefix cannot continue a hold.
+	h := sha256.New()
+	encoder := json.NewEncoder(h)
+	if len(messages) > 0 && messages[0].Role == llmprotocol.RoleUser {
+		if err := encoder.Encode(messages[0]); err != nil {
 			p.Incomplete = true
-			pending = true
+		}
+	}
+	e.batches = make(map[string]bool)
+	for i, item := range calls {
+		if item.ambiguous || item.result == nil {
 			continue
 		}
 		p.CompletedToolCalls++
-		action := describeToolCall(item.call)
-		if knownToolArgumentRepair(item) && item.issued > lastCompletion {
-			if p.ToolArgumentRepair > 0 && action.operation == previousArgumentRepair {
-				p.ToolArgumentRepair++
-			} else {
-				p.ToolArgumentRepair = 1
+		p.Incomplete = p.Incomplete || item.partial
+		// Siblings and overlapping calls do not observe each other's output.
+		parallel := (i+1 < len(calls) && calls[i+1].issued < item.completed) || item.issued < lastCompletion
+		lastCompletion = max(lastCompletion, item.completed)
+		_ = encoder.Encode([]any{item.call.ID, item.resultKey})
+		if i+1 == len(calls) || calls[i+1].batch != item.batch {
+			key := fmt.Sprintf("%x", h.Sum(nil))
+			e.batches[key] = true
+			if item.batch == latest {
+				p.BatchKey = key
 			}
-			previousArgumentRepair = action.operation
-		} else {
-			p.ToolArgumentRepair = 0
 		}
-		text, incomplete := visibleToolResult(item.result)
-		text = strings.TrimSpace(text)
-		probes.observe(item, action, text, incomplete, item.issued > lastCompletion)
-		// Only sequential, completed reads count. Parallel observations,
-		// opaque results, polling and commands that may write cannot establish
-		// a no-progress streak merely by printing the same text.
-		if item.issued <= lastCompletion || incomplete || text == "" ||
-			!readOnlyToolAction(item.call, action) ||
-			terminatedShell.MatchString(text) || strings.Contains(text, "Process running with session ID ") {
-			p.RepeatedReadResults = 0
-			lastCompletion = max(lastCompletion, item.completed)
+		if item.batch == latest {
+			if item.view.Outcome == "test_failed" {
+				p.NewTestFailures++
+			}
+			if item.view.Timeout != nil {
+				p.ToolTimeouts++
+			}
+			if item.failed {
+				p.NewFailures++
+			}
+			if item.recovered {
+				p.RecoveredFailures++
+			}
+			if item.repeated {
+				p.RepairFailures++
+			}
+		}
+		if parallel || item.partial || strings.TrimSpace(item.view.Result) == "" || runsInBackground(item.call.Arguments) {
+			previous = nil
+			p.RepeatedToolResults = 0
 			continue
 		}
-		key := sha256.Sum256(append(action.operation[:], []byte(text)...))
-		if p.RepeatedReadResults == 0 || key != previous {
-			p.RepeatedReadResults = 1
+		if previous != nil && previous.resultKey == item.resultKey {
+			p.RepeatedToolResults++
+			if item.batch == latest && item.review {
+				view := item.view
+				view.Kind = "unclassified_result"
+				text, _ := visibleToolResult(item.result)
+				view.Result = reviewExcerpt(text)
+				e.review = []toolObservation{view}
+			}
 		} else {
-			p.RepeatedReadResults++
+			p.RepeatedToolResults = 0
 		}
-		previous, lastCompletion = key, item.completed
+		previous = item
 	}
-	// An older unfinished call may still be doing work while later reads run.
-	// Those reads alone cannot establish a sequential no-progress episode.
-	if evidence.unpaired || pending {
-		p.RepeatedReadResults = 0
-		p.ToolArgumentRepair = 0
-	} else {
-		p.PreEditRepeatedOutput = probes.count
+	if p.BatchKey == "" || p.Incomplete {
+		p.BatchKey = ""
+		p.RepeatedToolResults, p.RepairFailures, p.RecoveredFailures = 0, 0, 0
 	}
-	return p
+	if !p.Incomplete {
+		p.RepeatedReplies = repeatedReply(messages, p.RepeatedToolResults)
+	}
+	if p.Incomplete || p.NewFailures != 0 || p.RecoveredFailures != 0 {
+		e.review = nil
+	}
+	p.FailureReview = len(e.review)
 }
 
-func readOnlyToolAction(call *llmprotocol.ToolCall, action toolAction) bool {
-	if runsInBackground(call.Arguments) || action.target == "" {
-		return false
-	}
-	switch strings.ToLower(call.Name) {
-	case "read", "read_file":
-		return true
-	}
-	return shellTool(call.Name) && boundedReadSequence(action.command)
+// IncludesBatch checks continuity without retaining any tool arguments or text
+// in session memory.
+func (e *ToolEvidence) IncludesBatch(key string) bool {
+	return e != nil && e.progress.BatchKey != "" && e.batches[key]
 }

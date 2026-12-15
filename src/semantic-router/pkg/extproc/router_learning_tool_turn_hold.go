@@ -37,6 +37,10 @@ type toolTurnHold struct {
 	// the nearest rungs with another model for a step alone on its rung. A
 	// decision without a ladder has all its models on rung 0.
 	rung retentionMove
+	// windowStep and windowLimit are the step this hold serves and its bound
+	// under a decision's tool_turn_hold; both zero under protection.
+	windowStep  int
+	windowLimit int
 }
 
 // holdOn is the decision a tool turn held on step routes by: decision, or a
@@ -216,7 +220,7 @@ func (r *OpenAIRouter) selectHeldCandidate(
 		return nil, selectionMethodHoldDecision, fmt.Errorf("%w: held model %q cannot serve this tool turn", selection.ErrNoEligibleCandidates, hold.candidate.Model)
 	}
 	selected, err := r.selectPinnedCandidate(filtered, *listed, "router_learning protection: tool turn holds its decision", ctx,
-		routerLearningActionHoldDecision, toolTurnHoldReason)
+		routerLearningActionHoldDecision, hold.windowHoldReason())
 	if err == nil {
 		ctx.ladderMove = headers.LadderMoveHold
 	}

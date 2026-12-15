@@ -332,3 +332,17 @@ func isSignalTypeUsed(usedSignals map[string]bool, signalType string) bool {
 	}
 	return false
 }
+
+// ReadsRequestRepeats gates the session lookup and full request hash.
+// Declaring an unused signal must not add these costs to every request.
+func (c *Classifier) ReadsRequestRepeats() bool {
+	if c == nil || c.Config == nil {
+		return false
+	}
+	for _, rule := range c.Config.ConversationRules {
+		if rule.Feature.Source.Type == "identical_request_repeat" && signalRuleUsed(c.getUsedSignals(), config.SignalTypeConversation, rule.Name) {
+			return true
+		}
+	}
+	return false
+}

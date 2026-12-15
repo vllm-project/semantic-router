@@ -33,18 +33,20 @@ func stageAgenticSessionDecision(
 		previousModel = selCtx.AgenticSession.PreviousModel
 	}
 	ctx.pendingSessionDecision = &sessiontelemetry.SessionDecisionParams{
-		SessionID:         selectionSessionStateKey(selCtx),
-		UserID:            selCtx.UserID,
-		PreviousModel:     previousModel,
-		SelectedModel:     selectedModelRef.Model,
-		SelectedCandidate: (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
-		DecisionName:      selectionDecisionStateKey(selCtx),
-		TurnIndex:         ctx.TurnIndex,
-		DecisionTurn:      replayUserTurnIndex(ctx) + 1,
-		ActiveToolLoop:    activeToolLoop,
-		UserTurn:          !activeToolLoop,
-		Released:          released,
-		Policy:            policy,
+		SessionID:          selectionSessionStateKey(selCtx),
+		UserID:             selCtx.UserID,
+		PreviousModel:      previousModel,
+		SelectedModel:      selectedModelRef.Model,
+		SelectedCandidate:  (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
+		DecisionName:       selectionDecisionStateKey(selCtx),
+		TurnIndex:          ctx.TurnIndex,
+		DecisionTurn:       replayUserTurnIndex(ctx) + 1,
+		ActiveToolLoop:     activeToolLoop,
+		UserTurn:           !activeToolLoop,
+		Released:           released,
+		Policy:             policy,
+		HoldWindow:         stagedToolTurnWindow(selCtx, selectedModelRef, activeToolLoop, ctx),
+		RequestFingerprint: ctx.requestFingerprint,
 	}
 }
 

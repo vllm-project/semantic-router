@@ -30,6 +30,11 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	}
 
 	signalInput := r.prepareSignalEvaluationInput(history)
+	ctx.toolEvidence = history.toolEvidence
+	if explicitToolSession(ctx) && r.classifierForRequest(ctx).ReadsRequestRepeats() {
+		ctx.requestFingerprint = requestFingerprint(ctx.SemanticRequest)
+		signalInput.conversationFacts.IdenticalRequestRepeats = r.identicalRequestRepeats(ctx)
+	}
 	signalInput.conversationFacts.TurnIndex, signalInput.conversationFacts.HistoryTokens = sessionPositionFacts(ctx)
 	compressSignalEvaluationInput(&signalInput, ctx.Routing.SelectedRecipe().SignalsCompression())
 	observePromptCompression(ctx, signalInput.compression.outcome, signalInput.compression.elapsed)
@@ -45,7 +50,12 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 
 	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
-	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
+	hold, held := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates)
+	usesWindow := explicitToolSession(ctx) && hasToolWindow(candidates)
+	if !held && usesWindow {
+		hold, held = r.heldWindowToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates)
+	}
+	if held {
 		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
 		if err != nil {
 			return "", 0, entropy.ReasoningDecision{}, "", err
@@ -55,6 +65,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		}
 	}
 	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
+	if usesWindow {
+		candidates = r.freshToolTurnCandidates(candidates, signalInput.conversationFacts, ctx)
+	}
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr

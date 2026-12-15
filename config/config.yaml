@@ -920,7 +920,7 @@ recipes:
           input:
             recent_tool_calls: 2
             active_tool_failures: true
-            # Preserve early reproductions and recent changes/checks across reads.
+            # Sample early and recent paired calls in this user turn.
             task_tool_calls: 12
             request: false
         # This exclusive input gates inference before dispatch. No eligible
@@ -2385,6 +2385,20 @@ recipes:
         modelRefs:
           - model: omni-image
             use_reasoning: false
+  # An opt-in example. The default recipe has no tool-turn hold.
+  - name: tool-recovery
+    description: Escalate a repeated failure with a short, session-scoped window.
+    signals:
+      conversation:
+        - name: retry_failed
+          feature: {type: exists, source: {type: tool_repair_failure}}
+    decisions:
+      - name: retry_recovery
+        priority: 100
+        rules: {type: conversation, name: retry_failed}
+        modelRefs: [{model: qwen3-32b}]
+        tool_turn_hold: {steps: 2, exit: repair}
+
   - name: privacy-first
     description: Keeps privacy-sensitive traffic on the local default-tier model.
     strategy: confidence

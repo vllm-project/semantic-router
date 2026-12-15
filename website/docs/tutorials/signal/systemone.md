@@ -255,33 +255,18 @@ recipes:
   issue order. The Router pairs each tool's name, target and result by call
   ID, including when parallel calls finish in reverse order. The accepted
   range is 0 to 32. A value of 0 disables this input.
-- `active_tool_failures: true` includes operational errors among the last
-  two completed calls and outstanding test failures visible in the supplied
-  conversation. A successful retry clears the same operation. A passing
-  rerun clears the matching test scope. Reading a file, editing code or
-  passing a different test leaves a failed test outstanding. These
-  inputs use compact excerpts and work with request-stage, non-span
-  questions rendered as parts.
-- `task_tool_calls: 12` adds bounded early executions and recent changes or
-  checks from the current task (0 to 32, default 0). About a third of the
-  slots retain early observations; the rest retain recent ones, in time
-  order. Simple reads/searches do not displace a reproduction. Actual user
-  instructions reset this window; runtime notifications do not. These are
-  observations for the question to compare, not a stored semantic verdict:
-  a clean exit, unrelated pass, or successful edit does not prove the task
-  defect is fixed. This input has the same stage/render restrictions as the
-  paired tool inputs above.
-- `tool_failure_review: true` reads exactly one eligible local repair result:
-  its operation/target and an excerpt around explicit failure markers (up to
-  1,200 bytes, plus truncation markers). SR selects it only after a recognized
-  edit or a sequential repeated report from the same operation, and only if
-  native outcome parsing cannot classify it. Known failures, reads and
-  incomplete/ambiguous batches need no question. This input is exclusive:
-  set `request: false`, leave all other inputs unset, use request-stage
-  non-span questions and `render: parts`. With no eligible result the Router
-  skips inference, including cached-answer reuse. Ask a narrow question such
-  as “Does this result report an actual failure?”, not task difficulty or
-  whole-task recovery. A false/unknown answer never clears a native failure.
+- `active_tool_failures: true` reads errors among the two most recent
+  completed calls and outstanding failed test summaries in this instruction.
+  Only matching positive evidence clears a failure. Use paired inputs with
+  request-stage, non-span questions rendered as parts.
+- `task_tool_calls: 12` samples early and recent paired observations (0 to 32,
+  default 0). About one third of the slots cover early observations. All
+  tools count. A new user instruction resets the window.
+- `tool_failure_review: true` reads one ambiguous result with a repeated
+  operation, repeated output and a local failure hint. The excerpt is bounded
+  to 1,200 bytes plus truncation markers. Set `request: false` and `render: parts`,
+  with no other inputs. Use only request-stage, non-span questions. No
+  eligible result means no model call. The answer cannot clear a known error.
 - `request: false`: leave the current user turn out, so a request-stage rule
   reads only the earlier user turns or the tool results it names, as its
   request. It needs history or a tool input, takes no `previous_turns`

@@ -231,3 +231,18 @@ func TestClassifyIntentForEvalSelectsNothingWithoutRoutingDecisions(t *testing.T
 			response.SelectedModel, response.SelectionStatus)
 	}
 }
+
+func TestToolWindowPreviewReportsUnknownWithoutDispatchHistory(t *testing.T) {
+	cfg := &config.RouterConfig{}
+	cfg.Decisions = []config.Decision{{Name: "hold", ModelRefs: []config.ModelRef{{Model: "expert"}}, ToolTurnHold: &config.DecisionToolTurnHold{Steps: 2}}}
+	classifier, err := classification.NewClassifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = classifier.Close() })
+	svc := NewClassificationService(classifier, cfg)
+	resp, err := svc.ClassifyIntentForEval(t.Context(), IntentRequest{Messages: []IntentMessage{{Role: "user", Content: mustMessageContent(t, "test")}}})
+	if err != nil || resp.SelectionStatus != EvalSelectionUnavailable || resp.SelectedModel != "" || resp.DecisionResult != nil || resp.SelectionProvenance == nil || !resp.SelectionProvenance.StateDependent {
+		t.Fatalf("preview should report missing dispatch history: %+v %v", resp, err)
+	}
+}

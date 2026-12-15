@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 // ToolEvidence is reconstructed from the request. It is never shared between sessions.
 type ToolEvidence struct {
+	batches  map[string]bool
 	calls    []toolObservation
 	active   []toolObservation
 	task     []toolObservation
@@ -30,30 +32,26 @@ func RequestToolEvidence(req *llmprotocol.Request) func() *ToolEvidence {
 }
 
 type completedCall struct {
-	call              *llmprotocol.ToolCall
-	result            *llmprotocol.ToolResult
-	issued, completed int
-	turn              int
-	ambiguous         bool
-	view              toolObservation
-	batch             int
-	failures          []string
-	recoveries        []string
-	successes         []string
+	call                                         *llmprotocol.ToolCall
+	result                                       *llmprotocol.ToolResult
+	issued, completed                            int
+	ambiguous                                    bool
+	view                                         toolObservation
+	batch                                        int
+	operation                                    [sha256.Size]byte
+	resultKey                                    [sha256.Size]byte
+	failed, recovered, repeated, review, partial bool
 }
 
 type toolObservation struct {
-	Kind          string         `json:"kind,omitempty"`
-	Tool          string         `json:"tool"`
-	Operation     string         `json:"operation,omitempty"`
-	Target        string         `json:"target,omitempty"`
-	Result        string         `json:"result,omitempty"`
-	Outcome       string         `json:"outcome,omitempty"`
-	Timeout       *toolTimeout   `json:"timeout,omitempty"`
-	Checks        []toolCheck    `json:"checks,omitempty"`
-	CheckCounts   map[string]int `json:"check_counts,omitempty"`
-	OmittedChecks int            `json:"omitted_checks,omitempty"`
-	incomplete    bool
+	Kind       string       `json:"kind,omitempty"`
+	Tool       string       `json:"tool"`
+	Operation  string       `json:"operation,omitempty"`
+	Target     string       `json:"target,omitempty"`
+	Result     string       `json:"result,omitempty"`
+	Outcome    string       `json:"outcome,omitempty"`
+	Timeout    *toolTimeout `json:"timeout,omitempty"`
+	incomplete bool
 }
 
 func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
@@ -61,25 +59,24 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	byID := make(map[string]*completedCall)
 	var calls, completions []*completedCall
 	position := 0
-	turn := 0
-	for batch, msg := range req.Messages {
-		if startsToolEvidenceTurn(msg, calls) {
-			turn++
-		}
+	// Never associate IDs or carry failures across a new user instruction.
+	messages := currentToolTurn(req.Messages)
+	for batch, msg := range messages {
 		for _, block := range msg.Content {
 			position++
 			switch {
-			case block.Kind == llmprotocol.ContentToolCall && msg.Role == llmprotocol.RoleAssistant && block.ToolCall != nil:
+			case block.Kind == llmprotocol.ContentToolCall && msg.Role == llmprotocol.RoleAssistant:
 				call := block.ToolCall
-				if call.ID == "" {
+				if call == nil || call.ID == "" || call.Name == "" {
 					out.unpaired = true
 					continue
 				}
 				if prev := byID[call.ID]; prev != nil {
-					prev.ambiguous, out.unpaired = true, true
+					prev.ambiguous = true
+					out.unpaired = true
 					continue
 				}
-				item := &completedCall{call: call, issued: position, turn: turn, batch: batch}
+				item := &completedCall{call: call, issued: position, batch: batch}
 				byID[call.ID] = item
 				calls = append(calls, item)
 			case block.Kind == llmprotocol.ContentToolResult && (msg.Role == llmprotocol.RoleTool || msg.Role == llmprotocol.RoleUser):
@@ -93,7 +90,8 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 					continue
 				}
 				if item.result != nil {
-					item.ambiguous, out.unpaired = true, true
+					item.ambiguous = true
+					out.unpaired = true
 					continue
 				}
 				item.result, item.completed = block.ToolResult, position
@@ -102,7 +100,6 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 		}
 	}
 	pending := make(toolFailures)
-	named := make(namedToolFailures)
 	for _, item := range completions {
 		if item.ambiguous {
 			continue
@@ -112,12 +109,17 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 		item.view = toolObservation{
 			Tool: action.name, Target: routingView(action.target, 420, .25),
 			Operation: routingView(action.description, 200, .25), Result: routingView(text, 780, .25),
-			Timeout: observedToolTimeout(item, action, text, incomplete),
+			Timeout: observedToolTimeout(item, text, incomplete),
 		}
 		item.view.incomplete = incomplete || item.view.Target != action.target ||
 			item.view.Result != text || item.view.Operation != action.description
 		pending.observe(req.Trusted.SourceFormat, item, action, text, incomplete)
-		named.observe(req.Trusted.SourceFormat, item, action, text, incomplete)
+		item.operation = action.operation
+		item.partial = incomplete
+		key, ok := toolResultKey(item)
+		item.resultKey = key
+		item.partial = item.partial || !ok
+		item.review = !incomplete && item.view.Outcome == "" && localFailureMarker.MatchString(text)
 	}
 	// Both the recent view and its operational errors follow issue order.
 	// Test failures remain visible through unrelated reads, edits and passes.
@@ -125,6 +127,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	for i := len(calls) - 1; i >= 0; i-- {
 		item := calls[i]
 		if item.result == nil || item.ambiguous {
+			out.unpaired = true
 			continue
 		}
 		completed++
@@ -137,11 +140,29 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	}
 	slices.Reverse(out.calls)
 	slices.Reverse(out.active)
-	out.active = append(out.active, named.active()...)
-	out.task = taskToolObservations(calls, turn)
-	out.progress = projectToolProgress(calls, turn, out)
-	out.projectRecoveryEvents(calls, turn)
+	out.progress.HasOpenFailures = len(pending) > 0
+	out.task = taskToolObservations(calls)
+	out.projectToolProgress(messages, calls)
 	return out
+}
+
+func currentToolTurn(messages []llmprotocol.Message) []llmprotocol.Message {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != llmprotocol.RoleUser {
+			continue
+		}
+		result := false
+		for _, b := range messages[i].Content {
+			if b.Kind == llmprotocol.ContentToolResult {
+				result = true
+				break
+			}
+		}
+		if !result {
+			return messages[i:]
+		}
+	}
+	return messages
 }
 
 func visibleToolResult(result *llmprotocol.ToolResult) (string, bool) {

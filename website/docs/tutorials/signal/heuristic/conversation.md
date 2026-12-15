@@ -83,17 +83,18 @@ recipes:
 | `invalid_tool_call` | — | Counts tool calls in the last assistant message whose arguments miss a required property of the named tool's schema, or are not a JSON object at all. |
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
-| `repeated_tool_read` | — | Length of the current streak of identical completed, sequential read operations and identical nonempty results. Different arguments, results, user instructions, writes, polling, incomplete or parallel calls break the streak. |
-| `completed_tool_call` | — | Completed, unambiguous tool calls since the current task's user instruction. Use this to keep a task description alone from activating an observation-based rule. |
-| `tool_argument_repair` | — | Counts consecutive completed shell calls rejected solely for a missing descriptive label on the same already specified command. A successful retry or different operation resets the streak. Other missing operands, execution failures, parallel and pending calls do not qualify. |
-| `unresolved_test_failure` | — | Test scopes that failed and have not subsequently passed the corresponding verification. Unrelated passes do not clear them. |
-| `tool_repair_failure` | — | New repair failures in the latest tool batch: a sequential repeated failure of the same operation/check, or a test failure after a recognized edit. Old unresolved failures and a first baseline failure do not count. |
-| `tool_timeout` | — | Foreground shell deadlines reported in the latest completed tool batch. A configured time limit, a warning or a kill signal alone does not establish a timeout. |
-| `pre_edit_repeated_output` | — | Consecutive foreground probes returning the same nonempty result before a recognized edit. Different inputs remain distinct operations. |
-| `tool_failure_recovered` | — | Previously failed operations/checks cleared by matching verification in the latest tool batch. This is scoped recovery, not task completion. |
-| `tool_failure_review` | — | Returns 1 when exactly one ambiguous local repair result qualifies for the exclusive System One input of the same name. Otherwise 0. |
-| `recent_tool_error` | — | Unrecovered operation errors among the latest two completed calls. Leaving this window is not proof of recovery. |
-| `tool_evidence_incomplete` | — | Returns 1 for missing or ambiguous call/result pairing, pending calls, or incomplete active-failure evidence. An incomplete history must not be treated as verified success. |
+| `repeated_tool_result` | — | Consecutive repeats after the first completed call with identical tool, arguments, status and nonempty result. Parallel calls do not count. |
+| `repeated_assistant_reply` | — | The latest two assistant replies in this instruction match, including paired results for tool calls. |
+| `identical_request_repeat` | — | Consecutive resends of the same decoded request in an explicit session. Transport retries also count. |
+| `completed_tool_call` | — | Unambiguous completed calls in this user turn. |
+| `tool_failure_event` | — | Failures reported by the latest assistant tool batch. |
+| `tool_repair_failure` | — | Latest failed calls issued after an earlier failure of the same operation. |
+| `tool_timeout` | — | Latest completed results ending in a recognized deadline report, such as `[timed out after 500ms]`. A configured limit does not count. |
+| `tool_failure_recovered` | — | Positive retries of the same failed operation in the latest batch. Test failures require a matching passing summary. |
+| `unresolved_test_failure` | — | Outstanding failed test summaries for distinct operations in this user turn. |
+| `tool_failure_review` | — | One repeated ambiguous result is eligible for local review. |
+| `recent_tool_error` | — | Unrecovered operation errors among the last two completed calls. |
+| `tool_evidence_incomplete` | — | Missing, ambiguous, pending or partially visible tool evidence. |
 | `interrupted_turn` | — | Returns 1 when the user stopped the assistant since it last spoke, as the harness marks it in the conversation. |
 | `repeated_instruction` | — | Returns 1 when the current user instruction repeats the instruction before it. |
 | `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
@@ -102,86 +103,21 @@ recipes:
 To route on images in the request, use an [`input_modality`](./input-modality)
 rule with `modality: image`.
 
-### Recover from repeated reads and return after verification
+### Interpreting tool observations {#recover-from-repeated-reads-and-return-after-verification}
 
-The tool-progress sources reuse the Router's call-ID pairing. They need no
-model inference or session protection. `repeated_tool_read` is a level, not a
-one-request event: after a threshold is crossed, the condition remains true
-while the same read keeps returning the same result. Use a higher-priority
-limit decision with `fast_response.block: true` to stop an exhausted rescue
-with an error, rather than returning a successful canned answer or silently
-dropping back to the cheaper model.
+Use `tool_call_id` to pair each result with its call. A retry needs the same
+tool namespace, kind, name and complete arguments. JSON object key order is
+irrelevant. A changed selector, working directory or page is a different
+operation. A new user instruction resets paired history. Incomplete evidence
+cannot establish a retry streak. Terminal output markers and standard runner
+summaries are client reports and can be quoted in ordinary output.
 
-The detector recognizes explicit `read`/`read_file` tools and a limited set of
-shell reads. These include `cat`, bounded `head` and `tail`, numeric `sed -n`,
-directory listings, simple `grep`/`rg` searches and `pip list`. It accepts
-pipelines and sequences joined by `&&` or `;` only when every stage matches
-the read grammar. A leading `cd dir &&` and simple stderr redirects to
-`/dev/null` or stdout are allowed. A write, an unknown stage, a substitution
-or a continuous follow operation such as `tail -f` breaks the streak.
-Only sequential completed observations count; command descriptions and timeout
-settings are not operation identity, but working directories and environments
-are. Full visible history is required; compaction can hide a streak.
-
-Harness notifications may use the Chat Completions participant name
-`vsr_runtime`. Such a user-role message continues the current task; it does
-not reset tool-progress counts or the task observation window. This name is
-caller-supplied context, not authentication. Unnamed legacy DSH repeat notices
-are recognized only when their exact format, operation and repetition count
-agree with completed identical reads and results. Unknown or quoted notices
-and ordinary user instructions retain the normal reset behavior.
-
-`unresolved_test_failure` is different from `failed_test_result`: it matches
-failures to their verification scope instead of clearing all failures when any
-test run passes. The paired System One inputs `recent_tool_calls` and
-`active_tool_failures` expose the same evidence. Standard test summaries and
-direct Python test loops with an identifiable imported test module are
-supported. Named PASS results clear only matching tests in the same execution
-environment; expected XFail/skip results do not open a new failure and do not
-clear an earlier unexpected failure. Incomplete runs cannot establish recovery.
-Terminal color/bold codes are ignored when parsing summaries and tool evidence.
-Unknown scripts, successful commands and passing unrelated tests do not prove
-the task is repaired. Semantic mismatches still need task-specific evidence.
-
-Use `tool_repair_failure` for a new escalation event instead of routing every
-request with `unresolved_test_failure` to a stronger model. A matching pass
-resets the failed-retry history; an unrelated pass does not. An intervening
-read can return to the normal lane while the failed check remains recorded.
-Events are reconstructed within the current task and describe only the latest
-assistant tool batch. Missing, pending or ambiguously paired calls suppress
-these events; they never establish recovery. Recognized mutations are explicit
-edit/write tools and direct patch commands, not arbitrary shell scripts.
-
-`tool_timeout` accepts a terminal harness deadline marker such as
-`[timed out after 5000ms]` or exit status 124 from a simple leading
-`timeout` command. A downstream filter can hide the first stage's exit
-status. The optional Recipe Lab Bash observer preserves that evidence in
-the corresponding tool result. A shell exit of zero cannot verify a check
-that timed out. A timeout is local to its batch and clears on the next
-ordinary result. It is a routing hint supplied by the caller.
-
-Use `pre_edit_repeated_output` to offer bounded help when varying probe inputs
-produces no new visible output. It covers simple deadline-wrapped programs
-and inline evaluations using `-c`, `-e` or `--eval`. The executable and working
-context must match. A different result, an intervening read or a verified
-check breaks the streak. A recognized edit disables the counter for the
-rest of the visible user turn. A script can still do work without changing
-its output. Use a bounded range such as `{gte: 4, lt: 7}` for routing and
-avoid blocking on this signal.
-
-For results that native parsers cannot classify, `tool_failure_review` selects
-one completed shell result with explicit failure-like wording after a visible
-edit or repeated report from the same operation. It excludes reads, known
-metadata corrections, recognized outcomes and multi-result review batches.
-Its [System One input](../systemone) asks a small local question only when this
-evidence exists. It does not ask the model to judge overall task difficulty,
-choose a backend or certify that a repair is complete.
-
-The opt-in Recipe Lab preparation script
-`tools/recipe-lab/examples/agent-signal-ablation/recovery.py` builds these rules
-from an existing two-backend recipe. It replaces the old strong-lane trigger,
-preserves the parent, leaves session protection disabled, and does not run an
-experiment. See that example's README for preparation and offline replay.
+Two equal results may be normal polling. Use a repeat threshold appropriate
+for the tools and combine it with explicit failure signals where needed.
+A count of two repeats takes three consecutive observations. A retry with
+plain output does not clear a failure. Leaving the recent error window
+does not prove recovery. The Router does not infer workspace edits,
+pipeline state or task progress from command syntax.
 
 ### Session-position example
 

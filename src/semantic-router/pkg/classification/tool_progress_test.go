@@ -2,6 +2,7 @@ package classification
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -18,16 +19,16 @@ func TestToolProgressIsLazyAndDisablesHeldDecisionShortcut(t *testing.T) {
 	read := false
 	facts := RequestFacts{ToolEvidence: func() *ToolEvidence {
 		read = true
-		return &ToolEvidence{progress: ToolProgress{RepeatedReadResults: 9}}
+		return &ToolEvidence{progress: ToolProgress{RepeatedToolResults: 9}}
 	}}
 	c := &Classifier{Config: &config.RouterConfig{}}
-	c.Config.ConversationRules = []config.ConversationRule{{Name: "repeat", Feature: config.ConversationFeature{Type: "count", Source: config.ConversationSource{Type: "repeated_tool_read"}}}}
+	c.Config.ConversationRules = []config.ConversationRule{{Name: "repeat", Feature: config.ConversationFeature{Type: "count", Source: config.ConversationSource{Type: "repeated_tool_result"}}}}
 	c.withToolProgress(ConversationFacts{}, facts, map[string]bool{})
 	if read {
 		t.Fatal("unused progress rule scanned history")
 	}
 	got := c.withToolProgress(ConversationFacts{}, facts, map[string]bool{"conversation:repeat": true})
-	if !read || got.RepeatedReadResults != 9 {
+	if !read || got.RepeatedToolResults != 9 {
 		t.Fatalf("progress missing: %+v", got)
 	}
 	c.Config.Decisions = []config.Decision{{Name: "rescue", Rules: config.RuleCombination{Operator: "AND", Conditions: []config.RuleNode{{Type: "conversation", Name: "repeat"}}}}}
@@ -36,59 +37,82 @@ func TestToolProgressIsLazyAndDisablesHeldDecisionShortcut(t *testing.T) {
 	}
 }
 
-func TestToolProgressRepeatedReadPersistsUntilNewEvidence(t *testing.T) {
+func TestToolProgressPairsFullOperationsAndResults(t *testing.T) {
+	const query = `{"page":1,"query":"书"}`
 	var req llmprotocol.Request
-	const command = "cd /work && sed -n '42,42p' parser.py"
-	for i := 1; i <= 12; i++ {
-		got := progressRun(&req, string(rune('a'+i)), command, "def parse():\n").Progress()
-		if got.RepeatedReadResults != i {
-			t.Fatalf("repeat %d: %+v", i, got)
+	run := func(id, args, result string) ToolProgress {
+		req.Messages = append(req.Messages, evidenceCall(id, "lookup", args), evidenceResult(id, result))
+		return RequestToolEvidence(&req)().Progress()
+	}
+	for i, tc := range []struct {
+		args, result string
+		repeats      int
+	}{
+		{query, "等待", 0},
+		{`{"query": "书", "page": 1}`, "等待", 1},
+		{query, "完成", 0},
+		{`{"page":2,"query":"书"}`, "完成", 0},
+		{query, "完成", 0},
+		{query, "", 0},
+		{query, "", 0},
+	} {
+		got := run(fmt.Sprint(i), tc.args, tc.result)
+		if got.RepeatedToolResults != tc.repeats || got.NewFailures != 0 || got.RepairFailures != 0 {
+			t.Fatalf("case %d: %+v", i, got)
 		}
 	}
-	if got := progressRun(&req, "changed", command, "def parse_v2():\n").Progress(); got.RepeatedReadResults != 1 {
-		t.Fatalf("new evidence did not reset repeat streak: %+v", got)
-	}
-	req.Messages = append(req.Messages, llmprotocol.Message{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "new instruction"}}})
-	if got := progressRun(&req, "new", command, "def parse_v2():\n").Progress(); got.RepeatedReadResults != 1 {
-		t.Fatalf("streak crossed user turn: %+v", got)
+	req.Messages = append(req.Messages, evidenceCall("pending", "lookup", query))
+	if got := run("other", query, "完成"); !got.Incomplete || got.RepeatedToolResults != 0 {
+		t.Fatalf("pending: %+v", got)
 	}
 }
 
-func TestToolProgressDoesNotTreatEditsPollingAndParallelResultsAsStalls(t *testing.T) {
-	for _, command := range []string{"echo done > module.py", "python edit.py", "tail -f output.log", "sleep 1; cat output.log", "sed -n '1p' a.py; touch b", "pytest test_a.py"} {
+func TestToolProgressDoesNotGuessFromCommands(t *testing.T) {
+	for _, cmd := range []string{"x > y", "echo x > y", "sed -i s/a/b/ y", "python /tmp/run.py", "run --test", "edit file"} {
 		var req llmprotocol.Request
-		for i := 1; i <= 12; i++ {
-			progressRun(&req, string(rune('a'+i)), command, "same")
+		progressRun(&req, "before", cmd, "ok")
+		for i := 0; i < 6; i++ {
+			p := progressRun(&req, fmt.Sprint(i), fmt.Sprintf("check %d", i), "1 passed in 0.1s").Progress()
+			if p.RepeatedToolResults != 0 || p.RepairFailures != 0 || p.FailureReview != 0 {
+				t.Fatalf("%q: %+v", cmd, p)
+			}
 		}
-		if got := RequestToolEvidence(&req)().Progress(); got.RepeatedReadResults != 0 {
-			t.Fatalf("%s: %+v", command, got)
-		}
-	}
-	const args = `{"path":"module.py"}`
-	req := &llmprotocol.Request{Messages: []llmprotocol.Message{evidenceCall("a", "read", args), evidenceCall("b", "read", args), evidenceResult("b", "same"), evidenceResult("a", "same")}}
-	if got := RequestToolEvidence(req)().Progress(); got.RepeatedReadResults != 0 {
-		t.Fatalf("parallel results counted as retries: %+v", got)
-	}
-	req.Messages = append(req.Messages, evidenceCall("pending", "read", args))
-	if got := RequestToolEvidence(req)().Progress(); got.RepeatedReadResults != 0 || !got.Incomplete {
-		t.Fatalf("pending call: %+v", got)
-	}
-	for i := range 12 {
-		progressRun(req, string(rune('k'+i)), "cat module.py", "same")
-	}
-	if got := RequestToolEvidence(req)().Progress(); got.RepeatedReadResults != 0 || !got.Incomplete {
-		t.Fatalf("reads ignored an older unfinished call: %+v", got)
 	}
 }
 
-func TestToolProgressTestsRecoverByScope(t *testing.T) {
-	var req llmprotocol.Request
-	progressRun(&req, "a", "pytest tests/a.py", "1 failed in 0.1s")
-	progressRun(&req, "b", "pytest tests/b.py", "1 failed in 0.1s")
-	if got := progressRun(&req, "other", "pytest tests/c.py", "1 passed in 0.1s").Progress(); got.UnresolvedTests != 2 {
-		t.Fatalf("unrelated pass: %+v", got)
+func TestToolProgressDescriptionIsNotProof(t *testing.T) {
+	for _, args := range []string{`{"command":"check"}`, `{"command":"check","description":"retry"}`, `{"command":"check","label":"retry"}`} {
+		req := &llmprotocol.Request{Messages: []llmprotocol.Message{
+			evidenceCall("1", "bash", args), evidenceResult("1", "Error: unavailable"),
+			evidenceCall("2", "bash", args), evidenceResult("2", "pending"),
+		}}
+		p := RequestToolEvidence(req)().Progress()
+		if p.RecoveredFailures != 0 || p.RecentErrors != 1 {
+			t.Fatalf("%s: %+v", args, p)
+		}
 	}
-	if got := progressRun(&req, "retry", "pytest -q tests/a.py", "1 passed in 0.1s").Progress(); got.UnresolvedTests != 1 {
-		t.Fatalf("scoped recovery: %+v", got)
+}
+
+func TestRequestRepeatsOnlyWhenUsed(t *testing.T) {
+	c := &Classifier{Config: &config.RouterConfig{}}
+	c.Config.ConversationRules = []config.ConversationRule{{Name: "resend", Feature: config.ConversationFeature{Type: "exists", Source: config.ConversationSource{Type: "identical_request_repeat"}}}}
+	if c.ReadsRequestRepeats() {
+		t.Fatal("unused signal requested a full request hash")
+	}
+	c.Config.Decisions = []config.Decision{{Name: "detect", Rules: config.RuleNode{Type: "conversation", Name: "resend"}}}
+	if !c.ReadsRequestRepeats() {
+		t.Fatal("missing resend detection")
+	}
+}
+
+func TestToolProgressDoesNotTrustPartialResults(t *testing.T) {
+	var req llmprotocol.Request
+	progressRun(&req, "a", "check", "1 failed in 0.1s")
+	progressRun(&req, "b", "check", "1 passed in 0.1s")
+	result := req.Messages[3].Content[0].ToolResult
+	result.Content = append(result.Content, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Text: "private"})
+	p := RequestToolEvidence(&req)().Progress()
+	if !p.Incomplete || !p.HasOpenFailures || p.RecoveredFailures != 0 || p.UnresolvedTests != 1 {
+		t.Fatalf("partial: %+v", p)
 	}
 }

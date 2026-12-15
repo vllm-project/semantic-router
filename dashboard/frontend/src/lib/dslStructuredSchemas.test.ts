@@ -182,15 +182,18 @@ describe('DSL structured field schemas', () => {
       'failed_test_result',
       'interrupted_turn',
       'repeated_instruction',
-      'repeated_tool_read',
+      'repeated_tool_result',
+      'tool_failure_event',
+      'repeated_assistant_reply',
+      'identical_request_repeat',
       'completed_tool_call',
-      'tool_argument_repair',
       'tool_repair_failure',
       'tool_failure_recovered',
       'tool_failure_review',
       'unresolved_test_failure',
       'recent_tool_error',
       'tool_evidence_incomplete',
+      'tool_timeout',
     ])
     expect(role.options).toContain('non_user')
   })

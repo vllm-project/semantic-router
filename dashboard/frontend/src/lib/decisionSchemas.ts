@@ -373,9 +373,42 @@ const DECISION_DECLARATIVE_OVERRIDES: FieldSchema[] = [
       { key: 'action', label: 'Action', type: 'select', options: ['generate', 'edit'] },
     ],
   },
+  {
+    key: 'tool_turn_hold',
+    label: 'Tool Turn Hold',
+    type: 'object',
+    description:
+      'Keep the decision, and the model it selected, on the tool turns that follow the one it matched, instead of evaluating the signals again.',
+    fields: [
+      {
+        key: 'steps',
+        label: 'Steps',
+        type: 'number',
+        min: 1,
+        max: 32,
+        required: true,
+        description: 'Maximum additional tool turns within this instruction.',
+      },
+      {
+        key: 'exit',
+        label: 'Exit condition',
+        type: 'select',
+        options: ['failure_clear', 'repair'],
+        description: 'Exit when failures clear or when the same operation recovers.',
+      },
+      {
+        key: 'exit',
+        label: 'Exit',
+        type: 'select',
+        options: ['', 'failure_clear', 'repair'],
+        description:
+          'failure_clear ends the hold when the failures clear; repair waits for an edit applied inside it.',
+      },
+    ],
+  },
   { key: 'annotations', label: 'Annotations', type: 'key-value' },
 ]
-const declarativeKeys = new Set(['candidateIterations', 'retention', 'output', 'annotations'])
+const declarativeKeys = new Set(['candidateIterations', 'retention', 'tool_turn_hold', 'output', 'annotations'])
 export const DECISION_DECLARATIVE_SCHEMA = mergeRouterFieldSchemas(
   routerConfigFieldsForRef('#/$defs/Decision').filter((field) => declarativeKeys.has(field.key)),
   DECISION_DECLARATIVE_OVERRIDES,

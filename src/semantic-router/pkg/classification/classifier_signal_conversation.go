@@ -45,6 +45,10 @@ type ConversationFacts struct {
 	// JSON object at all. The client resends the history every turn, so the
 	// count needs no session state and reads the same on every replica.
 	InvalidToolCalls int
+	// IdenticalRequestRepeats counts how many times in a row the session has
+	// received this exact request, so a client that resends a request whose
+	// reply it discarded is visible to routing. It needs session state.
+	IdenticalRequestRepeats int
 	// ToolProgress is populated lazily only for rules that read tool evidence.
 	ToolProgress
 	TurnOutcome
@@ -266,18 +270,22 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.FailedToolResults
 	case "invalid_tool_call":
 		return facts.InvalidToolCalls
+	case "repeated_assistant_reply":
+		return facts.RepeatedReplies
+	case "identical_request_repeat":
+		return facts.IdenticalRequestRepeats
 	case "failed_test_result":
 		return facts.FailedTestRuns
 	case "interrupted_turn":
 		return conversationBoolCount(facts.InterruptedTurn)
 	case "repeated_instruction":
 		return conversationBoolCount(facts.RepeatedInstruction)
-	case "repeated_tool_read":
-		return facts.RepeatedReadResults
+	case "repeated_tool_result":
+		return facts.RepeatedToolResults
+	case "tool_failure_event":
+		return facts.NewFailures
 	case "completed_tool_call":
 		return facts.CompletedToolCalls
-	case "tool_argument_repair":
-		return facts.ToolArgumentRepair
 	case "tool_repair_failure":
 		return facts.RepairFailures
 	case "tool_failure_recovered":
@@ -286,8 +294,6 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.FailureReview
 	case "tool_timeout":
 		return facts.ToolTimeouts
-	case "pre_edit_repeated_output":
-		return facts.PreEditRepeatedOutput
 	case "unresolved_test_failure":
 		return facts.UnresolvedTests
 	case "recent_tool_error":

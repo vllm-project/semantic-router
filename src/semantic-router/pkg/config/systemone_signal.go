@@ -128,8 +128,7 @@ type SystemOneInput struct {
 	ToolResults bool `yaml:"tool_results,omitempty"`
 	// RecentToolCalls adds the last N completed calls with their targets and results.
 	RecentToolCalls int `yaml:"recent_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
-	// TaskToolCalls retains bounded early executions and recent changes/checks
-	// from the current task, across intervening inspections and runtime notices.
+	// TaskToolCalls samples early and recent paired calls in the current user turn.
 	TaskToolCalls int `yaml:"task_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
 	// ActiveToolFailures reads recent operation errors and still-failing test runs.
 	ActiveToolFailures bool `yaml:"active_tool_failures,omitempty"`

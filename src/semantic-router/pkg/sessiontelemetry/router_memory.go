@@ -2,6 +2,7 @@ package sessiontelemetry
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -66,6 +67,27 @@ type RouterSessionSnapshot struct {
 	// them. Zero is unknown.
 	DecisionTurn int `json:"decision_turn,omitempty"`
 
+	// HeldDecisionName is the decision an open tool-turn hold serves,
+	// HeldCandidate the model it holds, HeldSteps the tool turns it has
+	// served, HeldLimit the steps it bounds, and HeldUserTurn the user turn it
+	// belongs to. HeldLimit zero means no hold is open. The state is written
+	// only by the steps a hold serves, so a hold that stops being served keeps
+	// the bound it reached.
+	HeldDecisionName string           `json:"held_decision,omitempty"`
+	HeldCandidate    *config.ModelRef `json:"held_candidate,omitempty"`
+	HeldSteps        int              `json:"held_steps,omitempty"`
+	HeldLimit        int              `json:"held_limit,omitempty"`
+	HeldUserTurn     int              `json:"held_user_turn,omitempty"`
+	// HeldBatch identifies the last completed prefix served by this window.
+	HeldBatch string `json:"held_batch,omitempty"`
+
+	// RequestFingerprint identifies the last request of the session, and
+	// RequestRepeats counts how many times in a row the session has received
+	// it: a client that resends a request whose reply it discarded is visible
+	// to routing through these.
+	RequestFingerprint string `json:"request_fingerprint,omitempty"`
+	RequestRepeats     int    `json:"request_repeats,omitempty"`
+
 	RecentOutcomes []TurnOutcome `json:"recent_outcomes,omitempty"`
 
 	// LastCacheReceipt is the latest response's usage, which prices the
@@ -89,7 +111,25 @@ type SessionDecisionParams struct {
 	UserTurn       bool
 	Released       bool
 	Policy         map[string]interface{}
-	Timestamp      time.Time
+	// HoldWindow opens or advances the session's tool-turn hold; nil leaves
+	// the hold the session already recorded.
+	HoldWindow *SessionHoldWindow
+	// RequestFingerprint identifies the request, so the session can count the
+	// times a client resends it.
+	RequestFingerprint string
+	Timestamp          time.Time
+}
+
+// SessionHoldWindow is the tool-turn hold a request records: the decision and
+// candidate it serves from, the step it serves, and the bound of the hold. A
+// zero step opens the hold. Batch is an opaque prefix digest, never tool text.
+type SessionHoldWindow struct {
+	Decision  string
+	Candidate config.ModelRef
+	Steps     int
+	Limit     int
+	UserTurn  int
+	Batch     string
 }
 
 // SessionUsageParams records response-side usage into router-owned session
@@ -150,6 +190,16 @@ type routerSessionState struct {
 	lastPolicy                map[string]interface{}
 	lastCacheReceipt          *modelpricing.Receipt
 	decisionTurn              int
+
+	heldDecisionName string
+	heldCandidate    *config.ModelRef
+	heldSteps        int
+	heldLimit        int
+	heldUserTurn     int
+	heldBatch        string
+
+	requestFingerprint string
+	requestRepeats     int
 
 	recentOutcomes    []TurnOutcome
 	outcomeWindowSize int
@@ -230,10 +280,53 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	st.activeToolLoop = p.ActiveToolLoop
 	st.lastDecisionName = p.DecisionName
 	st.decisionTurn = p.DecisionTurn
+	recordSessionHoldWindow(st, p.HoldWindow)
+	recordSessionRequestFingerprint(st, p.RequestFingerprint)
 	if p.Policy != nil {
 		st.lastPolicy = clonePolicyMap(p.Policy)
 		st.lastDecisionReason = policyDecisionReason(p.Policy)
 	}
+}
+
+// recordSessionRequestFingerprint counts the requests a client resends: each
+// request that repeats the session's last one increments the run, and any
+// other request starts a new one.
+func recordSessionRequestFingerprint(st *routerSessionState, fingerprint string) {
+	if st == nil || fingerprint == "" {
+		return
+	}
+	if st.requestFingerprint == fingerprint {
+		st.requestRepeats++
+		return
+	}
+	st.requestFingerprint = fingerprint
+	st.requestRepeats = 0
+}
+
+// A completed dispatch outside a hold closes it. Retain its last consumed
+// event so that the same old failure cannot reopen the window.
+func recordSessionHoldWindow(st *routerSessionState, window *SessionHoldWindow) {
+	if st == nil {
+		return
+	}
+	if window == nil {
+		st.heldSteps = st.heldLimit
+		return
+	}
+	if window.Limit <= 0 || window.Decision == "" ||
+		strings.TrimSpace(window.Candidate.Model) == "" {
+		return
+	}
+	if window.Steps > 0 && st.heldLimit > 0 && st.heldUserTurn == window.UserTurn &&
+		window.Steps <= st.heldSteps {
+		return
+	}
+	st.heldDecisionName = window.Decision
+	st.heldCandidate = cloneSessionCandidate(&window.Candidate)
+	st.heldSteps = window.Steps
+	st.heldLimit = window.Limit
+	st.heldUserTurn = window.UserTurn
+	st.heldBatch = window.Batch
 }
 
 // RecordSessionUsage attaches response usage and cost to router-owned session
@@ -370,6 +463,14 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		LastCacheAccountingSource:       st.lastCacheAccountingSource,
 		LastPolicy:                      clonePolicyMap(st.lastPolicy),
 		DecisionTurn:                    st.decisionTurn,
+		HeldDecisionName:                st.heldDecisionName,
+		HeldCandidate:                   cloneSessionCandidate(st.heldCandidate),
+		HeldSteps:                       st.heldSteps,
+		HeldLimit:                       st.heldLimit,
+		HeldUserTurn:                    st.heldUserTurn,
+		HeldBatch:                       st.heldBatch,
+		RequestFingerprint:              st.requestFingerprint,
+		RequestRepeats:                  st.requestRepeats,
 		RecentOutcomes:                  cloneTurnOutcomes(st.recentOutcomes),
 		LastCacheReceipt:                cloneCacheReceipt(st.lastCacheReceipt),
 	}
