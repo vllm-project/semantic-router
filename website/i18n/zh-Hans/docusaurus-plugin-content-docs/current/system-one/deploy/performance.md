@@ -134,13 +134,13 @@ global:
         endpoint: https://decisions.example.com/v1/systemone
         model: example-decision-model
         timeout_ms: 6000
-        routing_view: {max_tokens: 4096}
+        routing_view: {max_tokens: 1024}
         scan_window: {tokens: 4096, overlap: 256}
 ```
 
 | 设置 | 默认值 | 范围 |
 | --- | --- | --- |
-| `routing_view.max_tokens` | 8,192；`provider: systemone` 为 4,096 | 256 到 1,048,576 |
+| `routing_view.max_tokens` | 8,192；`provider: systemone` 为 1,024 | 256 到 1,048,576 |
 | `routing_view.head_share` | 0.25 | 0 到 1 |
 | `scan_window.tokens` | 8,192；`provider: systemone` 为 4,096 | 256 到 1,048,576 |
 | `scan_window.overlap` | 512；`provider: systemone` 为 256 | 0 到小于半个窗口 |
@@ -148,9 +148,9 @@ global:
 | `scan_window.max_tokens` | 模型的验证长度减去 1,024 | `scan_window.tokens` 到 1,048,576 |
 | `scan_window.reread_margin` | 3（低于规则阈值的对数几率） | 0 到 20（为 0 时不重读任何窗口） |
 
-**视图和窗口按字节计算大小。** `max_tokens` 和 `scan_window.tokens` 中的一个 token 按四个字节计算，大约是一个散文 token 所占的字节数，因此默认的 8,192 对应 32 KB 的视图。模型的验证长度（模型卡的 `validated_input_tokens`，没有时为 `max_input_tokens`）减去留给问题的 1,024 个 token，按每个 token 一个字节限制两者，因为字节级分词器不会让一个字节产生多于一个 token。JSON、base64 这类密集文本每个 token 所占的字节远少于散文，同样大小的视图可能包含约三倍的 token，但任何设置都不会让视图或窗口超出模型长度：验证长度为 32,768 个 token 时，两者都不会超过 31,744 字节。
+**视图和窗口按字节计算大小。** 视图的字节数是其输入中 `max_tokens` 个 token 按 Router 估算所占的字节数，每个 token 最多四个字节，大约是一个散文 token 所占的字节数：默认的 8,192 对应 32 KB 的散文视图，日志、代码或 JSON 的视图用更少的字节同样只含 `max_tokens` 个 token。`scan_window.tokens` 中的一个 token 按四个字节计算。模型的验证长度（模型卡的 `validated_input_tokens`，没有时为 `max_input_tokens`）减去留给问题的 1,024 个 token，按每个 token 一个字节限制两者，因为字节级分词器不会让一个字节产生多于一个 token。JSON、base64 这类密集文本每个 token 所占的字节远少于散文，同样大小的窗口可能包含约三倍的 token，但任何设置都不会让视图或窗口超出模型长度：验证长度为 32,768 个 token 时，两者都不会超过 31,744 字节。
 
-**按截止时间设定大小。** 调用应在截止时间之前留有余量地完成：远程 API 的截止时间是规则或部署的 `timeout_ms`，本地模型的截止时间是信号的截止时间（对服务中的请求默认 45 秒，`global.model_catalog.signal_timeout_ms`）。如果一个 API 每秒读取 R 个 token，回答最小的调用需要 T 秒，那么不超过 `(timeout - T) × R` 个 token 的视图能按时得到回答：一个每秒读取 2,000 个 token、最小调用需要 2 秒的 API，在 6 秒超时内约能读取 8,000 个 token，对散文相当于 `max_tokens` 为 8,000；如果消息经常是 JSON 或 base64，则约为 2,700。一次扫描的各个窗口共用截止时间：部署每次读取 `scan_window.max_parallel` 个窗口，先读结尾和开头，因此截止时间到达时已读的窗口就是部分扫描据以判断的窗口。未能按时读到的窗口记为未读，`best_effort` 下规则依据已读窗口做出判断。落后于进度的扫描只有在部署实测的速度表明更大的窗口能按时读完时，才改用更大的窗口读取剩余部分；它们节省的只是每次调用在文本之外的固定开销，因此在单个决策模型上，约一百万 token 的输入可能只读到一部分，`scan_partial` 会如实说明。API 较慢时调低 `scan_window.tokens`；需要完整扫描的输入则调高截止时间；同时处理更多窗口只在模型还有余量合批时才有帮助。
+**按截止时间设定大小。** 调用应在截止时间之前留有余量地完成：远程 API 的截止时间是规则或部署的 `timeout_ms`，本地模型的截止时间是信号的截止时间（对服务中的请求默认 45 秒，`global.model_catalog.signal_timeout_ms`）。如果一个 API 每秒读取 R 个 token，回答最小的调用需要 T 秒，那么不超过 `(timeout - T) × R` 个 token 的视图能按时得到回答：一个每秒读取 2,000 个 token、最小调用需要 2 秒的 API，在 6 秒超时内约能读取 8,000 个 token，相当于 `max_tokens` 为 8,000；如果消息经常是 JSON 或 base64，`scan_window.tokens` 约为 2,700。API 越慢，视图就要越小：实测某个决策模型回答一个短状态约需 0.9 秒，回答 1,700 个 token 的日志视图需要 3.7 秒，所以 `provider: systemone` 的视图默认为 1,024 个 token。一次扫描的各个窗口共用截止时间：部署每次读取 `scan_window.max_parallel` 个窗口，先读结尾和开头，因此截止时间到达时已读的窗口就是部分扫描据以判断的窗口。未能按时读到的窗口记为未读，`best_effort` 下规则依据已读窗口做出判断。落后于进度的扫描只有在部署实测的速度表明更大的窗口能按时读完时，才改用更大的窗口读取剩余部分；它们节省的只是每次调用在文本之外的固定开销，因此在单个决策模型上，约一百万 token 的输入可能只读到一部分，`scan_partial` 会如实说明。API 较慢时调低 `scan_window.tokens`；需要完整扫描的输入则调高截止时间；同时处理更多窗口只在模型还有余量合批时才有帮助。
 
 **覆盖率与失败。** 如果截止时间在所有窗口读完之前到达，且已读窗口都没有决定该规则，由 `on_unscanned` 决定：`best_effort`（默认）根据已读窗口作出判断，`match` 直接匹配（严格模式），`no_match` 不匹配，`unknown` 交给 `on_unknown`。规则的 `min_coverage` 是 0 到 1 之间的比例，默认关闭，它规定 `best_effort` 至少要读多少窗口：低于该比例时规则视为 `unknown`，因此 `jailbreak` 或 `pii` 规则默认匹配，防护会拒绝读得太少的输入。如果一个窗口都没有读到（模型不可用，或没有窗口按时作答），`jailbreak` 和 `pii` 规则按 `on_unknown` 处理，默认匹配（失败即拦截）；`safety` 规则则为未知，由其决策的 `rules.on_unknown` 决定。
 
