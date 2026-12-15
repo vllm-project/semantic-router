@@ -423,9 +423,10 @@ remembers:
   reset, goes once more to the same model and publisher after 250 ms, within
   the request's budget, before any fallback. A retry that answers keeps the
   session where it was routed and starts no cool-down; one that fails falls
-  back as below. The retry is the chain's second attempt, so it counts
-  against the fallback's `max_attempts`. A call that timed out waiting for
-  its answer is not retried.
+  back as below. The retry doesn't count against the fallback's
+  `max_attempts`, which counts candidates, so a retry that fails still leaves
+  the decision's other candidates. A call that timed out waiting for its
+  answer is not retried.
 - **The request's fallback** tries the candidates on another vendor first,
   nearest in rung to the step that failed, then the rest in the decision's
   order. A model's vendor is its card's publisher (`providers.models[].publisher`,
