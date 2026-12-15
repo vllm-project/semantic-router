@@ -16,23 +16,26 @@
   lifecycle: active
   limits:
     context_window_size: 1000000
+    max_output_tokens: 262144
   capabilities:
   - chat
   - reasoning
   - tools
   - vision
+  - video
   - long_context
   modalities:
     input:
     - text
     - image
+    - video
     output:
     - text
   verification:
     authority: MiniMax
     status: claimed
-    verified_at: 2026-12-13
-    source: https://platform.minimax.io/docs/api-reference/text-openai-api
+    verified_at: 2026-12-15
+    source: https://platform.minimax.io/docs/guides/text-models-matrix
   tags:
   - multimodal
   - moe

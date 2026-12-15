@@ -13,7 +13,9 @@
     scenario_count: 4
     sandbox: E2B
   metrics:
-    elo: 1627
+    elo: 1627.05
+    elo_lower: 1616.27
+    elo_upper: 1637.95
   status: available
   observed_at: 2026-12-13
   evidence:
@@ -34,7 +36,9 @@
     sample_count: 3000
     topic_count: 42
   metrics:
-    accuracy: 0.4097
+    accuracy: 0.4096666666666667
+    net_score: 16.4
+    hallucination_rate: 0.4161490683229814
   status: available
   observed_at: 2026-12-13
   evidence:
@@ -104,7 +108,7 @@
     max_steps: 500
     context_compaction: false
   metrics:
-    resolved: 0.561
+    resolved: 0.560606060606061
   status: available
   observed_at: 2026-12-13
   evidence:

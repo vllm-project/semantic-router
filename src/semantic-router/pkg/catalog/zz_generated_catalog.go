@@ -20931,7 +20931,9 @@ const builtInCatalogJSON = `{
       },
       "id": "independent/minimax-m4-max-briefcase@1.1.0",
       "metrics": {
-        "elo": 1627
+        "elo": 1627.05,
+        "elo_lower": 1616.27,
+        "elo_upper": 1637.95
       },
       "model": "minimax/minimax-m4",
       "observed_at": "2026-12-13",
@@ -20959,7 +20961,9 @@ const builtInCatalogJSON = `{
       },
       "id": "independent/minimax-m4-max-omniscience@1.1.0",
       "metrics": {
-        "accuracy": 0.4097
+        "accuracy": 0.4096666666666667,
+        "hallucination_rate": 0.4161490683229814,
+        "net_score": 16.4
       },
       "model": "minimax/minimax-m4",
       "observed_at": "2026-12-13",
@@ -21040,7 +21044,7 @@ const builtInCatalogJSON = `{
       },
       "id": "independent/minimax-m4-max-terminal-bench@4.1.0",
       "metrics": {
-        "resolved": 0.561
+        "resolved": 0.560606060606061
       },
       "model": "minimax/minimax-m4",
       "observed_at": "2026-12-13",
@@ -125595,6 +125599,7 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
+        "video",
         "long_context"
       ],
       "description": "Multimodal reasoning model available through the MiniMax API.",
@@ -125608,12 +125613,14 @@ const builtInCatalogJSON = `{
       "kind": "physical",
       "lifecycle": "active",
       "limits": {
-        "context_window_size": 1000000
+        "context_window_size": 1000000,
+        "max_output_tokens": 262144
       },
       "modalities": {
         "input": [
           "text",
-          "image"
+          "image",
+          "video"
         ],
         "output": [
           "text"
@@ -125635,9 +125642,9 @@ const builtInCatalogJSON = `{
       ],
       "verification": {
         "authority": "MiniMax",
-        "source": "https://platform.minimax.io/docs/api-reference/text-openai-api",
+        "source": "https://platform.minimax.io/docs/guides/text-models-matrix",
         "status": "claimed",
-        "verified_at": "2026-12-13"
+        "verified_at": "2026-12-15"
       }
     },
     {
