@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -37,13 +38,15 @@ func invalidTypeError(path, want, got string, cause error) error {
 	return protocolError
 }
 
-// jsonFieldPath writes encoding/json's dotted field path, which names no array,
-// as the walk does: messages.role becomes messages[].role.
+// jsonFieldPath writes encoding/json's dotted field path as the walk does:
+// messages.role and messages.0.role both become messages[].role.
 func jsonFieldPath(root reflect.Type, dotted string) string {
 	var path strings.Builder
 	shape := dereferenceJSONType(root)
-	for index, name := range strings.Split(dotted, ".") {
-		if index > 0 {
+	parts := strings.Split(dotted, ".")
+	for index := 0; index < len(parts); index++ {
+		name := parts[index]
+		if path.Len() > 0 {
 			path.WriteByte('.')
 		}
 		path.WriteString(name)
@@ -55,6 +58,11 @@ func jsonFieldPath(root reflect.Type, dotted string) string {
 		}
 		for member != nil && (member.Kind() == reflect.Slice || member.Kind() == reflect.Array) && member.Elem().Kind() != reflect.Uint8 {
 			path.WriteString("[]")
+			if index+1 < len(parts) {
+				if _, err := strconv.ParseUint(parts[index+1], 10, 64); err == nil {
+					index++
+				}
+			}
 			member = dereferenceJSONType(member.Elem())
 		}
 		shape = member
