@@ -613,9 +613,12 @@ type ModelRef struct {
 	Reasoning *bool
 	Mode      string
 	Effort    string
-	LoRA      string
-	ParamSize string
-	Weight    float64
+	// Description is the configured reasoning_description: free text the
+	// multi-factor candidate estimates read when describing a candidate.
+	Description string
+	LoRA        string
+	ParamSize   string
+	Weight      float64
 	// Rung is the model's place on the route's ladder (RETENTION move).
 	Rung int
 	Pos  Position

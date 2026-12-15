@@ -299,6 +299,9 @@ func modelRefOptions(mr *config.ModelRef, modelConfig map[string]config.ModelPar
 	if mr.ReasoningMode != "" {
 		opts = append(opts, fmt.Sprintf("mode = %q", mr.ReasoningMode))
 	}
+	if mr.ReasoningDescription != "" {
+		opts = append(opts, fmt.Sprintf("reasoning_description = %q", mr.ReasoningDescription))
+	}
 	if mr.LoRAName != "" {
 		opts = append(opts, fmt.Sprintf("lora = %q", mr.LoRAName))
 	}

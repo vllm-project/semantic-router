@@ -90,6 +90,9 @@ func (c *Compiler) appendModelRef(decision *config.Decision, m *ModelRef) {
 	if m.Mode != "" {
 		ref.ReasoningMode = m.Mode
 	}
+	if m.Description != "" {
+		ref.ReasoningDescription = m.Description
+	}
 	decision.ModelRefs = append(decision.ModelRefs, ref)
 
 	// Populate model_config for route-local model metadata fields.
