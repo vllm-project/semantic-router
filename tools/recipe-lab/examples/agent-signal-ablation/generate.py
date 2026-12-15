@@ -120,18 +120,6 @@ def use_score(recipe, cutoff):
     del condition["label"]
 
 
-def add_stall_rule(recipe):
-    name = "swe_tool_stalled"
-    rules = named(recipe["decisions"], "swe_hard_strong")["rules"]
-    if rules.get("operator") != "OR":
-        raise ValueError("Stall escalation requires the strong OR decision")
-    metadata = recipe["signals"].setdefault("metadata", [])
-    if any(item["name"] == name for item in metadata):
-        raise ValueError("The recipe already declares the stall signal")
-    metadata.append({"name": name, "key": name, "predicate": {"equals": "true"}})
-    rules["conditions"].append({"type": "metadata", "name": name})
-
-
 def variants(
     parent,
     recipe_name,
@@ -140,7 +128,6 @@ def variants(
     score_cut=1.5,
     *,
     score_on_parent=False,
-    stall=False,
 ):
     if not 0 < threshold < 1 or not 0 <= score_cut <= len(LEVELS) - 1:
         raise ValueError("Use a probability in (0, 1) and an expected level in [0, 2]")
@@ -154,8 +141,6 @@ def variants(
     rewrite(signal(fork("phase"), PHASE), ACTION, ACTIONS)
     use_band(fork("deep_band"), threshold)
     use_band(fork("revised_deep_band", "difficulty"), threshold)
-    if stall:
-        add_stall_rule(fork("stall"))
 
     # Reading previous_turns requires the current user text. Capture that effect separately.
     control = fork("request_control")
@@ -213,11 +198,6 @@ def main():
         action="store_true",
         help="Generate a score band using the existing score-capable deployment",
     )
-    parser.add_argument(
-        "--stall",
-        action="store_true",
-        help="Add a separate arm reading swe_tool_stalled request metadata",
-    )
     args = parser.parse_args()
     try:
         original = args.parent.read_bytes()
@@ -229,7 +209,6 @@ def main():
             args.mini_artifact,
             args.score_cut,
             score_on_parent=args.score_on_parent,
-            stall=args.stall,
         )
         args.output.mkdir(mode=0o700)
         for name, arm in arms.items():

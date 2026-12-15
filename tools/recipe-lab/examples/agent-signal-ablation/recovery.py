@@ -12,24 +12,26 @@ def main():
     parser.add_argument("parent", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--recipe")
-    parser.add_argument("--repeat-limit", type=int, default=9)
-    parser.add_argument("--rescue-calls", type=int, default=3)
+    parser.add_argument("--strong-decision", required=True)
+    parser.add_argument("--repeat-limit", type=int, required=True)
     parser.add_argument(
-        "--task-tool-calls",
-        type=int,
-        help="Deprecated; local recovery does not read task history",
+        "--failure-signal", help="Clone this Noul signal for local review"
     )
-    parser.add_argument("--argument-repeat-limit", type=int, default=2)
-    parser.add_argument("--probe-limit", type=int, default=4)
+    parser.add_argument(
+        "--hold-steps", type=int, help="Optional bounded session window"
+    )
+    parser.add_argument(
+        "--hold-exit", choices=("failure_clear", "repair"), default="failure_clear"
+    )
     args = parser.parse_args()
     result = recovery_recipe(
         yaml.safe_load(args.parent.read_text(encoding="utf-8")),
         recipe_name=args.recipe,
         repeat_limit=args.repeat_limit,
-        rescue_calls=args.rescue_calls,
-        task_tool_calls=args.task_tool_calls,
-        argument_repeat_limit=args.argument_repeat_limit,
-        probe_limit=args.probe_limit,
+        strong_decision=args.strong_decision,
+        failure_signal=args.failure_signal,
+        hold_steps=args.hold_steps,
+        hold_exit=args.hold_exit,
     )
     # Deliberately refuse to replace a frozen parent or another prepared recipe.
     with args.output.open("x", encoding="utf-8") as stream:

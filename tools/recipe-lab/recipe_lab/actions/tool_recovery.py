@@ -1,12 +1,10 @@
 """Opt-in recovery recipe using observable tool progress, without model locks."""
 
 import copy
-import warnings
 
 from recipe_lab.core.layout import select_recipe
 
-MIN_TASK_TOOL_CALLS = 2
-MAX_TASK_TOOL_CALLS = 32
+MAX_HOLD_STEPS = 32
 
 FAILURE_QUESTION = (
     "Does this tool result explicitly report an actual execution or check failure? "
@@ -19,169 +17,97 @@ FAILURE_QUESTION = (
 def recovery_recipe(
     source,
     *,
+    strong_decision,
+    repeat_limit,
     recipe_name=None,
-    strong_decision="swe_hard_strong",
-    failure_signal="swe_failure_present",
-    repeat_limit=9,
-    rescue_calls=3,
-    task_tool_calls=None,
-    argument_repeat_limit=2,
-    probe_limit=4,
+    failure_signal=None,
+    hold_steps=None,
+    hold_exit="failure_clear",
 ):
-    """Build a reviewable copy; never deploy it or silently enable learning.
-
-    The budgets bound identical-read and known-argument-error continuations,
-    not all strong calls. A block response is an explicit unsuccessful stop,
-    never a synthetic successful answer. The old single-turn metadata adapter
-    is not needed.
-    """
-    if type(repeat_limit) is not int or repeat_limit <= 1:
-        raise ValueError("repeat_limit must be an integer >= 2")
-    if type(rescue_calls) is not int or rescue_calls < 1:
-        raise ValueError("rescue_calls must be a positive integer")
-    if type(argument_repeat_limit) is not int or argument_repeat_limit <= 1:
-        raise ValueError("argument_repeat_limit must be an integer >= 2")
-    if type(probe_limit) is not int or probe_limit <= 1:
-        raise ValueError("probe_limit must be an integer >= 2")
-    if task_tool_calls is not None:
-        if (
-            type(task_tool_calls) is not int
-            or not MIN_TASK_TOOL_CALLS <= task_tool_calls <= MAX_TASK_TOOL_CALLS
-        ):
-            raise ValueError("task_tool_calls must be an integer within [2, 32]")
-        warnings.warn(
-            "task_tool_calls is deprecated: recovery now reads only a local tool event",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-    doc = copy.deepcopy(source)
-    learning = doc.get("global", {}).get("router", {}).get("learning", {})
-    if learning.get("enabled") and learning.get("protection", {}).get("enabled", True):
-        raise ValueError("tool recovery requires session protection to be disabled")
-    recipe = select_recipe(doc, recipe=recipe_name).get(doc)
-    decisions = recipe["decisions"]
-    strong = _named(decisions, strong_decision)
-    if not strong.get("modelRefs"):
-        raise ValueError("strong decision must admit at least one model")
-    # The example changes the strong lane's trigger. Refuse to jump above a
-    # safety/action decision whose precedence requires an operator decision.
-    for decision in decisions:
-        if decision.get("action") or any(
-            p.get("type") in ("fast_response", "response_guard")
-            for p in decision.get("plugins", [])
-        ):
-            raise ValueError(
-                "review recovery precedence against existing action/guard decisions"
-            )
-    signals = recipe.setdefault("signals", {})
-    failure = _named(signals.get("systemone", []), failure_signal)
-    question = failure.get("question", {})
-    if question.get("type") != "noul":
-        raise ValueError("failure signal must use the existing noul question contract")
-    question["instructions"] = FAILURE_QUESTION
-    for choice in question.get("choices", []):
-        if choice.get("key") == "true":
-            choice["description"] = (
-                "The result reports an actual execution or check failure."
-            )
-        elif choice.get("key") == "false":
-            choice["description"] = (
-                "The excerpt does not establish an actual failure, or only quotes one."
-            )
-    failure["description"] = (
-        "Local classification of an otherwise unclassified repair result."
-    )
-    failure["input"] = {
-        "request": False,
-        "tool_failure_review": True,
-    }
-    conversation = signals.setdefault("conversation", [])
-    for name, source_type, limit in (
-        ("tool_recovery_stalled", "repeated_tool_read", repeat_limit),
-        ("tool_recovery_exhausted", "repeated_tool_read", repeat_limit + rescue_calls),
-        ("tool_recovery_repair_failed", "tool_repair_failure", 1),
-        ("tool_recovery_timeout", "tool_timeout", 1),
-        ("tool_recovery_probe", "pre_edit_repeated_output", probe_limit),
-        ("tool_recovery_review", "tool_failure_review", 1),
-        (
-            "tool_recovery_argument_stalled",
-            "tool_argument_repair",
-            argument_repeat_limit,
-        ),
-        (
-            "tool_recovery_argument_exhausted",
-            "tool_argument_repair",
-            argument_repeat_limit + rescue_calls,
-        ),
+    """Add explicit branches to a named decision without rewriting its parent."""
+    if type(repeat_limit) is not int or repeat_limit < 1:
+        raise ValueError("repeat_limit must be a positive number of repeats")
+    if hold_steps is not None and (
+        type(hold_steps) is not int or not 1 <= hold_steps <= MAX_HOLD_STEPS
     ):
-        if any(s.get("name") == name for s in conversation):
-            raise ValueError(f"recovery signal already exists: {name}")
-        predicate = {"gte": limit}
-        if source_type == "pre_edit_repeated_output":
-            # Equal output across distinct probes is weaker evidence than
-            # repeating an identical read. Offer help without blocking.
-            predicate["lt"] = limit + rescue_calls
+        raise ValueError(f"hold_steps must be within [1, {MAX_HOLD_STEPS}]")
+    if hold_exit not in ("failure_clear", "repair") or (
+        hold_steps is None and hold_exit != "failure_clear"
+    ):
+        raise ValueError("hold_exit requires a valid hold")
+    doc = copy.deepcopy(source)
+    recipe = select_recipe(doc, recipe=recipe_name).get(doc)
+    strong = _named(recipe["decisions"], strong_decision)
+    if (
+        not strong.get("modelRefs")
+        or strong.get("action")
+        or any(
+            plugin.get("type") in ("fast_response", "response_guard")
+            for plugin in strong.get("plugins", [])
+        )
+    ):
+        raise ValueError("choose a model decision without an action or guard")
+    original = strong.get("rules")
+    if not original or not (original.get("conditions") or original.get("type")):
+        raise ValueError("cannot extend a catch-all decision")
+    if strong.get("tool_turn_hold") is not None:
+        raise ValueError("review the existing tool_turn_hold before adding recovery")
+    if hold_steps is not None:
+        learning = doc.get("global", {}).get("router", {}).get("learning", {})
+        if learning.get("enabled") and learning.get("protection", {}).get(
+            "enabled", True
+        ):
+            raise ValueError("review session protection before enabling a hold")
+        strong["tool_turn_hold"] = {"steps": hold_steps, "exit": hold_exit}
+    signals = recipe.setdefault("signals", {})
+    conversation = signals.setdefault("conversation", [])
+    branches = [original]
+    for source_type, minimum in (
+        ("repeated_tool_result", repeat_limit),
+        ("tool_repair_failure", 1),
+        ("tool_timeout", 1),
+    ):
+        name = "recovery_" + source_type
+        if any(rule["name"] == name for rule in conversation):
+            raise ValueError(f"signal already declared: {name}")
         conversation.append(
             {
                 "name": name,
                 "feature": {"type": "count", "source": {"type": source_type}},
-                "predicate": predicate,
+                "predicate": {"gte": minimum},
             }
         )
-    priority = max(d.get("priority", 0) for d in decisions) + 1
-    strong["priority"] = priority
-    strong["description"] = (
-        "Escalate stalls, timeouts and new repair failures. Review only local ambiguity."
-    )
-    strong["rules"] = {
-        "operator": "OR",
-        "on_unknown": "no_match",
-        "conditions": [
-            {"type": "conversation", "name": "tool_recovery_stalled"},
-            {"type": "conversation", "name": "tool_recovery_argument_stalled"},
-            {"type": "conversation", "name": "tool_recovery_repair_failed"},
-            {"type": "conversation", "name": "tool_recovery_timeout"},
-            {"type": "conversation", "name": "tool_recovery_probe"},
-            {
-                "operator": "AND",
-                "conditions": [
-                    {"type": "conversation", "name": "tool_recovery_review"},
-                    {"type": "systemone", "name": failure_signal},
-                ],
-            },
-        ],
-    }
-    decisions.insert(
-        0,
-        {
-            "name": "tool_recovery_budget_exhausted",
-            "priority": priority + 1,
-            "rules": {
-                "operator": "OR",
-                "conditions": [
-                    {"type": "conversation", "name": "tool_recovery_exhausted"},
-                    {
-                        "type": "conversation",
-                        "name": "tool_recovery_argument_exhausted",
-                    },
-                ],
-            },
-            "plugins": [
-                {
-                    "type": "fast_response",
-                    "configuration": {
-                        "block": True,
-                        "message": "tool_recovery_budget_exhausted: repeated tool operations still show no progress",
-                    },
-                }
-            ],
-        },
-    )
+        branches.append({"type": "conversation", "name": name})
+    if failure_signal is not None:
+        questions = signals.get("systemone", [])
+        review = copy.deepcopy(_named(questions, failure_signal))
+        if review.get("question", {}).get("type") != "noul":
+            raise ValueError("failure signal must be a noul question")
+        name = "recovery_local_review"
+        if any(rule["name"] == name for rule in questions):
+            raise ValueError(f"signal already declared: {name}")
+        review.update(
+            name=name,
+            description="Review one repeated ambiguous tool result.",
+            input={"request": False, "tool_failure_review": True},
+            question={"type": "noul", "instructions": FAILURE_QUESTION},
+        )
+        questions.append(review)
+        branches.append({"type": "systemone", "name": name})
+    # The Router accepts on_unknown only at the root. Preserve the parent's
+    # policy when nesting its conditions in the extended rule.
+    policy = original.pop("on_unknown", None)
+    if failure_signal is not None and policy not in (None, "no_match"):
+        raise ValueError("local review requires a no_match root on_unknown policy")
+    root = {"operator": "OR", "conditions": branches}
+    if policy is not None or failure_signal is not None:
+        root["on_unknown"] = policy or "no_match"
+    strong["rules"] = root
     return doc
 
 
 def _named(items, name):
-    matches = [item for item in items if item.get("name") == name]
-    if len(matches) != 1:
-        raise ValueError(f"expected exactly one {name}")
-    return matches[0]
+    found = [item for item in items if item.get("name") == name]
+    if not name or len(found) != 1:
+        raise ValueError(f"expected exactly one entry named {name!r}")
+    return found[0]

@@ -44,7 +44,7 @@ Run each arm separately in an isolated stack. The generator only writes files.
 ## Sweep the two readouts on an existing score-capable deployment
 
 ```sh
-python generate.py parent.yaml private-study --score-on-parent --deep-cut 0.25 --score-cut 1.0 --stall
+python generate.py parent.yaml private-study --score-on-parent --deep-cut 0.25 --score-cut 1.0
 ```
 
 This keeps the parent's deployment, including an external worker. Compare
@@ -62,144 +62,34 @@ a child. A skipped question can produce a default projection of zero.
 `unconfirmed_zero_scores` counts zeros without complete raw SystemOne evidence.
 These rows still participate in route replay but cannot seed cutoffs.
 
-## Test one-turn escalation separately
-
-Install Recipe Lab or put `tools/recipe-lab` on the forwarding process's
-`PYTHONPATH`. For the optional `stall` arm, apply this before serializing
-each outgoing Chat Completions body:
-
-```python
-from recipe_lab.adapters.tool_stall import annotate_chat
-
-payload = annotate_chat(payload)
-```
-
-The adapter owns the metadata key `swe_tool_stalled`. It sets the string
-`"true"` on the next request after nine consecutive matching nonempty Bash
-outputs from at most three distinct commands. It joins calls by ID and
-fires once per uninterrupted streak. Supply the full history. Truncation can
-hide or repeat a trigger. The rule can also match intentional polling.
-Check the selected backend because another rule may already select strong.
-
-Use `python replay_stalls.py session.stdout.jsonl` to screen DSH logs.
-`after_steps` lists completed steps followed by an escalation opportunity.
-Verify markers on the forwarded chat bodies and rerun episodes to measure
-delivery and cost after the first changed response.
-
-## Prepare bounded recovery without session protection
-
-The older `stall` arm above is a one-turn metadata intervention. For sustained
-recovery, use the Router's native evidence and keep the parent immutable:
+## Add optional recovery branches
 
 ```sh
-python recovery.py parent.yaml recovery.yaml --recipe default --repeat-limit 9 --rescue-calls 3
+python recovery.py parent.yaml recovery.yaml --recipe default \
+  --strong-decision swe_hard_strong --repeat-limit 2
 ```
 
-This only writes a new configuration; it does not deploy or evaluate it. The
-selected recipe must have `swe_hard_strong` with backend bindings and the Noul
-question `swe_failure_present`. Existing action/guard decisions require a
-separate precedence review. Session protection must be disabled. No metadata
-adapter is required for this arm.
+The example adds alternatives to the named decision and preserves its
+original rule, priority and models. Two repeats means three consecutive
+completed calls with identical arguments and results. A repeat can be
+legitimate polling. Choose the threshold for your own tools. A repeated
+failure of the same operation or an explicit deadline report also matches.
+The default enables neither a hold nor a budget block.
 
-The prepared strong decision escalates repeated reads, reported shell
-timeouts and new repair failures. `tool_timeout` observes only the latest
-completed batch. A timeout can trigger rescue before the first edit.
-`tool_repair_failure` observes the latest tool batch: a sequential repeat of
-the same failed operation/check, or a test failure after a recognized edit.
-A first baseline failure alone does not qualify. An old unresolved failure
-remains recorded but does not escalate intervening reads. A
-known missing-description repair on an already specified command stays on
-the ordinary lane once. A second consecutive rejection for the same command
-escalates, with three rescue continuations before blocking. These thresholds
-are configured by `--argument-repeat-limit` and `--rescue-calls`; a successful
-retry clears the streak. Other missing operands do not get this exception. The
-old difficulty/implement OR conditions are replaced. Other decisions and
-backend settings are preserved.
+Use `--failure-signal NAME` to clone a Noul deployment for a bounded local
+question. Existing questions keep their original inputs. Use `--hold-steps N`
+only with an explicit session ID. Stateful windows require dispatch history.
+Recipe Lab reports their effect as unknown during stateless replay.
 
-The Router pairs calls and results by ID, tracks failed checks by scope, and
-clears them only after matching verification. XFail/skip and unrelated passes
-cannot erase a failed check. The default lane resumes when no new escalation
-event or stall remains; that routing choice does not certify task completion.
-
-One short Noul question asks only whether an unclassified local result reports
-an actual failure. Its exclusive input is
-`{request: false, tool_failure_review: true}`: one operation and a bounded
-excerpt, with no task instructions or task history. The Router supplies it
-only after an observed edit or a sequential repeated ambiguous report. It
-skips inference entirely for ordinary reads, recognized failures/recoveries,
-known metadata repairs, missing evidence and ambiguous multi-result batches.
-Putting a cheap condition beside a semantic signal in an AND rule alone
-does **not** provide this execution gate. `--task-tool-calls` is deprecated;
-an explicit valid value warns and no longer widens this input.
-
-This policy reacts to observed repair feedback. It cannot predict the first
-difficult design step, recognize every custom shell mutation, or infer a
-semantic defect with no explicit failure evidence. A low probability or model
-error is not verified recovery; `on_unknown: no_match` leaves the ordinary
-lane eligible while native failure/stall conditions remain independent.
-Review missed events and false escalations on recorded prefixes. Fewer strong
-selections or less Vela time alone does not establish task quality or speedup.
-
-### Capture a timeout hidden by a pipeline
-
-A direct harness timeout marker is sufficient. For pipelines such as
-`timeout 5 build | tail -2`, the last command can succeed after the producer
-hits its limit. For fresh, noninteractive Bash 5+ tools, copy
-`observe_timeout.bash` into the disposable work image and set `BASH_ENV` to
-its absolute in-container path in the tool runner's environment. Keep this
-setting identical across compared arms. Use a fresh shell without an existing
-startup hook. Test the observer independently with
-
-```sh
-BASH_ENV="$PWD/observe_timeout.bash" bash -c 'timeout 0.1s sleep 2 | tail -1'
-```
-
-The observer reads the final pipeline's `PIPESTATUS` at shell exit. It leaves
-stdout, the pipeline exit code and `pipefail` unchanged. Only a first-stage
-status of 124 on a leading deadline wrapper adds a stderr line like
-`[tool execution: first_exit_code=124 exit_code=0 elapsed_ms=102]`.
-Keep that trailer in the tool result with its original `tool_call_id`.
-It is visible to the agent and Router. The Router keeps both codes and the
-elapsed time in the paired observation. Status 124 is a timeout convention
-that a child process can also return. Elapsed time alone never establishes
-a timeout. Unsupported command syntax, replaced EXIT traps and stripped
-stderr can hide this evidence. The observer cannot recover missing exit
-codes from old recordings.
-
-### Rescue a stalled probe before the first edit
-
-The default `--probe-limit 4 --rescue-calls 3` routes to the strong lane
-at counts 4, 5 and 6 of `pre_edit_repeated_output`. A single new observation
-breaks the streak. A recognized edit ends this pre-edit policy for the user
-turn. This signal alone never blocks a request or clears a failed check.
-
-Eligible probes are simple foreground programs under `timeout` or inline
-evaluations with `-c`, `-e` or `--eval`. The executable, working context and
-full nonempty output must repeat. Varying arguments remain distinct for
-retry, recovery and exact read detection. An unchanged result is only a
-hint. Scripts that change files internally can escape edit detection and
-new but unhelpful output can keep resetting the counter. Review the
-thresholds on recorded prefixes before using the recipe.
-
-### Repeated read limits
-
-At nine identical sequential reads, the next request escalates. Repeated reads
-continue matching rather than triggering only once. At twelve, the higher
-priority `tool_recovery_budget_exhausted` decision blocks with HTTP 400. This
-bounds three further *identical-read continuations*, not all strong-model
-calls. A changed observation resets this narrow detector; it does not certify
-task completion. Clients must record the block as an unsuccessful task, not
-retry it indefinitely or count it as a model answer.
-
-Harness notifications may mark their user messages with `name: vsr_runtime`.
-They continue the same task and do not reset the detector. Legacy DSH repeat
-notices also continue it when their complete format and operands match the
-actual completed repeated reads. Ordinary user instructions still reset it.
-
-Both thresholds are numeric predicates in the recipe. The existing
-`threshold-search` proposer can edit them with an explicit integer range;
-keep the exhaustion threshold above the escalation threshold. Do not change
-the detector outside the recorded candidate configuration during search.
+Forward ordinary client requests unchanged. Remove any previous proxy
+annotations and shell startup hooks. A test harness can time and grade
+responses but must never supply routing evidence. For a former `repeated_tool_read`
+threshold of three observations, review `repeated_tool_result` with two
+repeats. It covers every tool, including polling. Replace `tool_argument_repair`
+with schema validation (`invalid_tool_call`) only where appropriate. Retire
+`pre_edit_repeated_output`, `post_edit_stalled` and `script_tool_failed`.
+None of these sources proves a file changed. Rebuild old generated recipes
+from their original parent before running another evaluation.
 
 For model-free inspection of recorded prefixes, build the actual Router
 extractor from the Router Go module:

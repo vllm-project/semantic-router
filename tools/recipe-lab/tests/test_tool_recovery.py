@@ -4,7 +4,6 @@ import copy
 
 import pytest
 from recipe_lab.actions.tool_recovery import recovery_recipe
-from recipe_lab.proposers.threshold_search import propose_thresholds
 from recipe_lab.search.rule_replay import select
 
 
@@ -16,7 +15,7 @@ def parent():
                 "signals": {
                     "systemone": [
                         {
-                            "name": "swe_failure_present",
+                            "name": "diagnostic",
                             "question": {"type": "noul"},
                             "input": {"tool_results": True},
                             "predicate": {"gte": 0.5},
@@ -34,7 +33,7 @@ def parent():
                         "modelRefs": [{"model": "fast"}],
                     },
                     {
-                        "name": "swe_hard_strong",
+                        "name": "expert",
                         "priority": 320,
                         "rules": {
                             "operator": "OR",
@@ -49,130 +48,105 @@ def parent():
     }
 
 
-def test_recovery_is_opt_in_and_replaces_the_old_or_gate():
-    source = parent()
-    frozen = copy.deepcopy(source)
-    changed = recovery_recipe(source)
-    assert source == frozen
-    recipe = changed["recipes"][0]
-    hard = next(d for d in recipe["decisions"] if d["name"] == "swe_hard_strong")
-    assert "difficulty" not in str(hard["rules"])
-    assert "tool_results" not in recipe["signals"]["systemone"][0]["input"]
-    assert "learning" not in changed.get("global", {}).get("router", {})
-    for matches, expected in (
-        (["tool_recovery_stalled"], "swe_hard_strong"),
-        (["tool_recovery_argument_stalled"], "swe_hard_strong"),
-        (["tool_recovery_timeout"], "swe_hard_strong"),
-        (["tool_recovery_probe"], "swe_hard_strong"),
-        (["tool_recovery_test_open"], "fast"),
-        (
-            ["tool_recovery_stalled", "tool_recovery_exhausted"],
-            "tool_recovery_budget_exhausted",
-        ),
-        ([], "fast"),
-        (
-            ["tool_recovery_argument_stalled", "tool_recovery_argument_exhausted"],
-            "tool_recovery_budget_exhausted",
-        ),
-    ):
-        row = {"signals": {"conversation": matches, "decision": [], "metadata": []}}
-        assert select(recipe, row, require_decidable=True)["name"] == expected
-    blocked = recipe["decisions"][0]["plugins"][0]["configuration"]
-    assert blocked["block"] is True
+def prepare(doc, **kwargs):
+    return recovery_recipe(doc, strong_decision="expert", repeat_limit=2, **kwargs)
 
 
-def test_only_new_repair_events_can_use_the_local_semantic_answer():
-    recipe = recovery_recipe(parent())["recipes"][0]
-    for conversation, semantic, expected in (
-        ([], ["swe_failure_present"], "fast"),
-        (["tool_recovery_test_open"], ["swe_failure_present"], "fast"),
-        (["tool_recovery_repair_failed"], [], "swe_hard_strong"),
-        (
-            ["tool_recovery_review"],
-            ["swe_failure_present"],
-            "swe_hard_strong",
-        ),
-        (
-            ["tool_recovery_review"],
-            [],
-            "fast",
-        ),
-        (
-            ["tool_recovery_argument_fix"],
-            ["swe_failure_present"],
-            "fast",
-        ),
-        (
-            ["tool_recovery_stalled", "tool_recovery_argument_fix"],
-            [],
-            "swe_hard_strong",
-        ),
-    ):
-        row = {"signals": {"conversation": conversation, "decision": semantic}}
-        assert select(recipe, row, require_decidable=True)["name"] == expected
+def test_recovery_preserves_parent_and_priority():
+    doc = parent()
+    saved = copy.deepcopy(doc)
+    recipe = prepare(doc)["recipes"][0]
+    assert doc == saved
+    before = doc["recipes"][0]
+    assert recipe["signals"]["systemone"] == before["signals"]["systemone"]
+    strong = recipe["decisions"][1]
+    assert "tool_turn_hold" not in strong
+    assert strong["rules"]["conditions"][0] == before["decisions"][1]["rules"]
+    assert strong["priority"] == 320
+    assert recipe["decisions"][0] == before["decisions"][0]
+    assert len(recipe["decisions"]) == len(before["decisions"])
+    source = recipe["signals"]["conversation"][0]
+    assert source["feature"]["source"]["type"] == "repeated_tool_result"
+    assert source["predicate"]["gte"] == 2
+    for repeats, want in [(0, "fast"), (1, "fast"), (2, "expert")]:
+        row = {"signal_values": {"conversation:" + source["name"]: repeats}}
+        assert select(recipe, row)["name"] == want
 
 
-def test_local_question_preserves_deployment_timeout_and_probability_threshold():
-    source = parent()
-    failure = source["recipes"][0]["signals"]["systemone"][0]
-    failure.update(deployment="external", timeout_ms=6000)
-    failure["predicate"] = {"gte": 0.65}
-    with pytest.warns(DeprecationWarning, match="local tool event"):
-        changed = recovery_recipe(source, task_tool_calls=8)
-    questions = changed["recipes"][0]["signals"]["systemone"]
-    assert len(questions) == 1
-    assert all(
-        q["deployment"] == "external" and q["timeout_ms"] == 6000 for q in questions
-    )
-    assert questions[0]["input"] == {"request": False, "tool_failure_review": True}
-    assert questions[0]["predicate"] == {"gte": 0.65}
+def test_local_review_clones_explicit_deployment():
+    doc = parent()
+    original = doc["recipes"][0]["signals"]["systemone"][0]
+    original["deployment"] = "local"
+    signals = prepare(doc, failure_signal="diagnostic")["recipes"][0]["signals"]
+    first, second = signals["systemone"]
+    assert first == original
+    assert second["deployment"] == "local"
+    assert second["predicate"] == original["predicate"]
+    assert second["input"] == {"request": False, "tool_failure_review": True}
+    assert second["name"] != first["name"]
 
 
-def test_thresholds_are_recipe_parameters_not_hidden_adapter_constants():
-    changed = recovery_recipe(
-        parent(), repeat_limit=7, rescue_calls=4, argument_repeat_limit=3, probe_limit=5
-    )
-    signals = {s["name"]: s for s in changed["recipes"][0]["signals"]["conversation"]}
-    assert signals["tool_recovery_stalled"]["predicate"] == {"gte": 7}
-    assert signals["tool_recovery_exhausted"]["predicate"] == {"gte": 11}
-    assert signals["tool_recovery_argument_stalled"]["predicate"] == {"gte": 3}
-    assert signals["tool_recovery_argument_exhausted"]["predicate"] == {"gte": 7}
-    assert signals["tool_recovery_probe"]["predicate"] == {"gte": 5, "lt": 9}
-    assert signals["tool_recovery_probe"]["feature"]["source"]["type"] == (
-        "pre_edit_repeated_output"
-    )
-    candidates = propose_thresholds(
-        changed, "tool_recovery_stalled", [-1, 1], lo=2, hi=10
-    )
-    assert [c.new_value for c in candidates] == [6, 8]
+@pytest.mark.parametrize("policy", ["match", "no_match", "fail_request"])
+def test_unknown_policy_remains_at_the_root(policy):
+    doc = parent()
+    original = doc["recipes"][0]["decisions"][1]["rules"]
+    original["on_unknown"] = policy
+    rules = prepare(doc)["recipes"][0]["decisions"][1]["rules"]
+    assert original["on_unknown"] == rules["on_unknown"] == policy
+    assert all("on_unknown" not in child for child in rules["conditions"])
+    if policy != "no_match":
+        with pytest.raises(ValueError, match="on_unknown"):
+            prepare(doc, failure_signal="diagnostic")
+
+
+def test_optional_review_only_sets_root_unknown_policy():
+    doc = prepare(parent(), failure_signal="diagnostic")
+    root = doc["recipes"][0]["decisions"][1]["rules"]
+    assert root["on_unknown"] == "no_match"
+    assert root["conditions"][-1] == {
+        "type": "systemone",
+        "name": "recovery_local_review",
+    }
+
+
+def test_window_replay_is_unknown_even_for_catch_all():
+    from recipe_lab.search import rule_replay
+
+    before = prepare(parent())["recipes"][0]
+    recipe = prepare(parent(), hold_steps=2)["recipes"][0]
+    row = {"request_id": "a", "signals": {}}
+    assert rule_replay.select_status(recipe, row) == (None, True)
+    with pytest.raises(rule_replay.UndecidableRouteError):
+        rule_replay.signature(before, recipe, [row])
+    report = rule_replay.replay(recipe, [row])
+    assert report["unknown_conditions"] == {"stateful_tool_turn_hold": 1}
+    assert report["rows"][0]["decision"] is None
+    assert report["coverage"] == {"total": 1, "decidable": 0, "unknown": 1}
 
 
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"repeat_limit": 1},
-        {"repeat_limit": True},
-        {"rescue_calls": 0},
-        {"task_tool_calls": True},
-        {"task_tool_calls": 1},
-        {"task_tool_calls": 33},
-        {"argument_repeat_limit": 1},
-        {"argument_repeat_limit": True},
-        {"probe_limit": True},
-        {"probe_limit": 1},
+        {"hold_steps": 0},
+        {"hold_steps": 33},
+        {"hold_exit": "repair"},
+        {"hold_exit": "bad"},
+        {"failure_signal": "missing"},
     ],
 )
-def test_invalid_budgets_are_rejected(kwargs):
+def test_reject_invalid_options(kwargs):
     with pytest.raises(ValueError):
-        recovery_recipe(parent(), **kwargs)
+        prepare(parent(), **kwargs)
 
 
-def test_protection_and_action_precedence_require_explicit_resolution():
-    source = parent()
-    source["global"] = {"router": {"learning": {"enabled": True}}}
-    with pytest.raises(ValueError, match="protection"):
-        recovery_recipe(source)
-    source.pop("global")
-    source["recipes"][0]["decisions"][0]["plugins"] = [{"type": "fast_response"}]
-    with pytest.raises(ValueError, match="precedence"):
-        recovery_recipe(source)
+def test_reject_ambiguous_or_destructive_extension():
+    with pytest.raises(ValueError):
+        prepare(prepare(parent()))
+    with pytest.raises(ValueError):
+        recovery_recipe(parent(), strong_decision="fast", repeat_limit=1)
+    with pytest.raises(ValueError):
+        recovery_recipe(parent(), strong_decision="expert", repeat_limit=0)
+    doc = parent()
+    doc["global"] = {"router": {"learning": {"enabled": True}}}
+    with pytest.raises(ValueError, match="session protection"):
+        prepare(doc, hold_steps=1)
