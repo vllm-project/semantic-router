@@ -480,6 +480,9 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// contentHold is what a stream sends its client before the model's first
+	// content; nil until the stream's first part.
+	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.
 	structuredOutputPass   *structuredOutputPass
