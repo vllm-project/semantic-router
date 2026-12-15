@@ -23510,6 +23510,75 @@
                                     ]
                                   }
                                 }
+                              },
+                              "tool_window": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "action": {
+                                    "type": "string"
+                                  },
+                                  "active": {
+                                    "type": "boolean"
+                                  },
+                                  "batch": {
+                                    "type": "string"
+                                  },
+                                  "committed": {
+                                    "type": "boolean"
+                                  },
+                                  "exit": {
+                                    "type": "string"
+                                  },
+                                  "limit": {
+                                    "type": "integer"
+                                  },
+                                  "origin": {
+                                    "type": "string"
+                                  },
+                                  "previous": {
+                                    "type": "string"
+                                  },
+                                  "sequence": {
+                                    "type": "integer"
+                                  },
+                                  "session": {
+                                    "type": "string"
+                                  },
+                                  "step": {
+                                    "type": "integer"
+                                  },
+                                  "suppressed": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "triggers": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "turn": {
+                                    "type": "integer"
+                                  },
+                                  "version": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "version",
+                                  "sequence",
+                                  "turn",
+                                  "committed",
+                                  "active",
+                                  "action",
+                                  "step",
+                                  "limit"
+                                ]
                               }
                             }
                           },
@@ -31801,6 +31870,75 @@
                               ]
                             }
                           }
+                        },
+                        "tool_window": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string"
+                            },
+                            "active": {
+                              "type": "boolean"
+                            },
+                            "batch": {
+                              "type": "string"
+                            },
+                            "committed": {
+                              "type": "boolean"
+                            },
+                            "exit": {
+                              "type": "string"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "origin": {
+                              "type": "string"
+                            },
+                            "previous": {
+                              "type": "string"
+                            },
+                            "sequence": {
+                              "type": "integer"
+                            },
+                            "session": {
+                              "type": "string"
+                            },
+                            "step": {
+                              "type": "integer"
+                            },
+                            "suppressed": {
+                              "nullable": true,
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "triggers": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "turn": {
+                              "type": "integer"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "sequence",
+                            "turn",
+                            "committed",
+                            "active",
+                            "action",
+                            "step",
+                            "limit"
+                          ]
                         }
                       }
                     },

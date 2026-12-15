@@ -104,6 +104,23 @@ func TestToolWindowAnchorsSurviveSharedStoreRestore(t *testing.T) {
 	if !ok || got.HeldStartBatch != "original" || got.HeldBatch != "latest" || got.HeldSteps != 1 {
 		t.Fatalf("restored window: %+v", got)
 	}
+	// The first write after a read-only preview preserves the window
+	// anchors. Check the next two live dispatches across a shared restore.
+	// The client turn count jumps independently of their ordinal.
+	seq := RecordSessionDecisionWithSequence(SessionDecisionParams{
+		SessionID: "restore", SelectedModel: "worker", TurnIndex: 20,
+	})
+	ResetRouterSessionMemoryForTesting()
+	got, ok = GetRouterSessionSnapshot("restore", time.Now())
+	if !ok || !got.HeldClosed || got.HeldBatch != "latest" || seq < 1 {
+		t.Fatalf("restored closed window: %+v, sequence %d", got, seq)
+	}
+	next := RecordSessionDecisionWithSequence(SessionDecisionParams{
+		SessionID: "restore", SelectedModel: "premium", TurnIndex: 40,
+	})
+	if next != seq+1 {
+		t.Fatalf("dispatch ordinal jumped from %d to %d", seq, next)
+	}
 }
 
 // A hold with no bound, no candidate or no decision is not a hold.

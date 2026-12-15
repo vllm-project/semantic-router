@@ -68,6 +68,7 @@ type (
 	LooperAttempt                 = store.LooperAttempt
 	LooperDiagnostics             = store.LooperDiagnostics
 	RouteDiagnostics              = store.RouteDiagnostics
+	ToolWindowDiagnostics         = store.ToolWindowDiagnostics
 	DecisionRanking               = store.DecisionRanking
 	RoutingRecord                 = store.Record
 	ToolTrace                     = store.ToolTrace
@@ -757,6 +758,7 @@ func appendUsageCostLogFields(fields map[string]interface{}, r RoutingRecord) {
 }
 
 func LogFields(r RoutingRecord, event string) map[string]interface{} {
+	signals := logSignalFields(r.Signals)
 	fields := map[string]interface{}{
 		"event":                      event,
 		"replay_id":                  r.ID,
@@ -777,7 +779,7 @@ func LogFields(r RoutingRecord, event string) map[string]interface{} {
 		"streaming":                  r.Streaming,
 		"response_status":            r.ResponseStatus,
 		"lifecycle_state":            r.LifecycleState,
-		"signals":                    logSignalFields(r.Signals),
+		"signals":                    signals,
 	}
 	if r.ConfidenceScoreAvailable {
 		fields["confidence_score"] = r.ConfidenceScore
@@ -812,6 +814,13 @@ func LogFields(r RoutingRecord, event string) map[string]interface{} {
 	}
 	if len(r.SignalValues) > 0 {
 		fields["signal_values"] = r.SignalValues
+	}
+	if d := r.RouteDiagnostics; d != nil && d.ToolWindow != nil {
+		fields["tool_window"] = d.ToolWindow.Clone()
+		signals["decision"] = r.Signals.Decision
+		if r.Recipe != "" {
+			fields["recipe"] = r.Recipe
+		}
 	}
 	appendToolTraceLogFields(fields, r.ToolTrace)
 

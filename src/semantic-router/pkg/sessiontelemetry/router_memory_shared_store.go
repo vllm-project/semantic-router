@@ -344,6 +344,7 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		heldCandidate:                   cloneSessionCandidate(snapshot.HeldCandidate),
 		heldSteps:                       snapshot.HeldSteps,
 		heldLimit:                       snapshot.HeldLimit,
+		heldClosed:                      snapshot.HeldClosed,
 		heldUserTurn:                    snapshot.HeldUserTurn,
 		heldStartBatch:                  snapshot.HeldStartBatch,
 		heldBatch:                       snapshot.HeldBatch,

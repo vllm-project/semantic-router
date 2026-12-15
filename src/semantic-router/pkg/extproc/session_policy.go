@@ -59,7 +59,12 @@ func commitAgenticSessionDecision(ctx *RequestContext) error {
 	}
 	if ctx != nil && ctx.pendingSessionDecision != nil {
 		ctx.pendingSessionDecision.Timestamp = time.Now()
-		sessiontelemetry.RecordSessionDecision(*ctx.pendingSessionDecision)
+		if d := ctx.toolWindowTrace; d != nil {
+			d.Sequence = sessiontelemetry.RecordSessionDecisionWithSequence(*ctx.pendingSessionDecision)
+			d.Committed = d.Sequence > 0
+		} else {
+			sessiontelemetry.RecordSessionDecision(*ctx.pendingSessionDecision)
+		}
 		ctx.committedSessionDecision, ctx.pendingSessionDecision = ctx.pendingSessionDecision, nil
 	}
 	return nil

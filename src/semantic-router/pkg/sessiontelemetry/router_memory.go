@@ -70,9 +70,9 @@ type RouterSessionSnapshot struct {
 	// HeldDecisionName is the decision an open tool-turn hold serves,
 	// HeldCandidate the model it holds, HeldSteps the tool turns it has
 	// served, HeldLimit the steps it bounds, and HeldUserTurn the user turn it
-	// belongs to. HeldLimit zero means no hold is open. The state is written
-	// only by the steps a hold serves, so a hold that stops being served keeps
-	// the bound it reached.
+	// belongs to. Once closed, the prefix remains available for deduplication.
+	// HeldClosed distinguishes a past exit from the last served step.
+	HeldClosed       bool             `json:"held_closed,omitempty"`
 	HeldDecisionName string           `json:"held_decision,omitempty"`
 	HeldCandidate    *config.ModelRef `json:"held_candidate,omitempty"`
 	HeldSteps        int              `json:"held_steps,omitempty"`
@@ -113,8 +113,7 @@ type SessionDecisionParams struct {
 	UserTurn       bool
 	Released       bool
 	Policy         map[string]interface{}
-	// HoldWindow opens or advances the session's tool-turn hold; nil leaves
-	// the hold the session already recorded.
+	// HoldWindow opens or advances a hold. Nil closes it, retaining the consumed prefix.
 	HoldWindow *SessionHoldWindow
 	// RequestFingerprint identifies the request, so the session can count the
 	// times a client resends it.
@@ -200,6 +199,7 @@ type routerSessionState struct {
 	heldCandidate    *config.ModelRef
 	heldSteps        int
 	heldLimit        int
+	heldClosed       bool
 	heldUserTurn     int
 	heldStartBatch   string
 	heldBatch        string
@@ -239,8 +239,19 @@ func cloneSessionCandidate(ref *config.ModelRef) *config.ModelRef {
 // RecordSessionDecision updates router-owned session memory from the policy
 // decision made before dispatching the request upstream.
 func RecordSessionDecision(p SessionDecisionParams) {
+	recordSessionDecision(p, false)
+}
+
+// RecordSessionDecisionWithSequence returns the dispatch ordinal under the
+// session lock. Zero means no decision was committed. TurnCount can jump
+// when a client starts with an existing history.
+func RecordSessionDecisionWithSequence(p SessionDecisionParams) int {
+	return recordSessionDecision(p, true)
+}
+
+func recordSessionDecision(p SessionDecisionParams, sequence bool) int {
 	if p.SessionID == "" || p.SelectedModel == "" {
-		return
+		return 0
 	}
 	RecordLastModel(p.SessionID, p.SelectedModel)
 
@@ -292,6 +303,13 @@ func RecordSessionDecision(p SessionDecisionParams) {
 		st.lastPolicy = clonePolicyMap(p.Policy)
 		st.lastDecisionReason = policyDecisionReason(p.Policy)
 	}
+	ordinal := 0
+	if sequence {
+		for _, count := range st.modelTurns {
+			ordinal += count
+		}
+	}
+	return ordinal
 }
 
 // recordSessionRequestFingerprint counts the requests a client resends: each
@@ -317,6 +335,7 @@ func recordSessionHoldWindow(st *routerSessionState, window *SessionHoldWindow) 
 	}
 	if window == nil {
 		st.heldSteps = st.heldLimit
+		st.heldClosed = st.heldLimit > 0
 		return
 	}
 	if window.Limit <= 0 || window.Decision == "" ||
@@ -336,6 +355,7 @@ func recordSessionHoldWindow(st *routerSessionState, window *SessionHoldWindow) 
 	st.heldCandidate = cloneSessionCandidate(&window.Candidate)
 	st.heldSteps = window.Steps
 	st.heldLimit = window.Limit
+	st.heldClosed = false
 	st.heldUserTurn = window.UserTurn
 	st.heldBatch = window.Batch
 }
@@ -478,6 +498,7 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		HeldCandidate:                   cloneSessionCandidate(st.heldCandidate),
 		HeldSteps:                       st.heldSteps,
 		HeldLimit:                       st.heldLimit,
+		HeldClosed:                      st.heldClosed,
 		HeldUserTurn:                    st.heldUserTurn,
 		HeldStartBatch:                  st.heldStartBatch,
 		HeldBatch:                       st.heldBatch,

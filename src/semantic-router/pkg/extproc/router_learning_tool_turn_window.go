@@ -41,7 +41,8 @@ func (r *OpenAIRouter) heldWindowToolTurn(
 		listed.Action != nil || r.shouldUseLooper(listed) {
 		return toolTurnHold{}, false
 	}
-	if toolWindowComplete(window, listed, ctx.toolEvidence()) {
+	if reason := toolWindowExit(window, listed, ctx.toolEvidence()); reason != "" {
+		ctx.noteWindowExit(reason)
 		return toolTurnHold{}, false
 	}
 	candidate := *window.HeldCandidate
@@ -79,10 +80,11 @@ func (r *OpenAIRouter) servedToolTurnWindow(
 	ctx *RequestContext,
 ) (sessiontelemetry.RouterSessionSnapshot, bool) {
 	snapshot, ok := r.instructionEscalationWindow(facts, ctx)
-	if !ok {
+	if !ok || snapshot.HeldClosed {
 		return sessiontelemetry.RouterSessionSnapshot{}, false
 	}
 	if snapshot.HeldSteps >= snapshot.HeldLimit {
+		ctx.noteWindowExit("limit")
 		r.observeToolTurnWindow("tool_turn_window_exhausted", snapshot, ctx)
 		return sessiontelemetry.RouterSessionSnapshot{}, false
 	}
@@ -100,11 +102,29 @@ func (r *OpenAIRouter) instructionEscalationWindow(
 		return sessiontelemetry.RouterSessionSnapshot{}, false
 	}
 	snapshot, ok := routerSessionSnapshotForKey(ctx, key)
-	if !ok || snapshot.HeldLimit <= 0 || snapshot.HeldCandidate == nil ||
-		snapshot.HeldUserTurn != facts.TurnIndex+1 || strings.TrimSpace(snapshot.HeldCandidate.Model) == "" ||
-		ctx.toolEvidence == nil || !ctx.toolEvidence().IncludesBatch(snapshot.HeldStartBatch) ||
-		!ctx.toolEvidence().IncludesBatch(snapshot.HeldBatch) {
+	if !ok || snapshot.HeldLimit <= 0 || snapshot.HeldCandidate == nil || strings.TrimSpace(snapshot.HeldCandidate.Model) == "" {
 		return sessiontelemetry.RouterSessionSnapshot{}, false
+	}
+	if snapshot.HeldUserTurn != facts.TurnIndex+1 {
+		if !snapshot.HeldClosed {
+			ctx.noteWindowExit("instruction")
+		}
+		return sessiontelemetry.RouterSessionSnapshot{}, false
+	}
+	if ctx.toolEvidence == nil || !ctx.toolEvidence().IncludesBatch(snapshot.HeldStartBatch) ||
+		!ctx.toolEvidence().IncludesBatch(snapshot.HeldBatch) {
+		if !snapshot.HeldClosed {
+			ctx.noteWindowExit("prefix")
+		}
+		return sessiontelemetry.RouterSessionSnapshot{}, false
+	}
+	if d := ctx.toolWindowTrace; d != nil {
+		d.Previous = snapshot.HeldBatch
+		d.Origin = snapshot.HeldStartBatch
+		if !snapshot.HeldClosed {
+			d.Step = snapshot.HeldSteps
+			d.Limit = snapshot.HeldLimit
+		}
 	}
 	return snapshot, true
 }
@@ -120,6 +140,7 @@ func (r *OpenAIRouter) freshToolTurnCandidates(candidates []config.Decision, fac
 	out := make([]config.Decision, 0, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.ToolTurnHoldSteps() > 0 && config.RoutingDecisionKey(ctx.Routing.RecipeName(), candidate.Name) == window.HeldDecisionName {
+			ctx.noteSuppressedSignals(candidate.Rules, stale)
 			rule, keep := freshToolRule(candidate.Rules, stale)
 			if !keep {
 				continue
@@ -199,25 +220,31 @@ func freshToolRule(node config.RuleNode, stale map[string]bool) (config.RuleNode
 
 // The opening evidence determines what can end this window. A resend has
 // no new evidence. A hard failure during a stall also needs a matching retry.
-func toolWindowComplete(window sessiontelemetry.RouterSessionSnapshot, listed *config.Decision, evidence *classification.ToolEvidence) bool {
+func toolWindowExit(window sessiontelemetry.RouterSessionSnapshot, listed *config.Decision, evidence *classification.ToolEvidence) string {
 	p := evidence.Progress()
 	if p.BatchKey == window.HeldBatch || p.Incomplete || p.NewFailures != 0 {
-		return false
+		return ""
 	}
 	feedback := evidence.FeedbackSince(window.HeldStartBatch)
 	if listed.ToolTurnHold.ExitMode() == config.ToolTurnHoldExitRepair {
-		return feedback.Recovered && !p.HasOpenFailures
+		if feedback.Recovered && !p.HasOpenFailures {
+			return "recovered"
+		}
+		return ""
 	}
 	switch {
 	case feedback.OpenFailure:
-		return false
+		return ""
 	case feedback.OpenTimeout:
-		// A successful alternative lets ordinary routing resume. This
-		// does not mark the timed-out operation as recovered.
-		return feedback.Changed && feedback.Succeeded
-	default:
-		return feedback.Recovered || feedback.Changed
+		if feedback.Changed && feedback.Succeeded {
+			return "timeout_alternative"
+		}
+	case feedback.Recovered:
+		return "recovered"
+	case feedback.Changed:
+		return "changed_feedback"
 	}
+	return ""
 }
 
 func (r *OpenAIRouter) observeToolTurnWindow(event string, snapshot sessiontelemetry.RouterSessionSnapshot, ctx *RequestContext) {

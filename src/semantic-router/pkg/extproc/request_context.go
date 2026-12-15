@@ -354,7 +354,8 @@ type RequestContext struct {
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
 	// toolTurnHold is the decision and model a tool-loop continuation reuses
 	// instead of evaluating signals (hold_decision_on_tool_turns).
-	toolTurnHold *toolTurnHold
+	toolTurnHold    *toolTurnHold
+	toolWindowTrace *routerreplay.ToolWindowDiagnostics
 	// toolEvidence projects the request's tool evidence on demand, for the
 	// turns a decision's tool_turn_hold records or serves.
 	toolEvidence func() *classification.ToolEvidence

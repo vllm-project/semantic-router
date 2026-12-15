@@ -52,6 +52,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
 	hold, held := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates)
 	usesWindow := explicitToolSession(ctx) && hasToolWindow(candidates)
+	if usesWindow {
+		ctx.beginToolWindowTrace(signalInput.conversationFacts)
+	}
 	if !held && usesWindow {
 		hold, held = r.heldWindowToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates)
 	}
@@ -88,6 +91,11 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		return "", 0.0, entropy.ReasoningDecision{}, defaultModel, nil
 	}
 
+	// Capture the engine's winning branch, including labels and numeric predicates.
+	// A raw signal may also match inside a losing conjunction.
+	if d := ctx.toolWindowTrace; d != nil && result.Decision.ToolTurnHoldSteps() > 0 {
+		d.Triggers = append([]string(nil), result.MatchedRules...)
+	}
 	decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.finalizeDecisionEvaluation(
 		result,
 		originalModel,

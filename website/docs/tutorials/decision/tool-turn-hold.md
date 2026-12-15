@@ -68,3 +68,23 @@ A single-request preview cannot determine prior dispatch state. It shows
 request signals and reports model selection as unavailable. Stateless
 Recipe Lab replay marks window-dependent routes unknown. Use actual dispatch
 records to measure how often the selected model served a held turn.
+
+## Audit a hold
+
+With replay enabled and an explicit session, inspect
+`route_diagnostics.tool_window` on stored records or `tool_window` in the
+completion log. The trace uses digests for the session and tool prefixes.
+It contains no tool arguments or results.
+
+- Order committed requests by `session` and `sequence`. Check `action`,
+  `step` and `limit` alongside the record's decision and selected model.
+- On `open`, `triggers` lists the decision engine's matching rule keys.
+  On `hold`, `origin` identifies the opening prefix and `previous` the
+  last served prefix. A repeated `batch` preserves the step.
+- `exit` explains why the hold ended. `suppressed` names the conditions
+  consumed by the previous owner and the reason for each. These may still
+  be filtered after the exit.
+
+Use Recipe Lab's `audit-tool-windows` with the recorded recipe to check
+the selected routes in dispatch order. A gap or an ambiguous order can
+leave the route unknown.
