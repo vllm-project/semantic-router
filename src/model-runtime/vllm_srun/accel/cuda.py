@@ -20,7 +20,7 @@ import torch
 
 from ..plugins.base import DeviceInfo
 from .gpu import GPUAccelerator, _flash_varlen, _optional, _wrap_varlen
-from .kernels import Kernel, KernelSet
+from .kernels import INVARIANT, Kernel, KernelSet
 
 # BF16 Triton kernels and PyTorch's flash attention need Ampere (compute capability 8.0) or newer.
 MIN_FUSED_CAPABILITY = 80
@@ -69,6 +69,13 @@ class CUDAAccelerator(GPUAccelerator):
             return kernels
         from . import triton_gfx942 as fused
         from .rocm import FUSED, FUSED_GATED_DELTA
+        from .triton_rms_norm import rms_norm
+
+        # A variant is the reference of the models that name it, so it counts as
+        # exact although it does not match rms_norm_ref bit for bit.
+        kernels.register(
+            Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
+        )
 
         names = list(FUSED)
         if kernels.select("chunk_gated_delta_rule").source == "fla":

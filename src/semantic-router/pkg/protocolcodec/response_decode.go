@@ -39,6 +39,7 @@ func (engine *Engine) DecodeResponse(
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(format, &response, &envelope), engine.policy.Limits.Diagnostics)
+	trimDecodedAnswerSeparator(pair.buffered, false, &response, &envelope)
 	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, envelope, diagnostics, err
@@ -218,6 +219,7 @@ func (accumulator *responseAccumulator) applyItemEvent(event llmprotocol.Event) 
 
 func (accumulator *responseAccumulator) completeResponse(event llmprotocol.Event) error {
 	accumulator.result.StopReason = event.StopReason
+	accumulator.result.SourceStopReason = event.SourceStopReason
 	accumulator.result.MatchedStopSequence = event.MatchedStopSequence
 	accumulator.terminal = true
 	return nil

@@ -369,7 +369,7 @@ func TestReplayGuardrailStateReadsTheDefaultGuardOfAnUnmatchedRequest(t *testing
 func TestReportedReasoningEffortIsEmptyForAPassThroughModel(t *testing.T) {
 	router := newModelReasoningFamilyRouter()
 
-	effort, projected := router.reportedReasoningEffort(nil, "phi4")
+	effort, projected := router.reportedReasoningEffort(nil, nil, "phi4")
 	if effort != "" || projected {
 		t.Fatalf("pass-through model reported effort %q, projected %v", effort, projected)
 	}
@@ -377,7 +377,7 @@ func TestReportedReasoningEffortIsEmptyForAPassThroughModel(t *testing.T) {
 		t.Fatalf("getReasoningEffort fallback = %q, want the medium the log used to show", fallback)
 	}
 
-	effort, projected = router.reportedReasoningEffort(nil, "gpt-oss-model")
+	effort, projected = router.reportedReasoningEffort(nil, nil, "gpt-oss-model")
 	if want := router.getReasoningEffort(nil, "gpt-oss-model"); effort != want || !projected {
 		t.Fatalf("model with a family reported effort %q, projected %v, want %q and true", effort, projected, want)
 	}

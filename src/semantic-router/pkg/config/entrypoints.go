@@ -85,6 +85,19 @@ func (c *RouterConfig) AcceptedLosses(entrypoint *EntrypointMapping) []string {
 	return c.AllowLossyTranslation
 }
 
+// ReasoningEffortPolicyFor is the reasoning_effort_policy of requests to
+// entrypoint: its own when it sets one, else providers.defaults'. Empty means
+// ReasoningEffortAlways.
+func (c *RouterConfig) ReasoningEffortPolicyFor(entrypoint *EntrypointMapping) string {
+	if c == nil {
+		return ""
+	}
+	if entrypoint != nil && entrypoint.ReasoningEffortPolicy != "" {
+		return entrypoint.ReasoningEffortPolicy
+	}
+	return c.ReasoningEffortPolicy
+}
+
 // cloneStringListPtr copies an optional list, keeping an empty list apart
 // from an unset one.
 func cloneStringListPtr(list *[]string) *[]string {
