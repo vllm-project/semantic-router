@@ -794,6 +794,44 @@ def test_plan_space_attaches_exposure_only_with_the_flag(tmp_path):
     assert exposure["evaluated_requests"] == 2
 
 
+def test_window_audit_is_scoped_and_cannot_certify_an_edit(tmp_path):
+    doc = fixture()
+    doc["recipes"][0]["decisions"][0]["tool_turn_hold"] = {"steps": 1}
+    observed = rows()
+    observed[0].update(
+        selected_model="a",
+        tool_window={
+            "version": 1,
+            "session": "0" * 64,
+            "sequence": 1,
+            "committed": True,
+            "active": False,
+            "turn": 1,
+            "step": 0,
+            "limit": 0,
+            "action": "evaluate",
+        },
+    )
+    path = packet(tmp_path)
+    path.write_text(
+        json.dumps({"schema": "recipe-lab-signal-evidence-v1", "requests": observed})
+    )
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        path,
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        parent_scope={"r1": "one"},
+    )
+    audit = result["parent_diagnostics"]["window_audit"]
+    assert audit["coverage"]["included"] == audit["coverage"]["decidable"] == 1
+    assert result["stateful_unknown_requests"] == 3
+    assert result["evaluated_requests"] == 0
+
+
 def test_hold_window_cannot_be_pruned_as_zero_exposure(tmp_path):
     doc = fixture()
     doc["recipes"][0]["decisions"][0]["tool_turn_hold"] = {"steps": 1}

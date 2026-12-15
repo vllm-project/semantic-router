@@ -40,6 +40,7 @@ from recipe_lab.search import (
     prefix_prior,
     projection_candidates,
     rule_replay,
+    window_replay,
 )
 from recipe_lab.search.projection_candidates import (
     projection_row as _projection_row,
@@ -927,6 +928,10 @@ def annotate(
         result["parent_diagnostics"] = parent_diagnostics.build(
             parent, parent_rows, scope=parent_scope, strong=strong, fast=fast
         )
+        if any(d.get("tool_turn_hold") for d in parent.get("decisions") or []):
+            result["parent_diagnostics"]["window_audit"] = window_replay.parent_summary(
+                parent, parent_rows
+            )
     if scope is not None:
         result["scope"] = {
             "requests": len(scope),

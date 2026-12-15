@@ -2755,6 +2755,34 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_window_audit(args: argparse.Namespace) -> int:
+    """Check ordered replay against the captured parent only."""
+    from recipe_lab.core.layout import select_recipe  # noqa: PLC0415
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+    from recipe_lab.search import window_replay  # noqa: PLC0415
+
+    try:
+        config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError("expected a parent configuration object")
+        recipe = select_recipe(
+            config, recipe=args.recipe, public_model=args.public_model
+        )
+        events = None
+        if args.legacy_events:
+            events = signal_evidence.load_records(args.legacy_events)
+        report = window_replay.audit(
+            recipe.get(config),
+            signal_evidence.load_records(args.records),
+            legacy_events=events,
+        )
+        signal_evidence.write(report, args.output)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        _fail(str(exc))
+    _print_json({"output": args.output, "coverage": report["coverage"]})
+    return 0
+
+
 def cmd_signal_evidence(args: argparse.Namespace) -> int:
     """Normalize router replay records into one per-request evidence packet.
 
@@ -4533,6 +4561,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft.add_argument("--ledger", required=True, help="ledger JSONL")
     p_draft.add_argument("--output", required=True, help="output Markdown draft path")
     p_draft.set_defaults(func=cmd_record_draft)
+
+    audit = sub.add_parser(
+        "audit-tool-windows",
+        help="audit a recorded parent recipe in session dispatch order",
+    )
+    audit.add_argument(
+        "--config", required=True, help="exact recorded parent configuration"
+    )
+    _add_recipe_selectors(audit)
+    audit.add_argument(
+        "--records", required=True, help="Router replay JSON array or JSONL"
+    )
+    audit.add_argument(
+        "--legacy-events", help="complete old Router window events JSONL"
+    )
+    audit.add_argument("--output", required=True, help="window audit JSON path")
+    audit.set_defaults(func=cmd_window_audit)
 
     p_sig = sub.add_parser(
         "signal-evidence",

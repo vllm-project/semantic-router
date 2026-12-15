@@ -617,6 +617,14 @@ file to `record --config` and `plan-space --config`.
   [--schedule-card CARD]`
   Record the paired strict/task-timing comparison (as in the paired slice).
 
+- `recipe-lab audit-tool-windows --config PARENT.yaml --records REPLAYS.jsonl
+  --output AUDIT.json [--recipe NAME] [--legacy-events EVENTS.jsonl]`
+  Replay the exact recorded parent with `tool_turn_hold` in session
+  dispatch order. Start each session at its first request. Read coverage,
+  unknown reasons and mismatches before using the evidence. For older
+  records supply the complete Router hold and stale-event stream.
+  This audit cannot establish the effect of changing a rule.
+
 - `recipe-lab signal-evidence --records REPLAYS.jsonl --output PACKET.json`
   (or `--management-url URL`) normalizes router replay records into one
   deterministic `recipe-lab-signal-evidence-v1` packet: per request the

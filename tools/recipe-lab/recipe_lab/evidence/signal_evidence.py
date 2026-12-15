@@ -13,6 +13,7 @@ being treated as an observed value.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 SCHEMA = "recipe-lab-signal-evidence-v1"
@@ -128,10 +129,83 @@ def _provider_bound_demand(diagnostics):
     return fields
 
 
+def tool_window(value):
+    """Validate the versioned, payload-free dispatch trace. Never copy free text."""
+    if (
+        not isinstance(value, dict)
+        or type(value.get("version")) is not int
+        or value["version"] != 1
+    ):
+        return None
+    if type(value.get("committed")) is not bool:
+        return None
+    if not value["committed"]:
+        return {"version": 1, "committed": False}
+    if type(value.get("active")) is not bool or value.get("action") not in (
+        "evaluate",
+        "open",
+        "hold",
+        "protection",
+    ):
+        return None
+    trace = {k: value[k] for k in ("version", "active", "committed", "action")}
+    for field in ("sequence", "turn", "step", "limit"):
+        num = value.get(field)
+        minimum = 1 if field in ("turn", "sequence") else 0
+        if type(num) is not int or num < minimum:
+            return None
+        trace[field] = num
+    for field in ("session", "batch", "previous", "origin"):
+        digest = value.get(field)
+        if field != "session" and field not in value:
+            continue
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            return None
+        trace[field] = digest
+    if "exit" in value:
+        if value["exit"] not in (
+            "instruction",
+            "prefix",
+            "limit",
+            "recovered",
+            "changed_feedback",
+            "timeout_alternative",
+        ):
+            return None
+        trace["exit"] = value["exit"]
+    suppressed = value.get("suppressed", {})
+    triggers = value.get("triggers", [])
+    if not isinstance(suppressed, dict) or not isinstance(triggers, list):
+        return None
+    for key in triggers:
+        if not isinstance(key, str) or not re.fullmatch(
+            r"[\w.-]+:[\w.-]+(?::[\w.-]+)?", key
+        ):
+            return None
+    for key in suppressed:
+        if not isinstance(key, str) or not re.fullmatch(
+            r"(?:conversation|systemone):[\w.-]+", key
+        ):
+            return None
+    if any(
+        v not in ("same_batch", "same_run", "no_new_failure")
+        for v in suppressed.values()
+    ):
+        return None
+    trace["suppressed"] = dict(suppressed)
+    trace["triggers"] = list(triggers)
+    return trace
+
+
 def _diagnostic_fields(record):
     """Keep trace references and observed input stage without copying prompt text."""
     diagnostics = record.get("route_diagnostics") or {}
+    if not isinstance(diagnostics, dict):
+        raise ValueError("route_diagnostics must be an object")
     extra = _provider_bound_demand(diagnostics)
+    trace = tool_window(diagnostics.get("tool_window", record.get("tool_window")))
+    if trace is not None:
+        extra["tool_window"] = trace
     method = record.get("selection_method") or diagnostics.get("selection_method")
     if isinstance(method, str) and method:
         extra["selection_method"] = method

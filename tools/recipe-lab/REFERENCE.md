@@ -666,6 +666,39 @@ Pass the packet explicitly to `tree`/`state`/`decide`. Missing projection scores
 or undecidable edited routes leave signatures partial and block structural
 certification.
 
+**Audit a recorded tool-turn window.** For a parent with `tool_turn_hold`,
+supply the exact configuration and a complete export of Router replay
+records from the start of each session. Use JSON arrays or JSONL with one
+record per request. Add `--recipe NAME` or `--public-model MODEL` when needed.
+
+```bash
+python -m recipe_lab.cli audit-tool-windows \
+  --config parent.yaml --records replay.jsonl --output window-audit.json
+```
+
+The audit orders committed requests by session and dispatch sequence.
+It applies the Router's observed exits and consumed conditions to the
+parent rules. A hold reuses the model predicted at the opening. Only a new
+served prefix spends a step. The audit checks the recorded action and
+step after prediction, then compares both the decision and the model.
+Inspect `coverage`, `unknown_reasons`, `actions` and the per-request `rows`.
+Use `matched / included` alongside the count of undecidable requests.
+Lifecycle exclusions are reported separately. With scoped parent evidence,
+`tree` also reports the audit summary in
+`evidence.parent_diagnostics.window_audit`. The surrounding condition
+impact report still requires enough evidence to replay an edited rule.
+
+This check covers priority routing with one static model per selected
+decision. Missing prefixes, ambiguous order, unsupported selections and
+incomplete receipts can leave requests unknown. Supply records from one
+recipe and revision. The caller must verify the config revision. For
+older captures only, `--legacy-events events.jsonl` accepts the complete
+Router stream of `tool_turn_window_held` and
+`tool_turn_window_stale_escalation` events keyed by `request_id`. Legacy
+mode relies on session IDs, timestamps and turn indices. Missing events
+cannot always be detected. Never use a parent's gates to score a modified
+policy. Stateless candidate replay still reports `stateful_tool_turn_hold`.
+
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development
 matrix format, with one or more fixed arms. Supply DSH start-to-exit time in
