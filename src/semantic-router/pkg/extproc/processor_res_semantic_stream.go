@@ -76,6 +76,7 @@ func (r *OpenAIRouter) handleSemanticStreamingResponseBody(
 		return r.handleHeldStreamBody(responseBody, endOfStream, ctx)
 	}
 	r.initializeSemanticResponseStream(ctx)
+	startContentHold(ctx)
 	buffers := semanticStreamBuffers{}
 	responseBody, endOfStream = r.bridgeBufferedBody(&buffers, responseBody, endOfStream, ctx)
 	buffers.push(responseBody, ctx)
@@ -90,9 +91,12 @@ func (r *OpenAIRouter) handleSemanticStreamingResponseBody(
 	recordStreamingTTFT(ctx)
 	if endOfStream {
 		buffers.finalize(ctx)
+		if replayed := r.replayFilteredEmptyStream(ctx, buffers.streamErr); replayed != nil {
+			return heldStreamPart(replayed)
+		}
 		r.finalizeSemanticStreamingResponse(ctx, buffers.streamErr)
 	}
-	return buffers.processingResponse(ctx)
+	return ctx.contentHold.pass(ctx, buffers.processingResponse(ctx), responseBody, endOfStream)
 }
 
 // bridgeBufferedBody replaces a buffered provider object with stream events.
@@ -738,8 +742,17 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 }
 
 func (r *OpenAIRouter) finalizeSemanticStreamingResponse(ctx *RequestContext, streamErr error) {
+	r.finalizeSemanticStreamingResponseWith(ctx, streamErr, nil)
+}
+
+// finalizeSemanticStreamingResponseWith settles a stream as
+// finalizeSemanticStreamingResponse does, with the answer replace makes of the
+// stream's in its place, when replace is set.
+func (r *OpenAIRouter) finalizeSemanticStreamingResponseWith(
+	ctx *RequestContext, streamErr error, replace func(*llmprotocol.Response) *llmprotocol.Response,
+) {
 	clean := streamErr == nil && !ctx.StreamingAborted
-	if semanticResponse := r.completeSemanticStream(ctx, streamErr); semanticResponse != nil {
+	if semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace); semanticResponse != nil {
 		if !ctx.StreamingAborted {
 			r.finishNativeFallbackResponse(ctx, "")
 		}
