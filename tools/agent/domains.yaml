@@ -1013,6 +1013,14 @@ profiles:
       - src/semantic-router/cmd/native_gateway*.go
       - src/semantic-router/pkg/upstream/**
       - src/semantic-router/pkg/fallback/**
+  standalone-model-pvc-rollback:
+    display_name: Standalone Helm Model PVC Rollback
+    owner: e2e
+    coverage_role: helm-rollback-after-model-cache-enospc
+    selection: manual
+    paths:
+      - e2e/profiles/standalone/model-pvc-rollback-values.yaml
+      - e2e/testcases/standalone_helm_model_pvc*.go
   envoy-ai-gateway:
     display_name: Envoy AI Gateway
     owner: e2e
