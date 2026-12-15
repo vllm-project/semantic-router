@@ -16,11 +16,14 @@ func TestStateCapsOversizedParts(t *testing.T) {
 	}
 	rule := config.SystemOneRule{Input: config.SystemOneInput{PreviousTurns: 2, ToolResults: true, MaxStateBytes: 3072}}
 	req := reading.state(rule)
-	for _, part := range []string{"request", "previous_turns", "tool_results"} {
+	for _, part := range []string{"previous_turns", "tool_results"} {
 		got := req.Parts[part]
 		if len(got) != len("[state truncated] ")+3072 {
 			t.Fatalf("%s len = %d, want marker + %d", part, len(got), 3072)
 		}
+	}
+	if got := req.Parts["request"]; len(got) != 3072+len("\n\n[state truncated]\n\n") {
+		t.Fatalf("request len = %d, want marker + 3072", len(got))
 	}
 	if !strings.HasSuffix(req.Parts["tool_results"], "pytest: all passed") {
 		t.Fatalf("tail of tool results lost")

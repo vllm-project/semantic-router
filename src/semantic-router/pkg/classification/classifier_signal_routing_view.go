@@ -167,11 +167,16 @@ func routingView(text string, limit int, headShare float64) string {
 	}
 	// The marker never says more tokens than the text has bytes.
 	keep := max(limit-len(fmt.Sprintf(routingViewMarker, len(text))), 0)
-	head := int(float64(keep) * min(max(headShare, 0), 1))
-	headEnd := snapBack(text, runeStartBefore(text, head))
-	tailStart := max(snapForward(text, runeStartAfter(text, len(text)-(keep-head))), headEnd)
+	headEnd, tailStart := routingViewCuts(text, keep, headShare)
 	omitted := min(signalTextUnits(text[headEnd:tailStart])/4, len(text))
 	return text[:headEnd] + fmt.Sprintf(routingViewMarker, omitted) + text[tailStart:]
+}
+
+func routingViewCuts(text string, keep int, headShare float64) (headEnd, tailStart int) {
+	head := int(float64(keep) * min(max(headShare, 0), 1))
+	headEnd = snapBack(text, runeStartBefore(text, head))
+	tailStart = max(snapForward(text, runeStartAfter(text, len(text)-(keep-head))), headEnd)
+	return headEnd, tailStart
 }
 
 // runeStartBefore is index, moved back to the start of the character it

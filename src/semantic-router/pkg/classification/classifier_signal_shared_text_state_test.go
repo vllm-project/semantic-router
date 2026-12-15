@@ -308,9 +308,14 @@ func assertThePaceQuestionSaysWhatIsFaster(t *testing.T, raw json.RawMessage) {
 // ask their five questions about one state, in one call, however long the
 // instruction is.
 func TestRulesOfOneTextInputAskOneStateInOneCall(t *testing.T) {
+	const (
+		task     = "Find the FATAL entry in this payment service log."
+		lastLine = "level=FATAL message=payment processor unavailable"
+		capBytes = 8000
+	)
 	for name, current := range map[string]string{
 		"a short instruction": "That is wrong, the reads still miss.",
-		"a long instruction":  "That is wrong, here is the log:\n" + strings.Repeat("read miss on key cache:42\n", 480),
+		"a long instruction":  task + "\n" + strings.Repeat("level=INFO request=123 status=200 path=/payments\n", 2300) + lastLine,
 	} {
 		t.Run(name, func(t *testing.T) {
 			gateway := &decisionGateway{}
@@ -342,9 +347,23 @@ func TestRulesOfOneTextInputAskOneStateInOneCall(t *testing.T) {
 			if err := json.Unmarshal(request["state"], &state); err != nil {
 				t.Fatalf("state %.300s is not one text: %v", request["state"], err)
 			}
-			want := "Previous instruction:\nImplement step one.\n\nPrevious answer:\nStep one is done.\n\nCurrent instruction:\n" + tailCap(current, 8000)
-			if state != want {
-				t.Fatalf("state = %.300q, want %.300q", state, want)
+			const contextPrefix = "Previous instruction:\nImplement step one.\n\nPrevious answer:\nStep one is done.\n\nCurrent instruction:\n"
+			instruction, ok := strings.CutPrefix(state, contextPrefix)
+			if !ok {
+				t.Fatalf("state lost its conversation context: %.300q", state)
+			}
+			if len(current) <= capBytes {
+				if instruction != current {
+					t.Fatalf("short instruction = %q, want %q", instruction, current)
+				}
+			} else {
+				const marker = "\n\n[state truncated]\n\n"
+				if !strings.HasPrefix(instruction, task) || !strings.HasSuffix(instruction, lastLine) {
+					t.Fatal("decision state lost the task or the final log line")
+				}
+				if !strings.Contains(instruction, marker) || len(instruction) > capBytes+len(marker) {
+					t.Fatalf("decision state did not cap the current turn: %d bytes", len(instruction))
+				}
 			}
 			var questions map[string]json.RawMessage
 			_ = json.Unmarshal(request["questions"], &questions)

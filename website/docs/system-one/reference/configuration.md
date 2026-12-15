@@ -126,7 +126,7 @@ A `systemone` rule, under `recipes[].signals.systemone`:
 | `predicate` | The bound the answer must meet: `gt`, `gte`, `lt`, `lte` |
 | `deployment` | The deployment that answers |
 | `stage` | `request` (default) or `response` |
-| `input` | `history`, `previous_turns` (0 to 32), `tool_results`, `request` (`false` leaves the current user turn out), `answer`, `context`, `image`, `audio`, `video`; `max_state_bytes` caps each named part's bytes (0, the default, keeps every part whole) |
+| `input` | `history`, `previous_turns` (0 to 32), `tool_results`, `request` (`false` leaves the current user turn out), `answer`, `context`, `image`, `audio`, `video`; `max_state_bytes` caps the bytes retained from each part (0 disables the cap). Request-stage routing keeps the head and tail of the current turn. Other capped parts keep their tail. |
 | `coverage` | `truncate` (default) or `full` |
 | `on_unscanned` | With `coverage: full`: `match`, `no_match`, `unknown` (default) or `best_effort`; on `jailbreak` and `pii` rules, `best_effort` is the default |
 | `timeout_ms` | Up to 60,000 |

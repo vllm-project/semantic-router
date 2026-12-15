@@ -60,7 +60,7 @@ recipes:
 | `predicate` | The least probability of the chosen option; by default the model's calibrated threshold (0.47 on vela3-fast), else 0.5 |
 | `input.history_turns` | The last N earlier user instructions the question reads beside the answer (0 to 32, default none) |
 | `input.render` | `text` sends the turn, the answer and those instructions as one labelled text, for a deployment that takes only text states; see [Send the conversation as one text](../systemone#send-the-conversation-as-one-text) |
-| `input.max_state_bytes` | Caps each turn the question reads to its last N bytes (default whole) |
+| `input.max_state_bytes` | Caps each part to N retained bytes. The current turn keeps its head and tail. Other parts keep their tail. Zero disables the cap. |
 | `deployment`, `timeout_ms` | The deployment that answers, and the answer's deadline |
 
 A rule's name does not choose its feedback: name it in `labels`. A

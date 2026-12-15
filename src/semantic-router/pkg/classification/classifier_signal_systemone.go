@@ -201,7 +201,8 @@ func (r systemOneReading) historyTexts(input config.SystemOneInput) []string {
 // A rule that reads earlier instructions reads that answer too, and an
 // answer goes as its start and end (textStateAnswerBytes). A section with
 // nothing to read is left out.
-func (r systemOneReading) textSections(input config.SystemOneInput) []textSection {
+func (r systemOneReading) textSections(rule config.SystemOneRule) []textSection {
+	input := rule.Input
 	read := make([]bool, len(r.turns))
 	if input.ReadsHistory() {
 		for _, index := range r.instructionIndexes(input) {
@@ -232,10 +233,24 @@ func (r systemOneReading) textSections(input config.SystemOneInput) []textSectio
 			add(textLabelPreviousInstruction, turn.Text)
 		}
 	}
-	if input.ReadsRequest() {
-		add(textLabelCurrentInstruction, r.request)
+	if input.ReadsRequest() && strings.TrimSpace(r.request) != "" {
+		sections = append(sections, textSection{label: textLabelCurrentInstruction, text: r.currentInstruction(rule)})
 	}
 	return sections
+}
+
+// currentInstruction caps the current turn before a deployment's routing
+// view is applied. Keep both ends so a pasted log cannot displace the task.
+func (r systemOneReading) currentInstruction(rule config.SystemOneRule) string {
+	limit := rule.Input.MaxStateBytes
+	if rule.FullCoverage() || rule.EffectiveStage() != config.SystemOneStageRequest {
+		return tailCap(r.request, limit)
+	}
+	if limit <= 0 || len(r.request) <= limit {
+		return r.request
+	}
+	headEnd, tailStart := routingViewCuts(r.request, limit, config.DefaultRoutingViewHeadShare)
+	return r.request[:headEnd] + "\n\n[state truncated]\n\n" + r.request[tailStart:]
 }
 
 // renderTextState joins sections into one text, each under its label. The
@@ -260,7 +275,7 @@ func renderTextState(sections []textSection) string {
 func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request {
 	input := rule.Input
 	if input.RendersText() {
-		return r.withMedia(input, modelservice.Request{State: renderTextState(r.textSections(input))})
+		return r.withMedia(input, modelservice.Request{State: renderTextState(r.textSections(rule))})
 	}
 	if !input.ReadsRequest() {
 		return modelservice.Request{State: tailCap(strings.Join(r.besidesRequest(input), "\n\n"), input.MaxStateBytes)}
@@ -301,9 +316,12 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 	if input.Answer {
 		add("answer", r.answer)
 	}
-	request := modelservice.Request{State: tailCap(r.request, input.MaxStateBytes)}
+	current := r.currentInstruction(rule)
+	request := modelservice.Request{State: current}
 	if len(parts) > 0 {
-		add("request", r.request)
+		if strings.TrimSpace(r.request) != "" {
+			parts["request"] = current
+		}
 		request = modelservice.Request{Parts: parts}
 	}
 	return r.withMedia(input, request)
@@ -488,7 +506,7 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 		case len(chain) == 0 && !asked.rule.FullCoverage():
 			budget, headShare := c.routingViewBudget(deployment)
 			if asked.rule.Input.RendersText() {
-				state.State = boundedTextState(reading.textSections(asked.rule.Input), budget, headShare)
+				state.State = boundedTextState(reading.textSections(asked.rule), budget, headShare)
 			} else {
 				state = boundedState(state, budget, headShare)
 			}
