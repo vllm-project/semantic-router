@@ -226,7 +226,7 @@ func semanticRouterImage(sr *vllmv1alpha1.SemanticRouter) string {
 // listener. Plaintext ext_proc startup/readiness requires a serving generation;
 // liveness and TLS listeners retain TCP checks. An ext_proc probe checks
 // extProcPort, the port the Router serves ext_proc on.
-func routerProbeHandler(gatewayMode, path string, args []string, extProcPort int32) corev1.ProbeHandler {
+func routerProbeHandler(gatewayMode, path string, flags []routerFlag, extProcPort int32) corev1.ProbeHandler {
 	if gatewayMode == GatewayModeStandalone {
 		return corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
@@ -236,7 +236,7 @@ func routerProbeHandler(gatewayMode, path string, args []string, extProcPort int
 			},
 		}
 	}
-	if path == "/ready" && !routerUsesGRPCTLS(args) {
+	if path == "/ready" && !routerUsesGRPCTLS(flags) {
 		return corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: extProcPort}}
 	}
 	return corev1.ProbeHandler{
@@ -246,16 +246,19 @@ func routerProbeHandler(gatewayMode, path string, args []string, extProcPort int
 	}
 }
 
-// Native gRPC probes on supported clusters cannot probe TLS listeners.
-func routerUsesGRPCTLS(args []string) bool {
-	return routerBoolFlag(args, "secure", false)
+// Native gRPC probes on supported clusters cannot probe TLS listeners. A value
+// the Operator cannot read counts as TLS, which keeps the TCP check.
+func routerUsesGRPCTLS(flags []routerFlag) bool {
+	secure, _ := routerBoolFlag(flags, "secure", false)
+	return secure
 }
 
 func (r *SemanticRouterReconciler) applySemanticRouterProbes(container *corev1.Container, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) {
 	extProcPort, _ := routerExtProcPort(sr)
+	flags := routerFlags(sr.Spec.Args, sr.Spec.Env)
 	if sr.Spec.StartupProbe != nil && (sr.Spec.StartupProbe.Enabled == nil || *sr.Spec.StartupProbe.Enabled) {
 		container.StartupProbe = &corev1.Probe{
-			ProbeHandler:        routerProbeHandler(gatewayMode, "/ready", sr.Spec.Args, extProcPort),
+			ProbeHandler:        routerProbeHandler(gatewayMode, "/ready", flags, extProcPort),
 			InitialDelaySeconds: r.getInt32OrDefault(sr.Spec.StartupProbe.InitialDelaySeconds, 0),
 			PeriodSeconds:       r.getInt32OrDefault(sr.Spec.StartupProbe.PeriodSeconds, DefaultStartupProbePeriod),
 			TimeoutSeconds:      r.getInt32OrDefault(sr.Spec.StartupProbe.TimeoutSeconds, DefaultStartupProbeTimeout),
@@ -265,7 +268,7 @@ func (r *SemanticRouterReconciler) applySemanticRouterProbes(container *corev1.C
 
 	if sr.Spec.LivenessProbe != nil && (sr.Spec.LivenessProbe.Enabled == nil || *sr.Spec.LivenessProbe.Enabled) {
 		container.LivenessProbe = &corev1.Probe{
-			ProbeHandler:        routerProbeHandler(gatewayMode, "/health", sr.Spec.Args, extProcPort),
+			ProbeHandler:        routerProbeHandler(gatewayMode, "/health", flags, extProcPort),
 			InitialDelaySeconds: r.getInt32OrDefault(sr.Spec.LivenessProbe.InitialDelaySeconds, DefaultLivenessProbeInitialDelay),
 			PeriodSeconds:       r.getInt32OrDefault(sr.Spec.LivenessProbe.PeriodSeconds, DefaultLivenessProbePeriod),
 			TimeoutSeconds:      r.getInt32OrDefault(sr.Spec.LivenessProbe.TimeoutSeconds, DefaultLivenessProbeTimeout),
@@ -275,7 +278,7 @@ func (r *SemanticRouterReconciler) applySemanticRouterProbes(container *corev1.C
 
 	if sr.Spec.ReadinessProbe != nil && (sr.Spec.ReadinessProbe.Enabled == nil || *sr.Spec.ReadinessProbe.Enabled) {
 		container.ReadinessProbe = &corev1.Probe{
-			ProbeHandler:        routerProbeHandler(gatewayMode, "/ready", sr.Spec.Args, extProcPort),
+			ProbeHandler:        routerProbeHandler(gatewayMode, "/ready", flags, extProcPort),
 			InitialDelaySeconds: r.getInt32OrDefault(sr.Spec.ReadinessProbe.InitialDelaySeconds, DefaultReadinessProbeInitialDelay),
 			PeriodSeconds:       r.getInt32OrDefault(sr.Spec.ReadinessProbe.PeriodSeconds, DefaultReadinessProbePeriod),
 			TimeoutSeconds:      r.getInt32OrDefault(sr.Spec.ReadinessProbe.TimeoutSeconds, DefaultReadinessProbeTimeout),
