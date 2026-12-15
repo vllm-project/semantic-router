@@ -40,6 +40,8 @@ const (
 	LifecycleCompleted  = store.LifecycleCompleted
 	LifecycleAborted    = store.LifecycleAborted
 	LifecycleFailed     = store.LifecycleFailed
+
+	OutcomeSourceFallback = store.OutcomeSourceFallback
 )
 
 type (

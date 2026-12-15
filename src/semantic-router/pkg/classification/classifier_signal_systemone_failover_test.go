@@ -198,7 +198,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 			if !slices.Equal(asks, want) {
 				t.Fatalf("attempts = %v, want %v", asks, want)
 			}
-			wantPrimaryView := routingView(state, 256*routingViewBytesPerToken, config.DefaultRoutingViewHeadShare)
+			wantPrimaryView := routingView(state, int(256*bytesPerToken(state)), config.DefaultRoutingViewHeadShare)
 			if view != wantPrimaryView {
 				t.Fatalf("primary view = %d bytes, want its own %d-byte view of the original state", len(view), len(wantPrimaryView))
 			}
@@ -208,7 +208,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 				if last.Model == nil || *last.Model != "backup-model" || len(last.Questions) != 1 {
 					t.Fatalf("backup received the wrong model or questions: %+v", last)
 				}
-				wantBackupView := routingView(state, 512*routingViewBytesPerToken, config.DefaultRoutingViewHeadShare)
+				wantBackupView := routingView(state, int(512*bytesPerToken(state)), config.DefaultRoutingViewHeadShare)
 				if got, ok := last.State.(string); !ok || got != wantBackupView {
 					t.Fatalf("backup view = %d bytes (%T), want its own %d-byte view of the original state", len(got), last.State, len(wantBackupView))
 				}

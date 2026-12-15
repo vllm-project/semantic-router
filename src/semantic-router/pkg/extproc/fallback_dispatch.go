@@ -1160,7 +1160,7 @@ func (r *OpenAIRouter) buildFallbackImmediateResponse(
 
 // fallbackOutcomeSource is the source of the outcome the fallback audit
 // appends to a request's replay record.
-const fallbackOutcomeSource = "fallback"
+const fallbackOutcomeSource = routerreplay.OutcomeSourceFallback
 
 // recordFallbackExecution persists one bounded terminal audit record containing
 // every correlated attempt. It runs for success, exhaustion, cancellation, and

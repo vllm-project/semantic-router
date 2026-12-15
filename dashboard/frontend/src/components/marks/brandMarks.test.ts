@@ -75,6 +75,8 @@ describe('brand marks', () => {
     expect(harnessMark('codex')).toBe('codex')
     expect(harnessMark('opencode')).toBe('opencode')
     expect(harnessMark('Open-Claw')).toBe('openclaw')
+    expect(harnessMark('antigravity')).toBe('antigravity')
+    expect(harnessMark('agy')).toBe('antigravity')
     expect(harnessMark('cursor')).toBeNull()
     expect(harnessMark('')).toBeNull()
   })

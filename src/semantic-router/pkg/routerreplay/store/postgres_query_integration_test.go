@@ -285,7 +285,9 @@ func TestPostgresHarnessQueriesIntegration(t *testing.T) {
 }
 
 // The routing-memory scan fills every field the routing-memory views read as
-// the metadata scan does, and SessionIDs lists the filtered sessions.
+// the metadata scan does, and SessionIDs lists the filtered sessions. The
+// fallback outcome keeps only the labels the views read, and an older
+// record's protocol comes from its tool trace's first step.
 //
 // StorageIntegration: postgres
 func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
@@ -293,6 +295,10 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Unix(1700000000, 0).UTC()
+	// The metadata scan reads no outcome metadata, route diagnostics, tool
+	// trace steps or previous response id, so those come from the records as
+	// written.
+	written := map[string]Record{}
 	for index, session := range []string{"session-a", "session-a", "session-b", ""} {
 		record := postgresMetadataFixture()
 		record.ID = fmt.Sprintf("rm-%d", index)
@@ -300,9 +306,25 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 		record.Timestamp = start.Add(time.Duration(index) * time.Second)
 		record.Agent, record.ReasoningEffort = &AgentIdentity{Harness: HarnessClaudeCode}, "high"
 		record.SessionPolicy = map[string]interface{}{"utility": map[string]interface{}{"chosen": "keep", "margin": 0.3}}
+		switch index {
+		case 0:
+			record.SessionPolicy["failover"] = map[string]interface{}{"moved": map[string]interface{}{"vendor": "anthropic", "from": "sonnet", "to": "gpt"}}
+			record.Outcomes = []Outcome{{Source: OutcomeSourceFallback, Metadata: map[string]string{
+				"initial_model": "sonnet", "fallback_model": "gpt", "final_status": "succeeded", "retry_same_model": "true",
+				"execution_record": `{"attempts":[{"error":"upstream said no"}]}`, "billable_total_tokens": "12",
+			}}}
+		case 1:
+			record.SelectionMethod, record.RequestKind, record.ClientProtocol = "hold_decision", RequestKindAuxiliary, ""
+			record.RouteDiagnostics = &RouteDiagnostics{SessionAction: "hard_lock"}
+			record.SessionPolicy = map[string]interface{}{"identity": map[string]interface{}{"source": "header"}}
+			record.ToolTrace = &ToolTrace{Steps: []ToolTraceStep{{Type: "user_input", APIType: "openai.chat.v1", Text: "Fixture text."}}}
+		case 2:
+			record.SessionPolicy, record.PreviousResponseID = nil, "resp_1"
+		}
 		if _, err := postgres.Add(ctx, record); err != nil {
 			t.Fatal(err)
 		}
+		written[record.ID] = record
 	}
 	filters := QueryFilters{HasSession: true}
 	full := map[string]Record{}
@@ -319,21 +341,64 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 		if !ok {
 			return fmt.Errorf("routing-memory scan visited %s, which the metadata scan didn't", narrow.ID)
 		}
-		// The narrow scan keeps only the utility trace, undecoded.
-		var utility any
-		if raw, isRaw := narrow.SessionPolicy["utility"].(json.RawMessage); !isRaw || json.Unmarshal(raw, &utility) != nil {
-			return fmt.Errorf("record %s: session policy %#v, want the raw utility trace", narrow.ID, narrow.SessionPolicy)
+		// The narrow scan keeps the utility and failover traces, undecoded,
+		// and an empty session policy for a document without either.
+		var policy map[string]interface{}
+		if narrow.SessionPolicy != nil {
+			policy = map[string]interface{}{}
+		}
+		for key, value := range narrow.SessionPolicy {
+			var decoded any
+			if raw, isRaw := value.(json.RawMessage); !isRaw || json.Unmarshal(raw, &decoded) != nil {
+				return fmt.Errorf("record %s: session policy %s %#v, want raw JSON", narrow.ID, key, value)
+			}
+			policy[key] = decoded
+		}
+		var wantPolicy map[string]interface{}
+		if want.SessionPolicy != nil {
+			wantPolicy = map[string]interface{}{}
+			for _, key := range []string{"utility", "failover"} {
+				if value, ok := want.SessionPolicy[key]; ok {
+					wantPolicy[key] = value
+				}
+			}
+		}
+		var fallback, wantFallback map[string]string
+		if len(narrow.Outcomes) == 1 && narrow.Outcomes[0].Source == OutcomeSourceFallback {
+			fallback = narrow.Outcomes[0].Metadata
+		}
+		for _, outcome := range written[narrow.ID].Outcomes {
+			if outcome.Source == OutcomeSourceFallback {
+				wantFallback = map[string]string{}
+				for _, key := range RoutingMemoryFallbackKeys {
+					if value := outcome.Metadata[key]; value != "" {
+						wantFallback[key] = value
+					}
+				}
+			}
+		}
+		action, wantAction := "", ""
+		if narrow.RouteDiagnostics != nil {
+			action = narrow.RouteDiagnostics.SessionAction
+		}
+		if diagnostics := written[narrow.ID].RouteDiagnostics; diagnostics != nil {
+			wantAction = diagnostics.SessionAction
+		}
+		wantProtocol := want.ClientProtocol
+		if trace := written[narrow.ID].ToolTrace; wantProtocol == "" && trace != nil && len(trace.Steps) > 0 {
+			wantProtocol = trace.Steps[0].APIType
 		}
 		got := []any{
 			narrow.SessionID, narrow.TurnIndex, narrow.Timestamp, narrow.Recipe, narrow.Decision, narrow.SelectedModel,
 			narrow.PromptTokens, narrow.CachedPromptTokens, narrow.CacheWriteTokens, narrow.CompletionTokens, narrow.ActualCost,
-			map[string]interface{}{"utility": utility},
-			narrow.Agent, narrow.ReasoningEffort,
+			policy, narrow.Agent, narrow.ReasoningEffort, narrow.RequestKind, narrow.SelectionMethod, action, fallback,
+			narrow.ClientProtocol, narrow.PreviousResponseID, narrow.ToolTrace,
 		}
 		expected := []any{
 			want.SessionID, want.TurnIndex, want.Timestamp, want.Recipe, want.Decision, want.SelectedModel,
 			want.PromptTokens, want.CachedPromptTokens, want.CacheWriteTokens, want.CompletionTokens, want.ActualCost,
-			want.SessionPolicy, want.Agent, want.ReasoningEffort,
+			wantPolicy, want.Agent, want.ReasoningEffort, want.RequestKind, want.SelectionMethod, wantAction, wantFallback,
+			wantProtocol, written[narrow.ID].PreviousResponseID, (*ToolTrace)(nil),
 		}
 		if !reflect.DeepEqual(got, expected) {
 			return fmt.Errorf("record %s: routing-memory fields %+v, want %+v", narrow.ID, got, expected)
@@ -352,5 +417,51 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 	slices.Sort(ids)
 	if !reflect.DeepEqual(ids, []string{"session-a", "session-b"}) {
 		t.Fatalf("session ids = %v, want session-a and session-b", ids)
+	}
+}
+
+// The runs list's scan reads a record as the metadata scan does but without
+// its provider cache or session policy, and a run's task comes from the
+// prompt column alone.
+//
+// StorageIntegration: postgres
+func TestPostgresRunListIntegration(t *testing.T) {
+	postgres := openPostgresReviewStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Second)
+	for id, age := range map[string]time.Duration{"recent": 0, "old": 2 * time.Hour, "no-session": 0} {
+		record := postgresMetadataFixture()
+		record.ID, record.SelectedModel, record.Timestamp = id, "qwen", now.Add(-age)
+		record.Prompt = "task of " + id
+		record.ProviderCache = &ProviderCacheAccounting{State: "complete"}
+		record.SessionPolicy = map[string]interface{}{"utility": map[string]interface{}{"chosen": "keep"}}
+		if id == "no-session" {
+			record.SessionID = ""
+		}
+		if _, err := postgres.Add(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	err := postgres.ScanRunList(ctx, QueryFilters{HasSession: true, Since: now.Add(-90 * time.Minute)}, func(record Record) error {
+		ids = append(ids, record.ID)
+		if record.ProviderCache != nil || record.SessionPolicy != nil || record.Prompt != "" {
+			return fmt.Errorf("record %s: the runs scan read the provider cache, session policy or prompt", record.ID)
+		}
+		if record.SelectedModel != "qwen" || record.SessionID != "metadata-session" || !record.Timestamp.Equal(now) {
+			return fmt.Errorf("record %s: the runs scan left out what the list reads: %+v", record.ID, record)
+		}
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(ids, []string{"recent"}) {
+		t.Fatalf("runs scan = %v, %v; want the window's record with a session", ids, err)
+	}
+	prompts, err := postgres.RecordPrompts(ctx, []string{"recent", "old", "missing"})
+	if err != nil || !reflect.DeepEqual(prompts, map[string]string{"recent": "task of recent", "old": "task of old"}) {
+		t.Fatalf("prompts = %v, %v", prompts, err)
+	}
+	if prompts, err = postgres.RecordPrompts(ctx, nil); err != nil || len(prompts) != 0 {
+		t.Fatalf("no ids read %v, %v", prompts, err)
 	}
 }
