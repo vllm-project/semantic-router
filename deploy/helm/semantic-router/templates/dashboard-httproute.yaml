@@ -13,10 +13,10 @@ metadata:
   {{- end }}
 spec:
   parentRefs:
-    - name: {{ .Values.dashboard.httpRoute.parentRef.name }}
-      namespace: {{ .Values.dashboard.httpRoute.parentRef.namespace }}
+    - name: {{ .Values.dashboard.httpRoute.parentRef.name | quote }}
+      namespace: {{ .Values.dashboard.httpRoute.parentRef.namespace | quote }}
       {{- if .Values.dashboard.httpRoute.parentRef.sectionName }}
-      sectionName: {{ .Values.dashboard.httpRoute.parentRef.sectionName }}
+      sectionName: {{ .Values.dashboard.httpRoute.parentRef.sectionName | quote }}
       {{- end }}
   {{- with .Values.dashboard.httpRoute.hostname }}
   hostnames:
