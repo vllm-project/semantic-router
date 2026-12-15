@@ -6,13 +6,16 @@ the whole state as one part (a string as it is, anything else as compact
 JSON), batched together by length (``DecisionEncoder.predict``). Router
 questions run in the Vela 2.0 layout, one row per part they read (and per
 ``overflow``), each row its own call, read in windows past the window size.
-Each span question is a row and a call of its own; an evidence question reads
-one window of up to ``span.evidence.max_len`` tokens. Every call runs on the
-package's one network.
+A row that fails a ``require_full_input`` question's proof is planned again
+with each such question alone (``vela3_shared.isolate_strict``). Each span
+question is a row and a call of its own; an evidence question reads one window
+of up to ``span.evidence.max_len`` tokens. Every call runs on the package's one
+network.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,7 +29,7 @@ from ..vela2.encoder_layout import (
 from ..vela2.layout import Row, SchemaTooLongError, Tokens, fail_unscanned, read_parts
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_calls import DECISION_BUDGET, Call, Vela3Item
-from ..vela3_shared import decision_state, text
+from ..vela3_shared import decision_state, isolate_strict, text
 from .request import DECISION, ROUTER, Asked, Read
 
 SPAN_BUDGET = 32768
@@ -176,7 +179,9 @@ def _rows(
             key = ("span", question.id)
         groups.setdefault(key, []).append(entry)
     turns: dict[int, int] = {}
-    for members in groups.values():
+    pending = deque(groups.values())
+    while pending:
+        members = pending.popleft()
         first = members[0]
         layout = _layout_of(first, layouts)
         row = Row([entry.question for entry in members], list(parts))
@@ -195,11 +200,17 @@ def _rows(
                 row, tokens, in_windows=not first.question.truncate
             )
         except SchemaTooLongError:
-            for question in row.questions:
-                errors[question.id] = {
-                    "type": question.kind,
-                    "error": MAX_LENGTH_EXCEEDED,
-                }
+            # The released row stays while it fits. One that fails its
+            # full-input proof is planned again with each strict question
+            # alone, so the proof fails only the question that asked for it.
+            alone = isolate_strict(members)
+            pending.extend(alone)
+            if not alone:
+                for question in row.questions:
+                    errors[question.id] = {
+                        "type": question.kind,
+                        "error": MAX_LENGTH_EXCEEDED,
+                    }
             continue
         turn = turns.get(call_budget, 0)
         turns[call_budget] = turn + 1
