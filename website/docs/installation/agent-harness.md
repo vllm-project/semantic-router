@@ -1851,8 +1851,9 @@ agy --model vllm-sr/auto
   call on the main agent's conversation, and a subagent's call as an agent of
   it, as they do OpenCode's subagents.
 - The [`agent`](../tutorials/signal/heuristic/agent) signal matches it as
-  `harness: antigravity`, its subagents as `role: subagent`, and its
-  `/compact` summaries as the `compaction` request class.
+  `harness: antigravity`, its subagents as `role: subagent`, its `/compact`
+  summaries as the `compaction` request class, and the call its TUI makes to
+  title a new conversation, which names no conversation, as `auxiliary`.
 
 Its default wire, `genai`, and the JetBrains and Zed extensions, which speak
 only that wire, need Gemini's `generateContent` API, which the gateway does not

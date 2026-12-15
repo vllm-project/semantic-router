@@ -18,11 +18,14 @@ import (
 // block names the agent that invoked it,
 // `invoked by a caller agent (name: "parent", id: "<id>")`. Its /compact
 // call asks for a continuation summary in the conversation's last user
-// message. This was checked with agy 1.5.31 on both of its gateway wires.
+// message. Its TUI titles a new conversation with a call of its own, which
+// opens with a title generator's instructions, carries no tools and names no
+// conversation. This was checked with agy 1.5.31 on both of its gateway wires.
 const (
 	antigravityUserAgentPrefix    = "antigravity/"
 	antigravityConversationPrefix = "Conversation ID:"
 	antigravityCompactionPrompt   = "You have been working on the task described above but have not yet completed it. Write a continuation summary"
+	antigravityTitleInstruction   = "You are a conversation title generator."
 	// maxAntigravityIDBytes bounds a conversation id; Antigravity's are UUIDs.
 	maxAntigravityIDBytes = 64
 )
@@ -130,10 +133,14 @@ func antigravitySubagent(ctx *RequestContext) string {
 	return identity.conversation
 }
 
-// antigravityRequestClass is the class of an Antigravity call: compaction
-// for /compact's continuation summary, else subagent or main.
+// antigravityRequestClass is the class of an Antigravity call: auxiliary for
+// a new conversation's title, compaction for /compact's continuation summary,
+// else subagent or main.
 func antigravityRequestClass(request *llmprotocol.Request, subagent bool) string {
 	if request != nil {
+		if len(request.Tools) == 0 && strings.HasPrefix(leadingInstructionText(request), antigravityTitleInstruction) {
+			return config.AgentRequestClassAuxiliary
+		}
 		text := lastUserText(request)
 		// The prompt wraps its first sentence; compare it word by word.
 		if len(text) > 2*len(antigravityCompactionPrompt) {

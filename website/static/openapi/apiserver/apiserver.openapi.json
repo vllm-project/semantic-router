@@ -20532,7 +20532,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -24184,7 +24184,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -25411,7 +25411,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -26041,7 +26041,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -27765,7 +27765,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
