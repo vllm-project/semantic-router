@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "type-check": "tsc --noEmit",
     "test:unit": "vitest run src",
-    "test:e2e:evaluation": "playwright test e2e/evaluation"
+    "test:e2e:evaluation": "playwright test e2e/evaluation e2e/layout-nav.spec.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

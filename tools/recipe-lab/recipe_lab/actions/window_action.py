@@ -81,6 +81,26 @@ def reference_count(tree, name):
     return 0
 
 
+def guard_leaves(rules):
+    """Every conjunction's direct conversation guards, split by polarity."""
+    if not isinstance(rules, dict) or rules.get("operator") == "NOT":
+        return
+    if rules.get("operator") == "AND":
+        positives, negatives = [], []
+        for node in rules.get("conditions", []):
+            if not isinstance(node, dict):
+                continue
+            if node.get("operator") == "NOT" and len(node.get("conditions", [])) == 1:
+                leaf = node["conditions"][0]
+                if isinstance(leaf, dict) and leaf.get("type") == "conversation":
+                    negatives.append(leaf["name"])
+            elif node.get("type") == "conversation":
+                positives.append(node["name"])
+        yield positives, negatives
+    for child in rules.get("conditions", []):
+        yield from guard_leaves(child)
+
+
 def window_bounds(doc, space):
     """Resolve the two real signal predicates and the direct AND / NOT consumer."""
     recipe = require_isolated(doc, space["public_model"])

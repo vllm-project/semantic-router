@@ -43,8 +43,13 @@ type Store interface {
 	// Returns nil and error if the memory doesn't exist.
 	Get(ctx context.Context, id string) (*Memory, error)
 
-	// Update modifies an existing memory.
-	// Returns error if the memory doesn't exist.
+	// Update merges a patch into an existing memory and errors if it is missing.
+	// Nonzero Type, Content, ProjectID, Source, Importance, and provenance fields
+	// replace their stored values. ID, UserID, CreatedAt, and retrieval history
+	// come from the stored record, and UpdatedAt is refreshed.
+	// An explicit embedding takes precedence. Otherwise the stored vector is
+	// reused for unchanged content and regenerated when content changes or
+	// the record has no vector.
 	Update(ctx context.Context, id string, memory *Memory) error
 
 	// List returns memories matching the filter criteria with pagination.

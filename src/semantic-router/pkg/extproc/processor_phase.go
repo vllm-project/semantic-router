@@ -60,6 +60,9 @@ func (r *OpenAIRouter) requestBodyReply(
 	// A refusal after routing, or a failure of the Router's own, has a replay
 	// record that no response phase will end.
 	immediate := response.GetImmediateResponse()
+	if response != nil && immediate == nil {
+		ctx.markDispatched()
+	}
 	status := int(immediate.GetStatus().GetCode())
 	r.failAnsweredRouterReplay(ctx, status, immediate.GetBody(), requestAnswerReason(ctx, status))
 	return response, nil

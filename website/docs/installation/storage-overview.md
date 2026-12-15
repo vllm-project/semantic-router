@@ -129,6 +129,13 @@ The Router's other writable state lives on the model volume, `/app/models`
 history), and on `/tmp` (runtime sockets, startup status and the default Flow
 state directory).
 
+When a model download is interrupted, the runtime tries to reclaim its
+abandoned temporary files before the next online download of that model. It
+uses the Hub's per-blob locks to preserve completed weights and downloads that
+are still in progress. On a shared NFS model volume, use server-side file
+locking on every replica for automatic cleanup. The runtime skips cleanup
+when it cannot verify shared locking.
+
 ### Local Docker stack
 
 `vllm-sr serve` runs the Router on a writable filesystem, so the defaults work,
