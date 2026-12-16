@@ -14,12 +14,13 @@ PENDING rather than a guess. The PR's files are what the checked head commit
 changes since its merge base with the Gate's base, compared commit to commit,
 so a push while they are read cannot swap in another commit's files.
 
-A Go file overlaps by package (its directory); any other file overlaps by path.
-In the Router, a file also overlaps by each package it is an input of, on
-both sides alike: one that compiles it, embeds it through go:embed, or whose
-tests read it from testdata or by a path core_test_selection.INPUTS lists. A
-README or any other file no Router build or test reads overlaps only a change
-to the same path.
+A Go file Go builds overlaps by package (its directory); any other file, a Go
+file Go ignores included, overlaps by path. In the Router, a file also overlaps
+by each package it is an input of, on both sides alike: one that compiles it,
+embeds it through go:embed, or whose tests read it from testdata or by a path
+core_test_selection.INPUTS lists. A README or any other file no Router build or
+test reads overlaps only a change to the same path.
+
 A main commit also overlaps when it changes a Router package that the PR's
 packages import, read from go list on the trusted main checkout. go list
 builds for one platform without the tags CI sets, so the files it leaves out,
@@ -32,20 +33,26 @@ through the API, and join that graph; files Go ignores add none. An import of
 a Router package main no longer has, as when main deleted or moved it after
 the Gate's base, joins at that package's directory, so main's change there
 still overlaps.
+
 A go.mod or go.sum change, on either side, overlaps a change to any file of
 the same module (the one whose go.mod is nearest above it) that a package
 builds or tests: in the Router as the graph tells, elsewhere any file but
 documentation. A go.work or go.work.sum change does the same for every module
 below it.
+
 The target branch is read once, as a commit, and main commits are compared up
 to it. The graph is used only when its checkout is the Gate's base or one of
 those commits; a checkout outside that range can lack an import edge that no
 compared commit touches.
+
 When the graph is needed but cannot be loaded or its checkout is outside that
 range, the PR head's Go files cannot all be read in time, or a main commit's
 files cannot be read, an overlap found anyway is still STALE and no overlap
 is PENDING, never FRESH. Any other GitHub read that fails after the head is
-known gives PENDING, after a short retry for a server error.
+known gives PENDING, after a short retry for a server error. With --publish,
+the status turns pending as soon as the head is read, and again if the check
+stops on an error, so a run that times out, is cancelled or fails never
+leaves an older result standing.
 
 When the API lists fewer files than a main commit changed, that commit counts
 as an overlap instead of being skipped. When it may not list all the PR's

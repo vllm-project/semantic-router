@@ -1,10 +1,13 @@
 name: Stale Base
 
 # Run by a Merger before a manual merge. The merge queue already tests a PR on
-# current main; a manual merge does not, so this reports whether main changed
-# files the PR touches, or Router Go packages its packages import, after its
-# PR Gate run started. It is not a required check and is not part of the queue
-# conditions.
+# current main; a manual merge does not, so this reports whether main changed,
+# after the main commit the PR's passing Gate tested, a file the PR touches, a
+# Router package those files are an input of or import, or the Go module files
+# of a module both sides change. It is not a required check and is not part of
+# the queue conditions. Start a new run rather than re-running an old one: a
+# re-run keeps the old run's main checkout, which can predate the Gate's base,
+# and then answers PENDING.
 on:
   workflow_dispatch:
     inputs:
@@ -37,7 +40,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       # go list reads the Router package graph of this main checkout; it
-      # compiles nothing. Same version and cache key as the other Go jobs.
+      # compiles nothing. The graph is used only when this checkout is the
+      # Gate's base or a commit after it on the target branch. Same version
+      # and cache key as the other Go jobs.
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
