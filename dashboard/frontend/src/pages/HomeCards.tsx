@@ -416,7 +416,7 @@ export function HomeAgentsInUse({ traffic, range }: { traffic: HomeTraffic; rang
             ? `Requests by harness · ${HOME_RANGE_LABEL[range]}`
             : 'Coding agents and API clients that call the router'}
         </CardDescription>
-        <CardLinkAction to="/observe/requests?tab=runs" label="Agent runs" />
+        <CardLinkAction to="/observe/requests?tab=sessions" label="Sessions" />
       </CardHeader>
       <CardContent className="flex flex-col gap-0.5 pt-2">
         {rows.length ? (

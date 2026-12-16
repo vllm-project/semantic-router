@@ -117,6 +117,8 @@ export interface BackendRefEntry {
   auth?: BackendRefAuth
   headers?: Record<string, string>
   tls?: BackendRefTLS
+  /** How this backend takes the reasoning effort when its provider's own way does not fit. */
+  reasoning_transport?: string
 }
 
 export interface ModelReasoningConfig {
@@ -146,6 +148,7 @@ export interface EvaluationRecordConfig {
 export interface ProviderModelConfig {
   name: string
   catalog?: string
+  deployment?: string
   reasoning?: ModelReasoningConfig
   provider_model_id?: string
   api_format?: string
@@ -305,6 +308,8 @@ export interface EntrypointConfig {
   memory_model?: string
   /** Replaces global.router.allow_lossy_translation for this entrypoint; [] accepts no loss. */
   allow_lossy_translation?: string[]
+  /** Replaces providers.defaults.reasoning_effort_policy for this entrypoint. */
+  reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
   model_names: string[]
   recipe: string
   api?: 'chat' | 'systemone'
@@ -435,7 +440,7 @@ export interface AgentSignal {
   name: string
   description?: string
   role?: 'main' | 'subagent'
-  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw'
+  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw' | 'antigravity'
   types?: string[]
   request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
 }

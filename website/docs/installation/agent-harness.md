@@ -107,6 +107,24 @@ debug headers reads it in `x-vsr-trace`. No signal reads that name. A System One
 model named on an LLM API keeps its `400 model_api_mismatch`, and
 `GET /v1/models` still lists only the API's models.
 
+### Images on hosted System Two
+
+Hosted System Two (`vllm-sr/auto` at `https://app.vllm-sr.ai`) accepts at most
+8 images in one prompt. The backend rejects a larger prompt with:
+
+```text
+At most 8 image(s) may be provided in one prompt
+```
+
+Images already in the conversation count. A coding agent keeps every image it
+has viewed in later turns, so the limit is also a limit on the session, not
+only on the newest message. A self-hosted Router does not add this cap; it
+comes from the hosted backend's multimodal prompt limit.
+
+Send fewer images, or combine several frames into one contact sheet before the
+agent views them. See
+[A prompt has too many images](../troubleshooting/common-errors#a-prompt-has-too-many-images).
+
 ## Claude Code and Codex CLI
 
 Claude Code on a Claude subscription runs Anthropic's models, and the
@@ -679,15 +697,18 @@ describes. An `anthropic` backend receives those as sent.
 
 Claude Code's WebSearch runs as a request of its own that declares
 Anthropic's server tool `web_search_20250305`. The Router carries it to a model
-whose backend is `anthropic` or `anthropic-compatible`, so the decision that
-request matches must name one; see
-[Anthropic server tools](protocol-compatibility#anthropic-server-tools). A
-decision that sends it to another backend, such as an `openai` or a `vllm`
-one, gets a 400 before any call, and Claude Code 2.1.325 reports it as the
-search's error:
+whose backend is `anthropic` or `anthropic-compatible`, or, as OpenAI's hosted
+web search, to a Responses model that runs it: one of the `openai` provider,
+or whose `capabilities` list `server_tools`. Of the decision that request
+matches, the first such model in order answers, past any that cannot search;
+see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
+A decision with no such model gets a 400 before any call, even with
+`tools.web_search` accepted, since the search is the call's only tool, and
+Claude Code 2.1.325 reports it as the search's error:
 
 ```text
-API Error: 400 Anthropic tool "web_search" (web_search_20250305) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1
+API Error: 400 no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up
 ```
 
 When no model the entrypoint reaches has such a backend, every search would
@@ -893,8 +914,16 @@ wire_api = "responses"
 requires_openai_auth = true
 ```
 
-Keep `web_search = "disabled"` in the profile: the Router takes function tools
-only. `vllm-sr connect codex --config <your config>` writes this profile for
+Keep `web_search = "disabled"` in the profile unless the models Codex reaches
+run web search: a Responses backend of the `openai` provider, a model whose
+`capabilities` list `server_tools`, or a Messages backend of the `anthropic`
+or `anthropic-compatible` provider, which receives it as Anthropic's web
+search. Codex's web search then works through the Router. A backend that runs
+neither refuses the tool, unless the Router configuration lists
+`tools.web_search` in `allow_lossy_translation`, which sends each call there
+without it (see
+[OpenAI hosted web search](protocol-compatibility#openai-hosted-web-search)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors)). `vllm-sr connect codex --config <your config>` writes this profile for
 such a configuration, with `requires_openai_auth` and without a key variable,
 and does not probe the gateway, which answers only on Codex's own login. Each
 `connect` command stops before writing anything when the caller backends of the
@@ -1801,6 +1830,46 @@ OpenAI-compatible provider:
 The Router settings are those of [Pi](#router-settings-for-pi). These settings
 were checked with OpenCode 1.18.10.
 
+## Antigravity
+
+[Antigravity](https://antigravity.google) is Google's agent: the `agy` CLI,
+the Antigravity app and its IDE extensions. Its enterprise gateway mode sends
+every model call to a gateway you name instead of Google, with no Google
+sign-in, and its OpenAI wire speaks Chat Completions. Set these in the shell
+that starts `agy`:
+
+```bash
+export AGY_LLM_GATEWAY_URL=http://localhost:8899
+export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"
+export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai
+export AGY_LLM_GATEWAY_TIER_PRO=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH_LITE=vllm-sr/auto
+agy --model vllm-sr/auto
+```
+
+- `AGY_LLM_GATEWAY_URL` has no `/v1`: agy adds `/v1/chat/completions` itself.
+  It sends the key as a bearer token; when the listener has no `api_keys`,
+  any value works, but the variable must be set.
+- Leave `AGY_LLM_GATEWAY_MODELS` unset. agy then lists the gateway's models
+  from `/v1/models` and asks each for up to 65,535 output tokens; a model named
+  only in that variable gets 4,096, which cuts long file writes.
+- A subagent may ask for agy's `pro`, `flash` or `flash_lite` tier. Without the
+  three tier variables it goes to the first model `/v1/models` lists, so point
+  them at the entrypoint the session uses.
+- agy sends no session header. It names the conversation each call belongs to
+  in its system prompt, and a subagent, which runs in a conversation of its
+  own, also names the conversation that invoked it. With
+  `identity.headers` unset, protection, Replay and routing memory key every
+  call on the main agent's conversation, and a subagent's call as an agent of
+  it, as they do OpenCode's subagents.
+- The [`agent`](../tutorials/signal/heuristic/agent) signal matches it as
+  `harness: antigravity`, its subagents as `role: subagent`, its `/compact`
+  summaries as the `compaction` request class, and the call its TUI makes to
+  title a new conversation, which names no conversation, as `auxiliary`.
+
+Its default wire, `genai`, and the JetBrains and Zed extensions, which speak
+only that wire, need Gemini's `generateContent` API, which the gateway does not
+serve. These settings were checked with agy 1.5.31.
+
 ## VS Code
 
 The [VS Code extension](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode)
@@ -1815,6 +1884,106 @@ describes. Set `vllm-sr.gatewayUrl` to the inference address, run **vLLM
 Semantic Router: Set Gateway API Key** when the listener has `api_keys`, and
 set `vllm-sr.maxInputTokens` as the next section describes. Each VS Code window
 sends one `x-session-id`, and no `x-conversation-id`.
+
+## Copilot CLI
+
+Copilot CLI reaches the gateway as a bring-your-own-key provider. It sends
+Chat Completions requests and needs a model that supports tool calling and
+streaming. Its automatic model selection does not apply to a provider you add,
+so name the model with `--model`.
+
+Add the provider to `providers.json` in the Copilot home (`$COPILOT_HOME`, by
+default `~/.copilot`). Copilot CLI does not add `/v1` to `baseUrl`, and it
+reads `apiKey` as literal text, not as the name of a variable. Write the key
+itself and keep the file private, or leave `apiKey` out when the listener has
+no `api_keys`:
+
+```json
+{
+  "providers": [
+    {
+      "name": "vllm-sr",
+      "type": "openai",
+      "baseUrl": "http://localhost:8899/v1",
+      "apiKey": "<the listener's API key>"
+    }
+  ],
+  "models": [
+    { "id": "auto", "provider": "vllm-sr", "wireModel": "vllm-sr/auto" }
+  ]
+}
+```
+
+Restart Copilot CLI, then run `copilot --model vllm-sr/auto`. `--model` takes
+the provider name and the entry's `id`, so `id` is `auto` and `wireModel` is the
+public model ID that goes to the gateway.
+
+To keep the key out of the file, set the provider in the environment for one
+run; Copilot CLI then reads the key from your shell:
+
+```bash
+COPILOT_PROVIDER_BASE_URL=http://localhost:8899/v1 \
+COPILOT_PROVIDER_API_KEY="$VLLM_SR_API_KEY" \
+COPILOT_MODEL=vllm-sr/auto \
+copilot
+```
+
+For a model it does not know, Copilot CLI assumes 128,000 prompt tokens. Set
+`maxPromptTokens` and `maxOutputTokens` on the entry to the smallest limits
+across the recipe's models, as
+[Set budgets before running a task](#set-budgets-before-running-a-task)
+explains. There is no `vllm-sr connect` target for Copilot CLI yet.
+
+### The vSR plugin
+
+The [vSR plugin for Copilot CLI](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/copilot-cli)
+puts the decision model beside Copilot CLI's shell tool: guard holds a command
+that looks destructive, redact hides personal data in a command's output before
+Copilot reads it, and shield tells Copilot to treat an output that tries to give
+it orders as data. It does not change which model Copilot CLI uses, and
+`vllm-sr connect` does not set it up, so install it and point it at a decision
+model by hand. It needs Copilot CLI 1.0.114 or later and Python 3:
+
+```bash
+copilot plugin marketplace add vllm-project/semantic-router
+copilot plugin install vsr-copilot@vllm-sr
+```
+
+The marketplace also lists the Claude Code plugin as `vsr`. Copilot CLI installs
+that one as two skills and runs none of its hooks, so guard, redact and shield
+come from `vsr-copilot`.
+
+The plugin reads `vsr.json` in the Copilot home. Publish a System One model on
+the listener as [With the vSR plugin](#with-the-vsr-plugin) describes, then give
+the plugin its address:
+
+```json
+{
+  "runtimeUrl": "http://localhost:8899/v1/decisions",
+  "runtimeModel": "vela3-lite",
+  "runtimeTokenEnv": "VLLM_SR_API_KEY",
+  "timeoutSeconds": 12
+}
+```
+
+`runtimeTokenEnv` names the variable that holds the listener's API key; leave
+it out when the listener has no `api_keys`. The listener's `apis.systemone.vsr`
+settings and rules reach this plugin too, and the plugin's
+[README](https://github.com/vllm-project/semantic-router/blob/main/src/agent-harness/copilot-cli/README.md)
+lists every setting.
+
+- **Time to answer.** `timeoutSeconds` is how long the plugin waits for the
+  decision model before it lets a call through unchecked, 3 seconds by default.
+  A decision call takes about 4 seconds on a laptop CPU, so raise it, and keep
+  it under the 15 seconds the plugin gives its guard hook.
+- **Shell output only.** The plugin reads Copilot's shell tool, and the first
+  16,000 characters of an output. Copilot's own file viewer, `view`, reached the
+  model with personal data unhidden in the measured run, so a file read that
+  way is not covered.
+
+These settings were checked with Copilot CLI 1.0.114: the provider against a
+mocked Chat Completions server, the plugin against a `vllm-srun` decision
+model. The listener path was checked only against a mocked listener.
 
 ## Set budgets before running a task
 

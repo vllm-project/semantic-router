@@ -76,6 +76,19 @@ func (s *ClassificationAPIServer) handleListVectorStoreFiles(w http.ResponseWrit
 		return
 	}
 
+	// An unknown store answers 404 like the store detail endpoint rather than
+	// 200 with an empty list, which a client could read as a valid store that
+	// has no attachments.
+	manager := s.currentVectorStoreManager()
+	if manager == nil {
+		s.writeErrorResponse(w, http.StatusServiceUnavailable, "VECTOR_STORE_DISABLED", "vector store feature is not enabled")
+		return
+	}
+	if _, err := manager.GetStore(id); err != nil {
+		s.writeErrorResponse(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		return
+	}
+
 	files := pipeline.ListFileStatuses(id)
 
 	response := objectListResponse[*vectorstore.VectorStoreFile]{

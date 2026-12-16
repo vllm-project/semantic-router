@@ -96,6 +96,25 @@ func TestRouterReplayListFiltersAndCountsHarnesses(t *testing.T) {
 	assertIntField(t, aggregate, "record_count", 2)
 }
 
+// Antigravity's records filter and count like any harness's: the dashboard's
+// client filter sends harness=antigravity.
+func TestRouterReplayListFiltersAntigravity(t *testing.T) {
+	router := newReplayHarnessRouter(t)
+	if _, err := router.ReplayRecorder.AddRecord(routerreplay.RoutingRecord{
+		ID: "agy-1", RequestID: "agy-1", Decision: "code", Timestamp: time.Unix(2000, 0).UTC(),
+		Agent: &store.AgentIdentity{Harness: store.HarnessAntigravity, RequestClass: "main"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := mustReplayListBody(t, router, routerReplayAPIBasePath+"?harness=antigravity")
+	if ids := replayDataIDs(t, body); !reflect.DeepEqual(ids, []string{"agy-1"}) {
+		t.Fatalf("Antigravity page = %v", ids)
+	}
+	if counts := replayHarnessCounts(t, body); counts[store.HarnessAntigravity] != 1 || counts[store.HarnessClaudeCode] != 2 {
+		t.Fatalf("harness counts = %v", counts)
+	}
+}
+
 func TestRouterReplayHarnessFilterIsCanonicalAndChecked(t *testing.T) {
 	parse := func(query string) (routerReplayFilters, error) {
 		values, err := url.ParseQuery(query)
@@ -122,7 +141,7 @@ func TestRouterReplayHarnessFilterIsCanonicalAndChecked(t *testing.T) {
 		t.Fatalf("unknown harness status = %v", got)
 	}
 	message := decodeJSONBody(t, response.GetImmediateResponse().Body)["error"].(map[string]interface{})["message"]
-	if message != "harness must list one or more of claude_code, codex, opencode, deepseek_harness, cursor, openclaw, api_client" {
+	if message != "harness must list one or more of claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, api_client" {
 		t.Fatalf("unknown harness message = %v", message)
 	}
 }
