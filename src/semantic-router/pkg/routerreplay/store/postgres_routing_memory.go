@@ -18,7 +18,7 @@ var RoutingMemoryFallbackKeys = []string{
 // ScanRoutingMemory reads only the columns the routing-memory views read, and
 // takes the session policy's utility and failover traces, the agent
 // identity, the reasoning effort, the selection method, the session action,
-// the client's protocol and the fallback outcome's labels out of their
+// the client's protocol, the Looper parent request and the fallback outcome's labels out of their
 // documents in SQL, so neither the rest of those documents nor the signals,
 // cost accounting, provider cache or review are sent or decoded. A record's
 // SessionPolicy holds only "utility" and "failover", undecoded
@@ -50,7 +50,7 @@ func (p *PostgresStore) ScanRoutingMemory(ctx context.Context, filters QueryFilt
 			&record.Decision, &record.SelectedModel, &prompt, &cachedPrompt, &cacheWrite, &completion, &total,
 			&actualCost, &currency, &utilityJSON, &agentJSON, &record.ReasoningEffort,
 			&requestKind, &record.SelectionMethod, &sessionAction, &hasPolicy, &failoverJSON, &fallbackJSON,
-			&record.ClientProtocol, &record.PreviousResponseID); err != nil {
+			&record.ClientProtocol, &record.PreviousResponseID, &record.ParentRequestID); err != nil {
 			return err
 		}
 		record.RequestKind = RequestKind(requestKind)
@@ -108,7 +108,7 @@ func postgresRoutingMemoryQuery(table string, filters QueryFilters) (string, []i
 		(SELECT %s FROM jsonb_array_elements(CASE WHEN jsonb_typeof(outcomes) = 'array' THEN outcomes ELSE '[]'::jsonb END) o
 		 WHERE o->>'source' = '%s' LIMIT 1),
 		COALESCE(NULLIF(routing_metadata->>'client_protocol', ''), tool_trace #>> '{steps,0,api_type}', ''),
-		COALESCE(previous_response_id, '')
+		COALESCE(previous_response_id, ''), COALESCE(routing_metadata->>'parent_request_id', '')
 		FROM %s%s`, fallback, OutcomeSourceFallback, table, where), args
 }
 
