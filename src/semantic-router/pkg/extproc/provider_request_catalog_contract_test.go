@@ -814,6 +814,39 @@ func replayProviderDispatch(t *testing.T, cfg *config.RouterConfig, fixture *htt
 	require.Equal(t, http.StatusOK, result.StatusCode)
 }
 
+func TestERNIE55FlashPreviewVLLMDispatch(t *testing.T) {
+	fixture, received := newProviderFixture(t)
+	cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(`
+version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: baidu/ernie-5.5-flash-preview
+      backend_refs:
+        - name: primary
+          provider: vllm
+          endpoint: %s/v1
+          api_key: vllm-fixture-key
+recipes:
+  - name: default
+`, fixture.URL)))
+	require.NoError(t, err)
+	const body = `{
+		"model":"routed",
+		"messages":[{"role":"user","content":"What time is it in UTC?"}],
+		"tools":[{"type":"function","function":{"name":"utc_time","parameters":{"type":"object","properties":{}}}}]
+	}`
+	replayProviderDispatch(t, cfg, fixture, body, "")
+
+	observed := <-received
+	assert.Equal(t, "/v1/chat/completions", observed.path)
+	wire := unmarshalReasoningRequest(t, observed.body)
+	assert.Equal(t, "baidu/ERNIE-5.5-Flash-Preview", wire["model"])
+	original := unmarshalReasoningRequest(t, []byte(body))
+	assert.Equal(t, original["messages"], wire["messages"])
+	assert.Equal(t, original["tools"], wire["tools"])
+}
+
 func TestBasetenProviderDispatch(t *testing.T) {
 	tests := []struct {
 		catalog    string

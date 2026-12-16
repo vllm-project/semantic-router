@@ -45,9 +45,9 @@ inventory:
           - amazon/nova-pro-v1
       - publisher: Baidu
         representative_models:
+          - baidu/ernie-5.5-flash-preview
           - baidu/ernie-5.1
           - baidu/ernie-5.0
-          - baidu/ernie-4.5-300b-a47b
       - publisher: Anthropic
         representative_models:
           - anthropic/claude-fable-5.1

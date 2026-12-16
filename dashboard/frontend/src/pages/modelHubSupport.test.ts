@@ -153,6 +153,18 @@ describe('model hub presentation support', () => {
 })
 
 describe('model hub benchmark evidence', () => {
+  it('shows the imported ERNIE Preview GDP.pdf result without assigning an effort', () => {
+    const record = modelHubPublicEvaluations(catalog).find(
+      (row) =>
+        row.model === 'baidu/ernie-5.5-flash-preview' &&
+        row.benchmark === 'artificial-analysis/gdp-pdf@1.0.0' &&
+        row.benchmark_profile === 'published-standard',
+    )
+    expect(record?.metrics.all_pass).toBe(0.092)
+    expect(record?.reasoning_effort).toBe('unspecified')
+    expect(record?.evidence.provenance).toBe('third_party')
+  })
+
   it('includes Gemini 4 in the existing public AA GDP.pdf comparison', () => {
     const records = modelHubPublicEvaluations(catalog).filter(
       (evaluation) =>

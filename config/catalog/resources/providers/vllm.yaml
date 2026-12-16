@@ -63,6 +63,20 @@ models:
     status: claimed
     verified_at: 2026-11-22
     source: https://github.com/vllm-project/vllm/releases/tag/v0.30.0
+- catalog: baidu/ernie-5.5-flash-preview
+  relationship: self_hosted
+  id: baidu/ERNIE-5.5-Flash-Preview
+  protocols:
+  - openai/chat-completions@1
+  lifecycle: experimental
+  restrictions:
+    required_vllm_version: 0.32.0
+    required_plugin: https://github.com/baidu/vLLM-ERNIE/tree/ba322a5634f91d3e6f96ae711df72ddaf3c38b6e
+    trust_remote_code: true
+  verification:
+    status: claimed
+    verified_at: 2026-12-16
+    source: https://github.com/baidu/vLLM-ERNIE/blob/ba322a5634f91d3e6f96ae711df72ddaf3c38b6e/README.md#ernie-55-flash-preview
 - catalog: baidu/ernie-4.5-300b-a47b
   relationship: self_hosted
   id: baidu/ERNIE-4.5-300B-A47B-PT

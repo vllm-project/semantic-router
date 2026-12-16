@@ -300,6 +300,23 @@ Their reasoning effort is `unspecified`; they are vendor claims, not
 vLLM-SR reproductions. Terminal-Bench 4.0 remains separate from 2.1, and the
 selectable effort levels have no complete Intelligence 1.0 evidence.
 
+## ERNIE 5.5 Flash Preview
+
+Set `catalog: baidu/ernie-5.5-flash-preview` on a model with a `vllm` backend.
+The experimental Chat Completions mapping sends `baidu/ERNIE-5.5-Flash-Preview`.
+Check that the backend lists that exact ID at `/v1/models`.
+
+Use the [pinned Preview weights](https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview/tree/32b76b6af10728554292bfc0f53e5dbb827109b4)
+with vLLM 0.32.0 and [Baidu's ERNIE plugin](https://github.com/baidu/vLLM-ERNIE/blob/ba322a5634f91d3e6f96ae711df72ddaf3c38b6e/README.md#serve).
+Review the pinned model code before enabling `--trust-remote-code`.
+The card declares 1,048,576 tokens. If you use Baidu's 131,072-token launch
+example, set `context_window_size: 131072` on the local alias.
+
+[Artificial Analysis](https://artificialanalysis.ai/models/ernie-5-5-flash)
+reports AA-Briefcase v1.1, AA-Omniscience v1.1, GDP.pdf, HLE-Diamond and
+Terminal-Bench 4.1 for this Preview. The evaluation effort is `unspecified`.
+The model's `high` default does not establish the setting used for those runs.
+
 ## Supply a deployment name when required
 
 Some Providers map a catalog model to a fixed upstream ID. Others, such as a
