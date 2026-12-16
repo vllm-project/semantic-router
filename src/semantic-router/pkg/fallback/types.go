@@ -231,6 +231,9 @@ func (p FallbackPolicy) Inherit(base FallbackPolicy) FallbackPolicy {
 	if p.CircuitBreaker.HalfOpenProbes == 0 {
 		p.CircuitBreaker.HalfOpenProbes = base.CircuitBreaker.HalfOpenProbes
 	}
+	if p.CircuitBreaker.MinDistinctSessions == 0 {
+		p.CircuitBreaker.MinDistinctSessions = base.CircuitBreaker.MinDistinctSessions
+	}
 	return p
 }
 
@@ -300,7 +303,9 @@ type CircuitBreakerConfig struct {
 	// MinDistinctSessions opens a backend's breaker only when its streak of
 	// failures came from at least this many sessions (a request without one
 	// counts as its own). A session that fails alone is backed off from that
-	// backend by itself. 0 or 1 keeps the breaker shared by every failure.
+	// backend by itself. 1 opens the breaker on the streak alone. 0, like a
+	// field left out, keeps the value of the layer below; when no layer sets
+	// it, the breaker opens on the streak alone too.
 	MinDistinctSessions int `json:"min_distinct_sessions,omitempty" yaml:"min_distinct_sessions,omitempty"`
 }
 
