@@ -115,10 +115,9 @@ type DecisionToolTurnHold struct {
 	// Steps bounds the tool turns, after the one the decision matched, the
 	// decision serves.
 	Steps int `yaml:"steps,omitempty" json:"steps,omitempty" jsonschema:"minimum=1,maximum=32"`
-	// Exit is when the hold stops serving: failure_clear, the default, when the
-	// instruction's failures clear, or repair on a verified retry of the same
-	// operation with no other observed failure.
-	Exit string `yaml:"exit,omitempty" json:"exit,omitempty" jsonschema:"enum=failure_clear,enum=repair"`
+	// Exit selects the evidence required to end a hold before its limit.
+	// An omitted exit preserves failure_clear behavior.
+	Exit string `yaml:"exit,omitempty" json:"exit,omitempty" jsonschema:"enum=failure_clear,enum=repair,enum=progress"`
 }
 
 // The values tool_turn_hold.exit accepts.
@@ -128,6 +127,8 @@ const (
 	ToolTurnHoldExitFailureClear = "failure_clear"
 	// ToolTurnHoldExitRepair requires an observed recovery of the same operation.
 	ToolTurnHoldExitRepair = "repair"
+	// ToolTurnHoldExitProgress distinguishes a stalled loop from a failed operation.
+	ToolTurnHoldExitProgress = "progress"
 )
 
 // ExitMode is when the hold stops serving; failure_clear when unset.

@@ -5,9 +5,10 @@ import "crypto/sha256"
 // Message positions are one-based so zero means no such observation. Only
 // opaque prefix digests leave the request. Tool calls and results stay here.
 type toolBatch struct {
-	calls, message int
-	result         [sha256.Size]byte
-	failedRetry    bool
+	calls, message    int
+	result            [sha256.Size]byte
+	failedRetry       bool
+	operation, output [sha256.Size]byte
 }
 
 // For any starting prefix the most recent still-open failure in each class
@@ -16,6 +17,7 @@ type toolBatch struct {
 type toolOutcomeTimeline struct {
 	failure, timeout, recovered int
 	feedback, success           bool
+	partial, verified           bool
 }
 
 func (t *toolOutcomeTimeline) observe(item *completedCall) {
@@ -36,6 +38,7 @@ func (t *toolOutcomeTimeline) observe(item *completedCall) {
 type ToolFeedback struct {
 	OpenFailure, OpenTimeout      bool
 	Recovered, Changed, Succeeded bool
+	NewObservation                bool
 }
 
 // FeedbackSince distinguishes still-open operations from those that merely
@@ -54,5 +57,7 @@ func (e *ToolEvidence) FeedbackSince(key string) ToolFeedback {
 		Recovered:   t.recovered >= start.message,
 		Changed:     t.feedback && start.result != end.result,
 		Succeeded:   t.success,
+		NewObservation: t.feedback && !t.partial && start.output != end.output &&
+			(start.operation != end.operation || t.verified) && e.progress.RepeatedToolResults == 0,
 	}
 }

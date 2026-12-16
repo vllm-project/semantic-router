@@ -5,6 +5,26 @@ import (
 	"testing"
 )
 
+func TestToolTurnHoldProgressRoundTrip(t *testing.T) {
+	input := `ROUTE recover {
+  PRIORITY 100
+  MODEL "expert"
+  TOOL_TURN_HOLD { steps: 2 exit: "progress" }
+}`
+	cfg, errs := Compile(input)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	out, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, errs := Compile(out)
+	if len(errs) != 0 || len(again.Decisions) != 1 || again.Decisions[0].ToolTurnHold.ExitMode() != "progress" {
+		t.Fatalf("lost progress mode: %v %s", errs, out)
+	}
+}
+
 func TestToolTurnHoldRoundTrip(t *testing.T) {
 	input := `ROUTE repair {
   PRIORITY 100

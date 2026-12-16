@@ -378,7 +378,7 @@ const DECISION_DECLARATIVE_OVERRIDES: FieldSchema[] = [
     label: 'Tool Turn Hold',
     type: 'object',
     description:
-      'Keep the decision, and the model it selected, on the tool turns that follow the one it matched, instead of evaluating the signals again.',
+      'Keep the selected model for a bounded number of tool turns and check the exit condition after each result.',
     fields: [
       {
         key: 'steps',
@@ -393,16 +393,8 @@ const DECISION_DECLARATIVE_OVERRIDES: FieldSchema[] = [
         key: 'exit',
         label: 'Exit condition',
         type: 'select',
-        options: ['failure_clear', 'repair'],
-        description: 'Exit when failures clear or when the same operation recovers.',
-      },
-      {
-        key: 'exit',
-        label: 'Exit',
-        type: 'select',
-        options: ['', 'failure_clear', 'repair'],
         description:
-          'failure_clear ends the hold when the failures clear; repair waits for an edit applied inside it.',
+          'failure_clear is the default. repair waits for recovery of the same operation. progress also releases a stalled loop on new feedback when no failure or timeout remains open in the window.',
       },
     ],
   },

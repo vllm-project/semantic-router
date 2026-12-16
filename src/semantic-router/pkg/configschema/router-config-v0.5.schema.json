@@ -2447,7 +2447,8 @@
           "type": "string",
           "enum": [
             "failure_clear",
-            "repair"
+            "repair",
+            "progress"
           ]
         }
       },

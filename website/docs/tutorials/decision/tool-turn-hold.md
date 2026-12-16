@@ -54,8 +54,20 @@ the latest served turn.
   incomplete results and parallel siblings do not establish progress.
 
 The stricter `repair` mode requires a matching recovery during this window
-and no outstanding failure in the instruction. Both modes stop at the
-bound, at a new user instruction or when continuity is lost. Ordinary
+and no outstanding failure in the instruction.
+
+Use `exit: progress` for a decision that handles both stalls and failures.
+
+- A stalled operation can release the hold when a different operation
+  produces different nonempty output, or the same check passes with new
+  output. Changing only the arguments, a partial check, or another
+  identical result does not qualify.
+- A failure or timeout from the opening batch onward requires a matching
+  recovery. An unrelated success cannot clear it. The first failure
+  following a confirmed recovery can trigger `tool_failure_recurred`.
+- A changed observation can break a loop without proving the task is done.
+
+All modes stop at the bound, at a new instruction or on loss of continuity. Ordinary
 routing resumes and another decision can still select the same model.
 
 A resend of a served prefix does not spend an extra step. Consecutive calls

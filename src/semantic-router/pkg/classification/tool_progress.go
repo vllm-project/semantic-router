@@ -110,6 +110,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			e.batches[key] = toolBatch{
 				calls: p.CompletedToolCalls, message: item.batch + 1,
 				result: item.resultKey, failedRetry: item.repeated,
+				operation: item.operation, output: item.outputKey,
 			}
 			if item.batch == latest {
 				p.BatchKey = key
@@ -152,6 +153,8 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			}
 			e.projectFailureProbe(previous, item)
 			e.outcomes.feedback = true
+			e.outcomes.partial = item.view.Outcome == "partial_verification"
+			e.outcomes.verified = item.view.Outcome == "verified"
 			e.outcomes.success = item.view.Outcome == "verified" || item.view.Outcome == "succeeded"
 		}
 		if previous != nil && previous.resultKey == item.resultKey {

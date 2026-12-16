@@ -43,7 +43,7 @@ type completedCall struct {
 	view                                         toolObservation
 	batch                                        int
 	operation                                    [sha256.Size]byte
-	resultKey                                    [sha256.Size]byte
+	resultKey, outputKey                         [sha256.Size]byte
 	failed, recovered, repeated, review, partial bool
 }
 
@@ -119,6 +119,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 			item.view.Result != text || item.view.Operation != action.description
 		pending.observe(req.Trusted.SourceFormat, item, action, text, incomplete)
 		item.operation = action.operation
+		item.outputKey = sha256.Sum256([]byte(text))
 		item.partial = incomplete
 		key, ok := toolResultKey(item)
 		item.resultKey = key

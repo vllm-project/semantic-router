@@ -226,7 +226,20 @@ func toolWindowExit(window sessiontelemetry.RouterSessionSnapshot, listed *confi
 		return ""
 	}
 	feedback := evidence.FeedbackSince(window.HeldStartBatch)
-	if listed.ToolTurnHold.ExitMode() == config.ToolTurnHoldExitRepair {
+	switch listed.ToolTurnHold.ExitMode() {
+	case config.ToolTurnHoldExitProgress:
+		// Another successful action cannot close an outstanding operation.
+		// A stall alone needs new feedback, not just a new call identity.
+		switch {
+		case feedback.OpenFailure || feedback.OpenTimeout:
+			return ""
+		case feedback.Recovered:
+			return "recovered"
+		case feedback.NewObservation:
+			return "changed_feedback"
+		}
+		return ""
+	case config.ToolTurnHoldExitRepair:
 		if feedback.Recovered && !p.HasOpenFailures {
 			return "recovered"
 		}

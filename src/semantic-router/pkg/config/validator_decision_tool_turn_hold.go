@@ -40,9 +40,9 @@ func (h *DecisionToolTurnHold) Validate() error {
 		return fmt.Errorf("tool_turn_hold: steps must be within [1, %d], got %d", maxDecisionToolTurnHoldSteps, h.Steps)
 	}
 	switch h.Exit {
-	case "", ToolTurnHoldExitFailureClear, ToolTurnHoldExitRepair:
+	case "", ToolTurnHoldExitFailureClear, ToolTurnHoldExitRepair, ToolTurnHoldExitProgress:
 		return nil
 	default:
-		return fmt.Errorf("tool_turn_hold: exit must be %s or %s, got %q", ToolTurnHoldExitFailureClear, ToolTurnHoldExitRepair, h.Exit)
+		return fmt.Errorf("tool_turn_hold: exit must be %s, %s or %s, got %q", ToolTurnHoldExitFailureClear, ToolTurnHoldExitRepair, ToolTurnHoldExitProgress, h.Exit)
 	}
 }
