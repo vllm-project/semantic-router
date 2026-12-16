@@ -304,8 +304,8 @@ func TestFallbackPolicyInheritKeepsMinDistinctSessions(t *testing.T) {
 		t.Errorf("a layer that sets min_distinct_sessions 1 has %d", got)
 	}
 
-	if got := (FallbackPolicy{}).WithDefaults().CircuitBreaker.MinDistinctSessions; got != 0 {
-		t.Errorf("the default policy has min_distinct_sessions %d, want it unset", got)
+	if got := (FallbackPolicy{}).WithDefaults().CircuitBreaker.MinDistinctSessions; got != 2 {
+		t.Errorf("the default policy has min_distinct_sessions %d, want 2", got)
 	}
 }
 

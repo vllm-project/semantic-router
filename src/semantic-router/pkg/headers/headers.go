@@ -245,9 +245,11 @@ const (
 // hosted tools the request is made for, with its model, field and reason; a
 // call made for a hosted web search answered with the search's failure, with
 // its reason; a model that failed before the fallback candidate that
-// answered, with its model and HTTP status; a protocol translation loss or a
-// refused protection release, with its action, reason and field; and the
-// marker of warnings left out to keep the header bounded, with their count.
+// answered, or in a chain that ended with none answering, with its model and
+// HTTP status, and a candidate the chain skipped, with its model and why; a
+// protocol translation loss or a refused protection release, with its
+// action, reason and field; and the marker of warnings left out to keep the
+// header bounded, with their count.
 const (
 	WarningScanPartial       = "scan_partial"
 	WarningGuardOverloaded   = "guard_overloaded"
@@ -282,7 +284,7 @@ var warningCodes = []WarningCode{
 	{WarningGuard, "A `response_guard` rule over any other signal flagged the answer."},
 	{WarningPassedOver, "A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`."},
 	{WarningSearchUnavailable, "No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`."},
-	{WarningFallback, "A model failed before the fallback candidate that answered, with its `model` and HTTP `status`."},
+	{WarningFallback, "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."},
 	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
 }
