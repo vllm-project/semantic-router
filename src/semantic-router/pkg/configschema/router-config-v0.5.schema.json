@@ -55,7 +55,8 @@
             "opencode",
             "deepseek_harness",
             "cursor",
-            "openclaw"
+            "openclaw",
+            "antigravity"
           ]
         },
         "types": {
@@ -4548,6 +4549,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "max_in_flight_per_key": {
+          "type": "integer",
+          "minimum": 0
+        },
         "breaker": {
           "$ref": "#/$defs/DeploymentBreaker"
         },
@@ -6028,6 +6033,9 @@
           "type": "integer"
         },
         "write_timeout": {
+          "type": "integer"
+        },
+        "failover_budget": {
           "type": "integer"
         },
         "tls_enabled": {

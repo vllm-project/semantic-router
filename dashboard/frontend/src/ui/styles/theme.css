@@ -278,6 +278,7 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
   --animate-pulse-ring: pulse-ring 2.2s var(--ease-standard) infinite;
+  --animate-pulse-halo: pulse-halo 2.2s var(--ease-standard) infinite;
   --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-flow-dash: flow-dash 1.2s linear infinite;
   --animate-float-slow: float-slow 18s ease-in-out infinite alternate;
@@ -285,17 +286,32 @@
   --animate-fade-up: fade-up 0.42s var(--ease-out-expo) backwards;
   --animate-page-fade: page-fade 0.32s var(--ease-standard) backwards;
 
+  /* Transform and opacity only, which the compositor can run without repainting the page every frame. */
   @keyframes pulse-ring {
     0% {
-      box-shadow: 0 0 0 0 currentColor;
+      transform: scale(1);
       opacity: 0.55;
     }
-    70% {
-      box-shadow: 0 0 0 6px transparent;
+    35% {
+      opacity: 0.14;
+    }
+    70%,
+    100% {
+      transform: scale(2.5);
       opacity: 0;
     }
+  }
+  @keyframes pulse-halo {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    35% {
+      opacity: 0.14;
+    }
+    70%,
     100% {
-      box-shadow: 0 0 0 0 transparent;
+      transform: scale(1.25);
       opacity: 0;
     }
   }

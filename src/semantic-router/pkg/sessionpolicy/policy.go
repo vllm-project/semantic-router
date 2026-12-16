@@ -160,7 +160,20 @@ type Trace struct {
 	// Gate is the fresh gate on a new task's first step, on a decision that
 	// turns it on.
 	Gate *GateTrace `json:"fresh_gate,omitempty"`
+	// UnscoredReason is why the policy scored no action for the instruction:
+	// UnscoredFirstInstruction, UnscoredNoHeldStep or UnscoredNoDecision.
+	// Empty on a scored instruction.
+	UnscoredReason string `json:"unscored_reason,omitempty"`
 }
+
+// Why the policy scored no action for an instruction: it is the session's
+// first, the session holds no step to score from, or its decision lists no
+// models.
+const (
+	UnscoredFirstInstruction = "first_instruction"
+	UnscoredNoHeldStep       = "no_held_step"
+	UnscoredNoDecision       = "no_decision"
+)
 
 // GateTrace is what the fresh gate read and decided for an instruction that
 // starts a task, labels and numbers only.

@@ -18,12 +18,13 @@ const (
 	AgentHarnessDeepSeekHarness = "deepseek_harness"
 	AgentHarnessCursor          = "cursor"
 	AgentHarnessOpenClaw        = "openclaw"
+	AgentHarnessAntigravity     = "antigravity"
 )
 
 // The request classes Claude Code documents for x-claude-code-request-class.
-// OpenCode, Codex and OpenClaw send none; the Router gives the calls their
-// built-in prompts mark the auxiliary or compaction class and every other
-// call main or subagent.
+// OpenCode, Codex, OpenClaw and Antigravity send none; the Router gives the
+// calls their built-in prompts mark the auxiliary or compaction class and
+// every other call main or subagent.
 const (
 	AgentRequestClassMain       = "main"
 	AgentRequestClassSubagent   = "subagent"
@@ -53,7 +54,7 @@ func SupportedAgentRoles() []string { return []string{AgentRoleMain, AgentRoleSu
 func SupportedAgentHarnesses() []string {
 	return []string{
 		AgentHarnessClaudeCode, AgentHarnessCodex, AgentHarnessOpenCode, AgentHarnessDeepSeekHarness,
-		AgentHarnessCursor, AgentHarnessOpenClaw,
+		AgentHarnessCursor, AgentHarnessOpenClaw, AgentHarnessAntigravity,
 	}
 }
 

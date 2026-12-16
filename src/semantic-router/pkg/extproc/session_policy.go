@@ -26,14 +26,19 @@ func stageAgenticSessionDecision(
 	policy := sessionPolicyMapForTelemetry(ctx, result)
 	activeToolLoop := false
 	released := false
+	ownerKey := selectionSessionStateKey(selCtx)
 	previousModel := ctx.PreviousModel
 	if selCtx.AgenticSession != nil {
 		activeToolLoop = selCtx.AgenticSession.ActiveToolLoop
 		released = selCtx.AgenticSession.ReleaseHonored
-		previousModel = selCtx.AgenticSession.PreviousModel
+		// A thread's observation is a selector input. A decision owned by
+		// the shared session still follows that session's previous model.
+		if ctx.responseThread == nil || ownerKey != routingSessionStateKey(ctx) {
+			previousModel = selCtx.AgenticSession.PreviousModel
+		}
 	}
 	ctx.pendingSessionDecision = &sessiontelemetry.SessionDecisionParams{
-		SessionID:         selectionSessionStateKey(selCtx),
+		SessionID:         ownerKey,
 		UserID:            selCtx.UserID,
 		PreviousModel:     previousModel,
 		SelectedModel:     selectedModelRef.Model,

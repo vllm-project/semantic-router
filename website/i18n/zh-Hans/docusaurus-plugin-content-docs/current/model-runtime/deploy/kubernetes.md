@@ -25,7 +25,7 @@ ROCm 版 Router 镜像 `ghcr.io/vllm-project/semantic-router/vllm-sr-rocm` 包�
 1. 给 Router pod 分配一块 GPU（在其资源限制中设置 `amd.com/gpu` 或 `nvidia.com/gpu`）。
 2. 在部署上设置 `device: rocm:0` 或 `device: cuda:0`，Router 就会自己在 GPU 上运行该模型。
 
-`vllm-sr serve --target kubernetes --platform rocm|cuda` 会替你把镜像和 GPU 限制写入 chart 的 values。
+`vllm-sr serve --target kubernetes --platform rocm|cuda` 会替你把镜像和 GPU 限制写入 chart 的 values。这个限制涵盖部署的 `device` 列出的每一块 GPU，包括 `cuda:0,cuda:1` 这样的列表。
 
 ## 模型卷 {#the-model-volume}
 
