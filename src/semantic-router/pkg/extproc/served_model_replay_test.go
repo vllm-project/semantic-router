@@ -266,6 +266,9 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "search-gpt", "plain-responses":
 		writeResponsesSearchAnswer(w, r, body, model)
 		return
+	case "image-gpt":
+		writeGatewayImageAnswer(w, body)
+		return
 	case "search-claude":
 		writeAnthropicSearchAnswer(w, r, body)
 		return
