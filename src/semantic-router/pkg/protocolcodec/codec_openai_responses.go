@@ -3,7 +3,6 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
-	"slices"
 	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -24,7 +23,7 @@ func (OpenAIResponsesCodec) Capabilities() llmprotocol.CapabilitySet {
 		llmprotocol.CapabilityReasoningEffort, llmprotocol.CapabilityRequestMetadata,
 		llmprotocol.CapabilityRequestStorage, llmprotocol.CapabilityAutomaticStorage,
 		llmprotocol.CapabilityConversationState,
-		llmprotocol.CapabilityTextVerbosity,
+		llmprotocol.CapabilityTextVerbosity, llmprotocol.CapabilityServerTools,
 	)
 }
 
@@ -142,9 +141,15 @@ type responsesItemWire struct {
 	Phase            json.RawMessage `json:"phase,omitempty"`
 	EncryptedContent json.RawMessage `json:"encrypted_content,omitempty"`
 	Result           *string         `json:"result,omitempty"`
+	Action           json.RawMessage `json:"action,omitempty"`
+	// raw is a hosted tool's item as written, which it encodes as.
+	raw json.RawMessage
 }
 
 func (wire responsesItemWire) MarshalJSON() ([]byte, error) {
+	if len(wire.raw) > 0 {
+		return wire.raw, nil
+	}
 	type itemAlias responsesItemWire
 	body, err := json.Marshal(itemAlias(wire))
 	if err != nil {
@@ -433,7 +438,11 @@ func decodeResponsesTool(
 		return decodeResponsesNamespaceTool(body, request, policy, diagnostics)
 	}
 	if isResponsesWebSearchTool(toolType) {
-		return omitResponsesWebSearchTool(toolType, request, policy, diagnostics)
+		request.Tools = append(request.Tools, llmprotocol.Tool{
+			Kind: llmprotocol.ToolKindServer, Name: toolType, Raw: append(json.RawMessage(nil), body...),
+			RawFormat: llmprotocol.OpenAIResponsesV1,
+		})
+		return nil
 	}
 	if toolType != "function" {
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "Responses tool type "+strconv.Quote(toolType)+" is unsupported; only function, custom and image_generation tools enter the model protocol", nil)
@@ -449,26 +458,6 @@ func isResponsesWebSearchTool(toolType string) bool {
 		return true
 	}
 	return false
-}
-
-// omitResponsesWebSearchTool leaves a hosted web search tool out of the
-// request, once reported, when the operator accepts that loss; it refuses the
-// request otherwise, naming the setting that accepts it.
-func omitResponsesWebSearchTool(toolType string, request *llmprotocol.Request, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) error {
-	if !slices.Contains(policy.AllowedLossyFields, llmprotocol.LossyFieldWebSearchTool) {
-		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "Responses tool type "+strconv.Quote(toolType)+
-			" is unsupported: the Router runs hosted web search on no backend"+llmprotocol.OptInHint(llmprotocol.LossyFieldWebSearchTool), nil)
-	}
-	// Retire the source envelope so it cannot resurrect the omitted tool.
-	request.Generation++
-	for _, diagnostic := range *diagnostics {
-		if diagnostic.Field == llmprotocol.LossyFieldWebSearchTool {
-			return nil
-		}
-	}
-	appendProviderFieldOmission(diagnostics, policy, llmprotocol.OpenAIResponsesV1, llmprotocol.LossyFieldWebSearchTool,
-		"the hosted web search tool is left out, so the model answers without searching")
-	return nil
 }
 
 func decodeResponsesCustomTool(

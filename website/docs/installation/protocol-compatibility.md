@@ -600,20 +600,34 @@ again, stays unsupported, so each request starts in a new one.
 
 Codex declares OpenAI's hosted `web_search` tool (`web_search_preview` in
 older clients) on every Responses call, unless its `web_search` setting is
-`disabled`. The tool runs on OpenAI's side, and the Router runs it on no
-backend, so it refuses a request that declares it, with HTTP 400 and the code
-`unsupported_tool`, whatever the backend.
+`disabled`. The tool runs on OpenAI's side:
 
-Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps
-such a client working instead:
+- **Toward a backend that runs it.** That's a Responses backend whose
+  `provider` is `openai`, or whose model lists `server_tools` in its
+  `capabilities`, as a gateway in front of OpenAI's models can. It receives
+  the tool as the client sent it. Its `web_search_call` items, with each
+  search's query, reach the client as the backend wrote them, buffered or
+  streamed: the item's added and done events and its
+  `response.web_search_call.in_progress`, `searching` and `completed`
+  progress, in OpenAI's order. The answer's `url_citation` annotations come
+  with it. The `web_search_call` items a client sends back in later turns
+  reach such a backend too, and a response kept for `previous_response_id`
+  keeps them.
+- **Toward any other backend.** The request is refused before it is sent,
+  with HTTP 400 and the code `unsupported_tool`, which names the setting
+  below. Selection and fallback pass over such a backend when the decision
+  has one that runs the tool.
 
-- **Without the tool.** The request reaches the backend without the web
-  search tool, on every backend format, so the model answers without
-  searching. Its other tools stay.
+Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps a
+client working on a backend that doesn't run the tool:
+
+- **Without the tool.** The request reaches that backend without the web
+  search tool, and without the `web_search_call` items of earlier turns, so
+  the model answers without searching. Its other tools stay.
 - **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
   `tools.web_search`.
 - **A forced search.** A `tool_choice` that forces web search is still
-  refused, since no backend would honor it.
+  refused.
 
 ### Optional sampling controls
 

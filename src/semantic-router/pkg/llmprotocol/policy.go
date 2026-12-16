@@ -53,9 +53,10 @@ const LossyFieldReasoningBudget = "reasoning_budget_tokens"
 const LossyFieldStore = "store"
 
 // LossyFieldWebSearchTool names OpenAI's hosted web search tool on a Responses
-// request, which Codex declares on every call unless web search is off. The
-// Router runs it on no backend. Accepting the loss sends the request without
-// it, so the model answers without searching.
+// request, which Codex declares on every call unless web search is off. A
+// Responses backend that runs hosted tools receives it; accepting the loss
+// sends any other backend the request without it, so the model answers
+// without searching.
 const LossyFieldWebSearchTool = "tools.web_search"
 
 // OptInLossyFields lists the losses an operator may accept while every other

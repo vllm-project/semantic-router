@@ -86,6 +86,12 @@ func validateResponsesEncodableRequest(request llmprotocol.Request) error {
 			nil,
 		)
 	}
+	for _, tool := range request.Tools {
+		if tool.Kind == llmprotocol.ToolKindServer && tool.ServerToolFormat() != llmprotocol.OpenAIResponsesV1 {
+			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool",
+				"a server tool written for another API cannot reach a Responses backend", nil)
+		}
+	}
 	return nil
 }
 
@@ -287,6 +293,16 @@ func (state *responsesMessageEncodingState) appendContent(content llmprotocol.Co
 			return err
 		}
 		return state.appendGeneratedImage(content.GeneratedImage)
+	case llmprotocol.ContentServerTool:
+		if err := state.flushPending(); err != nil {
+			return err
+		}
+		if content.ServerToolFormat() != llmprotocol.OpenAIResponsesV1 {
+			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool_content",
+				"a server tool block written for another API cannot be sent as a Responses item", nil)
+		}
+		state.items = append(state.items, responsesItemWire{raw: content.Raw})
+		return nil
 	default:
 		if err := state.flushReasoning(); err != nil {
 			return err
@@ -481,6 +497,9 @@ func encodeResponsesContent(contents []llmprotocol.Content, direction string) (j
 	for _, content := range contents {
 		switch content.Kind {
 		case llmprotocol.ContentText:
+			if len(content.Raw) > 0 {
+				return nil, errForeignCitations
+			}
 			part := responsesContentWire{Type: direction + "_text", Text: content.Text}
 			if direction == "output" {
 				part.Annotations = responsesAnnotations(content.Citations)

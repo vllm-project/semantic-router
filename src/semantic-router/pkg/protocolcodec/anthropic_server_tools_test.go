@@ -92,12 +92,16 @@ func TestAnthropicServerToolsSurviveRequestRoundTrip(t *testing.T) {
 	requireJSONEqual(t, "tools", sent.Tools, `[`+webSearchTool+`,{"name":"lookup","input_schema":{"type":"object"}}]`)
 	requireJSONEqual(t, "search turn", sent.Messages[1], `{"role":"assistant","content":`+webSearchContent()+`}`)
 
-	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1} {
-		_, err := engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, target, []byte(body), renameModel)
-		assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_capability")
-		if !strings.Contains(err.Error(), "server_tools") {
-			t.Fatalf("%s refusal does not name server tools: %v", target, err)
-		}
+	_, err = engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, []byte(body), renameModel)
+	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_capability")
+	if !strings.Contains(err.Error(), "server_tools") {
+		t.Fatalf("Chat refusal does not name server tools: %v", err)
+	}
+	// Responses carries OpenAI's hosted tools, but not Anthropic's.
+	_, err = engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1, []byte(body), renameModel)
+	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool")
+	if !strings.Contains(err.Error(), "web_search_20250305") {
+		t.Fatalf("Responses refusal does not name the tool: %v", err)
 	}
 }
 
