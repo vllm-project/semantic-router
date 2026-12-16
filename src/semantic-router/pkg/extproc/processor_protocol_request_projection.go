@@ -37,7 +37,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	if err != nil {
 		return request, nil, err
 	}
-	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected, reasoningDiagnostics := r.projectResponsesHistoryForBackend(projected, model, target, shadows...)
 	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(ctx, projected, model, target)
 	if err != nil {
 		return projected, nil, err
