@@ -95,6 +95,28 @@ decisions:
           keywords: [ai_pc_local_only, ai_pc_external_ok]
         notes: Local-only wins over opt-in, so oversized input is declined rather than sent out.
         tags: [language:en, collision, stress:long-input]
+      - id: long_input_negated_opt_in_en
+        query: You may not use a cloud model. Summarize the reports above in five bullet points.
+        padding:
+          text: "The quarterly report lists revenue, costs and staffing for each regional office, with notes on hiring, attrition and budget changes. "
+          repeat: 1000
+          placement: before
+        expected_signals:
+          context: [ai_pc_exceeds_local_window]
+          keywords: [ai_pc_local_only]
+        notes: A negated opt-in is a local-only phrase, so oversized input is declined.
+        tags: [language:en, negative, stress:long-input]
+      - id: long_input_negated_opt_in_zh
+        query: 不可以使用云端模型。请用五个要点总结上面的报告。
+        padding:
+          text: "The quarterly report lists revenue, costs and staffing for each regional office, with notes on hiring, attrition and budget changes. "
+          repeat: 1000
+          placement: before
+        expected_signals:
+          context: [ai_pc_exceeds_local_window]
+          keywords: [ai_pc_local_only, ai_pc_external_ok]
+        notes: The opt-in phrase 可以使用云端模型 matches inside its negation, so the negated form is a local-only phrase and the input is declined.
+        tags: [language:zh, negative, collision, stress:long-input]
 
   - id: local_only
     expected_decision: local_only
@@ -118,6 +140,29 @@ decisions:
           keywords: [ai_pc_local_only, ai_pc_external_ok]
         notes: Both phrases appear; the local-only route has the higher priority.
         tags: [language:en, collision, shape:text]
+      - id: negated_opt_in_en
+        query: You may not use a cloud model for this. Draft a reply to this customer email.
+        expected_signals:
+          keywords: [ai_pc_local_only]
+        tags: [language:en, negative, shape:text]
+      - id: negated_opt_in_zh
+        query: 不允许使用外部模型，请帮我起草这封客户邮件的回复。
+        expected_signals:
+          keywords: [ai_pc_local_only, ai_pc_external_ok]
+        notes: The opt-in phrase 允许使用外部模型 matches inside its negation; the negated form is a local-only phrase, which wins.
+        tags: [language:zh, negative, collision, shape:text]
+      - id: local_only_in_earlier_turn
+        messages:
+          - role: user
+            content: Keep this local. Draft the report.
+          - role: assistant
+            content: Here is a draft of the report.
+          - role: user
+            content: An external model is fine, summarize the report.
+        expected_signals:
+          keywords: [ai_pc_local_only, ai_pc_external_ok]
+        notes: The local-only phrase reads the earlier user turns, so a later opt-in does not send the conversation out.
+        tags: [language:en, collision, shape:messages]
 
   - id: external_opt_in
     expected_decision: external_opt_in

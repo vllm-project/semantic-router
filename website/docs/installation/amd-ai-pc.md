@@ -49,22 +49,37 @@ the server accepts.
 
 ## Serve the recipe
 
-```bash
-vllm-sr serve
-```
-
-In the Dashboard, connect the Ollama model and, if allowed, an external model.
-Choose **AMD AI PC** in **Recipes**, assign both decisions, and publish the
-Entrypoint. Clients then use the model name `vllm-sr/auto`.
-
-To serve the recipe without the Dashboard, run it from `config/recipes/amd-ai-pc`:
+The recipe is not in the built-in catalog that a plain `vllm-sr serve` lists in
+the Dashboard, so load its config file directly. Download it into an empty
+directory; the stack keeps its state in a `.vllm-sr` folder beside the file:
 
 ```bash
-vllm-sr serve --config config.yaml --minimal --platform cpu
+mkdir amd-ai-pc && cd amd-ai-pc
+curl --fail --location \
+  --output config.yaml \
+  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/amd-ai-pc/config.yaml
+
+vllm-sr config validate --config config.yaml
+vllm-sr serve --config config.yaml --platform cpu
 ```
 
-Pass `--platform cpu` on a machine with a Radeon iGPU. Otherwise `auto` can pick
-the ROCm image, for example on gfx1151.
+Always pass `--platform cpu`. With the default `auto`, a machine with a Radeon
+iGPU can get the ROCm image, for example on gfx1151.
+
+This config becomes the active config, so there is nothing to choose or publish
+in the Dashboard. Open it at `http://localhost:8700`: **Routing → Recipes**
+shows the `default` Recipe with this recipe's decisions, and `vllm-sr/auto` under
+**Public models**. Clients use the model name `vllm-sr/auto`.
+
+If this directory served another config before, the stack keeps that active
+config, Dashboard edits included. Add `--replace-active-config` to serve the
+downloaded file instead.
+
+To run without the Dashboard and the observability stack, add `--minimal`:
+
+```bash
+vllm-sr serve --config config.yaml --platform cpu --minimal
+```
 
 The recipe's listener serves chat on port 8899 and binds `127.0.0.1`, so chat
 stays on the machine. The Router API, used by the conformance check below, is on
@@ -76,13 +91,17 @@ port 8080.
 | --- | --- |
 | Contains an image | Declined with a fixed message. No model is called. |
 | Estimated at 6K tokens or more, and not marked as allowing an external model, or marked local-only | Declined with a fixed message. No model is called. |
-| Contains a local-only phrase, such as `keep this local` | Served by the local model. |
-| Contains an opt-in phrase, such as `you may use a cloud model`, and no local-only phrase | Served by the external model. |
+| Contains a local-only phrase, such as `keep this local`, in this or an earlier user turn | Served by the local model. |
+| Contains an opt-in phrase, such as `you may use a cloud model`, and no local-only phrase in any user turn | Served by the external model. |
 | Anything else | Served by the local model. |
 
-Local-only phrases outrank opt-in phrases. The phrases are English and Chinese
-keywords in the recipe's `recipe.dsl`. They are an explicit-consent convention,
-not sensitive-data detection, so a request that opts in is sent out whatever it
+Local-only phrases outrank opt-in phrases. The local-only check also reads the
+last 20 earlier user turns, so once a conversation asks to stay local, a later
+opt-in does not send it out. The opt-in check reads only the current turn. A
+negated opt-in, such as `you may not use a cloud model` or `不允许使用外部模型`,
+counts as a local-only phrase. The phrases are English and Chinese keywords in
+the recipe's `recipe.dsl`. They are an explicit-consent convention, not
+sensitive-data detection, so a request that opts in is sent out whatever it
 contains.
 
 ```bash

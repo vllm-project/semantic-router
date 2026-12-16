@@ -38,15 +38,19 @@ Do not use it for image input or for workloads that need a vision model.
 | --- | --- | --- |
 | Contains an image | `unsupported_image_input` | Declined with a fixed message; no model is called. |
 | Estimated at 6K tokens or more, and not opted in to an external model or marked local-only | `local_window_exceeded` | Declined with a fixed message; no model is called. |
-| Marked local-only | `local_only` | Served by `local/ai-pc`. |
-| Allows an external model and is not marked local-only | `external_opt_in` | Served by `cloud/external-chat`. |
+| Marked local-only, in this or an earlier user turn | `local_only` | Served by `local/ai-pc`. |
+| Allows an external model and no user turn is marked local-only | `external_opt_in` | Served by `cloud/external-chat`. |
 | Everything else | `local_default` | Served by `local/ai-pc`. |
 
 Local-only phrases outrank opt-in phrases. A request that contains both stays
 local, and if it is also too large for the local window it is declined rather
-than sent out. The phrases are English and Chinese keywords listed in
-[`recipe.dsl`](recipe.dsl). They are an explicit-consent convention, not a
-classifier.
+than sent out. The local-only check also reads the last 20 earlier user turns,
+so a conversation that asked to stay local is not sent out by a later opt-in.
+The opt-in check reads only the current turn. Negated opt-ins, such as
+`you may not use a cloud model` or `不允许使用外部模型`, are local-only phrases,
+because an opt-in phrase can match inside its own negation. The phrases are
+English and Chinese keywords listed in [`recipe.dsl`](recipe.dsl). They are an
+explicit-consent convention, not a classifier.
 
 ## Requirements
 
@@ -68,20 +72,33 @@ logging, and retention controls stay the operator's responsibility.
 
 ## Quick start
 
+This recipe is not in the built-in catalog that a plain `vllm-sr serve` offers
+in the Dashboard. Serve its config file directly, on the CPU:
+
 ```bash
-vllm-sr serve
+mkdir amd-ai-pc && cd amd-ai-pc
+curl --fail --location \
+  --output config.yaml \
+  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/amd-ai-pc/config.yaml
+
+vllm-sr config validate --config config.yaml
+vllm-sr serve --config config.yaml --platform cpu
 ```
 
-In the Dashboard, connect the local Ollama model and, if allowed, an external
-model, choose **AMD AI PC** in **Recipes**, assign both decisions, and publish
-the Entrypoint. Follow the [AMD AI PC guide](../../../website/docs/installation/amd-ai-pc.md)
-for the Ollama setup.
+`--platform cpu` keeps the CPU image; `auto` can pick ROCm on a Radeon iGPU.
+The file becomes the active config, so the Dashboard at `http://localhost:8700`
+shows it under **Routing → Recipes** (the `default` Recipe and the
+`vllm-sr/auto` public model) with nothing to publish. If the directory served
+another config before, add `--replace-active-config`. Add `--minimal` to run
+without the Dashboard. Follow the
+[AMD AI PC guide](../../../website/docs/installation/amd-ai-pc.md) for the
+Ollama setup.
 
 ## Evaluation
 
 The probes cover local-only and opt-in phrasing in English and Chinese, the
-priority collisions between them, image refusal, oversized input, and the
-default route. See [`probes.yaml`](probes.yaml) and the
+priority collisions between them, negated opt-ins, a local-only request in an
+earlier turn, image refusal, oversized input, and the default route. See [`probes.yaml`](probes.yaml) and the
 [conformance guide](../CONFORMANCE.md). Probes check routing only. They do not
 measure answer quality or run on AMD hardware.
 

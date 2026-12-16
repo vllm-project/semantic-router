@@ -4,7 +4,8 @@
 
 SIGNAL keyword ai_pc_local_only {
   operator: "OR"
-  keywords: ["keep this local", "local only", "on this device only", "do not send this to the cloud", "do not use an external model", "仅在本地处理", "不要发送到云端", "不要使用外部模型"]
+  keywords: ["keep this local", "local only", "on this device only", "do not send this to the cloud", "do not use an external model", "you may not use a cloud model", "an external model is not fine", "cloud processing is not allowed", "仅在本地处理", "不要发送到云端", "不要使用外部模型", "不允许使用外部模型", "不可以使用外部模型", "不允许使用云端模型", "不可以使用云端模型"]
+  include_history: true
 }
 
 SIGNAL keyword ai_pc_external_ok {
