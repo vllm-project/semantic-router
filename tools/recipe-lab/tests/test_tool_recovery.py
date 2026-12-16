@@ -52,6 +52,23 @@ def prepare(doc, **kwargs):
     return recovery_recipe(doc, strong_decision="expert", repeat_limit=2, **kwargs)
 
 
+def test_progress_mode_reacts_to_recurrence_separately_from_retry():
+    recipe = prepare(parent(), hold_steps=2, hold_exit="progress")["recipes"][0]
+    decision = recipe["decisions"][1]
+    assert decision["tool_turn_hold"] == {"steps": 2, "exit": "progress"}
+    sources = {
+        x["feature"]["source"]["type"]: "conversation:" + x["name"]
+        for x in recipe["signals"]["conversation"]
+    }
+    for name in ("tool_repair_failure", "tool_failure_recurred", "tool_timeout"):
+        assert sources[name] in [
+            "conversation:" + leaf["name"]
+            for leaf in decision["rules"]["conditions"]
+            if leaf.get("type") == "conversation"
+        ]
+    assert "tool_wait_ms" not in sources
+
+
 def test_recovery_preserves_parent_and_priority():
     doc = parent()
     saved = copy.deepcopy(doc)

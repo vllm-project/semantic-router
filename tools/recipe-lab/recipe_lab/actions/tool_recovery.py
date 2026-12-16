@@ -32,7 +32,7 @@ def recovery_recipe(
         type(hold_steps) is not int or not 1 <= hold_steps <= MAX_HOLD_STEPS
     ):
         raise ValueError(f"hold_steps must be within [1, {MAX_HOLD_STEPS}]")
-    if hold_exit not in ("failure_clear", "repair") or (
+    if hold_exit not in ("failure_clear", "repair", "progress") or (
         hold_steps is None and hold_exit != "failure_clear"
     ):
         raise ValueError("hold_exit requires a valid hold")
@@ -66,6 +66,7 @@ def recovery_recipe(
     for source_type, minimum in (
         ("repeated_tool_result", repeat_limit),
         ("tool_repair_failure", 1),
+        ("tool_failure_recurred", 1),
         ("tool_timeout", 1),
     ):
         name = "recovery_" + source_type

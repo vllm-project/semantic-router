@@ -73,7 +73,8 @@ The example adds alternatives to the named decision and preserves its
 original rule, priority and models. Two repeats means three consecutive
 completed calls with identical arguments and results. A repeat can be
 legitimate polling. Choose the threshold for your own tools. A repeated
-failure of the same operation or an explicit deadline report also matches.
+failure of the same operation, a new failure after confirmed recovery,
+or an explicit deadline report also matches.
 The default enables neither a hold nor a budget block.
 
 Choose at most one optional review mode. Both copy a Noul signal's deployment
@@ -88,8 +89,12 @@ and threshold and leave the original questions intact.
   identical. An ordinary result expires the first report. The original decision, timeout, repeat and failed-retry
   branches remain independent.
 
-Use `--hold-steps N`
-only with an explicit session ID. Stateful windows require dispatch history.
+For two identical calls and results to trigger a short takeover, use
+`--repeat-limit 1 --hold-steps 2 --hold-exit progress` with an explicit
+session ID. The two additional turns are a maximum. A stalled loop can
+end the hold on a new operation with new feedback. A timeout or failure
+needs matching recovery or the limit. Existing `failure_clear` and
+`repair` exits remain available. Stateful windows require dispatch history.
 Recipe Lab reports their effect as unknown during stateless replay.
 
 Forward ordinary client requests unchanged. Remove any previous proxy

@@ -26,7 +26,9 @@ def main():
         "--hold-steps", type=int, help="Optional bounded session window"
     )
     parser.add_argument(
-        "--hold-exit", choices=("failure_clear", "repair"), default="failure_clear"
+        "--hold-exit",
+        choices=("failure_clear", "repair", "progress"),
+        default="failure_clear",
     )
     args = parser.parse_args()
     result = recovery_recipe(
