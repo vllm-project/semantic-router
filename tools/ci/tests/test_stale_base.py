@@ -1621,6 +1621,26 @@ class ModuleFileTests(unittest.TestCase):
             (f"{unit('pkg/extproc')} ({router('go.mod')} changed)",),
         )
 
+    def test_a_go_mod_fixture_under_testdata_makes_no_module(self) -> None:
+        # Review on #8422: a PR that also added a go.mod fixture next to the
+        # testdata file it edits made that directory its own module, and the
+        # file left the Router's scope: FRESH. A fixture is an input like any
+        # other testdata file.
+        fixture = router("pkg/config/testdata/mod/x.txt")
+        fixture_mod = router("pkg/config/testdata/mod/go.mod")
+        self.assertFalse(stale_base._is_module_file(fixture_mod))
+        for pr_files in ([fixture], [fixture, fixture_mod]):
+            for g in (ROUTER, None):
+                with self.subTest(pr_files=pr_files, graph=g is not None):
+                    verdict = stale_base.evaluate(
+                        PR,
+                        pr_files,
+                        BASE,
+                        [commit("1", "bump", router("go.mod"))],
+                        graph=g,
+                    )
+                    self.assertEqual(verdict.state, STALE)
+
     def test_another_modules_files_and_non_go_files_are_not_affected(self) -> None:
         for pr_file in ("dashboard/backend/handlers/a.go", router("README.md")):
             with self.subTest(pr_file=pr_file):
@@ -1915,8 +1935,27 @@ class GatePlanTests(unittest.TestCase):
                 (Path(cmd[cmd.index("-D") + 1]) / "plan.json").write_text(plan_text)
             return subprocess.CompletedProcess(cmd, returncode, "", "")
 
-        with mock.patch.object(stale_base.subprocess, "run", side_effect=fake):
+        with (
+            mock.patch.object(stale_base.subprocess, "run", side_effect=fake),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             return stale_base.read_plan("o/r", 41)
+
+    def test_a_download_that_hangs_or_cannot_start_gives_none(self) -> None:
+        # Review on #8422: check=False does not stop the timeout raising, so
+        # a hung download crashed the run instead of giving PENDING.
+        for error in (
+            subprocess.TimeoutExpired("gh", stale_base.GH_TIMEOUT_SECONDS),
+            FileNotFoundError("gh"),
+        ):
+            log = io.StringIO()
+            with (
+                self.subTest(error=error),
+                mock.patch.object(stale_base.subprocess, "run", side_effect=error),
+                contextlib.redirect_stderr(log),
+            ):
+                self.assertIsNone(stale_base.read_plan("o/r", 41))
+                self.assertIn("ci-plan artifact of run 41", log.getvalue())
 
     def test_the_plan_artifact_is_read(self) -> None:
         self.assertEqual(
@@ -1976,8 +2015,12 @@ class CollectTests(unittest.TestCase):
         graph_revision=BASE,
         check_runs_error=None,
         module_roots=(),
+        commit_go_files=None,
     ):
         """Run collect against mocked GitHub reads.
+
+        commit_go_files maps a main commit's sha to its Router Go files and
+        their blob shas (MainCommit.go_files); blobs gives those blobs too.
 
         pr_files is (paths, truncated) for a PR with no Router Go file to read.
         pr_listing, when given, is GitHub's raw file list for HEAD instead,
@@ -2062,7 +2105,12 @@ class CollectTests(unittest.TestCase):
                 if isinstance(commit_files, dict)
                 else commit_files
             )
-            return MainCommit(item["sha"], "subject", tuple(files))
+            return MainCommit(
+                item["sha"],
+                "subject",
+                tuple(files),
+                go_files=(commit_go_files or {}).get(item["sha"], {}),
+            )
 
         revision_patch = mock.patch.object(
             stale_base,
@@ -2616,6 +2664,121 @@ class CollectTests(unittest.TestCase):
         self.assertEqual([o.sha for o in verdict.overlaps], [x2])
         self.assertEqual(verdict.graph_revision, x)
 
+    EMBEDDED = router("pkg/p/child/r.json")
+    EMBED_BLOB = "e" * 40
+
+    def collect_embed_after_checkout(
+        self, embedder, directive, *, revision="1" * 40, at_checkout=(), blob=None
+    ):
+        """collect for a PR that edits pkg/p/child/r.json. The graph's
+        checkout X is after the Gate's base; T, after it, is the target and
+        changes embedder, a file of pkg/p, whose copy at T has this
+        go:embed directive (or blob, the error its read raises). The graph
+        read at revision gives pkg/p the patterns at_checkout. Returns the
+        verdict, and the log in self.log."""
+        x, t = "1" * 40, "2" * 40
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            verdict = self.collect(
+                [check()],
+                plan={"base_sha": BASE},
+                listed=[{"sha": x}, {"sha": t}],
+                commit_files={x: ["docs/x.md"], t: [embedder]},
+                commit_go_files={t: {embedder: self.EMBED_BLOB}},
+                blobs={
+                    self.EMBED_BLOB: (
+                        blob
+                        if blob is not None
+                        else go_file("", directive, "var r []byte")
+                    )
+                },
+                pr_files=([self.EMBEDDED], False),
+                load_graph=mock.Mock(
+                    return_value=graph(record("pkg/p", EmbedPatterns=list(at_checkout)))
+                ),
+                graph_revision=revision,
+            )[1]
+        self.log = stderr.getvalue()
+        return verdict
+
+    def test_an_embed_main_adds_after_the_checkout_is_stale(self) -> None:
+        # Review on #8422: T adds //go:embed child/r.json to pkg/p, and the
+        # PR edits child/r.json. The graph from X lacks the pattern, T edits
+        # only pkg/p, and the PR's unit was only the file, so it was FRESH.
+        # A test embed was missed the same way.
+        for embedder in (router("pkg/p/a.go"), router("pkg/p/a_test.go")):
+            with self.subTest(embedder=embedder):
+                verdict = self.collect_embed_after_checkout(
+                    embedder, "//go:embed child/r.json"
+                )
+                self.assertEqual(verdict.state, STALE)
+                self.assertEqual(verdict.overlaps[0].sha, "2" * 40)
+                self.assertEqual(verdict.overlaps[0].units, (unit("pkg/p"),))
+                self.assertIn(
+                    "Read 1 Router Go file(s) main changed after the graph's "
+                    "checkout",
+                    self.log,
+                )
+
+    def test_a_graph_read_at_the_target_has_the_embed_and_reads_nothing(
+        self,
+    ) -> None:
+        # With the checkout at T no commit follows it; any blob read here
+        # would come back as the embed of another file.
+        verdict = self.collect_embed_after_checkout(
+            router("pkg/p/a.go"),
+            "//go:embed child/other.json",
+            revision="2" * 40,
+            at_checkout=["child/r.json"],
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertNotIn("main changed after the graph's checkout", self.log)
+
+    def test_an_embed_of_another_file_after_the_checkout_is_fresh(self) -> None:
+        verdict = self.collect_embed_after_checkout(
+            router("pkg/p/a.go"), "//go:embed child/other.json"
+        )
+        self.assertEqual((verdict.state, verdict.reason), (FRESH, ""))
+
+    def test_a_failed_read_of_mains_file_after_the_checkout_is_pending(
+        self,
+    ) -> None:
+        for failure in (
+            subprocess.CalledProcessError(1, "gh", stderr="gh: Not Found (HTTP 404)"),
+            FileNotFoundError("gh"),
+        ):
+            with self.subTest(failure=failure):
+                verdict = self.collect_embed_after_checkout(
+                    router("pkg/p/a.go"), "", blob=failure
+                )
+                self.assertEqual(
+                    (verdict.state, verdict.reason),
+                    (PENDING, stale_base.NO_MAIN_READ),
+                )
+                self.assertIn(
+                    "A Router Go file main changed after the graph's checkout "
+                    "could not be read",
+                    self.log,
+                )
+
+    def test_go_files_after_the_checkout_are_those_left_at_the_last_commit(
+        self,
+    ) -> None:
+        a, b, c = router("pkg/p/a.go"), router("pkg/p/b.go"), router("pkg/p/c.go")
+        t1, t2, t3 = "1" * 40, "2" * 40, "3" * 40
+        listed = [{"sha": t1}, {"sha": t2}, {"sha": t3}]
+        commits = [
+            MainCommit(t1, "s", (a, b), go_files={a: "a1" * 20, b: "b1" * 20}),
+            # b removed; c renamed to from a, so a is gone too
+            MainCommit(t2, "s", (b, c, a), go_files={c: "c2" * 20}),
+            MainCommit(t3, "s", (b,), go_files={b: "b3" * 20}),
+        ]
+        after = stale_base.go_files_after_checkout
+        self.assertEqual(after(BASE, listed, commits), {b: "b3" * 20, c: "c2" * 20})
+        self.assertEqual(after(t1, listed, commits), {b: "b3" * 20, c: "c2" * 20})
+        self.assertEqual(after(t2, listed, commits), {b: "b3" * 20})
+        self.assertEqual(after(t3, listed, commits), {})
+
     def test_a_pr_outside_the_router_never_reads_the_checkout(self) -> None:
         # No graph is needed, so an old checkout changes nothing.
         revision = mock.Mock(return_value="0" * 40)
@@ -3039,6 +3202,26 @@ class FetchTests(unittest.TestCase):
         verdict = stale_base.evaluate(PR, ["old/a.md"], BASE, [moved])
         self.assertEqual(verdict.state, STALE)
 
+    def test_a_commits_router_go_files_keep_their_blob_sha(self) -> None:
+        # Read when the commit follows the graph's checkout.
+        a, b = "a" * 40, "c" * 40
+        pages = [
+            {
+                "files": [
+                    listed_file(router("pkg/p/a.go"), sha=a),
+                    listed_file(router("pkg/p/new.go"), sha=b, status="added"),
+                    listed_file(router("pkg/p/old.go"), status="removed"),
+                    listed_file(router("pkg/p/README.md")),
+                ]
+            }
+        ]
+        with mock.patch.object(stale_base, "gh_pages", return_value=pages):
+            fetched = stale_base.fetch_commit("o/r", {"sha": "s1"})
+        self.assertEqual(
+            fetched.go_files,
+            {router("pkg/p/a.go"): a, router("pkg/p/new.go"): b},
+        )
+
     def test_a_commit_at_the_api_cap_is_marked_truncated(self) -> None:
         page = {
             "files": [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]
@@ -3292,11 +3475,19 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("main changed these paths", text)
 
     def test_pending_summary_says_why_it_cannot_decide(self) -> None:
-        verdict = stale_base.Verdict(PENDING, reason=stale_base.NO_PLAN)
+        verdict = stale_base.Verdict(PENDING, reason=stale_base.NO_GATE)
         text = stale_base.summary_markdown(PR, "f" * 40, verdict)
         self.assertIn("PENDING", text)
-        self.assertIn(stale_base.NO_PLAN, text)
+        self.assertIn(stale_base.NO_GATE, text)
         self.assertIn(stale_base.RETRY_AFTER_GATE, text)
+
+    def test_a_missing_plan_points_to_the_artifact_not_to_a_new_gate(self) -> None:
+        # Review on #8422: a passing Gate exists, so asking for one was wrong
+        # when its plan could not be downloaded.
+        step = stale_base.pending_step(stale_base.NO_PLAN)
+        self.assertIn("ci-plan artifact", step)
+        self.assertIn("re-run PR Gate", step)
+        self.assertNotEqual(step, stale_base.RETRY_AFTER_GATE)
 
     def test_a_graph_failure_points_to_the_log_not_to_a_new_gate(self) -> None:
         verdict = stale_base.Verdict(PENDING, reason=stale_base.NO_GRAPH)
@@ -3306,7 +3497,7 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("passing PR Gate", text)
 
     def test_each_pending_reason_has_a_next_step(self) -> None:
-        for reason in (stale_base.NO_GATE, stale_base.NO_PLAN, stale_base.NO_BASE):
+        for reason in (stale_base.NO_GATE, stale_base.NO_BASE):
             self.assertEqual(
                 stale_base.pending_step(reason), stale_base.RETRY_AFTER_GATE
             )
@@ -3435,11 +3626,22 @@ class ReadRetryTests(unittest.TestCase):
         self.assertIn("GitHub read of the tip of main failed: CalledProcessError", log)
         self.assertIn("(HTTP 502)", log)
 
+    def test_a_server_error_without_a_json_message_is_read_again(self) -> None:
+        # Review on #8422: for GitHub's HTML 502 and 503 pages gh prints
+        # "gh: HTTP 502" with no parentheses, which was not retried.
+        bare = subprocess.CalledProcessError(
+            1, ["gh", "api", "x"], stderr="gh: HTTP 502\n"
+        )
+        result, reads, pauses, _ = self.read([bare, {"object": {"sha": TARGET}}])
+        self.assertEqual((result, reads, pauses), (TARGET, 2, [2]))
+
     def test_other_failures_are_not_read_again(self) -> None:
         # A client error stays; a timeout already used its whole timeout; a
         # wrong shape is no transient failure.
         for reply in (
             server_error(404),
+            subprocess.CalledProcessError(1, "gh", stderr="gh: HTTP 404\n"),
+            subprocess.CalledProcessError(1, "gh", stderr="gh: HTTP 5030\n"),
             subprocess.CalledProcessError(1, "gh"),
             subprocess.TimeoutExpired("gh", 60),
             {"object": None},

@@ -41,8 +41,10 @@ jobs:
           persist-credentials: false
       # go list reads the Router package graph of this main checkout; it
       # compiles nothing. The graph is used only when this checkout is the
-      # Gate's base or a commit after it on the target branch. Same version
-      # and cache key as the other Go jobs.
+      # Gate's base or a commit after it on the target branch. That range
+      # keeps every import edge that matters; go:embed patterns main adds
+      # after this checkout are read from the target through the API. Same
+      # version and cache key as the other Go jobs.
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"

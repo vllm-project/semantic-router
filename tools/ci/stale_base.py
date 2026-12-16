@@ -43,12 +43,16 @@ below it.
 The target branch is read once, as a commit, and main commits are compared up
 to it. The graph is used only when its checkout is the Gate's base or one of
 those commits; a checkout outside that range can lack an import edge that no
-compared commit touches.
+compared commit touches. A checkout inside it has every import edge that
+matters, since a commit that adds one edits the importing package and so is
+compared, but not every go:embed pattern: the file a pattern names can be in
+another directory. So each Router Go file the commits after the checkout
+change is read through the API, at the last of them, and joins the graph.
 
 When the graph is needed but cannot be loaded or its checkout is outside that
-range, the PR head's Go files cannot all be read in time, or a main commit's
-files cannot be read, an overlap found anyway is still STALE and no overlap
-is PENDING, never FRESH. Any other GitHub read that fails after the head is
+range, the PR head's Go files or main's after the checkout cannot all be read
+in time, or a main commit's files cannot be read, an overlap found anyway is
+still STALE and no overlap is PENDING, never FRESH. Any other GitHub read that fails after the head is
 known gives PENDING, after a short retry for a server error. With --publish,
 the status turns pending as soon as the head is read, and again if the check
 stops on an error, so a run that times out, is cancelled or fails never
@@ -73,7 +77,7 @@ import time
 from collections import deque
 from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from core_test_selection import COMPILED_SUFFIXES, INPUTS, MODULE_PATH, load_graph
@@ -111,6 +115,9 @@ NO_GRAPH_REV = (
     "the main checkout the Go graph is read from is not between the "
     "Gate's base and the target"
 )
+NO_MAIN_READ = (
+    "a Router Go file main changed after the Go graph's checkout could not be read"
+)
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
@@ -125,7 +132,15 @@ RETRY_READ = (
     "Run Stale Base again; if it stays PENDING, its run log names the "
     "failed GitHub read."
 )
+# A new run checks out current main, which is the target or close to it.
+NEW_RUN = "Run Stale Base again as a new run; a new run checks out current main."
 PENDING_STEPS = {
+    # A passing Gate exists, but its plan could not be downloaded or had no
+    # base: the artifact may have expired, or the download failed.
+    NO_PLAN: (
+        "If the passing PR Gate's ci-plan artifact has expired, re-run PR Gate "
+        "for the head commit; otherwise run Stale Base again."
+    ),
     NO_GRAPH: (
         "Run Stale Base again; if it stays PENDING, its run log names the error "
         "from loading the Go package graph."
@@ -141,9 +156,8 @@ PENDING_STEPS = {
     NO_COMPARE: RETRY_READ,
     NO_PR_FILES_READ: RETRY_READ,
     NO_COMMIT_READ: RETRY_READ,
-    NO_GRAPH_REV: (
-        "Run Stale Base again as a new run; a new run checks out current " "main."
-    ),
+    NO_GRAPH_REV: NEW_RUN,
+    NO_MAIN_READ: NEW_RUN,
 }
 # A change to go.mod or go.sum changes how every package of its module
 # builds; to go.work or go.work.sum, every module of the workspace.
@@ -168,8 +182,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # bounds can be set from real runs.
 GRAPH_TIMEOUT_SECONDS = 480
 GRAPH_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
-# Reading the PR head's changed Router Go files stops after this long: a few
-# hundred files at GitHub's usual latency. Past it the result is PENDING.
+# Reading the PR head's changed Router Go files, and then main's after the
+# graph's checkout, stops after this long in all: a few hundred files at
+# GitHub's usual latency. Past it the result is PENDING.
 HEAD_READ_SECONDS = 30
 # Reads in flight at once: quick for a large PR and far below GitHub's limits
 # on concurrent requests.
@@ -194,7 +209,10 @@ RETRY_PAUSES_SECONDS = (2, 5)
 # this many pauses, about 20s, however many reads fail. That fits in the time
 # the graph and head read bounds leave for the other reads.
 RETRY_BUDGET = 4
-_SERVER_ERROR = re.compile(r"\(HTTP 5\d\d\)")
+# gh prints "gh: Server Error (HTTP 502)" for a JSON error body with a
+# message, and "gh: HTTP 502" for any other, as GitHub's HTML 502 and 503
+# pages.
+_SERVER_ERROR = re.compile(r"\bHTTP 5\d\d\b")
 # How long git may take to name the checkout's commit.
 GIT_TIMEOUT_SECONDS = 30
 
@@ -217,6 +235,8 @@ class RetryBudget:
         return True
 
 
+# One process checks one PR. A caller that checks several in one process
+# must reset this for each.
 RETRIES = RetryBudget(RETRY_BUDGET)
 
 
@@ -347,6 +367,9 @@ class MainCommit:
     subject: str
     files: tuple[str, ...]
     truncated: bool = False  # the API listed fewer files than the commit changed
+    # changed Router Go file Go builds -> its blob sha at this commit (see
+    # router_go_files); a removed file has none
+    go_files: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1044,7 +1067,12 @@ def _hits(
 
 
 def _is_module_file(path: str) -> bool:
-    return PurePosixPath(path).name in GO_MODULE_FILES
+    """Whether a change to this file changes how a module or workspace builds.
+
+    A go.mod or go.work Go ignores, as a fixture under testdata, belongs to
+    the module around it and is an input like any other fixture.
+    """
+    return PurePosixPath(path).name in GO_MODULE_FILES and not _go_ignores(path)
 
 
 def _prefix(path: str) -> str:
@@ -1142,7 +1170,7 @@ def evaluate(
     roots = frozenset(modules) | {
         _prefix(path)
         for path in (*pr_files, *(p for c in main_commits for p in c.files))
-        if PurePosixPath(path).name in {"go.mod", "go.sum"}
+        if _is_module_file(path) and PurePosixPath(path).name in {"go.mod", "go.sum"}
     }
     if graph is not None:
         roots |= {graph.module_unit}
@@ -1250,27 +1278,44 @@ def passing_gate_run(checks: list[dict], pr_number: int) -> int | None:
 
 
 def read_plan(repo: str, run_id: int) -> dict | None:
-    """Download the run's ci-plan artifact, or return None when it is gone."""
+    """Download the run's ci-plan artifact, or return None when it is gone.
+
+    A download that fails, hangs past its timeout, or cannot start, as when
+    gh is missing, is logged and gives None, so the result is PENDING.
+    """
     with tempfile.TemporaryDirectory() as tmp:
-        result = subprocess.run(
-            [
-                "gh",
-                "run",
-                "download",
-                str(run_id),
-                "--repo",
-                repo,
-                "-n",
-                PLAN_ARTIFACT,
-                "-D",
-                tmp,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=GH_TIMEOUT_SECONDS,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [
+                    "gh",
+                    "run",
+                    "download",
+                    str(run_id),
+                    "--repo",
+                    repo,
+                    "-n",
+                    PLAN_ARTIFACT,
+                    "-D",
+                    tmp,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=GH_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            print(
+                f"The {PLAN_ARTIFACT} artifact of run {run_id} could not be "
+                f"downloaded: {_error_text(error)}",
+                file=sys.stderr,
+            )
+            return None
         if result.returncode != 0:
+            print(
+                f"The {PLAN_ARTIFACT} artifact of run {run_id} could not be "
+                f"downloaded: {(result.stderr or '').strip()}",
+                file=sys.stderr,
+            )
             return None
         try:
             plan = json.loads((Path(tmp) / "plan.json").read_text(encoding="utf-8"))
@@ -1371,7 +1416,8 @@ def paths_of(listed: list[dict]) -> list[str]:
 
 
 def fetch_commit(repo: str, item: dict) -> MainCommit:
-    """Read the files of one commit commits_after listed.
+    """Read the files of one commit commits_after listed, with the blob sha
+    of each Router Go file it leaves (see router_go_files).
 
     A failed read or an invalid shape raises GitReadError. A listing without
     the commit's message gives an empty subject, which can only make the
@@ -1389,11 +1435,13 @@ def fetch_commit(repo: str, item: dict) -> MainCommit:
         message.split("\n", 1)[0] if isinstance(message, str) else "",
         tuple(paths_of(listed)),
         truncated=len(listed) >= API_FILE_CAP,
+        go_files=router_go_files(listed),
     )
 
 
 def router_go_files(listed: list[dict]) -> dict[str, str]:
-    """Map each changed Router Go file to its blob sha at the PR head.
+    """Map each changed Router Go file to its blob sha at the commit listed:
+    the PR head, or a main commit.
 
     Only Go files under the Router module that Go builds count, and a removed
     file has no copy at the head. The diff is not read: GitHub omits the
@@ -1449,17 +1497,23 @@ def read_blob(repo: str, sha: str, timeout: float = GH_TIMEOUT_SECONDS) -> str:
     return base64.b64decode(blob["content"]).decode(errors="replace")
 
 
-def read_head_sources(repo: str, go_files: Mapping[str, str]) -> dict[str, GoSource]:
+def read_head_sources(
+    repo: str, go_files: Mapping[str, str], deadline: float | None = None
+) -> dict[str, GoSource]:
     """Read the imports and go:embed patterns of each changed Router Go file
-    from its copy at the PR head. go_files maps the file to its blob sha (see
-    router_go_files).
+    from its blob. go_files maps the file to its blob sha (see
+    router_go_files), at the PR head or at a main commit.
 
-    Every read ends within HEAD_READ_SECONDS of the first: each gets no more
-    time than is left. A read the limit cuts off, or one it leaves no time
-    to start, raises HeadReadTimeoutError. Any other failed read raises one of
+    Every read ends by deadline, a time.monotonic() value, by default
+    HEAD_READ_SECONDS from now: each gets no more time than is left. A read
+    the limit cuts off, or one it leaves no time to start, raises
+    HeadReadTimeoutError. Any other failed read raises one of
     HEAD_READ_ERRORS, and the reads not yet started are dropped.
     """
-    deadline = time.monotonic() + HEAD_READ_SECONDS
+    if not go_files:
+        return {}
+    if deadline is None:
+        deadline = time.monotonic() + HEAD_READ_SECONDS
 
     def read(path: str) -> str:
         left = deadline - time.monotonic()
@@ -1491,7 +1545,7 @@ def _error_text(error: BaseException) -> str:
 
 
 def head_sources_or_reason(
-    repo: str, go_files: Mapping[str, str]
+    repo: str, go_files: Mapping[str, str], deadline: float | None = None
 ) -> tuple[dict[str, GoSource] | None, str]:
     """Read the PR head's Go files (see read_head_sources) and log how it went.
 
@@ -1499,25 +1553,46 @@ def head_sources_or_reason(
     cannot be FRESH: a failed read (NO_HEAD_READ) or the time limit
     (NO_HEAD_TIME).
     """
+    return _sources_or_reason(
+        repo,
+        go_files,
+        deadline,
+        what="changed Router Go file(s) at the PR head",
+        one="A changed Router Go file at the PR head",
+        reasons=(NO_HEAD_READ, NO_HEAD_TIME),
+    )
+
+
+def _sources_or_reason(
+    repo: str,
+    go_files: Mapping[str, str],
+    deadline: float | None,
+    *,
+    what: str,
+    one: str,
+    reasons: tuple[str, str],
+) -> tuple[dict[str, GoSource] | None, str]:
+    """Read go_files (see read_head_sources), log how it went, and return
+    their sources and "", or None and reasons' failed-read or time-limit
+    reason."""
     started = time.monotonic()
     try:
-        sources = read_head_sources(repo, go_files)
+        sources = read_head_sources(repo, go_files, deadline)
     except HeadReadTimeoutError:
         print(
-            f"Not all {len(go_files)} changed Router Go file(s) at the PR head "
-            f"were read within {HEAD_READ_SECONDS}s",
+            f"Not all {len(go_files)} {what} were read within {HEAD_READ_SECONDS}s",
             file=sys.stderr,
         )
-        return None, NO_HEAD_TIME
+        return None, reasons[1]
     except HEAD_READ_ERRORS as error:
         print(
-            f"A changed Router Go file at the PR head could not be read after "
+            f"{one} could not be read after "
             f"{time.monotonic() - started:.1f}s: {_error_text(error)}",
             file=sys.stderr,
         )
-        return None, NO_HEAD_READ
+        return None, reasons[0]
     print(
-        f"Read {len(sources)} changed Router Go file(s) at the PR head in "
+        f"Read {len(sources)} {what} in "
         f"{time.monotonic() - started:.1f}s of {HEAD_READ_SECONDS}s",
         file=sys.stderr,
     )
@@ -1638,25 +1713,66 @@ def graph_aligned(revision: str | None, base: str, listed: list[dict]) -> bool:
     """Whether the Go graph's checkout lies from the Gate's base up to the target.
 
     listed is what commits_after returned: the commits after base up to the
-    target. A checkout in that range is sound. An import edge it has or
-    lacks that the base or the target differ in was added or removed by a
-    compared commit, which edits the importing package and so overlaps. A
-    checkout outside it, or one git cannot name, can lack an edge no compared
-    commit touches.
+    target. For import edges a checkout in that range is sound: an edge it
+    has or lacks that the base or the target differ in was added or removed
+    by a compared commit, which edits the importing package and so overlaps.
+    That does not hold for go:embed ownership: a commit that adds a pattern
+    edits the embedding package, while the PR's file the pattern names may
+    be in another directory. So the Go files the commits after the checkout
+    change are read too (see go_files_after_checkout). A checkout outside
+    the range, or one git cannot name, can lack an edge no compared commit
+    touches.
+
+    main is squash-merged, so listed is linear. With merge commits it would
+    also hold commits of a merged side branch, which do not contain base.
     """
     return revision is not None and (
         revision == base or any(item["sha"] == revision for item in listed)
     )
 
 
+def go_files_after_checkout(
+    revision: str, listed: list[dict], commits: list[MainCommit]
+) -> dict[str, str]:
+    """Map each Router Go file the commits after the graph's checkout change
+    to its blob sha at the last of them, for a file that is not removed.
+
+    revision is the checkout, the Gate's base or one of listed (see
+    graph_aligned); commits are those of listed whose files were read, in
+    order. None follow a checkout at the target, so nothing is read then. A
+    file renamed away or removed by a later commit is dropped.
+    """
+    order = [item["sha"] for item in listed]
+    after = set(order[order.index(revision) + 1 :] if revision in order else order)
+    found: dict[str, str] = {}
+    for commit in commits:
+        if commit.sha not in after:
+            continue
+        for path in commit.files:
+            if path in commit.go_files:
+                found[path] = commit.go_files[path]
+            else:
+                found.pop(path, None)
+    return found
+
+
 def graph_and_head_sources(
-    repo: str, go_files: Mapping[str, str]
+    repo: str,
+    go_files: Mapping[str, str],
+    main_files: Mapping[str, str] | None = None,
 ) -> tuple[GoGraph | None, dict[str, GoSource] | None, str]:
     """Load the Router graph, then read the PR head's Go files, and log both.
 
+    main_files are the Router Go files main changed after the graph's
+    checkout (see go_files_after_checkout). They are read after the head's
+    files, within the same HEAD_READ_SECONDS, and join the graph, so a
+    go:embed pattern main added after the checkout is known. Patterns can
+    only add a match, and imports only an edge.
+
     Returns the graph, the head's sources and "", or what could be had and
-    why a result without the rest cannot be FRESH (NO_GRAPH, or see
-    head_sources_or_reason).
+    why a result without the rest cannot be FRESH (NO_GRAPH, see
+    head_sources_or_reason, or NO_MAIN_READ when main's files cannot all be
+    read in time).
     """
     started = time.monotonic()
     try:
@@ -1675,7 +1791,20 @@ def graph_and_head_sources(
         file=sys.stderr,
     )
     # Only a loaded graph can use the head's sources, so they are read now.
-    pr_sources, reason = head_sources_or_reason(repo, go_files)
+    deadline = time.monotonic() + HEAD_READ_SECONDS
+    pr_sources, reason = head_sources_or_reason(repo, go_files, deadline)
+    if main_files:
+        main_sources, main_reason = _sources_or_reason(
+            repo,
+            main_files,
+            deadline,
+            what="Router Go file(s) main changed after the graph's checkout",
+            one="A Router Go file main changed after the graph's checkout",
+            reasons=(NO_MAIN_READ, NO_MAIN_READ),
+        )
+        if main_sources is not None:
+            graph = graph.with_sources(main_sources)
+        reason = reason or main_reason
     return graph, pr_sources, reason
 
 
@@ -1724,7 +1853,9 @@ def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdic
         graph_revision = read_graph_revision()
         if graph_aligned(graph_revision, base, listed):
             graph, pr_sources, pending_reason = graph_and_head_sources(
-                repo, pull_files.go_files
+                repo,
+                pull_files.go_files,
+                go_files_after_checkout(graph_revision, listed, commits),
             )
         else:
             print(
