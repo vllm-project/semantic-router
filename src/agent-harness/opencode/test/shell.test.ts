@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { partsOf, alwaysHeld } from "../src/shell.ts";
+
+const SHELL = new URL("../src/shell.ts", import.meta.url);
+const CLAUDE_CODE_SHELL = new URL(
+  "../../claude-code/hooks/lib/shell.ts",
+  import.meta.url,
+);
+test(
+  "shell.ts is the Claude Code plugin's hooks/lib/shell.ts, byte for byte",
+  { skip: !existsSync(CLAUDE_CODE_SHELL) && "outside the repository" },
+  () => {
+    assert.equal(
+      readFileSync(SHELL, "utf8"),
+      readFileSync(CLAUDE_CODE_SHELL, "utf8"),
+      "copy claude-code/hooks/lib/shell.ts to src/shell.ts",
+    );
+  },
+);
+
 // Pure adversarial fixtures retained from Claude shell policy at 32e902ba5.
 const DELETE = "git push origin --delete feature/login";
 const FETCH = "git fetch origin --prune";
