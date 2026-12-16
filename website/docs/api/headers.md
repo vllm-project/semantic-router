@@ -28,11 +28,11 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | Header | Since | Description |
 | --- | --- | --- |
 | `x-vsr-schema-version` | v0.4 | Response-header contract revision; currently `3`. |
-| `x-vsr-response-path` | v0.4 | How the response was produced: `upstream`, `cache`, `fast_response`, `looper`, `blocked`, `rate_limited`, `error` or `fallback`. |
+| `x-vsr-response-path` | v0.4 | How the response was produced: `upstream`, `cache`, `fast_response`, `looper`, `blocked`, `rate_limited`, `error`, `fallback` or `search_unavailable`, a call made for a hosted web search that no model it may reach runs, answered with the search's failure. |
 | `x-vsr-config-version` | v0.5 | Version of the configuration snapshot that served the request. |
 | `x-vsr-config-tag` | v0.5 | Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none. |
 | `x-vsr-config-hash` | v0.4 | SHA-256 of the active runtime document, on routing previews and `GET /api/v1/config`. |
-| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. |
+| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `search_unavailable` member with its `reason` when no model runs the web search the request is made for, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. |
 | `x-vsr-selected-recipe` | v0.4 | Recipe the effective entrypoint selected; omitted for concrete backend models. |
 | `x-vsr-selected-decision` | v0.1 | Decision the decision engine selected; omitted when no decision matched. |
 | `x-vsr-selected-model` | v0.1 | Model alias the Router selected. |
@@ -169,6 +169,7 @@ Projection scores and full projection traces stay in the Router Replay record ra
 | `response_jailbreak` | A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer. |
 | `response_guard` | A `response_guard` rule over any other signal flagged the answer. |
 | `passed_over` | A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`. |
+| `search_unavailable` | No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`. |
 | `fallback` | A model failed before the fallback candidate that answered, with its `model` and HTTP `status`. |
 | `protocol` | Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`. |
 | `truncated` | Protocol warnings left out to keep the header within 4 KB, with their `count`. |

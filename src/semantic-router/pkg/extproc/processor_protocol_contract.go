@@ -24,6 +24,16 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if ctx == nil {
 		return nil, "", nil, fmt.Errorf("request context is unavailable")
 	}
+	return r.encodeSyntheticResponse(ctx, syntheticTextResponse(ctx, text), streaming)
+}
+
+// encodeSyntheticResponse encodes an answer of the Router's own for the
+// client, buffered or streamed.
+func (r *OpenAIRouter) encodeSyntheticResponse(
+	ctx *RequestContext,
+	response *llmprotocol.Response,
+	streaming bool,
+) ([]byte, string, *llmprotocol.Response, error) {
 	// A synthetic response terminates at the Router and is never sent to the
 	// selected backend. Its wire contract therefore belongs exclusively to the
 	// client-facing ingress protocol; TargetFormat must not leak into it.
@@ -31,7 +41,6 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if format == "" {
 		format = llmprotocol.OpenAIChatV1
 	}
-	response := syntheticTextResponse(ctx, text)
 	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, "", nil, err

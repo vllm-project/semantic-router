@@ -153,7 +153,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		// Dispatch to a named model reports this mismatch as a client error, so
 		// auto routing does too when it is the only reason no candidate qualified.
 		if onlyUnsupported && unsupported != nil {
-			if refusal := r.hostedToolRouteRefusal(request, input.DecisionName, considered); refusal != nil {
+			if refusal := r.hostedToolRouteRefusal(ctx, request, input.DecisionName, considered); refusal != nil {
 				return nil, refusal
 			}
 			return nil, unsupported

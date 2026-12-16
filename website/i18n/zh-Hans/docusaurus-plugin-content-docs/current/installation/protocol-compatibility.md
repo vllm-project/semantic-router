@@ -362,11 +362,11 @@ providers:
 
 ### 搜索调用发往能运行它的模型 {#a-search-call-goes-to-a-model-that-runs-it}
 
-为托管工具而发的请求会发往其决策中能运行该工具的模型，按原样或以另一家的网页搜索运行，并且永远不会在不带该工具的情况下得到回答，因为那样的回答是编造的。这类请求只带托管工具（例如 Claude Code 的 WebSearch 调用），或者其 `tool_choice` 强制使用某个托管工具：
+为托管工具而发的请求会发往其决策中能运行该工具的模型，按原样或以另一家的网页搜索运行，并且永远不会由不带该工具的模型回答，因为那样的回答是编造的。这类请求只带托管工具（例如 Claude Code 的 WebSearch 调用），或者其 `tool_choice` 强制使用某个托管工具：
 
 - **能运行的优先。** 选择和回退只考虑决策中能运行该工具的候选模型，并保持决策中的顺序。
 - **会报告。** `x-vsr-warnings` 会列出每个被跳过的候选模型，例如 `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search_20250305), which claude-haiku-5-5 runs"`，Replay 记录在 `route_diagnostics.passed_over` 中列出它们。被跳过的候选模型不会被调用，因此不会计为其后端熔断器或会话故障转移的失败。
-- **没有模型能运行时拒绝。** 无论 `tools.web_search` 如何设置，请求都会被拒绝，返回 HTTP 400 和错误码 `unsupported_server_tool` 或 `unsupported_tool`，例如 `no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up`。
+- **没有模型能运行时回答为不可用。** Router 不调用任何模型，而是以客户端自己的协议返回一个成功的响应，就像一次运行了但失败的搜索：对 Messages 客户端，是一个 `server_tool_use` 块和一个内容为 `web_search_tool_result_error`（`error_code` 为 `unavailable`）的 `web_search_tool_result`；对 Responses 客户端，是一个 `status` 为 `failed` 的 `web_search_call`；随后是一段说明网页搜索不可用的简短文本，非流式和流式都一样。`x-vsr-response-path` 为 `search_unavailable`，`x-vsr-warnings` 在 `search_unavailable` 成员中写明原因，并列出每个 `passed_over` 候选模型。Claude Code 2.1.341 会把这样的结果作为 `Web search error: unavailable` 告诉它的模型，然后继续。为其他服务端工具（例如 `web_fetch`）而发的请求仍会被拒绝，返回 HTTP 400。
 
 ### 跨厂商的网页搜索 {#web-search-across-vendors}
 

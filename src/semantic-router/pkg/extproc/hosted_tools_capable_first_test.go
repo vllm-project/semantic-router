@@ -105,28 +105,120 @@ func TestACodexTurnOnARouteThatRunsNoSearch(t *testing.T) {
 	}
 }
 
+// searchUnavailableReason is why chat-only is passed over for a search call,
+// and the route's refusal the client would have got.
+const (
+	searchUnavailablePassOver = `passed_over;model="chat-only";field="tools.web_search";reason="runs no web search (%s)"`
+	searchUnavailableWarning  = `search_unavailable;reason="no model of decision \"chatonly\" runs the request's web search (%s)`
+)
+
+// requireSearchAnsweredAsUnavailable checks a search call answered by the
+// Router with the search's failure: a 200 on the search_unavailable path, no
+// model called, chat-only passed over, and the reason in x-vsr-warnings.
+func requireSearchAnsweredAsUnavailable(t *testing.T, answer servedCall, toolType string) {
+	t.Helper()
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	require.Empty(t, answer.called)
+	require.Equal(t, "search_unavailable", answer.header.Get("x-vsr-response-path"))
+	warnings := answer.header.Get("x-vsr-warnings")
+	require.Contains(t, warnings, fmt.Sprintf(searchUnavailablePassOver, toolType))
+	require.Contains(t, warnings, fmt.Sprintf(searchUnavailableWarning, toolType))
+	require.Equal(t, []routerreplay.PassedOverCandidate{{Model: "chat-only", Field: "tools.web_search", Reason: "runs no web search (" + toolType + ")"}},
+		answer.record.RouteDiagnostics.PassedOver)
+	require.Contains(t, string(answer.body), searchUnavailableText)
+}
+
 // Claude Code's WebSearch call carries only the search, so a route where no
-// model can search refuses it, even with the loss accepted: an answer without
-// the search would be made up. No model is called.
-func TestAWebSearchCallIsNeverAnsweredWithoutSearching(t *testing.T) {
-	calls := map[string]string{
-		"buffered": claudeCodeSearchTurn("CHATONLY Perform a web search for the query: latest kernel", false),
-		"streamed": claudeCodeSearchTurn("CHATONLY Perform a web search for the query: latest kernel", true),
+// model can search never answers it without searching, even with the loss
+// accepted: an answer without the search would be made up. The Router answers
+// it instead, calling no model, with the search's failure in Anthropic's own
+// shape, so Claude Code tells its model the search failed and carries on.
+func TestAWebSearchCallOnARouteWithoutASearcherFailsTheSearch(t *testing.T) {
+	for setting, edits := range map[string][]func(string) string{
+		"loss accepted":     {withSearchModels, acceptingWebSearchLoss},
+		"loss not accepted": {withSearchModels},
+	} {
+		t.Run(setting+"/buffered", func(t *testing.T) {
+			answer := newServedModelHarness(t, edits...).send(t, "/v1/messages", claudeCodeSearchTurn("CHATONLY Perform a web search for the query: latest kernel", false))
+			requireSearchAnsweredAsUnavailable(t, answer, "web_search_20250305")
+			var message struct {
+				Type       string            `json:"type"`
+				StopReason string            `json:"stop_reason"`
+				Content    []json.RawMessage `json:"content"`
+			}
+			require.NoError(t, json.Unmarshal(answer.body, &message), string(answer.body))
+			require.Equal(t, "message", message.Type)
+			require.Equal(t, "end_turn", message.StopReason)
+			require.Len(t, message.Content, 3, string(answer.body))
+			var use struct {
+				Type  string            `json:"type"`
+				ID    string            `json:"id"`
+				Name  string            `json:"name"`
+				Input map[string]string `json:"input"`
+			}
+			require.NoError(t, json.Unmarshal(message.Content[0], &use))
+			require.Equal(t, "server_tool_use", use.Type)
+			require.Equal(t, "web_search", use.Name)
+			require.Equal(t, "latest kernel", use.Input["query"])
+			require.JSONEq(t, `{"type":"web_search_tool_result","tool_use_id":"`+use.ID+`","content":{"type":"web_search_tool_result_error","error_code":"unavailable"}}`,
+				string(message.Content[1]))
+			require.JSONEq(t, `{"type":"text","text":"`+searchUnavailableText+`"}`, string(message.Content[2]))
+		})
+		t.Run(setting+"/streamed", func(t *testing.T) {
+			answer := newServedModelHarness(t, edits...).send(t, "/v1/messages", claudeCodeSearchTurn("CHATONLY Perform a web search for the query: latest kernel", true))
+			requireSearchAnsweredAsUnavailable(t, answer, "web_search_20250305")
+			var blocks []string
+			var result map[string]any
+			for _, event := range sseData(t, answer.body) {
+				if event["type"] != "content_block_start" {
+					continue
+				}
+				block, _ := event["content_block"].(map[string]any)
+				blocks = append(blocks, fmt.Sprint(block["type"]))
+				if block["type"] == "web_search_tool_result" {
+					result = block
+				}
+			}
+			require.Equal(t, []string{"server_tool_use", "web_search_tool_result", "text"}, blocks)
+			requireJSONField(t, result["content"], `{"type":"web_search_tool_result_error","error_code":"unavailable"}`)
+			require.Contains(t, string(answer.body), "event: message_stop")
+		})
 	}
-	for name, body := range calls {
-		for setting, edits := range map[string][]func(string) string{
-			"loss accepted":     {withSearchModels, acceptingWebSearchLoss},
-			"loss not accepted": {withSearchModels},
-		} {
-			t.Run(name+"/"+setting, func(t *testing.T) {
-				refused := newServedModelHarness(t, edits...).send(t, "/v1/messages", body)
-				require.Equal(t, http.StatusBadRequest, refused.status, string(refused.body))
-				require.Contains(t, string(refused.body), `no model of decision \"chatonly\" runs the request's web search (web_search_20250305)`)
-				require.Contains(t, string(refused.body), "tools.web_search in allow_lossy_translation never drops a tool the request is made for")
-				require.Empty(t, refused.called)
-			})
-		}
+}
+
+// A Responses call made for the search fails it the same way: a failed
+// web_search_call, then the text.
+func TestAResponsesSearchCallOnARouteWithoutASearcherFailsTheSearch(t *testing.T) {
+	body := func(stream bool) string {
+		return fmt.Sprintf(`{"model":"vllm-sr/auto","stream":%t,"store":false,"tools":[{"type":"web_search"}],`+
+			`"input":[{"role":"user","content":"CHATONLY What changed in the latest kernel?"}]}`, stream)
 	}
+	buffered := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).send(t, "/v1/responses", body(false))
+	requireSearchAnsweredAsUnavailable(t, buffered, "web_search")
+	var response struct {
+		Status string            `json:"status"`
+		Output []json.RawMessage `json:"output"`
+	}
+	require.NoError(t, json.Unmarshal(buffered.body, &response), string(buffered.body))
+	require.Equal(t, "completed", response.Status)
+	require.Len(t, response.Output, 2, string(buffered.body))
+	var call struct {
+		Type   string `json:"type"`
+		Status string `json:"status"`
+		Action struct {
+			Query string `json:"query"`
+		} `json:"action"`
+	}
+	require.NoError(t, json.Unmarshal(response.Output[0], &call))
+	require.Equal(t, "web_search_call", call.Type)
+	require.Equal(t, "failed", call.Status)
+	require.Equal(t, "CHATONLY What changed in the latest kernel?", call.Action.Query)
+
+	streamed := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).send(t, "/v1/responses", body(true))
+	requireSearchAnsweredAsUnavailable(t, streamed, "web_search")
+	require.Contains(t, string(streamed.body), `"status":"failed"`)
+	require.NotContains(t, string(streamed.body), "response.web_search_call.completed")
+	require.Contains(t, string(streamed.body), "event: response.completed")
 }
 
 // Claude Code's WebSearch call on a route whose first model cannot search
