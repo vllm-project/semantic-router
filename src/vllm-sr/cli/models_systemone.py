@@ -134,6 +134,7 @@ class SystemOneInput(BaseModel):
     )
     active_tool_failures: bool | None = None
     tool_failure_review: bool | None = None
+    tool_failure_probe: Literal["initial", "retry"] | None = None
     # Media parts; the answering deployment must declare the input modality.
     image: bool = False
     audio: bool = False
@@ -156,11 +157,16 @@ class SystemOneInput(BaseModel):
             or self.task_tool_calls
             or self.active_tool_failures
             or self.tool_failure_review
+            or self.tool_failure_probe
         )
 
     @model_validator(mode="after")
-    def validate_local_review(self):
-        if self.tool_failure_review and (
+    def validate_local_failure_input(self):
+        if self.tool_failure_review and self.tool_failure_probe:
+            raise ValueError(
+                "input.tool_failure_probe cannot be combined with tool_failure_review"
+            )
+        if (self.tool_failure_review or self.tool_failure_probe) and (
             self.request is not False
             or any(
                 (
@@ -181,7 +187,7 @@ class SystemOneInput(BaseModel):
             )
         ):
             raise ValueError(
-                "input.tool_failure_review is exclusive: set request: false "
+                "tool failure input is exclusive: set request: false "
                 "and leave other inputs unset"
             )
         return self
