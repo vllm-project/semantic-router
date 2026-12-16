@@ -795,6 +795,67 @@ separate them. The exploration preview has no measurement history and
 does not authorize a trial. The ledger and allocator govern the next step.
 Only actual graded executions can establish quality and elapsed time.
 
+### Compare matched continuations
+
+After a replay identifies a changed dispatch, an external runner can fork the
+same development snapshot and execute both policies under the same budget.
+Have the adapter audit actual deliveries and grade each resulting state
+independently. Keep those grades out of the agent history. Compare the
+adapter's JSON export with the following command.
+
+```bash
+recipe-lab compare-continuations --evidence pairs.json --output report.json
+```
+
+Use `schema: recipe-lab-continuations-v1`, `split: dev`, positive integer
+`max_calls`, optional positive integer `max_us` and the SHA-256 fields
+`protocol_sha256`, `parent_config_sha256` and `candidate_config_sha256`.
+Freeze time accounting, stop rules, budgets, environment, cache restoration
+and sampling settings in the protocol. The configurations must differ.
+`pairs` is a nonempty array of objects with a unique `id` and two receipts
+named `parent` and `candidate`. Each receipt has the following fields.
+
+| Field | Meaning |
+|---|---|
+| `config_sha256`, `protocol_sha256` | The corresponding policy and common protocol digests |
+| `snapshot_sha256`, `request_sha256`, `checks_sha256` | Shared starting state, first request with tools, and independent grader with its check definitions |
+| `initial` | Identical map of check IDs to `pass`, `fail` or `unknown` at the fork |
+| `stop` | `natural_stop`, `call_limit`, `time_limit` or `interrupted` |
+| `steps` | Ordered responses with a full map of the same checks after each response |
+
+For example, one element of `steps` might look like this.
+
+```json
+{
+  "elapsed_us": 1352000,
+  "strong": false,
+  "input_tokens": 4100,
+  "output_tokens": 95,
+  "checks": {"existing": "pass", "target": "fail", "slow": "unknown"}
+}
+```
+
+`elapsed_us` is strictly increasing cumulative time from the fork through
+the response and its tools. Exclude setup and offline grading. Token counts
+and the observed backend flag refer to that call only. Record a timed-out
+check as `unknown`. Record a cut-off tool or generation as `interrupted`.
+Do not substitute zero for unknown usage. The adapter owns the underlying
+trace and grading provenance. The Lab checks the reported bindings, per-call
+costs, check identities and stop conditions.
+
+- `LOCAL_PROGRESS` requires a final strict gain over both the start and the
+  other branch, preserving all passes and the same unknown set. A transient
+  improvement remains visible in `first_improvement`.
+- `DELIVERY_TIME` compares two natural stops with every check passing.
+  Positive `delivery_savings_us` favors the candidate. Equal times give
+  `TIE`.
+- Interrupted or time-limited observations, incomparable grades and unchanged
+  call-limited pairs stay `INCONCLUSIVE`. Observed cost remains available
+  even when comparable delivery time is unknown.
+
+These diagnostics never enter the search ledger or replace whole-task grades.
+Keep the input and report separate.
+
 ### Screen development runs
 
 For repeated development loops, screen existing runs for routing opportunities

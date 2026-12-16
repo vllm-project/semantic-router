@@ -2808,6 +2808,28 @@ def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compare_continuations(args: argparse.Namespace) -> int:
+    """Read paired development branches without touching the search ledger."""
+    from recipe_lab.core.loop_evidence import digest  # noqa: PLC0415
+    from recipe_lab.eval import continuations  # noqa: PLC0415
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+
+    try:
+        source, output = Path(args.evidence), Path(args.output)
+        if source.resolve() == output.resolve() or (
+            output.exists() and source.samefile(output)
+        ):
+            raise ValueError("evidence and report must be distinct")
+        raw = source.read_bytes()
+        report = continuations.compare(json.loads(raw))
+        report["evidence_sha256"] = digest(raw)
+        signal_evidence.write(report, output)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _fail(str(exc))
+    _print_json({"output": args.output, "statuses": report["statuses"]})
+    return 0
+
+
 def cmd_window_audit(args: argparse.Namespace) -> int:
     """Check ordered replay against the captured parent only."""
     from recipe_lab.core.layout import select_recipe  # noqa: PLC0415
@@ -4639,6 +4661,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--report", required=True, help="diagnostics and exploration preview"
     )
     replay.set_defaults(func=cmd_replay_tool_policies)
+
+    paired = sub.add_parser(
+        "compare-continuations",
+        help="compare matched development continuations at verified endpoints",
+    )
+    paired.add_argument("--evidence", required=True, help="paired development JSON")
+    paired.add_argument("--output", required=True, help="diagnostic report JSON")
+    paired.set_defaults(func=cmd_compare_continuations)
 
     audit = sub.add_parser(
         "audit-tool-windows",

@@ -30,6 +30,7 @@ pip install -e '.[dev]'
 | `collect-replays` | pull `router_replay` records from the router management API and join them against the labeled case list (`--unlabeled` emits raw diagnostic rows) |
 | `audit-tool-windows` | replay the recorded parent in dispatch order and compare its decisions and models with completed requests |
 | `replay-tool-policies` | replay tool triggers, hold limits and exits independently on complete development prefixes and group identical deliveries ([guide](REFERENCE.md#replay-tool-policy-candidates)) |
+| `compare-continuations` | compare paired development branches on independent checks and verified delivery times ([guide](REFERENCE.md#compare-matched-continuations)) |
 | `signal-evidence` | normalize replay records into one deterministic per-request signal packet (`recipe-lab-signal-evidence-v1`) with explicit coverage exclusions |
 | `attribute` | run the E1 / decision_mismatch / E2 / E3 misroute attribution over labeled records |
 | `attribute-session` | session-aware agentic attribution: lane_flap / tool_loop_interrupted / selection_failed (sub-issue 6 P2) |

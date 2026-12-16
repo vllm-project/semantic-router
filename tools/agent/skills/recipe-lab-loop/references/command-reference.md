@@ -635,6 +635,13 @@ file to `record --config` and `plan-space --config`.
   The report previews exploration on fixed prefixes. It provides no measured
   quality or time savings. Keep request bodies local and exclude frozen tasks.
 
+- `recipe-lab compare-continuations --evidence PAIRS.json --output REPORT.json`
+  compares observed development branches from the same snapshot. Use the
+  [paired format](../../../../recipe-lab/REFERENCE.md#compare-matched-continuations).
+  A retained check gain is local evidence. Only two fully checked natural
+  deliveries have comparable completion times. Leave inconclusive pairs
+  unscored. The report never updates the ledger.
+
 - `recipe-lab signal-evidence --records REPLAYS.jsonl --output PACKET.json`
   (or `--management-url URL`) normalizes router replay records into one
   deterministic `recipe-lab-signal-evidence-v1` packet: per request the
