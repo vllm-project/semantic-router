@@ -1,5 +1,6 @@
 // A Router listener's System One listing sets what the vSR plugins pointed at it do: its `vsr` profile turns apps on
-// or off, and its rules bind to guard and redact. Ported from the Claude Code plugin's lib/profile.ts and lib/rules.ts.
+// or off, and its rules bind to guard and redact. Ported from the Claude Code plugin's hooks/lib/profile.ts and
+// hooks/lib/rules.ts.
 import type { Failure, Result, RuntimeClient } from "./runtime.ts";
 import { APPS, isRecord } from "./settings.ts";
 import type { App, Settings } from "./settings.ts";
@@ -66,8 +67,8 @@ export function rulesOf(listing: unknown): ListenerRules | undefined {
 }
 
 // What a listing's `vsr` profile sets: each app on or off, the router's goal (`router_goal`) and whether it routes
-// your own turns (`router_turns`), as the Claude Code plugin's lib/profile.ts reads them. A field of the wrong type is
-// left to the option.
+// your own turns (`router_turns`), as the Claude Code plugin's hooks/lib/profile.ts reads them. A field of the wrong
+// type is left to the option.
 export type Field = App | "goal" | "turns";
 export const FIELDS: readonly Field[] = [...APPS, "goal", "turns"];
 export type Values = {
