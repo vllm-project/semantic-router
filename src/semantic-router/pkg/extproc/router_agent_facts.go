@@ -18,8 +18,8 @@ const maxAgentTypeBytes = 128
 // main agent's when it names a session and no agent. The type is the one the
 // harness sends with a subagent's requests: Claude Code's
 // x-claude-code-agent-type, Codex's x-openai-subagent. The request class is
-// Claude Code's x-claude-code-request-class, or the class an OpenCode, Codex
-// or OpenClaw call's built-in prompts show.
+// Claude Code's x-claude-code-request-class, or the class an OpenCode, Codex,
+// OpenClaw or Antigravity call's built-in prompts show.
 func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) classification.AgentFacts {
 	facts := classification.AgentFacts{Harness: requestHarness(ctx)}
 	if facts.Harness == config.AgentHarnessClaudeCode {
@@ -39,6 +39,8 @@ func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) 
 		facts.RequestClass = codexRequestClass(ctx, subagent)
 	case config.AgentHarnessOpenClaw:
 		facts.RequestClass = openClawRequestClass(ctx.SemanticRequest, subagent)
+	case config.AgentHarnessAntigravity:
+		facts.RequestClass = antigravityRequestClass(ctx.SemanticRequest, subagent)
 	}
 	return facts
 }

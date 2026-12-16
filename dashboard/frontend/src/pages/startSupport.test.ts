@@ -221,7 +221,7 @@ describe('snippets', () => {
   })
 
   it('takes the agent commands from the agent-harness guide', () => {
-    const [claude, codex, opencode, dsh] = buildAgentSnippets(target)
+    const [claude, codex, opencode, dsh, agy] = buildAgentSnippets(target)
     expect(claude.code).toContain('vllm-sr connect claude-code')
     expect(claude.code).toContain('--base-url http://localhost:8899')
     expect(claude.code).toContain('--model vllm-sr/balanced')
@@ -238,10 +238,17 @@ describe('snippets', () => {
     })
     expect(dsh.code).toContain('baseURL: http://localhost:8899/v1')
     expect(dsh.code).toContain('model: vllm-sr/balanced')
+    // agy appends /v1/chat/completions to the gateway URL itself.
+    expect(agy.code).toContain('export AGY_LLM_GATEWAY_URL=http://localhost:8899\n')
+    expect(agy.code).toContain('export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai')
+    expect(agy.code).toContain('AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/balanced')
+    expect(agy.code).toContain('agy --model vllm-sr/balanced')
+    expect(agy.code).toContain('AGY_LLM_GATEWAY_API_KEY=none')
 
     const auto = buildAgentSnippets({ ...target, model: 'vllm-sr/auto', requiresKey: true })
     expect(auto[0].code).not.toContain('--model')
     expect(auto[0].code).toContain("export VLLM_SR_API_KEY=<the listener's API key>")
+    expect(auto[4].code).toContain('export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"')
   })
 })
 
@@ -308,13 +315,34 @@ describe('buildStartChecklist', () => {
     }
     const ready = buildStartChecklist({
       ...base,
-      decisionModel: { model: 'vela3-turbo', label: 'Ready' },
+      decisionModel: { model: 'vela3-turbo', label: 'Ready', ready: true },
     })
     expect(ready[2]).toMatchObject({ state: 'done', detail: 'vela3-turbo is ready' })
     const degraded = buildStartChecklist({
       ...base,
-      decisionModel: { model: 'vela3-turbo', label: 'Degraded capacity' },
+      decisionModel: { model: 'vela3-turbo', label: 'Degraded capacity', ready: false },
     })
     expect(degraded[2]).toMatchObject({ state: 'todo', detail: 'vela3-turbo · Degraded capacity' })
+  })
+})
+
+describe('the decision model step', () => {
+  it('counts a decision model as deployed by its readiness, not its label', () => {
+    const step = (label: string, ready: boolean) =>
+      buildStartChecklist({
+        status: null,
+        statusFailed: false,
+        config: null,
+        replay: { state: 'loading', count: 0 },
+        decisionModel: { model: 'synthetic-decider', label, ready },
+      }).find((item) => item.id === 'decision-model')
+    expect(step('Answering', true)).toMatchObject({
+      state: 'done',
+      detail: 'synthetic-decider answers as an external API',
+    })
+    expect(step('External API', false)).toMatchObject({ state: 'todo' })
+    expect(step('Ready', true)).toMatchObject({ state: 'done' })
+    // A label the checklist does not know still counts when the model is ready.
+    expect(step('Serving', true)).toMatchObject({ state: 'done' })
   })
 })

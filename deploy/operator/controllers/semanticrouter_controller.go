@@ -48,6 +48,7 @@ type SemanticRouterReconciler struct {
 // +kubebuilder:rbac:groups=vllm.ai,resources=semanticrouters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vllm.ai,resources=semanticrouters/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=serviceaccounts,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -76,16 +77,17 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 
-	if requeue, err := r.ensureInitialProgressingStatus(ctx, req, semanticrouter, logger); requeue || err != nil {
-		if err != nil {
-			return ctrl.Result{}, err
+	if requeue, progressErr := r.ensureInitialProgressingStatus(ctx, req, semanticrouter, logger); requeue || progressErr != nil {
+		if progressErr != nil {
+			return ctrl.Result{}, progressErr
 		}
 		return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // SA1019: keep rate-limited requeue semantics until the status flow moves to RequeueAfter
 	}
 
 	baseSR := semanticrouter.DeepCopy()
 
-	if err := r.reconcileOwnedResources(ctx, semanticrouter, logger); err != nil {
+	retryAfter, err := r.reconcileOwnedResources(ctx, semanticrouter, logger)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -93,7 +95,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		logger.Error(err, "Failed to update SemanticRouter status, will retry on next reconcile")
 	}
 
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: retryAfter}, nil
 }
 
 // SetupWithManager sets up the controller with the Manager.

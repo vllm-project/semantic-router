@@ -13,6 +13,8 @@ Subcommands:
   propose-calibrated      rule threshold candidates at observed quantiles (D)
   suggest-depth           propose a Speed depth threshold from development evidence
   draft                   create a two-backend Speed recipe from declared cards (starter path)
+  loop                    development ledger: record/compare/next, plan-space/plan-dev,
+                          propose, signature, schedule and decision-summary
   run                     evaluate candidate configs in the replay tier -> ledger
   ledger                  inspect or append to the evidence ledger (append/show/top)
   live-verdict            compare two sr-bench runs -> PASS/FAIL/INCONCLUSIVE
@@ -2753,6 +2755,36 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_signal_evidence(args: argparse.Namespace) -> int:
+    """Normalize router replay records into one per-request evidence packet.
+
+    The packet keeps the matched decision, the selected model, the observed
+    duration and the signal values the decision model produced, so later edits
+    on choice, score or projection signals can be replayed offline. Records
+    that did not carry a field are reported as excluded with a reason.
+    """
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+
+    if bool(args.records) == bool(args.management_url):
+        _fail("pass exactly one of --records or --management-url")
+    if args.records:
+        records = signal_evidence.load_records(args.records)
+    else:
+        from recipe_lab.adapters.router_replay import fetch_replays  # noqa: PLC0415
+
+        records = fetch_replays(args.management_url)
+    packet = signal_evidence.normalize(records)
+    signal_evidence.write(packet, args.output)
+    _print_json(
+        {
+            "schema": packet["schema"],
+            "output": args.output,
+            "coverage": packet["coverage"],
+        }
+    )
+    return 0
+
+
 def cmd_score_candidate(args: argparse.Namespace) -> int:
     """Score one deployed candidate against a saved sr-bench baseline.
 
@@ -3723,6 +3755,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="create a two-backend Speed recipe from declared cards (starter path)",
     )
 
+    sub.add_parser(
+        "loop",
+        help="development ledger: record/compare/next, plan-space/plan-dev, propose, signature, schedule and decision-summary",
+    )
+
     p_spp = sub.add_parser(
         "propose-session-policy",
         help="AG6: cause-keyed one-variable session-protection candidates "
@@ -4488,6 +4525,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft.add_argument("--output", required=True, help="output Markdown draft path")
     p_draft.set_defaults(func=cmd_record_draft)
 
+    p_sig = sub.add_parser(
+        "signal-evidence",
+        help="normalize router replay records into per-request routing evidence",
+    )
+    p_sig.add_argument(
+        "--records", default=None, help="replay records JSON array or JSONL file"
+    )
+    p_sig.add_argument(
+        "--management-url",
+        default=None,
+        help="router management base URL to fetch replay records from",
+    )
+    p_sig.add_argument("--output", required=True, help="output packet JSON path")
+    p_sig.set_defaults(func=cmd_signal_evidence)
+
     p_bundle = sub.add_parser(
         "bundle",
         help="package final-verify evidence into a reviewable bundle (C9)",
@@ -4570,6 +4622,11 @@ def main(argv: list[str] | None = None) -> int:
         from recipe_lab.authoring.speed_draft import main as draft  # noqa: PLC0415
 
         return draft(argv[1:], prog="recipe-lab draft")
+    if argv and argv[0] == "loop":
+        # the development ledger owns its own argparse surface and receipt policy
+        from recipe_lab.loop import main as dev_loop  # noqa: PLC0415
+
+        return dev_loop(argv[1:], prog="recipe-lab loop")
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

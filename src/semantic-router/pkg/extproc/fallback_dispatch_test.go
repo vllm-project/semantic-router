@@ -131,7 +131,7 @@ func TestPrimaryFailureAccountingUsesSelectedLoRABackend(t *testing.T) {
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 
-	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), ctx)
+	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), true, ctx)
 	require.Nil(t, resp)
 	require.NotNil(t, ctx.FallbackRecord)
 	require.Len(t, ctx.FallbackRecord.Attempts, 1)
@@ -2099,7 +2099,7 @@ func TestFallbackVendorDecoratedCandidateResponseDecodedSuccessfully(t *testing.
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
-	resp := router.maybeExecuteFallback(nil, ctx)
+	resp := router.maybeExecuteFallback(nil, false, ctx)
 	if resp == nil || resp.GetImmediateResponse() == nil {
 		t.Fatalf("expected ImmediateResponse from Azure candidate, got: %#v", resp)
 	}

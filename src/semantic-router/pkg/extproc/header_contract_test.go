@@ -44,7 +44,9 @@ func recordResponseHeaderFacts(ctx *RequestContext) {
 	ctx.VSRSelectedDecisionConfidence, ctx.VSRSelectedDecisionConfidenceScored = 0.91, true
 	ctx.VSRSelectionMethod = "static"
 	ctx.VSRSelectedModel = "reasoning-model"
-	ctx.FallbackRecord = &fallback.ExecutionRecord{FinalStatus: "succeeded", Attempts: make([]fallback.AttemptOutcome, 2)}
+	ctx.FallbackRecord = &fallback.ExecutionRecord{FinalStatus: "succeeded", Attempts: []fallback.AttemptOutcome{
+		{Model: "fast-model", StatusCode: 503, Discarded: true}, {Model: "reasoning-model", StatusCode: 200},
+	}}
 	ctx.RoutingLatency = 412 * time.Microsecond
 	ctx.VSRDecisionDiagnostics = decision.EvaluationDiagnostics{
 		AppliedUnknownPolicies: map[string]string{"guarded": "no_match"},
@@ -145,8 +147,8 @@ var responseHeaderPaths = []struct {
 // contracts the Router keeps, such as x-request-id and x-ratelimit-*.
 var publicSet = []string{
 	headers.VSRSchemaVersion, headers.VSRConfigVersion, headers.VSRResponsePath, headers.VSRSelectedRecipe,
-	headers.VSRSelectedDecision, headers.VSRSelectedModel, headers.RouterReplayID, headers.VSRWarnings,
-	headers.VSRCost, headers.VSRCostCurrency,
+	headers.VSRSelectedDecision, headers.VSRSelectedModel, headers.VSRSelectedReasoningEffort, headers.VSRLadderMove,
+	headers.RouterReplayID, headers.VSRWarnings, headers.VSRCost, headers.VSRCostCurrency, headers.VSRReasoningTokens,
 }
 
 // Every path writes only public headers, plus the trace when the caller is

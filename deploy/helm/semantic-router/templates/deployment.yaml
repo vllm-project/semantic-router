@@ -41,6 +41,9 @@
 {{- if hasPrefix "/app/config/" (.mountPath | default "") -}}
 {{- $customConfigMount = true -}}
 {{- end -}}
+{{- if and $.Values.configMap.liveReload (eq (toString (.mountPath | default "")) "/app/config-live") -}}
+{{- fail "extraVolumeMounts must not mount /app/config-live when configMap.liveReload is true: the chart mounts its config-volume there for kubelet-refreshed saves; remove that extraVolumeMounts entry or disable configMap.liveReload" -}}
+{{- end -}}
 {{- end }}
 {{- $dashboardManagement := eq (include "semantic-router.dashboardManagementEnabled" .) "true" -}}
 {{- range .Values.args -}}
@@ -50,8 +53,34 @@
 {{- if and $dashboardManagement (regexMatch "^--?(enable-api|api-port|api-bind|management-remote-exposure|management-auth-mode)(=|$)" (toString .)) -}}
 {{- fail (printf "args must not set %s when dashboard.managementApi.enabled is true: set the management API in config and service.api.targetPort" (toString .)) -}}
 {{- end -}}
+{{- if and $.Values.configMap.liveReload (regexMatch "^--?config(=|$)" (toString .)) -}}
+{{- fail (printf "args must not set %s when configMap.liveReload is true: the chart starts the Router with -config=/app/config-live/config.yaml so kubelet-refreshed saves activate without a rollout" (toString .)) -}}
+{{- end -}}
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
+{{- if not $standalone -}}
+{{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
+{{- $args := .Values.args | default list -}}
+{{- range $i, $raw := $args -}}
+{{- $arg := toString $raw -}}
+{{- if regexMatch "^--?port(=|$)" $arg -}}
+{{- /* The Router accepts both -port=N and -port N. */ -}}
+{{- $value := "" -}}
+{{- $shown := $arg -}}
+{{- if contains "=" $arg -}}
+{{- $value = regexReplaceAll "^--?port=" $arg "" -}}
+{{- else if lt (add1 $i) (len $args) -}}
+{{- $value = toString (index $args (add1 $i)) -}}
+{{- $shown = printf "%s %s" $arg $value -}}
+{{- else -}}
+{{- fail (printf "args set %s without a value: remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg) -}}
+{{- end -}}
+{{- if ne $value $grpcTargetPort -}}
+{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $shown $grpcTargetPort) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
 {{- $listeners := list -}}
@@ -63,6 +92,12 @@
 {{- if and .tls (not $tlsSecret) (not $customConfigMount) -}}
 {{- fail (printf "listener %s serves TLS; set gateway.tls.secretName to a kubernetes.io/tls Secret (mounted at /app/config/certs) or mount the certificate files under /app/config with extraVolumes and extraVolumeMounts" .name) -}}
 {{- end -}}
+{{- end -}}
+{{- end }}
+{{- if .Release.IsUpgrade -}}
+{{- $installed := lookup "apps/v1" "Deployment" (include "semantic-router.namespace" .) (include "semantic-router.fullname" .) -}}
+{{- if and $installed (ne (dig "spec" "selector" "matchLabels" "app.kubernetes.io/component" "" $installed) "router") -}}
+{{- fail (printf "Router Deployment %s has the legacy immutable selector; follow the Router selector migration in the chart README before upgrading" (include "semantic-router.fullname" .)) -}}
 {{- end -}}
 {{- end }}
 apiVersion: apps/v1
@@ -77,16 +112,36 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
-  {{- if and .Values.persistence.enabled (not $customModelsMount) }}
+  {{- if .Values.strategy }}
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+    {{- if and (eq (toString .Values.strategy.type) "Recreate") (not (hasKey .Values.strategy "rollingUpdate")) }}
+    {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
+    rollingUpdate: null
+    {{- end }}
+  {{- else if and .Values.persistence.enabled (not $customModelsMount) }}
   {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
-  {{- $modelClaimIsExclusive := eq $modelAccessMode "ReadWriteOncePod" }}
-  {{- if and .Values.persistence.existingClaim (eq $modelAccessMode "auto") }}
+  {{- /* A ReadWriteOncePod claim always needs Recreate: no second Pod can mount it. A
+  ReadWriteOnce claim needs it for a single replica: the rolling update starts the new
+  Pod first, it can only run on the node the claim is attached to, and with no room
+  there the rollout never progresses. Several replicas already share that node, so
+  they keep the rolling update rather than all stopping at once. An autoscaler that
+  can never go past one replica is a single replica too. A claim that also allows
+  ReadWriteMany can be mounted from any node, so it keeps the rolling update. */}}
+  {{- $maxReplicas := ternary .Values.autoscaling.maxReplicas .Values.replicaCount (eq .Values.autoscaling.enabled true) }}
+  {{- $singleReplica := le (int $maxReplicas) 1 }}
+  {{- $recreate := eq $modelAccessMode "ReadWriteOncePod" }}
+  {{- if not .Values.persistence.existingClaim }}
+  {{- /* pvc.yaml creates ReadWriteOnce for an empty or auto mode. */}}
+  {{- $recreate = or $recreate (and $singleReplica (has $modelAccessMode (list "ReadWriteOnce" "auto" ""))) }}
+  {{- else if eq $modelAccessMode "auto" }}
   {{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) .Values.persistence.existingClaim }}
   {{- if $claim }}
-  {{- $modelClaimIsExclusive = has "ReadWriteOncePod" $claim.spec.accessModes }}
+  {{- $modes := $claim.spec.accessModes }}
+  {{- $recreate = or (has "ReadWriteOncePod" $modes) (and $singleReplica (has "ReadWriteOnce" $modes) (not (has "ReadWriteMany" $modes))) }}
   {{- end }}
   {{- end }}
-  {{- if $modelClaimIsExclusive }}
+  {{- if $recreate }}
   strategy:
     type: Recreate
     {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
@@ -96,6 +151,7 @@ spec:
   selector:
     matchLabels:
       {{- include "semantic-router.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: router
   template:
     metadata:
       annotations:
@@ -134,13 +190,28 @@ spec:
           # Every listener binds all of the pod's addresses; the Service decides
           # who reaches it.
           - -listener-address=0.0.0.0
+          {{- else }}
+          # The Router binds ext_proc on -port, so the Services and probes that
+          # follow service.grpc.targetPort reach a port it listens on.
+          - -port={{ .Values.service.grpc.targetPort }}
+          {{- end }}
+          {{- if .Values.configMap.liveReload }}
+          # The directory mount refreshes in place, so the Router loads a saved
+          # document without a rollout.
+          - -config=/app/config-live/config.yaml
           {{- end }}
           {{- with .Values.args }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
         securityContext:
           {{- toYaml .Values.securityContext | nindent 10 }}
-        {{- with .Values.lifecycle }}
+        {{- $lifecycle := .Values.lifecycle }}
+        {{- if kindIs "invalid" $lifecycle }}
+        {{- /* Keep serving while the Service's endpoints drop the stopping Pod.
+        An exec sleep, unlike the sleep action, works before Kubernetes 1.30. */}}
+        {{- $lifecycle = dict "preStop" (dict "exec" (dict "command" (list "sleep" "5"))) }}
+        {{- end }}
+        {{- with $lifecycle }}
         lifecycle:
           {{- toYaml . | nindent 10 }}
         {{- end }}
@@ -176,6 +247,16 @@ spec:
                 fieldPath: metadata.namespace
           - name: VLLM_SR_K8S_KEY_SECRET_NAME
             value: {{ include "semantic-router.keySecretName" . | quote }}
+          {{- if .Values.configMap.liveReload }}
+          # The Router watches the directory mount the kubelet refreshes, and
+          # reports activation as pending until the synced document loads.
+          - name: VLLM_SR_K8S_CONFIG_LIVE_RELOAD
+            value: "true"
+          # Relative assets (tools_db.json, knowledge_bases) keep resolving
+          # under the image's bundled /app/config, not the live mount.
+          - name: VLLM_SR_CONFIG_BASE_DIR
+            value: /app/config
+          {{- end }}
           # One Router replica keeps its configuration history on the persistent
           # models volume, where rollback versions survive the rollout a ConfigMap
           # edit causes. Replicas that would share it, or a Pod without a persistent
@@ -215,6 +296,13 @@ spec:
           mountPath: /app/config/tools_db.json
           subPath: tools_db.json
           readOnly: true
+        {{- if .Values.configMap.liveReload }}
+        # A directory mount, not subPath: the kubelet rewrites its keys in
+        # place, so a saved ConfigMap change reaches the running Router.
+        - name: config-volume
+          mountPath: /app/config-live
+          readOnly: true
+        {{- end }}
         {{- if and .Values.knowledgeBases.enabled .Values.knowledgeBases.existingConfigMap }}
         - name: knowledge-bases-volume
           mountPath: {{ .Values.knowledgeBases.mountPath | quote }}

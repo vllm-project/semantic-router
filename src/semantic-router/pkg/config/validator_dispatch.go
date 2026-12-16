@@ -27,6 +27,7 @@ var (
 		validateLossyTranslationContracts,
 		validateRoutingInputContracts,
 		validateContextWindowContracts,
+		validateMaxToolsPerRequest,
 		validateRouterHeadersContracts,
 		validateDrainTimeoutContract,
 		validateBudgetsContract,
@@ -42,10 +43,13 @@ var (
 		validateGlobalModelBindingContracts,
 		validateGlobalToolSessionsContracts,
 		validateGuardVerdictStore,
+		validateSharedRedis,
+		validateResponseAPIEncryption,
 		validateGlobalRouterReplayCaptureContracts,
 		validateGlobalRouterReplayStoreBackend,
 		validateGlobalPluginContracts,
 		validateMaskingIdentity,
+		validateObservabilityContracts,
 		validateBackendTelemetryConfig,
 	}
 

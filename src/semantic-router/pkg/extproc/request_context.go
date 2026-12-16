@@ -57,11 +57,20 @@ const (
 	// message content/structure — a heuristic grouping signal, not an
 	// explicit session declaration; not trusted for sticky state.
 	SessionProvenanceMessageHash SessionProvenance = "message_hash"
+	// SessionProvenanceResponseChain: an id the Router derived from the root
+	// of a Responses request's previous_response_id lineage, the conversation
+	// such a request belongs to; never the client's own id.
+	SessionProvenanceResponseChain SessionProvenance = "response_chain"
 	// SessionProvenanceRequestID: SessionID is a per-request pseudo-session
 	// derived from the request ID — by construction never repeats across
 	// requests, so it cannot carry cross-turn state; not trusted for
 	// sticky state.
 	SessionProvenanceRequestID SessionProvenance = "request_id"
+	// SessionProvenanceHarness: SessionID is the session an agent harness
+	// declares in the request body rather than a header, such as the
+	// conversation Antigravity names in its system prompt — an explicit
+	// declaration, trusted as a header is.
+	SessionProvenanceHarness SessionProvenance = "harness"
 )
 
 // RequestContext holds the context for processing a request.
@@ -128,6 +137,10 @@ type RequestContext struct {
 	RequestCostPriced            bool
 	// RequestCostSource is where RequestCost came from: billed or priced.
 	RequestCostSource string
+	// reasoningTokens are the output tokens the response's usage says went
+	// to reasoning, which x-vsr-reasoning-tokens reports on a buffered
+	// response.
+	reasoningTokens int
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -198,11 +211,12 @@ type RequestContext struct {
 	// Session-aware transition metadata
 	SessionID string // Derived from ConversationID (Response API) or message hash (Chat Completions)
 	// SessionProvenance records how SessionID was derived. Only
-	// SessionProvenanceResponseAPI and SessionProvenanceHeader are trusted
-	// enough for session-scoped sticky tool-set selection (issue #3347) to
-	// bind state to — the others are heuristic/derived signals a caller
-	// could influence or collide, not an explicit session declaration. See
-	// ResolveStickyToolIdentity in sticky_tool_identity.go.
+	// SessionProvenanceResponseAPI, SessionProvenanceHeader and
+	// SessionProvenanceHarness are trusted enough for session-scoped sticky
+	// tool-set selection (issue #3347) to bind state to — the others are
+	// heuristic/derived signals a caller could influence or collide, not an
+	// explicit session declaration. See ResolveStickyToolIdentity in
+	// sticky_tool_identity.go.
 	SessionProvenance SessionProvenance
 	// SessionIDHeader names the header that pinned SessionID, when one did,
 	// of the sessionIDHeaders the Router reads in order.
@@ -212,6 +226,10 @@ type RequestContext struct {
 	// once per request.
 	conversationStartID    string
 	conversationStartTaken bool
+	// antigravityIdentity is read through antigravity, which takes it once
+	// per request.
+	antigravityIdentity antigravityIdentity
+	antigravityTaken    bool
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
@@ -236,6 +254,10 @@ type RequestContext struct {
 	CacheWarmthEstimate float64 // [0,1] from EstimateCacheProbability; 0.5 = unknown
 	SessionIdleSeconds  float64 // Seconds since the last locally observed turn for this session
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
+
+	// responseThread holds only the base selector's observations. Protocol
+	// state and Protection keep their own session identities.
+	responseThread *responseThread
 
 	// HistoryTokenCount is the estimated token count of conversation history,
 	// excluding the current turn. Source priority: the newest retained
@@ -332,6 +354,9 @@ type RequestContext struct {
 	// whose window check is logged and counted.
 	contextTokenizers map[string]modelTokenizer
 	contextVerdicts   map[string]struct{}
+	// contextPreview marks a Preview request, whose window checks decide as
+	// live routing's do but log and count nothing.
+	contextPreview bool
 	// contextAdmission counts a request whose bytes could exceed a window it
 	// can reach, beside its signals (context_window_parallel.go).
 	contextAdmission *contextAdmission
@@ -347,16 +372,45 @@ type RequestContext struct {
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove
+	// ladderMove is what the request did along its decision's ladder (a
+	// headers.LadderMove* value); empty for a request no ladder move or hold
+	// routed.
+	ladderMove string
+	// refusedBeforeRouting marks a request refused for a reason that does not
+	// depend on its route, such as outgrowing the context window of every
+	// model it can reach: its reply opens no routed replay record, whether or
+	// not its decision finished first.
+	refusedBeforeRouting bool
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
+	// routingMemory is the request's view of its session's routing memory,
+	// nil when the session policy keeps none for it.
+	routingMemory *routingMemoryRequest
+	// stages times the request's stages for Replay.
+	stages stageClock
+	// routingSignalsRead is whether the request read its signals to route,
+	// not only a held tool turn's guards.
+	routingSignalsRead bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
+	// clientReasoningEffort is the effort the client's own request set, read
+	// before the Router changed it; "" when it set none. keptClientEffort
+	// records that the request went with it instead of its decision's.
+	clientReasoningEffort string
+	keptClientEffort      bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
+	// failoverAnchor is the model a fallback candidate that answered took the
+	// session's instruction from; anchorRestored the anchor a new instruction
+	// was given back after its vendor cooled down; anchorCoolingDown the
+	// failover note of an instruction kept off its anchor while it cools down.
+	failoverAnchor    *config.ModelRef
+	anchorRestored    *anchorRestore
+	anchorCoolingDown *heldFailover
 
 	// ResponsePath records how the final response was produced, surfaced as the
 	// v0.4 keystone x-vsr-response-path header (one of the headers.ResponsePath*
@@ -410,6 +464,9 @@ type RequestContext struct {
 	// VSRScanCoverage is how much of their input the guard rules that read
 	// it in windows read, by "type:name".
 	VSRScanCoverage map[string]string
+	// VSRSkippedQuestions are the used decision-model questions the request's
+	// signals did not ask, by rule, with why.
+	VSRSkippedQuestions map[string]string
 	// RoutedSignals is the decision engine's view of the request-stage
 	// signals, which the selected decision's response_guard reads once the
 	// model has answered.
@@ -427,6 +484,9 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// contentHold is what a stream sends its client before the model's first
+	// answer; nil until the stream's first part.
+	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.
 	structuredOutputPass   *structuredOutputPass
@@ -581,8 +641,15 @@ type RequestContext struct {
 	ProtocolDiagnostics      llmprotocol.Diagnostics
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
-	ImmediateProtocolError   *llmprotocol.ProtocolError
-	ImmediateResponseEncoded bool
+	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
+	// call. It is true when that call replayed the envelope's upstream bytes (a
+	// pristine same-format forward or an in-place patch such as the answer
+	// separator trim) rather than rendering a fresh wire body from the neutral
+	// response, so the result may still carry members the wire contract does
+	// not declare.
+	ResponseClientBodyReplayed bool
+	ImmediateProtocolError     *llmprotocol.ProtocolError
+	ImmediateResponseEncoded   bool
 
 	// Masking is the request-scoped placeholder allocator: created on the
 	// first masked dispatch, never persisted, logged or shared (D5).

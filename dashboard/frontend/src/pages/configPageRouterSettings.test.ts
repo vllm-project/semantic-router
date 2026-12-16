@@ -204,6 +204,19 @@ describe('router settings model', () => {
     expect(restartReason(['services', 'api', 'routing_preview', 'max_concurrency'])).toBeTruthy()
     expect(restartReason(['services', 'authz', 'identity', 'user_id_header'])).toBeTruthy()
     expect(restartReason(['router', 'drain_timeout_seconds'])).toBeUndefined()
+    // Envoy's generated config is why these wait for a restart; a standalone Router has none.
+    expect(
+      restartReason(['services', 'authz', 'identity', 'user_id_header'], 'standalone'),
+    ).toBeUndefined()
+    expect(
+      restartReason(['services', 'authz', 'delegated_credential', 'header'], 'standalone'),
+    ).toBeUndefined()
+    expect(
+      restartReason(['services', 'authz', 'delegated_credential', 'header'], 'envoy'),
+    ).toBeTruthy()
+    expect(
+      restartReason(['services', 'api', 'routing_preview', 'max_concurrency'], 'standalone'),
+    ).toBeTruthy()
   })
 })
 

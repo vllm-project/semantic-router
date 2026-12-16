@@ -2,9 +2,11 @@ from dataclasses import replace
 
 import pytest
 from vllm_srun.errors import PackageError
+from vllm_srun.plugins.decisions import compare_answers
 from vllm_srun.registry import builtin, policy
 from vllm_srun.registry.artifacts import read_json
 from vllm_srun.registry.resolve import pinned_revision, resolve
+from vllm_srun.supervision.readiness import GPU_TOLERANCE
 
 
 def test_builtin_table_pins_every_phase1_model():
@@ -104,6 +106,14 @@ def test_every_builtin_model_has_cpu_rocm_and_cuda_golden_answers():
             ), model.repo_id
 
 
+def test_the_pico_models_have_cpu_and_cuda_golden_answers():
+    for model in builtin.all_models("vela3_pico"):
+        cpu = model.golden_answers["cpu"]
+        cuda = model.golden_answers["cuda:sm_90"]
+        assert set(cuda) == set(cpu), model.repo_id
+        assert compare_answers(cuda, cpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
+
+
 def test_a_later_revision_with_the_same_identity_gets_the_table_references(tmp_path):
     from vllm_srun.families.decision2.family import Decision2Family
     from vllm_srun.plugins.base import (
@@ -164,6 +174,7 @@ def test_every_family_has_a_table_and_lookups_cover_them():
             "d3-flash",
             "d3-mini",
             "d3-nano",
+            "d3.1-nano",
             "d3-lite",
             "d3-edge",
         )
@@ -222,6 +233,55 @@ def test_a_hub_package_without_a_manifest_keeps_its_pointer_files(
         ["model.safetensors"],
     )
     assert calls[-1] == ["model.safetensors"] and ref.revision == revision
+
+
+def _malformed_manifest_hub(monkeypatch, tmp_path):
+    """A mocked Hub whose snapshot holds a MODEL_MANIFEST.json that is not JSON."""
+    import huggingface_hub
+
+    calls = []
+
+    def snapshot_download(allow_patterns, **kwargs):
+        calls.append(sorted(allow_patterns))
+        root = tmp_path / kwargs["revision"]
+        root.mkdir(exist_ok=True)
+        (root / "MODEL_MANIFEST.json").write_text("{", encoding="utf-8")
+        return str(root)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    return calls
+
+
+def test_a_malformed_hub_manifest_is_a_package_error(monkeypatch, tmp_path):
+    from vllm_srun.registry import resolve as resolver
+
+    calls = _malformed_manifest_hub(monkeypatch, tmp_path)
+    with pytest.raises(PackageError, match=r"MODEL_MANIFEST\.json"):
+        resolver.download("acme/broken", "a" * 40)
+    assert calls == [sorted(resolver.POINTER_FILES)]
+
+
+def test_a_malformed_hub_manifest_fails_the_load_without_retries(monkeypatch, tmp_path):
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime
+
+    calls = _malformed_manifest_hub(monkeypatch, tmp_path)
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model="acme/broken", revision="a" * 40, device="cpu"),),
+            load_attempts=3,
+            load_retry_seconds=0.001,
+        )
+    )
+    runtime.start(background=True)
+    try:
+        assert not runtime.wait(timeout=10)
+        health = runtime.served[0].health
+        assert health.state == "failed"
+        assert health.reason is not None and health.reason.startswith("PackageError:")
+        assert len(calls) == 1
+    finally:
+        runtime.stop()
 
 
 def test_parallel_hashing_matches_one_file_at_a_time(tmp_path):

@@ -330,7 +330,7 @@ test("a session is a pivot: its requests, then its run's agent tree", async ({ p
   await expect(page).not.toHaveURL(/key_/)
   const chip = page.getByRole('button', { name: 'Clear session filter' }).locator('..')
   await expect(chip).toContainText('Add a histogram for selection latency')
-  await expect(chip.getByRole('button', { name: 'Open run' })).toBeVisible()
+  await expect(chip.getByRole('button', { name: 'Open session' })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'OpenCode' })).toHaveCount(0)
   // a session reads in full, and only its own run is looked up for its title
   await expect(page.getByRole('radio', { name: 'All' })).toHaveAttribute('data-state', 'on')
@@ -339,7 +339,9 @@ test("a session is a pivot: its requests, then its run's agent tree", async ({ p
   expect(seen.runs.length).toBeGreaterThan(0)
   expect(seen.runs.every((query) => query.get('session_id') === CODEX)).toBe(true)
 
+  // the tab was Agent runs; its old link opens Sessions
   await page.goto('/observe/requests?tab=runs')
+  await expect(page).toHaveURL(/tab=sessions/)
   const run = page.getByRole('row').filter({ hasText: 'Explain the retry loop in replay_store.go' })
   await expect(run.getByRole('img', { name: 'Claude Code' })).toBeVisible()
   await expect(
@@ -350,7 +352,7 @@ test("a session is a pivot: its requests, then its run's agent tree", async ({ p
   ).toBeVisible()
   // the runs load when their tab opens, a page at a time, bounded by the range
   expect(seen.runs.some((query) => query.get('limit') === '25' && query.has('since'))).toBe(true)
-  await expect(page.getByText('1–4 of 4 runs')).toBeVisible()
+  await expect(page.getByText('1–4 of 4 sessions')).toBeVisible()
   await run.click()
   await expect(page).toHaveURL(/\/observe\/runs\?session=/)
   await expect(page.getByRole('heading', { level: 1 })).toContainText(

@@ -72,6 +72,7 @@ describe('model form backend targets', () => {
       },
       engine: 'tensorrt-llm',
       metrics: { port: 8002, path: '/v2/metrics' },
+      reasoning_transport: 'top_level_effort',
     } as const
 
     expect(normalizeModelBackendRefs([backend])).toEqual([backend])

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,14 @@ type SetupActivateResponse struct {
 	Status    string `json:"status"`
 	SetupMode bool   `json:"setupMode"`
 	Message   string `json:"message,omitempty"`
+	// GeneratedRuntimeHash is the document this activation saved, when a
+	// live-reload deployment reports it pending: the client waits for the
+	// Router to report that same hash active instead of treating an already
+	// healthy Router as serving the saved config.
+	GeneratedRuntimeHash string `json:"generated_runtime_hash,omitempty"`
+	// Warnings are the keys the save kept as written, or moved into a new key
+	// Secret entry the running pods read only when they start.
+	Warnings []routerconfig.ConfigWarning `json:"warnings,omitempty"`
 }
 
 type SetupImportRemoteRequest struct {
@@ -95,7 +104,7 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 
 		resolution := setupResolver.Resolve()
 
-		configFile, err := readSetupConfigFile(configPath)
+		facts, err := setupConfigFactsOf(configPath)
 		if err != nil {
 			// The setup state resolved, so answer rather than 500. The frontend
 			// already coerces a failed fetch to "not in setup mode" silently;
@@ -119,22 +128,59 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 			return
 		}
 
-		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
 		resp := SetupStateResponse{
 			SetupMode:         resolution.Active,
 			Reason:            resolution.Reason,
-			ListenerPort:      firstListenerPort(configFile),
-			Models:            summary.Models,
-			Decisions:         summary.Decisions,
-			HasModels:         summary.Models > 0,
-			HasDecisions:      summary.Decisions > 0,
-			CanActivate:       summary.Models > 0 && summary.Decisions > 0,
+			ListenerPort:      facts.ListenerPort,
+			Models:            facts.Models,
+			Decisions:         facts.Decisions,
+			HasModels:         facts.Models > 0,
+			HasDecisions:      facts.Decisions > 0,
+			CanActivate:       facts.Models > 0 && facts.Decisions > 0,
 			PublicBaseURL:     public.baseURL,
 			PublicRequiresKey: public.requiresKey,
 		}
 
 		writeSetupStateResponse(w, resp)
 	}
+}
+
+// setupConfigFacts are what the setup state and Status read from the config
+// file: its size in models and decisions, and its first listener.
+type setupConfigFacts struct {
+	ListenerPort    int
+	ListenerAddress string
+	ListenerTLS     bool
+	Models          int
+	Decisions       int
+}
+
+// setupConfigFactsOf reads those facts from the config file, decoding and
+// summarizing a large configuration once per revision: every page load asks
+// for them before the first page renders.
+func setupConfigFactsOf(configPath string) (setupConfigFacts, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	encoded, err := configViews.get(fmt.Sprintf("setup:%x", sha256.Sum256(data)), func() ([]byte, error) {
+		configFile, decodeErr := decodeConfigDocument[setupConfigFile](data)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
+		facts := setupConfigFacts{ListenerPort: firstListenerPort(&configFile), Models: summary.Models, Decisions: summary.Decisions}
+		if listeners := configFile.Listeners; len(listeners) > 0 {
+			facts.ListenerAddress, facts.ListenerTLS = listeners[0].Address, listeners[0].TLS != nil
+		}
+		return json.Marshal(facts)
+	})
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	var facts setupConfigFacts
+	err = json.Unmarshal(encoded, &facts)
+	return facts, err
 }
 
 func writeSetupStateResponse(w http.ResponseWriter, resp SetupStateResponse) {
@@ -267,7 +313,8 @@ func SetupActivateHandler(
 			return
 		}
 
-		if yamlData, _, err = persistConfig(configPath, yamlData); err != nil {
+		yamlData, saveWarnings, err := persistConfig(configPath, yamlData)
+		if err != nil {
 			writeConfigPersistenceError(w, err)
 			return
 		}
@@ -277,7 +324,25 @@ func SetupActivateHandler(
 			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
 				Status:    "persisted",
 				SetupMode: true,
-				Message:   "Setup saved to the Kubernetes ConfigMap. Roll out Router and Envoy to activate it.",
+				Message:   "Setup saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
+				Warnings:  saveWarnings,
+			})
+			return
+		}
+		if configLiveReload() {
+			// The running Router reads the saved setup after the kubelet
+			// syncs the directory mount; the local mount still holds the
+			// previous revision, so do not parse or sync it here. The client
+			// waits for this document's hash to become active rather than
+			// treating an already-healthy Router as serving it.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
+				Status:               "pending",
+				SetupMode:            true,
+				Message:              configLiveReloadPendingMessage,
+				GeneratedRuntimeHash: fmt.Sprintf("%x", sha256.Sum256(yamlData)),
+				Warnings:             saveWarnings,
 			})
 			return
 		}
@@ -312,6 +377,7 @@ func SetupActivateHandler(
 			Status:    "success",
 			SetupMode: false,
 			Message:   activationMessage,
+			Warnings:  saveWarnings,
 		}); err != nil {
 			http.Error(w, "Failed to encode response", http.StatusInternalServerError)
 		}

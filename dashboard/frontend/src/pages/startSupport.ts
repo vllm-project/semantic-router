@@ -326,7 +326,7 @@ console.log(data.choices[0].message.content)`,
   ]
 }
 
-export type AgentHarnessId = 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness'
+export type AgentHarnessId = 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'antigravity'
 
 export interface AgentSnippet extends Snippet {
   harness: AgentHarnessId
@@ -352,10 +352,11 @@ function openCodeModelKey(model: string): string {
 /**
  * How each coding agent reaches the gateway, as the agent-harness guide gives
  * it: `vllm-sr connect` for Claude Code and Codex, the provider settings for
- * OpenCode, and a profile patch for DeepSeek Harness.
+ * OpenCode, a profile patch for DeepSeek Harness, and Antigravity's
+ * enterprise-gateway variables.
  */
 export function buildAgentSnippets(target: SnippetTarget): AgentSnippet[] {
-  const { apiBase, model, requiresKey } = target
+  const { apiBase, origin, model, requiresKey } = target
   const key = openCodeModelKey(model)
   return [
     {
@@ -420,6 +421,17 @@ codex --profile vllm-sr`,
     model: ${model}`,
       note: 'A patch for your dsh profile: a vllm-sr provider on the gateway’s /v1, which new sessions start on. dsh reads the key from ~/.dsh/.env.',
     },
+    {
+      harness: 'antigravity',
+      label: 'Antigravity',
+      language: 'bash',
+      code: `export AGY_LLM_GATEWAY_URL=${origin}
+export AGY_LLM_GATEWAY_API_KEY=${requiresKey ? `"$${API_KEY_ENV}"` : 'none'}
+export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai
+export AGY_LLM_GATEWAY_TIER_PRO=${model} AGY_LLM_GATEWAY_TIER_FLASH=${model} AGY_LLM_GATEWAY_TIER_FLASH_LITE=${model}
+agy --model ${model}`,
+      note: 'Antigravity’s enterprise-gateway mode on Chat Completions: agy lists the gateway’s models from /v1/models, and the tiers keep its subagents on the same model.',
+    },
   ]
 }
 
@@ -465,7 +477,7 @@ export function buildStartChecklist({
   config: RouterConfig | null
   replay: ReplayFacts
   /** The decision model's state as Models › Decision models reads it; the Router's report otherwise. */
-  decisionModel?: { model: string; label: string } | null
+  decisionModel?: { model: string; label: string; ready: boolean } | null
   now?: number
 }): StartStep[] {
   const overall = status?.overall?.toLowerCase()
@@ -506,8 +518,11 @@ export function buildStartChecklist({
         detail:
           decisionModel.label === 'Ready'
             ? `${decisionModel.model} is ready`
-            : `${decisionModel.model} · ${decisionModel.label}`,
-        state: decisionModel.label === 'Ready' ? 'done' : 'todo',
+            : decisionModel.label === 'Answering'
+              ? `${decisionModel.model} answers as an external API`
+              : `${decisionModel.model} · ${decisionModel.label}`,
+        // Ready in the runtime, or an external decision API whose calls answer.
+        state: decisionModel.ready ? 'done' : 'todo',
         to: '/models/decision',
       }
     : {
