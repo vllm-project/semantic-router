@@ -312,5 +312,6 @@ The final answer stays buffered, as before, when:
 
 A streamed answer does not carry the `flow` extension in its SSE frames. Router
 Replay restores it in the recorded response, together with the planner, worker
-and final usage. The final call is bounded by the Envoy route timeout, not by
-`round_timeout_seconds` or the Looper `timeout_seconds`.
+and final usage. When a planner or worker call omits its usage, Replay records
+no token totals for the request. The final call is bounded by the Envoy route
+timeout, not by `round_timeout_seconds` or the Looper `timeout_seconds`.

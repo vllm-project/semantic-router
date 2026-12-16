@@ -81,14 +81,7 @@ func (r *OpenAIRouter) executeLooperGraph(
 ) (*looper.Response, *ext_proc.ProcessingResponse) {
 	in := graph.Input{Values: map[string]any{}}
 	looper.RequestValue.Put(in.Values, req)
-	// The hops act for the client request: they share its principal, and
-	// with it its delegated credential.
-	ctx = principal.Inherit(ctx, reqCtx.TraceContext)
-	if scope, ok := masking.RequestScope(reqCtx.TraceContext); ok {
-		ctx = masking.WithRequestScope(ctx, scope)
-	}
-	ctx = r.withReplayRunParent(ctx, reqCtx)
-	ctx = withHopEntrypoint(ctx, reqCtx)
+	ctx = r.withLooperHopContext(ctx, reqCtx)
 	ctx, refusals := withLooperHopRefusals(ctx)
 	outcome, err := graph.Run(ctx, program, in, graph.Options{
 		Caller: hops,
@@ -119,6 +112,18 @@ func (r *OpenAIRouter) executeLooperGraph(
 		"physical_calls": outcome.PhysicalCalls,
 	})
 	return resp, nil
+}
+
+// withLooperHopContext makes the hops act for the client request: they share
+// its principal, and with it its delegated credential, its masking scope, its
+// Replay run and its entrypoint.
+func (r *OpenAIRouter) withLooperHopContext(ctx context.Context, reqCtx *RequestContext) context.Context {
+	ctx = principal.Inherit(ctx, reqCtx.TraceContext)
+	if scope, ok := masking.RequestScope(reqCtx.TraceContext); ok {
+		ctx = masking.WithRequestScope(ctx, scope)
+	}
+	ctx = r.withReplayRunParent(ctx, reqCtx)
+	return withHopEntrypoint(ctx, reqCtx)
 }
 
 // logLooperCallBudgetExhaustion records the typed, content-free diagnostic for

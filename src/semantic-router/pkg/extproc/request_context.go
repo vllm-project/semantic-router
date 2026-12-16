@@ -320,6 +320,9 @@ type RequestContext struct {
 	// fallbackExecutedByCaller is set when the native gateway runs the
 	// request's fallback chain; the response phases then never fall back.
 	fallbackExecutedByCaller bool
+	// looperFinalDispatch is set while a Looper prepares the final stage
+	// Envoy streams; that stage may run on a helper the decision declares.
+	looperFinalDispatch bool
 	// nativeFallbackResponse awaits validation after a candidate's 2xx headers.
 	nativeFallbackResponse *nativeFallbackResponse
 	// fallbackLastFailure is the last fallback candidate's failed upstream

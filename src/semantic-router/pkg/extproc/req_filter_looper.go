@@ -272,6 +272,7 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		), nil
 	}
 
+	ctx = r.withLooperHopContext(ctx, reqCtx)
 	// The prepared stages keep the per-request call cap the buffered graph
 	// enforces, leaving one call for the final stage Envoy dispatches.
 	ctx, _ = budget.WithLimit(ctx, config.MaxUpstreamCallsPerRequest-1)
@@ -460,9 +461,11 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	if reqCtx != nil {
 		clientSemanticReq := reqCtx.SemanticRequest
 		clientEnvelope := reqCtx.ProtocolEnvelope
+		reqCtx.looperFinalDispatch = true
 		defer func() {
 			reqCtx.SemanticRequest = clientSemanticReq
 			reqCtx.ProtocolEnvelope = clientEnvelope
+			reqCtx.looperFinalDispatch = false
 		}()
 	}
 
