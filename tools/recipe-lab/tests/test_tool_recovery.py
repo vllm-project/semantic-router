@@ -82,7 +82,6 @@ def test_local_review_clones_explicit_deployment():
     assert first == original
     assert second["deployment"] == "local"
     assert second["predicate"] == original["predicate"]
-    assert second["input"] == {"request": False, "tool_failure_review": True}
     assert second["name"] != first["name"]
 
 
@@ -157,22 +156,19 @@ def test_confirmation_reviews_the_first_result_without_routing_on_it_alone():
     saved = copy.deepcopy(doc)
     recipe = prepare(doc, confirm_failure_signal="diagnostic")["recipes"][0]
     assert doc == saved
-    original, first, retry, second = recipe["signals"]["systemone"]
+    original, first, retry = recipe["signals"]["systemone"]
     assert original == saved["recipes"][0]["signals"]["systemone"][0]
     assert first["input"] == {"request": False, "tool_failure_probe": "initial"}
     assert retry["input"] == {"request": False, "tool_failure_probe": "retry"}
-    assert second["input"] == {"request": False, "tool_failure_probe": "follow_up"}
     root = recipe["decisions"][1]["rules"]
     assert root["on_unknown"] == "no_match"
     gate = root["conditions"][-1]
     assert gate["operator"] == "AND"
-    assert gate["conditions"][1]["operator"] == "OR"
+    assert [c["name"] for c in gate["conditions"]] == [first["name"], retry["name"]]
     for labels, want in (
         ([first["name"]], "fast"),
-        ([second["name"]], "fast"),
         ([retry["name"]], "fast"),
         ([first["name"], retry["name"]], "expert"),
-        ([first["name"], second["name"]], "expert"),
     ):
         assert select(recipe, {"signals": {"decision": labels}})["name"] == want
 

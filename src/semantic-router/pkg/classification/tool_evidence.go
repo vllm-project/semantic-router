@@ -23,7 +23,6 @@ type ToolEvidence struct {
 	progress     ToolProgress
 	review       []toolObservation
 	probe        []toolObservation
-	probeRetry   bool
 }
 
 // RequestToolEvidence defers the extra walk and argument decoding until a configured

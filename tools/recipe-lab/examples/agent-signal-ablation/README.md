@@ -82,11 +82,10 @@ and threshold and leave the original questions intact.
 * `--failure-signal NAME` reviews an ambiguous result once the same operation
   has returned it again.
 * `--confirm-failure-signal NAME` probes the first ambiguous report. Only an
-  affirmative initial answer **and** confirmation that the next result reports
-  the same problem can match this branch. The router reads just the new
-  result for an exact retry. Only a different operation needs a comparison
-  of the two results. An intervening ordinary observation expires
-  the first report. The original decision, timeout, repeat and failed-retry
+  affirmative initial answer **and** a failing retry of the same operation
+  can match this branch. The router checks the tool and full arguments.
+  A different operation starts a new observation even if its output looks
+  identical. An ordinary result expires the first report. The original decision, timeout, repeat and failed-retry
   branches remain independent.
 
 Use `--hold-steps N`

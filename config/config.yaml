@@ -932,7 +932,7 @@ recipes:
             instructions: Does this result explicitly report an actual execution or check failure, rather than a warning, expected XFail, or quoted error?
           input: {request: false, tool_failure_review: true}
           predicate: {gte: 0.5}
-        # Require the initial report AND (retry OR independent confirmation).
+        # Require the initial report AND a failing retry of the same operation.
         # Use on_unknown: no_match at the root.
         - name: reported_tool_failure
           deployment: decision-kai
@@ -947,13 +947,6 @@ recipes:
             type: noul
             instructions: Does the retry explicitly report an execution or check failure?
           input: {request: false, tool_failure_probe: retry}
-          predicate: {gte: 0.5}
-        - name: confirmed_tool_failure
-          deployment: decision-kai
-          question:
-            type: noul
-            instructions: Do both results explicitly report the same failure?
-          input: {request: false, tool_failure_probe: follow_up}
           predicate: {gte: 0.5}
         # The previous instruction, a short previous answer and the current
         # instruction go as one labelled text, for a deployment whose gateway

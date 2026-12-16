@@ -27,7 +27,7 @@ func TestLocalFailureReviewRequiresExclusiveRequestStageInput(t *testing.T) {
 
 func TestLocalFailureProbeInputsAreExclusive(t *testing.T) {
 	no := false
-	for _, mode := range []string{ToolFailureProbeInitial, ToolFailureProbeRetry, ToolFailureProbeFollowUp} {
+	for _, mode := range []string{ToolFailureProbeInitial, ToolFailureProbeRetry} {
 		rule := SystemOneRule{Name: "probe", Question: SystemOneQuestion{Type: "noul", Instructions: "Actual failure?"}, Input: SystemOneInput{Request: &no, ToolFailureProbe: mode}}
 		if err := ValidateSystemOneRuleContract(rule); err != nil {
 			t.Fatal(err)
@@ -38,6 +38,7 @@ func TestLocalFailureProbeInputsAreExclusive(t *testing.T) {
 			{Request: &no, ToolFailureProbe: mode, RecentToolCalls: 1},
 			{Request: &no, ToolFailureProbe: mode, History: true},
 			{Request: &no, ToolFailureProbe: "always"},
+			{Request: &no, ToolFailureProbe: "follow_up"},
 		} {
 			invalid := rule
 			invalid.Input = input

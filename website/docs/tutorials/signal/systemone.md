@@ -268,19 +268,18 @@ recipes:
   with no other inputs. Use only request-stage, non-span questions. No
   eligible result means no model call. The answer cannot clear a known error.
 - `tool_failure_probe: initial` asks about a first ambiguous report without
-  waiting for a repeat. Use `tool_failure_probe: retry` to check the new
-  result of the same operation or `tool_failure_probe: follow_up` to compare
-  reports from different operations. Combine these signals as
-  `initial AND (retry OR follow_up)` with `on_unknown: no_match` at the
-  root. Each rule needs `request: false`, parts
-  rendering, a request-stage non-span question and no other input.
-  The router rebuilds these inputs from the current instruction's paired
-  calls. A second ambiguous report or an explicit failure of the same
-  operation makes the initial question read the earlier report again.
-  For identical tools and arguments only `retry` reads the new result.
-  Otherwise `follow_up` reads both reports, so ask whether they show the
-  same failure. An intervening ordinary result expires the candidate. Unpaired, overlapping and background calls cannot confirm it.
-  Neither answer clears a recorded tool failure.
+  waiting for a repeat. Pair it with `tool_failure_probe: retry` using
+  `initial AND retry` and `on_unknown: no_match` at the root. Both rules
+  need `request: false`, parts rendering, a request-stage non-span question
+  and no other input. Ask whether the result reports an actual failure.
+  The router reconstructs the pair from adjacent completed calls under
+  the current instruction. An exact retry must have the same tool and full
+  arguments. When it reports a possible or explicit failure, `initial`
+  reads the previous report again and `retry` reads only the new result.
+  A different operation starts a new observation even if the output is
+  identical. An ordinary result expires the candidate. Unpaired, overlapping
+  and background calls cannot confirm it. Neither answer clears a recorded
+  tool failure.
 - `request: false`: leave the current user turn out, so a request-stage rule
   reads only the earlier user turns or the tool results it names, as its
   request. It needs history or a tool input, takes no `previous_turns`

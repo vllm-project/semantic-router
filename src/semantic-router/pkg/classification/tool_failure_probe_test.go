@@ -13,13 +13,13 @@ func TestToolFailureProbeLifetime(t *testing.T) {
 	const other = "comparison failed for another sample"
 	first := config.SystemOneInput{ToolFailureProbe: config.ToolFailureProbeInitial}
 	retry := config.SystemOneInput{ToolFailureProbe: config.ToolFailureProbeRetry}
-	pair := config.SystemOneInput{ToolFailureProbe: config.ToolFailureProbeFollowUp}
 	for _, tc := range []struct {
 		name, op, result string
 		wantPair         bool
 	}{
 		{"different output", "check", other, true},
-		{"independent observation", "compare", other, true},
+		{"independent observation", "compare", other, false},
+		{"identical result from a different operation", "compare", warning, false},
 		{"retry failed explicitly", "check", "failed\n[exit code: 2]", true},
 		{"unrelated failure", "other", "failed\n[exit code: 2]", false},
 		{"same operation passed", "check", "3 passed in 0.1s", false},
@@ -30,12 +30,15 @@ func TestToolFailureProbeLifetime(t *testing.T) {
 			var req llmprotocol.Request
 			e := progressRun(&req, "a", "check", warning)
 			initial := renderToolObservations(e.reviewInput(first))
-			if !e.has(first) || e.has(pair) || e.has(retry) || e.Progress().FailureReview != 0 || !strings.Contains(initial, warning) {
+			if !e.has(first) || e.has(retry) || e.Progress().FailureReview != 0 || !strings.Contains(initial, warning) {
 				t.Fatalf("unexpected initial projection: %s", initial)
 			}
 			e = progressRun(&req, "b", tc.op, tc.result)
-			if (e.has(pair) || e.has(retry)) != tc.wantPair || e.has(first) != tc.wantPair || (e.has(pair) && e.has(retry)) {
+			if e.has(retry) != tc.wantPair || e.has(first) != (tc.wantPair || tc.op == "compare") {
 				t.Fatalf("unexpected corroboration: %+v", e.probe)
+			}
+			if tc.op == "compare" && e.reviewInput(first)[0].Result != tc.result {
+				t.Fatal("a different operation must start a new observation")
 			}
 			if !tc.wantPair {
 				return
@@ -43,14 +46,9 @@ func TestToolFailureProbeLifetime(t *testing.T) {
 			if renderToolObservations(e.reviewInput(first)) != initial {
 				t.Fatalf("initial result changed across prefixes: %+v", e.probe)
 			}
-			follow := e.reviewInput(pair)
-			if tc.op == "check" {
-				follow = e.reviewInput(retry)
-				if len(follow) != 1 || follow[0].Result != tc.result {
-					t.Fatalf("a retry should need only the latest result: %+v", follow)
-				}
-			} else if len(follow) != 2 || follow[0].Result != warning || follow[1].Result != other {
-				t.Fatalf("cross-operation confirmation needs both results: %+v", follow)
+			follow := e.reviewInput(retry)
+			if len(follow) != 1 || follow[0].Result != tc.result {
+				t.Fatalf("a retry should need only the latest result: %+v", follow)
 			}
 		})
 	}

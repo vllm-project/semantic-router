@@ -7501,8 +7501,7 @@
           "type": "string",
           "enum": [
             "initial",
-            "retry",
-            "follow_up"
+            "retry"
           ]
         },
         "max_state_bytes": {

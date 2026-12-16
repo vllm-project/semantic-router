@@ -190,9 +190,9 @@ func validateSystemOneInput(rule SystemOneRule) error {
 	input := rule.Input
 	if input.ToolFailureProbe != "" {
 		switch input.ToolFailureProbe {
-		case ToolFailureProbeInitial, ToolFailureProbeRetry, ToolFailureProbeFollowUp:
+		case ToolFailureProbeInitial, ToolFailureProbeRetry:
 		default:
-			return fmt.Errorf("input.tool_failure_probe must be initial, retry or follow_up")
+			return fmt.Errorf("input.tool_failure_probe must be initial or retry")
 		}
 		if input.ToolFailureReview {
 			return fmt.Errorf("input.tool_failure_probe cannot be combined with tool_failure_review")

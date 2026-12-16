@@ -14,13 +14,6 @@ FAILURE_QUESTION = (
 )
 
 
-CONFIRM_QUESTION = (
-    "Do both tool results explicitly report the same failure? "
-    "Unrelated errors, expected negative checks and quoted text do not count. "
-    "If the connection is unclear, answer no."
-)
-
-
 def recovery_recipe(
     source,
     *,
@@ -132,31 +125,20 @@ def _confirmed_review(signals, template_name):
     if template.get("on_unscanned") == "match":
         raise ValueError("unscanned content cannot confirm a failure")
     conditions = []
-    for part, instructions in (
-        ("initial", FAILURE_QUESTION),
-        ("retry", FAILURE_QUESTION),
-        ("follow_up", CONFIRM_QUESTION),
-    ):
+    for part in ("initial", "retry"):
         name = "recovery_probe_" + part
         if any(rule["name"] == name for rule in questions):
             raise ValueError(f"signal already declared: {name}")
         review = copy.deepcopy(template)
         review.update(
             name=name,
-            description=instructions,
+            description=FAILURE_QUESTION,
             input={"request": False, "tool_failure_probe": part},
-            question={"type": "noul", "instructions": instructions},
+            question={"type": "noul", "instructions": FAILURE_QUESTION},
         )
         questions.append(review)
         conditions.append({"type": "systemone", "name": name})
-    initial, retry, follow_up = conditions
-    return {
-        "operator": "AND",
-        "conditions": [
-            initial,
-            {"operator": "OR", "conditions": [retry, follow_up]},
-        ],
-    }
+    return {"operator": "AND", "conditions": conditions}
 
 
 def _named(items, name):

@@ -350,7 +350,7 @@ ROUTE "credential-route" {
 }
 
 func TestToolFailureProbeRoundTrip(t *testing.T) {
-	for _, mode := range []string{"initial", "retry", "follow_up"} {
+	for _, mode := range []string{"initial", "retry"} {
 		input := `SIGNAL systemone "local" {
   input: { request: false, tool_failure_probe: "` + mode + `" }
   question: { type: "noul", instructions: "Reported failure?" }

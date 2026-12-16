@@ -25,11 +25,6 @@ func TestToolFailureProbeRequiresBothVotes(t *testing.T) {
           input: {request: false, tool_failure_probe: retry}
           question: {type: noul, instructions: "Does the retry report a failure?"}
           predicate: {gte: 0.5}
-        - name: confirmed
-          deployment: gateway
-          input: {request: false, tool_failure_probe: follow_up}
-          question: {type: noul, instructions: "Do both results report the same failure?"}
-          predicate: {gte: 0.5}
     decisions:
       - name: confirmed
         priority: 20
@@ -38,8 +33,7 @@ func TestToolFailureProbeRequiresBothVotes(t *testing.T) {
           on_unknown: no_match
           conditions:
             - {type: systemone, name: candidate}
-            - operator: OR
-              conditions: [{type: systemone, name: retry}, {type: systemone, name: confirmed}]
+            - {type: systemone, name: retry}
         modelRefs: [{model: deep}]
       - name: default
         priority: 1
@@ -66,7 +60,7 @@ global:
 		{"pending", []string{suspect}, 1, 1, "fast"},
 		{"confirmed", []string{suspect, second}, 1, 1, "deep"},
 		{"first negative", []string{suspect, second}, 0, 1, "fast"},
-		{"unrelated", []string{suspect, "failed to find B"}, 1, 0, "fast"},
+		{"unrelated", []string{suspect, suspect}, 1, 1, "fast"},
 		{"recovered", []string{suspect, "3 passed in 0.1s"}, 1, 1, "fast"},
 		{"unknown", []string{suspect, second}, 1, -1, "fast"},
 	} {
@@ -103,15 +97,15 @@ global:
 			}
 			switch tc.name {
 			case "ordinary", "recovered":
-				if backend.single.Load()+backend.paired.Load() != 0 {
+				if backend.single.Load()+backend.retries.Load() != 0 {
 					t.Fatal("unnecessary inference")
 				}
-			case "pending":
-				if backend.single.Load() != 1 || backend.paired.Load() != 0 {
-					t.Fatal("a first observation should ask only one question")
+			case "pending", "unrelated":
+				if backend.single.Load() != 1 || backend.retries.Load() != 0 {
+					t.Fatal("expected a single question for an unpaired observation")
 				}
 			case "confirmed":
-				if backend.single.Load() != 1 || backend.paired.Load() != 1 {
+				if backend.single.Load() != 1 || backend.retries.Load() != 1 {
 					t.Fatal("missing corroboration")
 				}
 			}
@@ -120,9 +114,9 @@ global:
 }
 
 type probeGateway struct {
-	t              *testing.T
-	initial, next  float64
-	single, paired atomic.Int32
+	t               *testing.T
+	initial, next   float64
+	single, retries atomic.Int32
 }
 
 func (g *probeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -152,14 +146,8 @@ func (g *probeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answers := map[string]any{}
 		for id := range part.Questions {
 			score := g.initial
-			if strings.HasSuffix(id, ":confirmed") {
-				g.paired.Add(1)
-				score = g.next
-				if len(calls) != 2 {
-					g.t.Errorf("expected two independent results, got %s", raw)
-				}
-			} else if strings.HasSuffix(id, ":retry") {
-				g.paired.Add(1)
+			if strings.HasSuffix(id, ":retry") {
+				g.retries.Add(1)
 				score = g.next
 				if len(calls) != 1 || strings.Contains(raw, "validation mismatch on item A") {
 					g.t.Errorf("expected only the retry, got %s", raw)

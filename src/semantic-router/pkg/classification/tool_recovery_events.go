@@ -34,15 +34,13 @@ func reviewExcerpt(text string) string {
 
 // The last sequential pair is the entire lifetime of tentative evidence.
 // Rebuild it from the visible prefix, without storing verdicts across requests.
-// A marker only admits a question. Different operations still need an explicit
-// semantic decision about whether both observations show the same problem.
+// Similar results cannot link operations with different tools or arguments.
 func (e *ToolEvidence) projectFailureProbe(previous, current *completedCall) {
 	if current.recovered || current.view.Timeout != nil {
 		return
 	}
 	if previous != nil && previous.review && previous.batch != current.batch &&
-		(current.review || (current.failed && previous.operation == current.operation)) {
-		e.probeRetry = previous.operation == current.operation
+		previous.operation == current.operation && (current.review || current.failed) {
 		e.probe = []toolObservation{probeObservation(previous), probeObservation(current)}
 		return
 	}
@@ -64,17 +62,14 @@ func probeObservation(item *completedCall) toolObservation {
 // A lone candidate is visible immediately. On the next qualifying result the
 // first question reads the same candidate. For an exact retry the router
 // knows the operation identity, so only the new result needs a verdict.
-// Different operations need both observations to assess corroboration.
 func (e *ToolEvidence) reviewInput(input config.SystemOneInput) []toolObservation {
 	switch {
 	case input.ToolFailureReview:
 		return e.review
 	case input.ToolFailureProbe == config.ToolFailureProbeInitial && len(e.probe) > 0:
 		return e.probe[:1]
-	case input.ToolFailureProbe == config.ToolFailureProbeRetry && len(e.probe) == 2 && e.probeRetry:
+	case input.ToolFailureProbe == config.ToolFailureProbeRetry && len(e.probe) == 2:
 		return e.probe[1:]
-	case input.ToolFailureProbe == config.ToolFailureProbeFollowUp && len(e.probe) == 2 && !e.probeRetry:
-		return e.probe
 	default:
 		return nil
 	}

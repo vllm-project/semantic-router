@@ -17,7 +17,7 @@ def main():
     review = parser.add_mutually_exclusive_group()
     review.add_argument(
         "--confirm-failure-signal",
-        help="Use this Noul deployment to review a first report and its follow-up",
+        help="Use this Noul deployment to review a first report and an exact retry",
     )
     review.add_argument(
         "--failure-signal", help="Clone this Noul signal for local review"
