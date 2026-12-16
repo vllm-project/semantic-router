@@ -619,23 +619,47 @@ older clients) on every Responses call, unless its `web_search` setting is
 - **Toward a Messages backend of an Anthropic provider.** It receives the
   tool as Anthropic's web search (see
   [Web search across vendors](#web-search-across-vendors)).
-- **Toward any other backend.** The request is refused before it is sent,
-  with HTTP 400 and the code `unsupported_tool`, which names the setting
-  below. Selection and fallback pass over such a backend when the decision
-  has one that runs the tool.
+- **Toward any other backend.** Selection and fallback pass over it for a
+  model of the decision that runs the tool (see
+  [Hosted tools go to a model that runs them](#hosted-tools-go-to-a-model-that-runs-them)).
+  When the decision has none, the request is refused before it is sent, with
+  HTTP 400 and the code `unsupported_tool`, which names the decision and the
+  setting below.
 
 Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps a
-client working on a backend that runs neither vendor's web search, such as a
-Gemini model on Chat Completions. The setting covers Anthropic's web search
-too:
+client working on a decision whose models run neither vendor's web search,
+such as a Gemini model on Chat Completions. The setting covers Anthropic's
+web search too:
 
-- **Without the tool.** The request reaches that backend without the web
+- **Without the tool.** The request reaches that model without the web
   search tool, and without the searches of earlier turns, so the model
   answers without searching. Its other tools stay.
 - **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
   `tools.web_search`.
-- **A forced search.** A `tool_choice` that forces web search is still
-  refused.
+- **Never for a search call.** A request whose only tool is the web search,
+  as Claude Code's WebSearch call is, is still refused: an answer without the
+  search would be made up. So is a `tool_choice` that forces web search.
+
+### Hosted tools go to a model that runs them
+
+A request that carries a hosted tool, such as the web search Codex declares
+on every call or Claude Code's WebSearch call, goes to a model of its
+decision that runs the tool, as written or as the other vendor's web search:
+
+- **Capable first.** Selection and fallback consider only the decision's
+  candidates that run every hosted tool the request carries, in the
+  decision's order, whenever at least one does. A model that would leave a
+  tool out answers only when none of them can, and only with the loss
+  accepted. A request without hosted tools routes as before.
+- **Reported.** `x-vsr-warnings` names each candidate passed over, for
+  example `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search), which claude-haiku-5-5 runs"`,
+  and the Replay record lists them in `route_diagnostics.passed_over`. No
+  model is called for a candidate passed over, so it counts as no failure for
+  its backend's circuit breaker or the session's failover.
+- **A search call.** A request made for the tool, whose only tool it is, or
+  whose `tool_choice` forces it, is never sent without it. When no model of
+  the decision runs it, the request is refused with HTTP 400 and the code
+  `unsupported_server_tool` or `unsupported_tool`, for example `no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up`.
 
 ### Web search across vendors
 

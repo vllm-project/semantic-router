@@ -141,9 +141,39 @@ func TestWebSearchToolOptIn(t *testing.T) {
 }
 
 // A tool choice that forces web search is still refused, since the Router
-// does not carry it.
+// does not carry it, so a forced search is never answered without searching.
 func TestWebSearchToolChoiceIsRefused(t *testing.T) {
 	_, err := NewBuiltinEngine().TranslateRequest(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIResponsesV1,
 		[]byte(`{"model":"m","input":"hi","tool_choice":{"type":"web_search_preview"},"tools":[{"type":"web_search_preview"}]}`), nil)
 	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_tool_choice")
+
+	_, err = NewBuiltinEngine().TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.AnthropicMessagesV1,
+		[]byte(`{"model":"m","max_tokens":64,"tool_choice":{"type":"tool","name":"web_search"},"tools":[{"name":"lookup","input_schema":{"type":"object"}},`+
+			webSearchTool+`],"messages":[{"role":"user","content":"hi"}]}`), nil)
+	if err == nil {
+		t.Fatal("a tool choice forcing Anthropic's web search was accepted")
+	}
+}
+
+// A request made for its web search, whose only tool it is, never reaches a
+// backend without it, even with the loss accepted: its answer would be made
+// up. The refusal says the setting does not drop it.
+func TestAWebSearchRequestIsNeverSentWithoutTheSearch(t *testing.T) {
+	policy := llmprotocol.DefaultPolicy()
+	policy.AllowedLossyFields = []string{llmprotocol.LossyFieldWebSearchTool}
+	engine, err := NewEngine(NewBuiltinRegistry(), policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = engine.TranslateRequest(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1,
+		[]byte(`{"model":"m","input":"What changed in the latest kernel?","tools":[{"type":"web_search"}]}`), nil)
+	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_tool")
+	if !strings.Contains(err.Error(), "never drops a tool the request is made for") {
+		t.Fatalf("the refusal does not say the setting keeps the search: %v", err)
+	}
+	_, err = engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1,
+		[]byte(`{"model":"m","max_tokens":64,"tools":[`+webSearchTool+`],"messages":[{"role":"user","content":"Perform a web search for the query: latest kernel"}]}`), nil)
+	if err == nil {
+		t.Fatal("a Chat backend got Claude Code's web search call without the search")
+	}
 }

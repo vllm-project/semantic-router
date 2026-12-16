@@ -201,41 +201,6 @@ func TestClaudeCodeSearchesOnAGPTRung(t *testing.T) {
 	}
 }
 
-// A rung that runs neither vendor's search, as a Gemini one, refuses either
-// agent's web search, naming the setting that accepts the loss. With it
-// accepted, the rung answers without searching, and the client is told.
-func TestWebSearchOnARungThatRunsNone(t *testing.T) {
-	calls := map[string]func(stream bool) (string, string){
-		"codex": func(stream bool) (string, string) {
-			return "/v1/responses", codexSearchTurn("CHATONLY What changed in the latest kernel?", stream, "")
-		},
-		"claude-code": func(stream bool) (string, string) {
-			return "/v1/messages", claudeCodeSearchTurn("CHATONLY Perform a web search for the query: latest kernel", stream)
-		},
-	}
-	for agent, call := range calls {
-		t.Run(agent, func(t *testing.T) {
-			path, body := call(false)
-			refused := newServedModelHarness(t, withSearchModels).send(t, path, body)
-			require.Equal(t, http.StatusBadRequest, refused.status, string(refused.body))
-			require.Contains(t, string(refused.body), "tools.web_search in global.router.allow_lossy_translation")
-			require.Empty(t, refused.called)
-
-			for _, stream := range []bool{false, true} {
-				path, body = call(stream)
-				dropped := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).send(t, path, body)
-				require.Equal(t, http.StatusOK, dropped.status, string(dropped.body))
-				require.Equal(t, []string{"chat-only"}, dropped.called)
-				sent, err := json.Marshal(dropped.bodies[0])
-				require.NoError(t, err)
-				require.NotContains(t, string(sent), "web_search")
-				require.Contains(t, string(dropped.body), "ok from chat-only")
-				require.Contains(t, dropped.header.Get("x-vsr-warnings"), "tools.web_search")
-			}
-		})
-	}
-}
-
 // Codex sends back each search it got. One the Router translated reaches no
 // backend: OpenAI does not know it, and Anthropic needs its own encrypted
 // results. GPT's own reaches GPT only. A Claude rung gets the answers without

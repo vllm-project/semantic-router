@@ -277,6 +277,17 @@ type RouteDiagnostics struct {
 	// not_needed, tool_turn or no_input.
 	SkippedQuestions map[string]string `json:"skipped_questions,omitempty"`
 	StageTimings     *StageTimings     `json:"stage_timings,omitempty"`
+	// PassedOver are the decision's candidates selection passed over for one
+	// that runs the request's hosted tools.
+	PassedOver []PassedOverCandidate `json:"passed_over,omitempty"`
+}
+
+// PassedOverCandidate is a candidate selection passed over for one that runs
+// the request's hosted tools, with the tool field it could not carry and why.
+type PassedOverCandidate struct {
+	Model  string `json:"model"`
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
 }
 
 // DecisionRanking records how selection ordered the matched decisions,
@@ -748,6 +759,7 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 		cloned.PreparedDispatch = &receipt
 	}
 	cloned.RequestDemandSnapshots = append([]RequestDemandSnapshot(nil), value.RequestDemandSnapshots...)
+	cloned.PassedOver = append([]PassedOverCandidate(nil), value.PassedOver...)
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)
