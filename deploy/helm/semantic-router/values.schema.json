@@ -31,6 +31,14 @@
       "minimum": 0,
       "description": "Number of Semantic Router pod replicas when autoscaling is disabled."
     },
+    "strategy": {
+      "type": "object",
+      "description": "Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod claim, or a ReadWriteOnce one on a single replica, uses Recreate and anything else the default rolling update.",
+      "properties": {
+        "type": {"type": "string", "enum": ["Recreate", "RollingUpdate"]},
+        "rollingUpdate": {"type": ["object", "null"]}
+      }
+    },
     "gateway": {
       "type": "object",
       "additionalProperties": false,

@@ -474,7 +474,8 @@ API: Messages for Anthropic, Responses or Chat Completions for OpenAI. A request
 that reaches a caller backend without a login, or on another provider's API, is
 answered `401` with `caller_credential_missing`, so a Claude login never reaches
 OpenAI and a ChatGPT login never reaches Anthropic. A Responses backend is sent
-`store: false`: the Router keeps response state itself, and ChatGPT's Codex
+`store: false`, as every Responses backend is, here even when the client sets
+`store: true`: the Router keeps response state itself, and ChatGPT's Codex
 backend refuses a request without it. The Router keeps the login and the
 `chatgpt-account-id` beside it for the request only, in memory, and sends the
 account only to OpenAI: it does not log them, and takes both out of an upstream

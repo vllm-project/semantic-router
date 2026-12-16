@@ -246,6 +246,50 @@ class SearchStateTest(unittest.TestCase):
             "STOP",
         )
 
+    def test_legacy_studies_cannot_look_newer_than_scheduled_ones(self):
+        tree = search_tree.build(self.f.ledger, self.f.base, fast="B")
+        tree["root"]["families"][0]["classes"] = [
+            {
+                "class_id": "window:1:3",
+                "trials": [
+                    {
+                        "study": "old-1",
+                        "order": 0,
+                        "counted": True,
+                        "decision": "revise",
+                        "reward": 0.0,
+                        "reflection": {},
+                    },
+                    {
+                        "study": "old-2",
+                        "order": 1,
+                        "counted": True,
+                        "decision": "revise",
+                        "reward": 0.0,
+                        "reflection": {},
+                    },
+                    {
+                        "study": "new",
+                        "order": 5,
+                        "counted": True,
+                        "decision": "advance",
+                        "reward": 1.0,
+                        "reflection": {},
+                    },
+                ],
+            }
+        ]
+        tree["root"]["unmatched_studies"] = []
+        tree["root"]["ancestry"] = []
+        previous = mode_control.previous_from_tree(tree)
+        self.assertEqual(
+            [item["mode"] for item in previous],
+            ["EXPLORE", "EXPLORE", "EXPLOIT"],
+        )
+        diagnosis = mode_control.diagnose({"features": {}}, previous)
+        self.assertNotEqual(diagnosis["mode"], "MEASURE")
+        self.assertNotEqual(diagnosis["mode"], "STOP")
+
     def test_mode_priority_and_brakes(self):
         def state(**values):
             return {

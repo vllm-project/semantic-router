@@ -16,6 +16,7 @@ const (
 	FunctionCallIDPrefix        = "fc_"
 	CustomToolCallIDPrefix      = "ctc_"
 	ImageGenerationCallIDPrefix = "ig_"
+	WebSearchCallIDPrefix       = "ws_"
 	ConversationIDPrefix        = "conv_"
 )
 
@@ -33,6 +34,8 @@ func OutputItemIDPrefix(itemType string) string {
 		return CustomToolCallIDPrefix
 	case ItemTypeImageGenerationCall:
 		return ImageGenerationCallIDPrefix
+	case ItemTypeWebSearchCall:
+		return WebSearchCallIDPrefix
 	}
 	return ItemIDPrefix
 }

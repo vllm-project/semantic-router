@@ -42,7 +42,7 @@ import {
   sessionsUrl,
   useRoutingMemoryResource,
 } from './routingMemoryApi'
-import { timeAgo, useNow } from './insightsDisplayFormat'
+import { RefreshedStamp } from './RefreshedStamp'
 import {
   DEFAULT_SESSION_WINDOW,
   SESSION_WINDOW_TEXT,
@@ -478,11 +478,13 @@ function SessionDetail({
               />
             }
           />
-          {turn ? (
+          {turn && selected !== null ? (
             <RoutingMemoryAnatomy
               turn={turn}
+              next={view.turns[selected + 1]}
               scope={view.summary.session_ref}
               harness={view.summary.harness}
+              recordedTurns={view.summary.recorded_turns}
             />
           ) : null}
         </div>
@@ -509,26 +511,6 @@ function Unavailable({ onSample }: { onSample: () => void }) {
         </Button>
       }
     />
-  )
-}
-
-/**
- * When the answer's scan finished, once the Router reads routing memory from a
- * scan it refreshes in the background; nothing from a Router that scans per
- * request.
- */
-function RefreshedStamp({ at }: { at?: string }) {
-  const now = useNow(30_000)
-  const time = at ? Date.parse(at) : Number.NaN
-  if (!Number.isFinite(time)) return null
-  return (
-    <span
-      className="whitespace-nowrap text-xs text-muted-foreground tabular-nums"
-      title={`The Router's last scan finished at ${new Date(time).toLocaleString()}`}
-      data-refreshed-at={at}
-    >
-      Refreshed {timeAgo(at ?? '', now)}
-    </span>
   )
 }
 

@@ -55,7 +55,8 @@
             "opencode",
             "deepseek_harness",
             "cursor",
-            "openclaw"
+            "openclaw",
+            "antigravity"
           ]
         },
         "types": {
@@ -627,7 +628,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"
@@ -943,6 +945,10 @@
           },
           "type": "array"
         },
+        "max_tools": {
+          "type": "integer",
+          "minimum": 0
+        },
         "tokenizer": {
           "type": "string"
         },
@@ -1187,7 +1193,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"
@@ -1197,6 +1204,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "max_tools_per_request": {
+          "type": "integer",
+          "maximum": 4096,
+          "minimum": 0
         },
         "routing_input": {
           "$ref": "#/$defs/RoutingInputConfig"
@@ -4548,6 +4560,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "max_in_flight_per_key": {
+          "type": "integer",
+          "minimum": 0
+        },
         "breaker": {
           "$ref": "#/$defs/DeploymentBreaker"
         },
@@ -6028,6 +6044,9 @@
           "type": "integer"
         },
         "write_timeout": {
+          "type": "integer"
+        },
+        "failover_budget": {
           "type": "integer"
         },
         "tls_enabled": {
