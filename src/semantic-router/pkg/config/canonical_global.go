@@ -48,6 +48,11 @@ type CanonicalRouterGlobal struct {
 	// back on same-format dispatch. Every member not listed keeps failing
 	// closed, and captured members never influence routing decisions.
 	AllowRequestExtensionFields []string `yaml:"allow_request_extension_fields,omitempty"`
+	// MaxToolsPerRequest is the most tools a request may declare; one that
+	// declares more is refused before routing. Unset, it is
+	// DefaultMaxToolsPerRequest; at most llmprotocol.MaxRequestTools. A
+	// model whose backends accept fewer sets providers.models[].max_tools.
+	MaxToolsPerRequest int `yaml:"max_tools_per_request,omitempty" jsonschema:"minimum=0,maximum=4096"`
 	// RoutingInput chooses the user text that routing reads.
 	RoutingInput RoutingInputConfig `yaml:"routing_input,omitempty"`
 	// Headers governs the optional response headers, such as who may turn on
@@ -94,6 +99,9 @@ type CanonicalStoreGlobal struct {
 	// VectorStore: most deployments won't enable sticky selection at all.
 	ToolSessions  *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
 	GuardVerdicts *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
+	// Redis is the connection the Redis-backed stores share when they name
+	// no address of their own (RedisConnectionConfig).
+	Redis *RedisConnectionConfig `yaml:"redis,omitempty"`
 }
 
 // CanonicalIntegrationGlobal groups external helper services used by the router.
@@ -250,6 +258,7 @@ func applyCanonicalRouterGlobal(cfg *RouterConfig, router CanonicalRouterGlobal)
 	cfg.Fallback = router.Fallback.Clone()
 	cfg.AllowLossyTranslation = router.AllowLossyTranslation
 	cfg.AllowRequestExtensionFields = router.AllowRequestExtensionFields
+	cfg.MaxToolsPerRequest = router.MaxToolsPerRequest
 	cfg.RoutingInput = router.RoutingInput
 	cfg.Headers = router.Headers
 	cfg.ContextWindow = router.ContextWindow
@@ -275,6 +284,7 @@ func applyCanonicalStoreGlobal(cfg *RouterConfig, stores CanonicalStoreGlobal) {
 	cfg.VectorStore = stores.VectorStore
 	cfg.ToolSessions = stores.ToolSessions
 	cfg.GuardVerdicts = stores.GuardVerdicts
+	cfg.SharedRedis = stores.Redis
 }
 
 func applyCanonicalIntegrationGlobal(cfg *RouterConfig, integrations CanonicalIntegrationGlobal) {

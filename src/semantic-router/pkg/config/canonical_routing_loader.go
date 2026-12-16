@@ -60,6 +60,7 @@ func ParseRoutingYAMLBytes(data []byte) (*RouterConfig, error) {
 			Capabilities:      append([]string(nil), model.Capabilities...),
 			LoRAs:             copyLoRAAdapters(model.LoRAs),
 			Tags:              append([]string(nil), model.Tags...),
+			Publisher:         model.Publisher,
 		}
 		if model.Modalities != nil {
 			params.Modalities = cloneModalities(*model.Modalities)

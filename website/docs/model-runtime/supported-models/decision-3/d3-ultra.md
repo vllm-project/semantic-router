@@ -1,7 +1,7 @@
 ---
 title: "d3-ultra"
 sidebar_label: "d3-ultra"
-sidebar_position: 9
+sidebar_position: 10
 description: "A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question sees what else is asked."
 custom_edit_url: null
 ---

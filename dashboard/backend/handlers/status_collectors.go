@@ -71,7 +71,7 @@ func collectHostStatus(ctx context.Context, runtimePath, routerAPIURL, envoyURL 
 func collectManagedStackStatus(ctx context.Context, runtimePath string, stack StackState, routerAPIURL, envoyURL string, credentialProvider ...routerauth.CredentialProvider) SystemStatus {
 	routerAPIURL = strings.TrimRight(routerAPIURL, "/")
 	status := baseSystemStatus()
-	status.DeploymentType = "docker"
+	status.DeploymentType = containerDeploymentType()
 	status.Overall = "healthy"
 	status.Endpoints = []string{"http://localhost:8899"}
 
@@ -79,7 +79,7 @@ func collectManagedStackStatus(ctx context.Context, runtimePath string, stack St
 	probe := probeServingHealth(ctx, routerAPIURL, credentialProvider...)
 	status.ServingMode = probe.mode
 	if probe.mode == servingModeEngine {
-		return collectModelEngineStatus(routerAPIURL, "docker", "container", probe)
+		return collectModelEngineStatus(routerAPIURL, containerDeploymentType(), "container", probe)
 	}
 	router := resolveManagedRouterStatus(probe, stopped)
 	envoy := resolveManagedEnvoyStatus(ctx, envoyURL, stopped)

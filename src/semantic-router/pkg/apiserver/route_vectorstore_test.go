@@ -139,6 +139,49 @@ func TestHandleListVectorStoresStablePagination(t *testing.T) {
 	}
 }
 
+func TestHandleListVectorStoresBeforeCursor(t *testing.T) {
+	ctx := context.Background()
+	registry := vectorstore.NewMemoryMetadataRegistry()
+	for i, id := range []string{"vs_a", "vs_b", "vs_c", "vs_d", "vs_e", "vs_f"} {
+		if err := registry.SaveStore(ctx, &vectorstore.VectorStore{
+			ID:        id,
+			Object:    "vector_store",
+			CreatedAt: int64(i + 1),
+			Status:    "active",
+		}); err != nil {
+			t.Fatalf("save store %s: %v", id, err)
+		}
+	}
+	manager := vectorstore.NewManager(vectorstore.NewMemoryBackend(vectorstore.MemoryBackendConfig{}), registry, 2, vectorstore.BackendTypeMemory)
+	if err := manager.LoadFromRegistry(ctx); err != nil {
+		t.Fatalf("load stores: %v", err)
+	}
+	server := vectorStoreRouteServer(manager)
+
+	for _, tc := range []struct {
+		order, before string
+		want          []string
+	}{
+		{order: "desc", before: "vs_b", want: []string{"vs_d", "vs_c"}},
+		{order: "asc", before: "vs_e", want: []string{"vs_c", "vs_d"}},
+	} {
+		t.Run(tc.order, func(t *testing.T) {
+			path := apiStorageVectorStoresPath + "?limit=2&order=" + tc.order + "&before=" + tc.before
+			response := serveVectorStoreRoute(server.handleListVectorStores, http.MethodGet, path, "")
+			if response.Code != http.StatusOK {
+				t.Fatalf("GET %s returned %d: %s", path, response.Code, response.Body.String())
+			}
+			var page objectListResponse[*vectorstore.VectorStore]
+			if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+				t.Fatalf("decode preceding page: %v", err)
+			}
+			if got := vectorStoreResponseIDs(page.Data); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("GET %s returned IDs %v, want %v", path, got, tc.want)
+			}
+		})
+	}
+}
+
 func vectorStoreResponseIDs(stores []*vectorstore.VectorStore) []string {
 	ids := make([]string, 0, len(stores))
 	for _, store := range stores {

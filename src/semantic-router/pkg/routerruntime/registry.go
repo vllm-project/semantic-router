@@ -53,6 +53,7 @@ type Registry struct {
 	compressionRecovery    contextcompression.RecoveryStore
 	plugins                pluginruntime.Capabilities
 	nativeRouter           systemone.Router
+	responseStoreReady     func() bool
 	configActivation       ConfigActivation
 	configRejection        *ConfigActivation
 	configSnapshot         *configsnapshot.Snapshot
@@ -92,6 +93,9 @@ type RouterRuntimeSnapshot struct {
 	CompressionRecovery   contextcompression.RecoveryStore
 	Plugins               pluginruntime.Capabilities
 	NativeRouter          systemone.Router
+	// ResponseStoreReady reports whether the Responses API store has connected;
+	// nil when the generation serves no Redis-backed store.
+	ResponseStoreReady func() bool
 }
 
 func (r *Registry) ContextCompression() (
@@ -524,8 +528,21 @@ func (r *Registry) PublishRouterRuntimeSnapshot(snapshot RouterRuntimeSnapshot) 
 	r.compressionRecovery = snapshot.CompressionRecovery
 	r.plugins = snapshot.Plugins
 	r.nativeRouter = snapshot.NativeRouter
+	r.responseStoreReady = snapshot.ResponseStoreReady
 	r.mu.Unlock()
 	r.notifyConfig(snapshot.Config)
+}
+
+// ResponseStoreReady reports whether the serving generation's Responses API
+// store can take traffic. A generation without such a store is always ready.
+func (r *Registry) ResponseStoreReady() bool {
+	if r == nil {
+		return true
+	}
+	r.mu.RLock()
+	ready := r.responseStoreReady
+	r.mu.RUnlock()
+	return ready == nil || ready()
 }
 
 func (r *Registry) RefreshRuntimeConfig(newCfg *config.RouterConfig) {

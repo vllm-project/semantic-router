@@ -34,6 +34,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	_, signalSpan := tracing.StartSpan(ctx.TraceContext, tracing.SpanSignalEvaluation)
 	defer signalSpan.End()
 	defer observeRoutingStage(ctx, "signals", signalStart)
+	defer ctx.timeStage(stageSignals, signalStart, "")
 
 	classifier := r.classifierForRequest(ctx)
 	if classifier == nil {
@@ -87,6 +88,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
+	ctx.routingSignalsRead = signalInput.toolResultGuards == nil
 	ctx.ResponseStage = responseStageInput(signalInput)
 	ensureContextTokenCount(ctx, signalInput)
 	logSignalEvaluationResults(ctx, signalLatency, signals)
@@ -238,6 +240,7 @@ func (r *OpenAIRouter) runDecisionEngine(
 	// emit them here or both metrics will be double-counted.
 	decisionStart := time.Now()
 	defer observeRoutingStage(ctx, "decision", decisionStart)
+	defer ctx.timeStage(stageDecision, decisionStart, "")
 	defer func() {
 		logging.ComponentEvent("extproc", "decision_phase_timing", map[string]interface{}{
 			"request_id":  ctx.RequestID,
@@ -414,6 +417,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	defer func() {
 		observeAlgorithmSelection(ctx, span, model, selectionErr)
 		observeRoutingStage(ctx, "algorithm", started)
+		ctx.timeStage(stageSelection, started, "")
 		span.End()
 	}()
 	if result.Decision.GetFastResponseConfig() != nil {
@@ -438,6 +442,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	eligibleForFailover := eligibleModelRefs
 	move, moving := ctx.retentionMoves[decisionName]
 	if hold := ctx.toolTurnHold; hold != nil && !moving {
 		move, moving = hold.rung, true
@@ -491,6 +496,17 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	if ctx.toolTurnHold == nil && !moving {
+		if gated, moved := r.applyFreshGate(ctx, result.Decision, selectedModelRef, eligibleModelRefs); moved {
+			selectedModelRef, usedMethod = gated, selectionMethodFreshGate
+		}
+	}
+	if ctx.toolTurnHold == nil {
+		if chosen, moved := r.applySessionPolicy(ctx, result.Decision, selectedModelRef, eligibleForFailover); moved {
+			selectedModelRef, usedMethod = chosen, selectionMethodSessionPolicy
+		}
+	}
+	selectedModelRef = r.moveOffFailedVendor(ctx, selectedModelRef, eligibleForFailover)
 	if selectedModelRef == nil {
 		if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 			return "", entropy.ReasoningDecision{}, selection.ErrNoEligibleCandidates

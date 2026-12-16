@@ -26,6 +26,7 @@ from .config import (
 )
 from .plugins import registry
 from .registry import builtin
+from .registry.artifacts import DIGEST_ENV
 
 if sys.platform != "win32":
     import pwd
@@ -190,6 +191,18 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--layer-yield-tokens",
+        type=int,
+        default=ENGINE_DEFAULTS.layer_yield_tokens,
+        help=(
+            "a batch of more tokens than this pauses between its backbone layers, so "
+            "waiting batches of at most this many tokens whose requests are expected "
+            "to finish first run before it continues; set it above the size of the "
+            "requests that should go first; models whose backbone cannot pause run "
+            "as before; 0 never pauses (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
         "--media-workers",
         type=int,
         default=SERVE_DEFAULTS.media_workers,
@@ -289,6 +302,15 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
             f"(default: ${AUTOTUNE_ENV})"
         ),
     )
+    parser.add_argument(
+        "--digest-cache",
+        default=os.environ.get(DIGEST_ENV),
+        help=(
+            "reuse a package file's SHA-256 recorded in this directory while the file's "
+            "device, inode, size, mtime and ctime are unchanged "
+            f"(default: ${DIGEST_ENV}; unset hashes every file at every start)"
+        ),
+    )
 
 
 def _engine_args(args: argparse.Namespace) -> EngineArgs:
@@ -300,6 +322,7 @@ def _engine_args(args: argparse.Namespace) -> EngineArgs:
             dtype=args.dtype,
             enable_shared_context=args.enable_shared_context,
             max_model_len=args.max_model_len,
+            layer_yield_tokens=args.layer_yield_tokens,
         )
     except ValueError as exc:
         raise SystemExit(f"--{str(exc).replace('_', '-')}") from exc
@@ -380,6 +403,7 @@ def config_from_args(args: argparse.Namespace) -> ServeConfig:
             accept_licences=tuple(args.accept_licence),
             log_level=args.log_level,
             autotune_cache=args.autotune_cache,
+            digest_cache=args.digest_cache,
             media_workers=args.media_workers,
             forward_timeout_seconds=args.forward_timeout_seconds,
             shutdown_grace_seconds=args.shutdown_grace_seconds,

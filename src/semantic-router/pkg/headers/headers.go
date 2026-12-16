@@ -24,11 +24,13 @@ const (
 	// the Router reads global.router.headers.session_id_headers in order.
 	VSRSessionID = "x-vsr-session-id"
 
-	// XSessionID and XClaudeCodeSessionID are the client-facing session
-	// headers session_id_headers accepts by default; Claude Code sends the
-	// latter on every /v1/messages request of a conversation.
+	// XSessionID, XClaudeCodeSessionID and XLiteLLMSessionID are the
+	// client-facing session headers session_id_headers accepts by default;
+	// Claude Code and LiteLLM-compatible clients send the last two on every
+	// request of a conversation.
 	XSessionID           = "x-session-id"
 	XClaudeCodeSessionID = "x-claude-code-session-id"
+	XLiteLLMSessionID    = "x-litellm-session-id"
 
 	// XClaudeCodeAgentID names the subagent a Claude Code request is for; the
 	// main conversation sends none.
@@ -188,8 +190,10 @@ const (
 	// VSRWarnings lists, as an RFC 8941 list, the warnings about the response:
 	// scan_partial when a request-stage guard rule read only part of a long
 	// input, the codes of the response_guard rules that annotated the answer,
-	// in rule order, then the protocol translation losses and last any refused
-	// protection release. Detail stays in the replay record.
+	// in rule order, the candidates passed over for the hosted tools the
+	// request is made for and those that failed before a fallback answered,
+	// then the protocol translation losses and last any refused protection
+	// release. Detail stays in the replay record.
 	VSRWarnings = "x-vsr-warnings"
 
 	// VSRCost is the response's cost: the provider's own charge when its
@@ -233,11 +237,12 @@ const (
 // a forward that rules unread on an overloaded decision runtime decide; a
 // response_guard rule over a hallucination signal (unverified_factual when
 // the answer could not be checked), over a response-stage jailbreak signal,
-// or over any other signal; a model that failed before the fallback candidate
-// that answered, with its model and HTTP status; a protocol translation loss
-// or a refused protection release, with its action, reason and field; and
-// the marker of warnings left out to keep the header bounded, with their
-// count.
+// or over any other signal; a candidate passed over for one that runs the
+// hosted tools the request is made for, with its model, field and reason; a
+// model that failed before the fallback candidate that answered, with its
+// model and HTTP status; a protocol translation loss or a refused protection
+// release, with its action, reason and field; and the marker of warnings left
+// out to keep the header bounded, with their count.
 const (
 	WarningScanPartial       = "scan_partial"
 	WarningGuardOverloaded   = "guard_overloaded"
@@ -245,6 +250,7 @@ const (
 	WarningUnverifiedFactual = "unverified_factual"
 	WarningJailbreak         = "response_jailbreak"
 	WarningGuard             = "response_guard"
+	WarningPassedOver        = "passed_over"
 	WarningFallback          = "fallback"
 	WarningProtocol          = "protocol"
 	WarningTruncated         = "truncated"
@@ -258,8 +264,8 @@ type WarningCode struct {
 }
 
 // WarningCodes lists the codes of x-vsr-warnings: the request's scan
-// warning, the response_guard codes, the fallback members, then the protocol
-// and truncation members.
+// warning, the response_guard codes, the passed-over and fallback members,
+// then the protocol and truncation members.
 func WarningCodes() []WarningCode { return slices.Clone(warningCodes) }
 
 var warningCodes = []WarningCode{
@@ -268,6 +274,7 @@ var warningCodes = []WarningCode{
 	{WarningUnverifiedFactual, "The answer was factual, but a `hallucination` rule had no context to check it against."},
 	{WarningJailbreak, "A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer."},
 	{WarningGuard, "A `response_guard` rule over any other signal flagged the answer."},
+	{WarningPassedOver, "A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`."},
 	{WarningFallback, "A model failed before the fallback candidate that answered, with its `model` and HTTP `status`."},
 	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},

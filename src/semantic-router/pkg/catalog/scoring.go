@@ -500,10 +500,15 @@ func (accumulator *indexAccumulator) finish(definition IndexDefinition) IndexRes
 	return accumulator.result
 }
 
+// HasCompleteIndexCoverage reports whether the measured component weights sum to one.
+func HasCompleteIndexCoverage(coverage float64) bool {
+	return math.Abs(coverage-1) <= 1e-9
+}
+
 func indexAvailable(policy MissingPolicy, coverage float64) bool {
 	switch policy.Policy {
 	case "require_all":
-		return math.Abs(coverage-1) <= 1e-9
+		return HasCompleteIndexCoverage(coverage)
 	case "require_coverage":
 		return coverage+1e-9 >= policy.Minimum
 	case "reported_only":

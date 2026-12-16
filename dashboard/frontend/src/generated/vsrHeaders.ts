@@ -127,6 +127,9 @@ export const X_FORWARDED_PROTO = 'x-forwarded-proto'
 /** Provider credential of Google APIs. Surface: internal. */
 export const X_GOOG_API_KEY = 'x-goog-api-key'
 
+/** Conversation id LiteLLM-compatible clients send, which `session_id_headers` accepts by default after `x-claude-code-session-id`; providers receive it. Surface: control. */
+export const X_LITELLM_SESSION_ID = 'x-litellm-session-id'
+
 /** Kind of child thread Codex sends a request for, `collab_spawn` for a `spawn_agent` child whatever its role and `review` for a review child, which `agent` signal rules match as a type and Router Replay records with the agent; providers receive it. Surface: control. */
 export const X_OPENAI_SUBAGENT = 'x-openai-subagent'
 
@@ -136,7 +139,7 @@ export const X_PARENT_SESSION_ID = 'x-parent-session-id'
 /** Limit of the rate-limit window that rejected the request. Surface: public. */
 export const X_RATELIMIT_LIMIT = 'x-ratelimit-limit'
 
-/** Requests left in that window. Surface: public. */
+/** Requests or tokens left in that window. A local token window reports `0` when usage reaches or exceeds its limit. Surface: public. */
 export const X_RATELIMIT_REMAINING = 'x-ratelimit-remaining'
 
 /** Unix time the window resets at. Surface: public. */
@@ -295,7 +298,7 @@ export const X_VSR_TRACE = 'x-vsr-trace'
 /** Endpoint Envoy reports on the provider response for KV registry writes; removed before the client. Surface: internal. */
 export const X_VSR_UPSTREAM_HOST = 'x-vsr-upstream-host'
 
-/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. Surface: public. */
+/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. Surface: public. */
 export const X_VSR_WARNINGS = 'x-vsr-warnings'
 
 // The members of x-vsr-trace, from src/semantic-router/pkg/headers/trace.go.

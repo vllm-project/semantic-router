@@ -1386,6 +1386,97 @@ func TestGenerateIngressOmittedServicePortFollowsGatewayMode(t *testing.T) {
 	}
 }
 
+func TestResolveIngressPathType(t *testing.T) {
+	tests := []struct {
+		name     string
+		pathType string
+		want     networkingv1.PathType
+	}{
+		{name: "omitted defaults to Prefix", pathType: "", want: networkingv1.PathTypePrefix},
+		{name: "Prefix passes through", pathType: "Prefix", want: networkingv1.PathTypePrefix},
+		{name: "Exact passes through", pathType: "Exact", want: networkingv1.PathTypeExact},
+		{
+			name:     "ImplementationSpecific is preserved",
+			pathType: "ImplementationSpecific",
+			want:     networkingv1.PathTypeImplementationSpecific,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveIngressPathType(tt.pathType, networkingv1.PathTypePrefix); got != tt.want {
+				t.Errorf("resolveIngressPathType(%q) = %q, want %q", tt.pathType, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGenerateIngressPreservesConfiguredPathType(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = vllmv1alpha1.AddToScheme(s)
+
+	r := &SemanticRouterReconciler{
+		Scheme: s,
+	}
+
+	tests := []struct {
+		name     string
+		pathType string
+		want     networkingv1.PathType
+	}{
+		{name: "omitted defaults to Prefix", pathType: "", want: networkingv1.PathTypePrefix},
+		{name: "Prefix passes through", pathType: "Prefix", want: networkingv1.PathTypePrefix},
+		{name: "Exact passes through", pathType: "Exact", want: networkingv1.PathTypeExact},
+		{
+			name:     "ImplementationSpecific is preserved",
+			pathType: "ImplementationSpecific",
+			want:     networkingv1.PathTypeImplementationSpecific,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sr := &vllmv1alpha1.SemanticRouter{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Spec: vllmv1alpha1.SemanticRouterSpec{
+					Ingress: vllmv1alpha1.IngressSpec{
+						Hosts: []vllmv1alpha1.IngressHost{
+							{
+								Host: "example.com",
+								Paths: []vllmv1alpha1.IngressPath{
+									{Path: "/help(/|$)(.*)", PathType: tt.pathType},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			ing := r.generateIngress(sr, GatewayModeStandalone)
+			if ing == nil {
+				t.Fatal("generateIngress() returned nil")
+			}
+
+			if len(ing.Spec.Rules) != 1 || len(ing.Spec.Rules[0].HTTP.Paths) != 1 {
+				t.Fatalf("expected 1 rule with 1 path, got %d rule(s)", len(ing.Spec.Rules))
+			}
+
+			got := ing.Spec.Rules[0].HTTP.Paths[0].PathType
+			if got == nil {
+				t.Fatal("generated path has no pathType")
+			}
+			if *got != tt.want {
+				t.Errorf("generated pathType = %q, want %q", *got, tt.want)
+			}
+			// The path and its controller-specific regex must survive
+			// generation untouched (#8811).
+			if path := ing.Spec.Rules[0].HTTP.Paths[0].Path; path != "/help(/|$)(.*)" {
+				t.Errorf("generated path = %q, want %q", path, "/help(/|$)(.*)")
+			}
+		})
+	}
+}
+
 func TestGenerateContainers(t *testing.T) {
 	s := runtime.NewScheme()
 	_ = vllmv1alpha1.AddToScheme(s)
@@ -1799,6 +1890,85 @@ func TestReconcileIngress(t *testing.T) {
 
 	if ing.Spec.Rules[0].Host != "example.com" {
 		t.Errorf("expected host 'example.com', got '%s'", ing.Spec.Rules[0].Host)
+	}
+}
+
+func TestReconcileIngressPreservesConfiguredPathType(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+
+	tests := []struct {
+		name     string
+		pathType string
+		want     networkingv1.PathType
+	}{
+		{name: "omitted defaults to Prefix", pathType: "", want: networkingv1.PathTypePrefix},
+		{name: "Prefix passes through", pathType: "Prefix", want: networkingv1.PathTypePrefix},
+		{name: "Exact passes through", pathType: "Exact", want: networkingv1.PathTypeExact},
+		{
+			name:     "ImplementationSpecific is preserved",
+			pathType: "ImplementationSpecific",
+			want:     networkingv1.PathTypeImplementationSpecific,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sr := &vllmv1alpha1.SemanticRouter{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test",
+					Namespace: "default",
+				},
+				Spec: vllmv1alpha1.SemanticRouterSpec{
+					Ingress: vllmv1alpha1.IngressSpec{
+						Enabled: func() *bool { b := true; return &b }(),
+						Hosts: []vllmv1alpha1.IngressHost{
+							{
+								Host: "example.com",
+								Paths: []vllmv1alpha1.IngressPath{
+									{
+										Path:     "/help(/|$)(.*)",
+										PathType: tt.pathType,
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr).Build()
+			r := &SemanticRouterReconciler{
+				Client: cl,
+				Scheme: s,
+			}
+
+			if err := r.reconcileIngress(context.Background(), sr, GatewayModeStandalone); err != nil {
+				t.Fatalf("reconcileIngress() failed: %v", err)
+			}
+
+			ing := &networkingv1.Ingress{}
+			err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, ing)
+			if err != nil {
+				t.Fatalf("ingress not found: %v", err)
+			}
+
+			if len(ing.Spec.Rules) != 1 || len(ing.Spec.Rules[0].HTTP.Paths) != 1 {
+				t.Fatalf("expected 1 rule with 1 path, got %d rule(s)", len(ing.Spec.Rules))
+			}
+
+			got := ing.Spec.Rules[0].HTTP.Paths[0].PathType
+			if got == nil {
+				t.Fatal("reconciled path has no pathType")
+			}
+			if *got != tt.want {
+				t.Errorf("reconciled pathType = %q, want %q", *got, tt.want)
+			}
+			if path := ing.Spec.Rules[0].HTTP.Paths[0].Path; path != "/help(/|$)(.*)" {
+				t.Errorf("reconciled path = %q, want %q", path, "/help(/|$)(.*)")
+			}
+		})
 	}
 }
 

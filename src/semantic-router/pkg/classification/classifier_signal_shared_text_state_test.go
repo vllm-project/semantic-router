@@ -199,14 +199,21 @@ func sharedTextStateClassifierFor(t *testing.T, gateway http.Handler, document, 
 // question an agent session's instruction rules ask beside their others.
 func paceFragment(t *testing.T) string {
 	t.Helper()
+	return systemOneFragment(t, "pace.yaml", "pace")
+}
+
+// systemOneFragment is the systemone rule name of a file in
+// config/fragments/signal/systemone, as a rule list entry.
+func systemOneFragment(t *testing.T, fragment, name string) string {
+	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../config/fragments/signal/systemone/pace.yaml"))
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../config/fragments/signal/systemone", fragment))
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := strings.Index(string(data), "        - name: pace")
+	at := strings.Index(string(data), "        - name: "+name+"\n")
 	if at < 0 {
-		t.Fatal("the fragment asks no pace question")
+		t.Fatalf("%s asks no %s question", fragment, name)
 	}
 	return string(data)[at:]
 }
@@ -335,9 +342,19 @@ func TestRulesOfOneTextInputAskOneStateInOneCall(t *testing.T) {
 			if err := json.Unmarshal(request["state"], &state); err != nil {
 				t.Fatalf("state %.300s is not one text: %v", request["state"], err)
 			}
-			want := "Previous instruction:\nImplement step one.\n\nPrevious answer:\nStep one is done.\n\nCurrent instruction:\n" + tailCap(current, 8000)
-			if state != want {
+			sections := []textSection{
+				{label: textLabelPreviousInstruction, text: "Implement step one."},
+				{label: textLabelPreviousAnswer, text: "Step one is done."},
+				{label: textLabelCurrentInstruction, text: currentTurnCap(current, 8000)},
+			}
+			budget, share := classifier.routingViewBudget("gateway", sectionTexts(sections)...)
+			if want := boundedTextState(sections, budget, share); state != want {
 				t.Fatalf("state = %.300q, want %.300q", state, want)
+			}
+			// The decision model reads the instruction's opening within its
+			// view's tokens however long the log after it is.
+			if !strings.Contains(state, "Current instruction:\nThat is wrong") || signalTextUnits(state)/4 > 1024+32 {
+				t.Fatalf("state of %d estimated tokens: %.300q", signalTextUnits(state)/4, state)
 			}
 			var questions map[string]json.RawMessage
 			_ = json.Unmarshal(request["questions"], &questions)
