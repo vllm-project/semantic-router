@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -136,8 +137,25 @@ func (r *OpenAIRouter) persistResponse(ctx *RequestContext, answer *llmprotocol.
 		Metadata: response.Metadata, Error: response.Error,
 	}
 	if err := r.ResponseAPIFilter.store.StoreResponse(ctx.TraceContext, stored); err != nil {
+		state.PersistenceErr = err
 		logResponseObjectPersistenceFailure(ctx, err)
 	}
+}
+
+const responseStoreUnavailableMessage = "the response could not be stored, so it could not be continued; retry the request"
+
+// responseStoreUnavailable answers a buffered Responses turn whose write
+// failed with 503, which a client retries, instead of the completed response
+// whose id previous_response_id could never find. It is nil for any other
+// turn, and for a streamed one, whose client already has the answer.
+func (r *OpenAIRouter) responseStoreUnavailable(ctx *RequestContext) *ext_proc.ProcessingResponse {
+	if ctx == nil || ctx.IsStreamingResponse || ctx.ResponseObjectState == nil || ctx.ResponseObjectState.PersistenceErr == nil {
+		return nil
+	}
+	ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable",
+		responseStoreUnavailableMessage, ctx.ResponseObjectState.PersistenceErr)
+	return r.encodeImmediateResponseForClient(
+		r.createErrorResponseOnPath(http.StatusServiceUnavailable, responseStoreUnavailableMessage, ctx.ResponsePath), ctx)
 }
 
 func cloneResponseInputItems(items []responseapi.InputItem) []responseapi.InputItem {

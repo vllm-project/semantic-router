@@ -50,7 +50,9 @@ func loadSessionPriors(policy config.SessionPolicy) sessionpolicy.Priors {
 func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routingMemoryRequest, decision *config.Decision, selected string,
 	signals *classification.SignalResults, facts classification.ConversationFacts, answers sessionAnswers,
 ) *sessionpolicy.Trace {
+	defer ctx.timeStage(stageSessionPolicy, time.Now(), "")
 	if decision == nil || len(decision.ModelRefs) == 0 {
+		request.unscored = sessionpolicy.UnscoredNoDecision
 		return nil
 	}
 	held, ok := r.protectionHeldCandidate(ctx)
@@ -59,6 +61,10 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		held.ReasoningEffort = request.memory.Current.Effort
 	}
 	if !ok {
+		request.unscored = sessionpolicy.UnscoredNoHeldStep
+		if request.memory.Instructions == 0 {
+			request.unscored = sessionpolicy.UnscoredFirstInstruction
+		}
 		return nil
 	}
 	// While the anchor's vendor cools down, the session sits on the model a

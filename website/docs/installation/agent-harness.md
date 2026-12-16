@@ -697,16 +697,17 @@ describes. An `anthropic` backend receives those as sent.
 
 Claude Code's WebSearch runs as a request of its own that declares
 Anthropic's server tool `web_search_20250305`. The Router carries it to a model
-whose backend is `anthropic` or `anthropic-compatible`, so the decision that
-request matches must name one; see
-[Anthropic server tools](protocol-compatibility#anthropic-server-tools). A
-decision that sends it to another backend, such as an `openai` or a `vllm`
-one, gets a 400 before any call, and Claude Code 2.1.325 reports it as the
-search's error:
-
-```text
-API Error: 400 Anthropic tool "web_search" (web_search_20250305) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1
-```
+whose backend is `anthropic` or `anthropic-compatible`, or, as OpenAI's hosted
+web search, to a Responses model that runs it: one of the `openai` provider,
+or whose `capabilities` list `server_tools`. Of the decision that request
+matches, the first such model in order answers, past any that cannot search;
+see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
+A decision with no such model gets no model call: even with
+`tools.web_search` accepted, since the search is the call's only tool, the
+Router answers it with the search's failure in Anthropic's own shape, and
+Claude Code 2.1.341 tells its model `Web search error: unavailable` and
+carries on.
 
 When no model the entrypoint reaches has such a backend, every search would
 fail that way, so `vllm-sr connect claude-code` adds `WebSearch` to
@@ -911,8 +912,16 @@ wire_api = "responses"
 requires_openai_auth = true
 ```
 
-Keep `web_search = "disabled"` in the profile: the Router takes function tools
-only. `vllm-sr connect codex --config <your config>` writes this profile for
+Keep `web_search = "disabled"` in the profile unless the models Codex reaches
+run web search: a Responses backend of the `openai` provider, a model whose
+`capabilities` list `server_tools`, or a Messages backend of the `anthropic`
+or `anthropic-compatible` provider, which receives it as Anthropic's web
+search. Codex's web search then works through the Router. A backend that runs
+neither refuses the tool, unless the Router configuration lists
+`tools.web_search` in `allow_lossy_translation`, which sends each call there
+without it (see
+[OpenAI hosted web search](protocol-compatibility#openai-hosted-web-search)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors)). `vllm-sr connect codex --config <your config>` writes this profile for
 such a configuration, with `requires_openai_auth` and without a key variable,
 and does not probe the gateway, which answers only on Codex's own login. Each
 `connect` command stops before writing anything when the caller backends of the
@@ -1818,6 +1827,46 @@ OpenAI-compatible provider:
 
 The Router settings are those of [Pi](#router-settings-for-pi). These settings
 were checked with OpenCode 1.18.10.
+
+## Antigravity
+
+[Antigravity](https://antigravity.google) is Google's agent: the `agy` CLI,
+the Antigravity app and its IDE extensions. Its enterprise gateway mode sends
+every model call to a gateway you name instead of Google, with no Google
+sign-in, and its OpenAI wire speaks Chat Completions. Set these in the shell
+that starts `agy`:
+
+```bash
+export AGY_LLM_GATEWAY_URL=http://localhost:8899
+export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"
+export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai
+export AGY_LLM_GATEWAY_TIER_PRO=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH_LITE=vllm-sr/auto
+agy --model vllm-sr/auto
+```
+
+- `AGY_LLM_GATEWAY_URL` has no `/v1`: agy adds `/v1/chat/completions` itself.
+  It sends the key as a bearer token; when the listener has no `api_keys`,
+  any value works, but the variable must be set.
+- Leave `AGY_LLM_GATEWAY_MODELS` unset. agy then lists the gateway's models
+  from `/v1/models` and asks each for up to 65,535 output tokens; a model named
+  only in that variable gets 4,096, which cuts long file writes.
+- A subagent may ask for agy's `pro`, `flash` or `flash_lite` tier. Without the
+  three tier variables it goes to the first model `/v1/models` lists, so point
+  them at the entrypoint the session uses.
+- agy sends no session header. It names the conversation each call belongs to
+  in its system prompt, and a subagent, which runs in a conversation of its
+  own, also names the conversation that invoked it. With
+  `identity.headers` unset, protection, Replay and routing memory key every
+  call on the main agent's conversation, and a subagent's call as an agent of
+  it, as they do OpenCode's subagents.
+- The [`agent`](../tutorials/signal/heuristic/agent) signal matches it as
+  `harness: antigravity`, its subagents as `role: subagent`, its `/compact`
+  summaries as the `compaction` request class, and the call its TUI makes to
+  title a new conversation, which names no conversation, as `auxiliary`.
+
+Its default wire, `genai`, and the JetBrains and Zed extensions, which speak
+only that wire, need Gemini's `generateContent` API, which the gateway does not
+serve. These settings were checked with agy 1.5.31.
 
 ## VS Code
 

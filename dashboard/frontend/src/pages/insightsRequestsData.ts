@@ -24,6 +24,12 @@ import type {
   InsightsRecord,
 } from './insightsPageTypes'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
+import {
+  isSessionWindow,
+  SESSION_WINDOW_MS,
+  SESSION_WINDOWS,
+  type SessionWindow,
+} from './sessionWindows'
 
 export type InsightsTab = 'requests' | 'sessions' | 'reviews'
 
@@ -54,18 +60,16 @@ const AGGREGATE_INTERVAL_MS = 60_000
 const WINDOW_INTERVAL_MS = 60_000
 const REPLAYS = '/api/router/api/v1/observability/replays'
 
-export type RequestRange = 'all' | '1h' | '24h' | '7d'
+export type RequestRange = 'all' | '1h' | SessionWindow
 const RANGE_MS: Record<Exclude<RequestRange, 'all'>, number> = {
   '1h': 3_600_000,
-  '24h': 86_400_000,
-  '7d': 604_800_000,
+  ...SESSION_WINDOW_MS,
 }
 
 /** The ranges a list offers, shortest first. */
 export const REQUEST_RANGES: { value: RequestRange; label: string }[] = [
   { value: '1h', label: '1h' },
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7d' },
+  ...SESSION_WINDOWS,
   { value: 'all', label: 'All' },
 ]
 
@@ -74,11 +78,12 @@ export const RANGE_TEXT: Record<RequestRange, string> = {
   '1h': 'in the last hour',
   '24h': 'in the last 24 hours',
   '7d': 'in the last 7 days',
+  '30d': 'in the last 30 days',
   all: 'in all time',
 }
 
 export function isRequestRange(value: string | null): value is RequestRange {
-  return value === 'all' || value === '1h' || value === '24h' || value === '7d'
+  return value === 'all' || value === '1h' || isSessionWindow(value)
 }
 
 /**
@@ -177,7 +182,9 @@ export function writeRequestFilters(
           ? 'hide'
           : ''
         : String(value ?? '')
-    if (!text || (key !== 'range' && text === 'all')) next.delete(name)
+    // 'all' clears an enum filter such as cache, but it is literal text in the
+    // free-text search term, so q=all stays in the URL.
+    if (!text || (key !== 'range' && key !== 'search' && text === 'all')) next.delete(name)
     else next.set(name, text)
   }
   const range = next.get('range')

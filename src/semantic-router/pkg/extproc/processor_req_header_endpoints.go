@@ -36,8 +36,11 @@ func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
 		return nil, nil
 	}
 	if r.Config != nil && r.Config.ResponseAPI.Enabled && !r.ResponseAPIFilter.storeReady(ctx.TraceContext) {
-		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable",
-			"the Responses API is enabled but its store failed to start, check global.services.response_api", nil)
+		message := "the Responses API is enabled but its store failed to start, check global.services.response_api"
+		if r.ResponseAPIFilter != nil {
+			message = "the Responses API store is still connecting, retry the request"
+		}
+		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable", message, nil)
 		return r.createErrorResponse(503, ctx.ImmediateProtocolError.Message), nil
 	}
 

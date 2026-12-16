@@ -45,6 +45,19 @@ func (f *ResponseAPIFilter) storeReady(ctx context.Context) bool {
 	return !ok || redis.StartupReady(ctx)
 }
 
+// readiness returns the Redis store's startup check for /ready, or nil when the
+// filter has no Redis store to wait for.
+func (f *ResponseAPIFilter) readiness() func() bool {
+	if f == nil {
+		return nil
+	}
+	redis, ok := f.store.(*responsestore.RedisStore)
+	if !ok {
+		return nil
+	}
+	return func() bool { return redis.StartupReady(context.Background()) }
+}
+
 // Close releases the response store.
 func (f *ResponseAPIFilter) Close() error {
 	if f == nil || f.store == nil {
@@ -114,6 +127,11 @@ type ResponseObjectState struct {
 	// PersistenceAttempted prevents multiple terminal response paths from
 	// retaining the same object twice.
 	PersistenceAttempted bool
+
+	// PersistenceErr is the store's error when this turn's write failed after
+	// its failover budget. A buffered answer then goes out as 503, not as a
+	// completed response whose id no continuation can find.
+	PersistenceErr error
 
 	// ProviderContextApplied makes conversation materialization idempotent
 	// across retries and multi-step execution. Object identifiers and store
@@ -321,6 +339,11 @@ func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Reques
 	}
 	if json.Unmarshal(sourceBody, &wire) == nil {
 		items := parseResponseAPIInputItems(wire.Input)
+		// Omitted means no top-level instructions: the decoded request's
+		// instruction blocks then hold only leading input items, listed above.
+		if len(wire.Instructions) == 0 {
+			return items, "", false
+		}
 		var instructions string
 		if json.Unmarshal(wire.Instructions, &instructions) == nil {
 			return items, instructions, !bytes.Equal(bytes.TrimSpace(wire.Instructions), []byte("null"))
