@@ -40,6 +40,11 @@ const deploymentConfigChecksumAnnotation = "vllm.ai/config-checksum"
 // marker no longer applies.
 const standaloneRequestedAnnotation = "vllm.ai/standalone-requested"
 
+// extProcTargetAnnotation records the numeric grpc Service target on the
+// Router's Deployment while some of its Pods may serve another port than they
+// declare, so a recreated Service keeps reaching them.
+const extProcTargetAnnotation = "vllm.ai/ext-proc-target-port"
+
 // Roll the Pod when its mounted configuration changes, so backend discovery
 // reaches the Router's model selection as one configuration revision.
 func (r *SemanticRouterReconciler) annotateDeploymentConfig(

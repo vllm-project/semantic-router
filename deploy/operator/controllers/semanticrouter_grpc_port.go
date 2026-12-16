@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,22 +51,37 @@ type routerFlag struct {
 	written string
 	// unknown is true when the value refers to an environment variable the
 	// Operator cannot read, so only the kubelet knows what the Router gets.
+	// A flag with unknown set and no name stands for an argument whose flag
+	// name the Operator cannot read: parsing stops there, and the Router may
+	// read any flag from it.
 	unknown bool
+}
+
+// isUnreadable reports whether flag stands for an argument whose flag name
+// the Operator cannot read.
+func (flag routerFlag) isUnreadable() bool {
+	return flag.unknown && flag.name == ""
 }
 
 // routerFlags returns the flags the Router's flag package reads from a
 // container's args, in order, after the kubelet expands $(VAR) references
 // with the container's env. Parsing stops at "--", at the first non-flag
-// argument and at malformed syntax (where the Router exits). hasValue is
-// false for a non-boolean flag with no value.
+// argument and at malformed syntax (where the Router exits). It also stops at
+// an argument whose flag name comes from a variable the Operator cannot read,
+// such as $(PORT_FLAG) from a ConfigMap, and records it as the last flag (see
+// isUnreadable). routerIntFlag and routerBoolFlag read the flags before it,
+// as they did before the Operator expanded spec.env; servedExtProcPort treats
+// it as a -port it cannot read. hasValue is false for a non-boolean flag with
+// no value.
 func routerFlags(args []string, env []corev1.EnvVar) []routerFlag {
 	expanded, unknown := expandContainerArgs(args, env)
 	var flags []routerFlag
 	for i := 0; i < len(expanded); i++ {
 		arg := expanded[i]
 		if writtenName, _, _ := strings.Cut(args[i], "="); unknown[i] && strings.Contains(writtenName, "$(") {
-			// Only the kubelet knows which flag this is. Stop here, as before
-			// the Operator expanded spec.env.
+			// Only the kubelet knows which flag this is, or whether the
+			// Router reads any flag after it.
+			flags = append(flags, routerFlag{unknown: true})
 			break
 		}
 		if len(arg) < 2 || arg[0] != '-' || arg == "--" {
@@ -209,9 +225,14 @@ func describeFlagValue(flag routerFlag) string {
 
 // servedExtProcPort is the port the Router in container serves ext_proc on,
 // as its own args and env say: the -port flag, else the Router's default.
-// It returns false when the Operator cannot tell.
+// It returns false when the Operator cannot tell, which includes an argument
+// whose flag name it cannot read: that argument may set -port.
 func servedExtProcPort(container *corev1.Container) (int32, bool) {
-	port, found, known, err := routerIntFlag(routerFlags(container.Args, container.Env), "port")
+	flags := routerFlags(container.Args, container.Env)
+	if slices.ContainsFunc(flags, routerFlag.isUnreadable) {
+		return 0, false
+	}
+	port, found, known, err := routerIntFlag(flags, "port")
 	switch {
 	case !found:
 		return DefaultGRPCPort, true
@@ -227,7 +248,7 @@ func servedExtProcPort(container *corev1.Container) (int32, bool) {
 // the Operator cannot read (a valueFrom variable, or one spec.env does not
 // define) is trusted to be the target port, as before the Operator passed
 // -port. On an error it returns the target port; reconcileDeployment refuses
-// the spec before anything generated from it is written.
+// the spec before the Deployment is written.
 func routerExtProcPort(sr *vllmv1alpha1.SemanticRouter) (int32, error) {
 	target := servicePortOrDefault(sr.Spec.Service.GRPC.TargetPort, DefaultGRPCPort)
 	port, found, known, err := routerIntFlag(routerFlags(sr.Spec.Args, sr.Spec.Env), "port")
@@ -311,7 +332,7 @@ func updateRouterPortCondition(sr *vllmv1alpha1.SemanticRouter, err error) {
 		Type:               typeRouterPortConflict,
 		Status:             metav1.ConditionTrue,
 		Reason:             "UnservableExtProcPort",
-		Message:            err.Error() + ". The Deployment keeps its current Pod template until this is fixed.",
+		Message:            err.Error() + ". Until this is fixed, the Operator does not write it to the Pod template, and the Service, Ingress and Route keep the gateway mode of the running Pods.",
 	})
 }
 

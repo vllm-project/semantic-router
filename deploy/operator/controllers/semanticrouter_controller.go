@@ -25,11 +25,14 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
@@ -111,6 +114,9 @@ func (r *SemanticRouterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&vllmv1alpha1.SemanticRouter{}).
 		Owns(&appsv1.Deployment{}).
+		// The grpc Service target follows the Router's ReplicaSets (see
+		// applyExtProcServiceTarget).
+		Watches(&appsv1.ReplicaSet{}, handler.EnqueueRequestsFromMapFunc(routerForReplicaSet)).
 		Owns(&corev1.Service{}).
 		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(r.routersForKServePredictorService)).
 		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(r.routersForLlamaStackService)).
@@ -120,4 +126,16 @@ func (r *SemanticRouterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&autoscalingv2.HorizontalPodAutoscaler{}).
 		Owns(&networkingv1.Ingress{}).
 		Complete(r)
+}
+
+// routerForReplicaSet maps a ReplicaSet of a Router's Deployment, which has
+// the Router's name, to that Router.
+func routerForReplicaSet(_ context.Context, rs client.Object) []reconcile.Request {
+	owner := metav1.GetControllerOf(rs)
+	labels := rs.GetLabels()
+	if owner == nil || owner.Kind != "Deployment" ||
+		labels["app.kubernetes.io/name"] != "semantic-router" || labels["app.kubernetes.io/instance"] != owner.Name {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: rs.GetNamespace(), Name: owner.Name}}}
 }

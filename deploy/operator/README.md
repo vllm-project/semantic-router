@@ -106,17 +106,22 @@ backend.
 In extproc mode the Router serves ext_proc on `spec.service.grpc.targetPort`:
 the controller passes it as `-port` and uses it for the `grpc` container port
 and the probes. A `-port` in `spec.args` must match it; `$(VAR)` references are
-read with `spec.env` as the kubelet expands them, and a `-port` from a variable
-the controller cannot read (`valueFrom`, or one `spec.env` does not define) is
-trusted to be the target port. A port
-the Router cannot serve, such as its API or metrics port, leaves the Deployment
-and the Service target unchanged and sets the `RouterPortConflict` condition.
+read with `spec.env` as the kubelet expands them, and a `-port` the controller
+cannot read (from a `valueFrom` variable or one `spec.env` does not define, or
+an argument whose flag name comes from one) is trusted to be the target port. A port the Router cannot serve,
+such as its API or metrics port, sets the `RouterPortConflict` condition and
+leaves the Pod template unchanged; the Service, Ingress and Route keep the gateway
+mode of the running Pods, and a refused first spec creates none of them.
 
 The `grpc` Service port targets the named `grpc` container port, so old and new
-Pods both receive traffic while a port change rolls out. While ready Pods may
-serve another port than they declare, such as Pods from an Operator release
-before this change that got `-port` through `spec.args`, it targets the port by
-number instead. A `-port` the controller cannot read keeps the numeric target.
+Pods both receive traffic while a port change rolls out. While some Pod may
+serve another port than it declares, such as Pods from an Operator release
+before this change that got `-port` through `spec.args`, or Pods whose `-port`
+the controller cannot read, it targets by number the port most ready Pods
+serve, and the other Pods get no traffic until they are replaced. After
+upgrading the Operator, let the rollout it starts finish before changing the
+port. For a `-port` the controller cannot read, every port change works this
+way, with reduced capacity during the rollout.
 
 ### OpenShift Route
 
