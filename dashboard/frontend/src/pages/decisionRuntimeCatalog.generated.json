@@ -566,6 +566,29 @@
       "summary": "A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question sees what else is asked. It is also offered as a hosted System One API."
     },
     {
+      "id": "vllm-sr/d3.1-nano",
+      "name": "d3.1-nano",
+      "provider": "vllm-sr",
+      "family": "decision3",
+      "familyLabel": "Decision 3.0",
+      "revision": "2235850e24a41221d669e87578e87f845dd3388b",
+      "backbone": "qwen3_5_text",
+      "minMemoryGiB": 8,
+      "parameters": 2213763904,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads a request's input once and answers every question from that reading."
+    },
+    {
       "id": "vllm-sr/vela3-fast",
       "name": "vela3-fast",
       "provider": "vllm-sr",

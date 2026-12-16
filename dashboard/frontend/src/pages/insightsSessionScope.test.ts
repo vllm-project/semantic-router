@@ -57,5 +57,7 @@ describe('session ids by the harness', () => {
     const url = new URL(String(fetchMock.mock.calls[1][0]), 'http://dashboard.test')
     expect(url.pathname).toBe('/api/router/api/v1/observability/replays/runs')
     expect(url.searchParams.get('search')).toBe('ses_lookup1')
+    // a lookup without since would read the Router's default last day and miss older sessions
+    expect(url.searchParams.get('since')).toBe('30d')
   })
 })

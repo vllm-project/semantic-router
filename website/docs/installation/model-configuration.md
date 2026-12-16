@@ -208,7 +208,7 @@ providers:
 | `total_timeout` | the listener's `timeout` | Time for the whole call: every attempt and the streamed response. `0s` turns it off. |
 | `idle_timeout` | the listener's `timeout` | Longest wait for more of a streamed response. `0s` turns it off. |
 | `per_try_timeout` | none | Time for each attempt until its response starts. |
-| `first_byte_timeout` | none | Time for the first response byte, so a stream that stalls before it starts can still be retried. Standalone mode only. |
+| `first_byte_timeout` | none | Time until the response starts, so a stream that stalls before it starts can still be retried or fall back. A stream the Router reads starts with its first text, reasoning or tool call, not with a role or an empty chunk; any other response starts with its first byte. Standalone mode only. |
 | `retry_count` | `2` when `retry_on` is unset too, else `0` | Retries after the first attempt, up to 5. `0` turns retries off. |
 | `retry_on` | `connect-failure,refused-stream` | When to retry, with Envoy's condition names. Both gateways act on `5xx`, `gateway-error`, `reset`, `connect-failure`, `refused-stream`, `retriable-status-codes`, `retriable-4xx`, `reset-before-request`, and `envoy-ratelimited`. Envoy's other names (`retriable-headers`, `http3-post-connect-failure`, and the gRPC `cancelled`, `deadline-exceeded`, `internal`, `resource-exhausted`, `unavailable`) load, and the standalone gateway ignores them. A name Envoy does not know fails the configuration load. |
 | `retriable_status_codes` | none | Statuses retried under `retriable-status-codes`, such as `429`. |
@@ -509,11 +509,12 @@ recipes:
 | Field | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `false` | Whether a failed attempt moves on to the next candidate. |
-| `max_attempts` | `3` | Attempts across candidates, the first one included. |
+| `max_attempts` | `3` | Attempts across candidates, the first one included. The session failover's [retry of the routed model](../tutorials/learning/session-memory.md#failover-after-a-server-error) is not one. |
 | `total_timeout` | `30s` | Time from the start of the request in which another candidate is tried. A candidate gets at most what is left, and none starts after it runs out. |
 | `per_attempt_timeout` | `10s` | Time for each candidate after the first. It cannot exceed `total_timeout`. |
 | `retryable_status_codes` | `[502, 503, 504]` | Statuses that move on to the next candidate. |
 | `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. Global and recipe policies only. |
+| `circuit_breaker.min_distinct_sessions` | `1` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. |
 | `forward_request_headers` | none | Client request headers that a fallback attempt the Router sends itself copies; see [Carry client headers on a fallback attempt](#carry-client-headers-on-a-fallback-attempt). Global and recipe policies only. |
 
 The default timeouts suit calls that answer in seconds. A candidate that runs
@@ -569,7 +570,10 @@ layer first:
   of the answer, such as a streamed tool call, has reached the client.
 - **Records.** When a candidate answers, Router Replay's record names it in
   `selected_model`, with the reasoning it was sent with, and its `fallback`
-  outcome keeps every attempt, the first model's included. Protection then
+  outcome keeps every attempt, the first model's included, and in `skipped`
+  each candidate passed over before its call, with its `reason`: the
+  protocol error's code when the request couldn't be prepared for that
+  candidate, else the class of the failure. Protection then
   holds the session on the candidate. Replay omits the `fallback` outcome
   when the first model serves the request or returns a non-retryable HTTP
   status before any candidate is tried.

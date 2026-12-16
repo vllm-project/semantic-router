@@ -120,7 +120,15 @@ def test_agent_rule_refuses_what_the_router_refuses(rule, message):
 
 @pytest.mark.parametrize(
     "harness",
-    ["claude_code", "codex", "opencode", "deepseek_harness", "cursor", "openclaw"],
+    [
+        "claude_code",
+        "codex",
+        "opencode",
+        "deepseek_harness",
+        "cursor",
+        "openclaw",
+        "antigravity",
+    ],
 )
 def test_agent_rule_accepts_every_harness_the_router_names(harness):
     assert (

@@ -1,8 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { MessagesSquare, Rocket } from 'lucide-react'
 
-import { Alert, Badge, Button, PageContainer, PageHeader, Segmented, Tooltip } from '../ui'
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  PageContainer,
+  PageHeader,
+  Segmented,
+  Skeleton,
+  Tooltip,
+} from '../ui'
 import { useAuth } from '../contexts/AuthContext'
 import { useReadonly } from '../contexts/ReadonlyContext'
 import type { SystemStatus } from '../utils/routerRuntime'
@@ -22,7 +36,6 @@ import {
   HomeServices,
 } from './HomeCards'
 import { HomeKpis, HomeRecentRequests } from './HomeTraffic.tsx'
-import { HomeTrafficChart } from './HomeTrafficChart'
 import {
   formatUpdatedAgo,
   greeting,
@@ -42,40 +55,73 @@ import {
 } from './insightsConfigFacts'
 import { useNow } from './insightsDisplayFormat'
 import { ModelLabelsProvider } from './insightsModelLabelSupport'
-import { fetchInsightsJSON, insightsUnavailableReason } from './insightsPageApi'
+import { insightsUnavailableReason } from './insightsPageApi'
+import { fetchAbortableInsightsJSON } from './insightsPageRequestSupport'
 import type { InsightsListResponse } from './insightsPageTypes'
 import { listPublicModels, buildStartChecklist, type ReplayFacts } from './startSupport'
 import { StartChecklistCard } from './StartChecklist'
+import { configuredDecisionTransport } from './decisionModelSupport'
+import { useDecisionObservations } from './useDecisionObservations'
 import { useInstanceDeployment } from './useInstanceDeployment'
 import { createVisibilityAwareRequest } from './visibilityAwareRequest'
+import { withRequestTimeout } from '../utils/boundedRequest'
 
 const STATUS_POLL_MS = 10_000
 const REFRESH_MS = 30_000
+
+// A busy Router Replay must not hold the checklist: its answer is awaited this long.
+const LATEST_REPLAY_TIMEOUT_MS = 8_000
+// Once a deployment has taken a request it always has: later visits start from that.
+const FIRST_REQUEST_SEEN_KEY = 'vsr.home.firstRequestSeen'
+
+function firstRequestSeen(): boolean {
+  try {
+    return localStorage.getItem(FIRST_REQUEST_SEEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 /**
  * Whether any request was ever recorded, for the checklist. The range's newest
  * records answer it when they hold any; only an empty range asks Router Replay.
  */
 function useLatestReplay(refreshKey: number, enabled: boolean): ReplayFacts {
-  const [facts, setFacts] = useState<ReplayFacts>({ state: 'loading', count: 0 })
+  const [facts, setFacts] = useState<ReplayFacts>(() =>
+    firstRequestSeen() ? { state: 'ready', count: 1 } : { state: 'loading', count: 0 },
+  )
   useEffect(() => {
     if (!enabled) return undefined
     let cancelled = false
-    fetchInsightsJSON<InsightsListResponse>(
-      '/api/router/api/v1/observability/replays?limit=1&offset=0&showDetails=false',
-      'recent requests',
+    withRequestTimeout(
+      (signal) =>
+        fetchAbortableInsightsJSON<InsightsListResponse>(
+          '/api/router/api/v1/observability/replays?limit=1&offset=0&showDetails=false',
+          'recent requests',
+          signal,
+        ),
+      undefined,
+      LATEST_REPLAY_TIMEOUT_MS,
     )
       .then((list) => {
         if (cancelled) return
-        setFacts({
-          state: 'ready',
-          count: typeof list.total === 'number' ? list.total : (list.data?.length ?? 0),
-          latestAt: list.data?.[0]?.timestamp,
-        })
+        const count = typeof list.total === 'number' ? list.total : (list.data?.length ?? 0)
+        if (count > 0) {
+          try {
+            localStorage.setItem(FIRST_REQUEST_SEEN_KEY, '1')
+          } catch {
+            /* storage unavailable */
+          }
+        }
+        setFacts({ state: 'ready', count, latestAt: list.data?.[0]?.timestamp })
       })
       .catch((error: unknown) => {
-        if (!cancelled)
-          setFacts({ state: 'unavailable', count: 0, reason: insightsUnavailableReason(error) })
+        if (cancelled) return
+        setFacts((current) =>
+          current.state === 'ready' && current.count > 0
+            ? current
+            : { state: 'unavailable', count: 0, reason: insightsUnavailableReason(error) },
+        )
       })
     return () => {
       cancelled = true
@@ -167,6 +213,9 @@ const DashboardPage = () => {
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(config).provider === 'systemone',
+  )
   const rangeReplay: ReplayFacts | null = traffic.unavailable
     ? { state: 'unavailable', count: 0, reason: traffic.unavailable }
     : traffic.rows.length
@@ -239,7 +288,9 @@ const DashboardPage = () => {
     statusFailed,
     config,
     replay: rangeReplay ?? latestReplay,
-    decisionModel: config ? decisionModelHealth(config, inventory.data, status?.models) : null,
+    decisionModel: config
+      ? decisionModelHealth(config, inventory.data, status?.models, decisionObservations.data)
+      : null,
     now,
   })
   const unhealthy = status?.services.filter((service) => !service.healthy) ?? []
@@ -349,7 +400,7 @@ const DashboardPage = () => {
               ? unhealthy.map((service) => service.name).join(', ')
               : overall === 'starting'
                 ? 'Requests route as soon as the models it needs are ready.'
-                : 'Requests, live metrics and the playground need it. Start it with vllm-sr serve, then check its status.'}
+                : 'Requests, live metrics and the playground need it. Its status page shows what is missing.'}
           </Alert>
         ) : null}
       </div>
@@ -360,7 +411,9 @@ const DashboardPage = () => {
             <HomeKpis traffic={traffic} view={view} range={range} />
 
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-              <HomeTrafficChart traffic={traffic} view={view} range={range} />
+              <React.Suspense fallback={<HomeTrafficChartSkeleton />}>
+                <HomeTrafficChart traffic={traffic} view={view} range={range} />
+              </React.Suspense>
               <StartChecklistCard steps={steps} />
             </div>
 
@@ -395,7 +448,9 @@ const DashboardPage = () => {
                 loading={loading}
                 inventory={inventory.data}
                 routerModels={status?.models}
+                decisionObservations={decisionObservations.data}
                 onConfigure={() => navigate('/models/decision')}
+                onViewAll={() => navigate('/routing/recipes?tab=recipes')}
                 className="xl:col-span-2"
               />
               <HomeConfigTiles config={config} loading={loading} />
@@ -404,6 +459,25 @@ const DashboardPage = () => {
         </ModelLabelsProvider>
       </InsightsConfigContext.Provider>
     </PageContainer>
+  )
+}
+
+// The chart library is the heaviest part of Home; the rest of the page renders while it loads.
+const HomeTrafficChart = React.lazy(() =>
+  import('./HomeTrafficChart').then((module) => ({ default: module.HomeTrafficChart })),
+)
+
+function HomeTrafficChartSkeleton() {
+  return (
+    <Card className="min-w-0 xl:col-span-2" data-testid="home-traffic">
+      <CardHeader>
+        <CardTitle>Traffic</CardTitle>
+        <CardDescription>Requests, latency and spend over time</CardDescription>
+      </CardHeader>
+      <CardContent className="pt-2">
+        <Skeleton className="h-[292px] w-full rounded-lg" />
+      </CardContent>
+    </Card>
   )
 }
 

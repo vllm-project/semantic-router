@@ -14,6 +14,7 @@ module only dispatches it to ``vision_model``.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,7 +48,14 @@ from ..vela2.raw import RawRow
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
 from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
-from ..vela3_shared import PRESETS, decision_state, layout, text, tokens
+from ..vela3_shared import (
+    PRESETS,
+    decision_state,
+    isolate_strict,
+    layout,
+    text,
+    tokens,
+)
 from . import vision_model
 from .network import Networks
 from .package import (
@@ -430,7 +438,9 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                 key = ("span", question.id)
             groups.setdefault(key, []).append(entry)
         turns: dict[tuple[str, int], int] = {}
-        for key, members in groups.items():
+        pending = deque(groups.values())
+        while pending:
+            members = pending.popleft()
             first = members[0]
             layout = self._layout_of(first)
             row = Row([entry.question for entry in members], parts)
@@ -444,7 +454,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                     )
                     for part in parts
                 ]
-            if key[0] == ROUTER:
+            if first.path == ROUTER:
                 assert first.router is not None
                 _, adapters = self.router.router_adapters(first.router.id)
                 budget_tokens = SPAN_BUDGET
@@ -457,11 +467,17 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                     row, self.tokens, in_windows=not first.question.truncate
                 )
             except SchemaTooLongError:
-                for question in row.questions:
-                    plan.errors[question.id] = {
-                        "type": question.kind,
-                        "error": MAX_LENGTH_EXCEEDED,
-                    }
+                # The released row stays while it fits. One that fails its
+                # full-input proof is planned again with each strict question
+                # alone, so the proof fails only the question that asked for it.
+                alone = isolate_strict(members)
+                pending.extend(alone)
+                if not alone:
+                    for question in row.questions:
+                        plan.errors[question.id] = {
+                            "type": question.kind,
+                            "error": MAX_LENGTH_EXCEEDED,
+                        }
                 continue
             placed = Placed(row, layout, [])
             for adapter in adapters:

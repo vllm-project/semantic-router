@@ -593,6 +593,52 @@ func TestLocalLimiterReport(t *testing.T) {
 	}
 }
 
+func TestLocalLimiterOverdrawnTokens(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		requestsPerUnit int
+		tokens          int
+		wantAllowed     bool
+		wantLimit       int64
+	}{
+		{"zero cost", 0, 0, true, 1000},
+		{"positive cost", 0, 1, false, 1000},
+		{"rpm exhausted", 1, 0, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := NewLocalLimiter([]Rule{{
+				Name: "budget", RequestsPerUnit: tc.requestsPerUnit, TokensPerUnit: 1000, Unit: time.Hour,
+			}})
+			ctx := Context{UserID: "alice", Model: "gpt-4", TokenCount: 10}
+			if d, err := limiter.Check(ctx); err != nil || !d.Allowed {
+				t.Fatalf("initial check = %+v, %v, want admission", d, err)
+			}
+			if err := limiter.Report(ctx, TokenUsage{OutputTokens: 1000}); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx.TokenCount = tc.tokens
+			d, err := limiter.Check(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Allowed != tc.wantAllowed || d.Remaining != 0 || d.Limit != tc.wantLimit {
+				t.Errorf("allowed=%v remaining=%d limit=%d, want allowed=%v remaining=0 limit=%d",
+					d.Allowed, d.Remaining, d.Limit, tc.wantAllowed, tc.wantLimit)
+			}
+
+			key := limiter.bucketKey("budget", ctx.UserID, ctx.Model, "tpm")
+			v, ok := limiter.buckets.Load(key)
+			if !ok {
+				t.Fatal("token bucket not found")
+			}
+			if got := v.(*bucket).count; got != 1010 {
+				t.Errorf("consumed tokens = %d, want 1010", got)
+			}
+		})
+	}
+}
+
 // ── LocalLimiter — window reset ──
 
 func TestLocalLimiterWindowReset(t *testing.T) {

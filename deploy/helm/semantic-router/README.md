@@ -99,6 +99,7 @@ the locked chart dependencies.
 | configOverride | object | `null` | Complete canonical Router config supplied by deployment tooling. Unlike `config`, this map atomically replaces chart defaults before Kubernetes integration rewrites. |
 | decisionModel | object | `{}` | Optional exact default judgment deployment reference, e.g. `{deployment: primary}`. Declare artifact, device and revision under `config.global.model_catalog.deployments`. A changed reference is applied to the live config on upgrade; empty preserves its choice. |
 | configMap.applyValuesRevision | string | `""` | Chart values seed the ConfigMap at install. Change this revision on an upgrade to explicitly replace the live config with `config` or `configOverride`; repeating the same revision preserves later API edits. |
+| configMap.liveReload | bool | `false` | Mount the config ConfigMap as a directory at /app/config-live instead of relying on the subPath mounts for config.yaml. The kubelet refreshes a directory mount in place, so a config saved from the Dashboard or the Router API activates without a rollout, after the cluster's kubelet sync (about a minute with the defaults). While the sync is pending, saves report pending and the next save waits for the mounted file to catch up. The subPath mounts and the checksum rollout for Helm upgrades stay; keys a save moves into the key Secret still need a rollout to reach the pods' environment. Off by default. |
 | dashboard.allowOpenBootstrap | bool | `false` | Allow first-admin creation via the public, unauthenticated web-form bootstrap endpoint. Off by default: a fresh, internet-reachable deployment should not be claimable by the first stranger who finds it. Production provisions the admin via the DASHBOARD_ADMIN_* env vars (which create it at startup and close the bootstrap path automatically). Set this to true only for demos where signing up the first admin through the UI is acceptable. |
 | dashboard.enabled | bool | `false` | Enable the vLLM-SR dashboard |
 | dashboard.envFrom | list | `[]` | Extra envFrom sources for the dashboard container (configMapRef / secretRef). Standard core/v1 EnvFromSource list. |
@@ -248,7 +249,7 @@ the locked chart dependencies.
 | ingress.hosts | list | `[{"host":"semantic-router.local","paths":[{"path":"/","pathType":"Prefix"}]}]` | Ingress hosts configuration. A path without `servicePort` goes to the first listener without TLS in standalone mode, and to `service.api.port` in extproc mode. |
 | ingress.tls | list | `[]` | Ingress TLS configuration |
 | jaeger.allInOne.image.tag | string | `"latest"` |  |
-| lifecycle | object | `{}` | The Router container's lifecycle hooks, such as a preStop sleep that gives load balancers time to take the pod out of rotation before its listeners close. |
+| lifecycle | object | `nil` | The Router container's lifecycle hooks. Unset, a preStop hook runs `sleep 5`, so the Router keeps serving while load balancers and the Service's endpoints take the Pod out of rotation, before its listeners close; without it, a rollout can refuse new connections. Hooks set here replace it; set {} for none. |
 | livenessProbe.enabled | bool | `true` | Enable liveness probe |
 | livenessProbe.failureThreshold | int | `5` | Failure threshold |
 | livenessProbe.initialDelaySeconds | int | `30` | Initial delay seconds |
@@ -310,7 +311,8 @@ the locked chart dependencies.
 | startupProbe.failureThreshold | int | `360` | Failure threshold (360 * 10s = 60 minutes total timeout for model downloads) |
 | startupProbe.periodSeconds | int | `10` | Period seconds |
 | startupProbe.timeoutSeconds | int | `5` | Timeout seconds |
-| terminationGracePeriodSeconds | int | `nil` | Seconds Kubernetes waits, once it signals the Router to stop, before it kills it. Unset, Kubernetes waits 30 s, which fits the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it. A longer drain or a preStop delay needs at least preStop delay + drain + 5 s, with some margin. |
+| strategy | object | `{}` | Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy given here without rollingUpdate also clears server-defaulted rolling parameters. |
+| terminationGracePeriodSeconds | int | `40` | Seconds Kubernetes waits, once it begins to stop the Router's Pod, before it kills it. 40 covers the default 5 s preStop delay, the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it, with 5 s of margin. A longer drain or preStop delay needs at least preStop delay + drain + 5 s, with some margin. Set null to use Kubernetes' 30 s. |
 | tolerations | list | `[]` |  |
 | toolsDb[0].category | string | `"weather"` |  |
 | toolsDb[0].description | string | `"Get current weather information, temperature, conditions, forecast for any location, city, or place. Check weather today, now, current conditions, temperature, rain, sun, cloudy, hot, cold, storm, snow"` |  |
@@ -525,6 +527,26 @@ so its configuration pages, model health and topology follow a saved document
 within a few seconds, without a Dashboard restart. A second mutation on a
 stale Pod returns HTTP 409 `CONFIG_ROLLOUT_REQUIRED`, preventing it from
 overwriting the saved change.
+
+With `configMap.liveReload=true`, the chart also mounts the ConfigMap as a
+directory at `/app/config-live` in the Router and the Dashboard, points both at
+`/app/config-live/config.yaml`, and sets `VLLM_SR_K8S_CONFIG_LIVE_RELOAD=true`.
+The kubelet refreshes a directory mount in place, so the Router loads the saved
+document without a rollout after its sync (about a minute with the default
+kubelet settings). A save then returns HTTP 202 with `activation_status:
+pending`, and `PUT /api/v1/config`, rollback and `/api/v1/config/hash` report
+`active`, `failed` or `pending` instead of `persisted`. Poll
+`/api/v1/config/hash` until it is `active`; a save made before the previous
+change reaches the mount still returns HTTP 409, and passes once the synced
+file catches up. The existing subPath mounts stay, so relative assets keep
+resolving under `/app/config`. A save that moves a new inline key into the
+chart's key Secret returns a warning: pods load that Secret only when they
+start, so that key still needs a rollout. The checksum rollout for Helm
+upgrades is unchanged. Rendering fails while live reload is enabled if a Router
+`extraVolumeMounts` entry mounts `/app/config-live`, or if
+`dashboard.persistence.enabled` is true and `dashboard.persistence.mountPath` is
+`/app/config-live`: either would duplicate the chart's mount at that path. Move
+the custom mount, or keep live reload disabled.
 Kubernetes CR-managed configuration remains read-only through this API. Helm
 upgrades preserve the live `config.yaml` by default, including Dashboard and
 Router API edits. Chart values seed the first install. To intentionally replace
@@ -544,6 +566,26 @@ config backups.
 Managed knowledge base assets need a writable, persistent directory in
 addition to the YAML document; their mutation API returns
 `KB_ASSET_STORAGE_READ_ONLY` on ConfigMap-backed deployments.
+
+### Router selector migration
+
+The Router Deployment now includes `app.kubernetes.io/component: router` in
+its selector so autoscaling uses only Router Pods. Kubernetes makes Deployment
+selectors immutable. Upgrading a release with the previous selector requires
+a one-time Deployment replacement. Plan a maintenance window and confirm that
+the release's Router Pods and ReplicaSets already carry the component label.
+Orphan the old Router Deployment and immediately upgrade the same Helm
+release. The new Deployment can adopt the matching ReplicaSets, and the
+Service, Dashboard Deployment, and PVCs retain their names.
+
+```sh
+kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
+helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
+```
+
+After the upgrade, check that the Router Deployment is available, its selector
+includes the component label, and the HPA targets that Deployment. Rolling
+back across the selector change also requires replacing the Router Deployment.
 
 ### Router data directory
 
