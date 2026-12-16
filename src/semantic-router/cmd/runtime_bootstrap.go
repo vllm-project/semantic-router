@@ -284,8 +284,12 @@ func runShutdownHooks(ctx context.Context, shutdownHooks *[]func(context.Context
 		return nil
 	}
 	var shutdownErr error
-	for _, hook := range *shutdownHooks {
-		shutdownErr = errors.Join(shutdownErr, hook(ctx))
+	for i := len(*shutdownHooks) - 1; i >= 0; i-- {
+		err := (*shutdownHooks)[i](ctx)
+		shutdownErr = errors.Join(shutdownErr, err)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return shutdownErr
+		}
 	}
 	return shutdownErr
 }
