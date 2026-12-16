@@ -614,8 +614,11 @@ older clients) on every Responses call, unless its `web_search` setting is
   `response.web_search_call.in_progress`, `searching` and `completed`
   progress, in OpenAI's order. The answer's `url_citation` annotations come
   with it. The `web_search_call` items a client sends back in later turns
-  reach such a backend too, and a response kept for `previous_response_id`
-  keeps them.
+  reach such a backend with the encrypted reasoning that produced them, when
+  it receives that reasoning: an OpenAI-hosted backend, or one whose model
+  lists `reasoning_continuity` (see [Codex CLI](#codex-cli)). Otherwise
+  they're left out and the answer stays. A response kept for
+  `previous_response_id` keeps them.
 - **Toward a Messages backend of an Anthropic provider.** It receives the
   tool as Anthropic's web search (see
   [Web search across vendors](#web-search-across-vendors)).
@@ -1409,7 +1412,7 @@ The Router handles them as follows:
 | Field | Router behavior |
 | --- | --- |
 | `prompt_cache_key` | Forwarded to `openai` and `responses` backends. A route to an `anthropic` backend omits it and reports `dropped`, because Messages has no equivalent. A decision's `request_params.blocked_params` can remove it before dispatch. |
-| `include: ["reasoning.encrypted_content"]` | Forwarded to OpenAI-hosted Responses targets. Responses clients receive `encrypted_content` verbatim on reasoning items, including encrypted-only items. Other `include` values remain unsupported. |
+| `include: ["reasoning.encrypted_content"]` | Forwarded to OpenAI-hosted Responses targets, and to Responses targets whose model lists `reasoning_continuity` in its `capabilities`. Responses clients receive `encrypted_content` verbatim on reasoning items, including encrypted-only items. Other `include` values remain unsupported. |
 | `client_metadata` | Accepted and not forwarded, because it carries Codex telemetry rather than model input. |
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |
@@ -1429,6 +1432,27 @@ omitted. Internal Chat paths, including Looper, context recovery, and memory
 history, also drop Responses blobs and the include. Other reasoning continuity
 formats still fail closed on paths that cannot carry them. These omissions are
 reported through translation diagnostics.
+
+A gateway in front of OpenAI's models takes the encrypted reasoning back, but
+the Router can't tell it from another compatible Responses server. List
+`reasoning_continuity` in such a model's `capabilities`, and it receives the
+encrypted reasoning as a hosted target does:
+
+```yaml
+providers:
+  models:
+    - name: gpt-gateway
+      api_format: responses
+      capabilities: [chat, tools, streaming, server_tools, reasoning_continuity]
+```
+
+A Responses target that receives no encrypted reasoning also gets the history
+without the hosted tool items, such as a `web_search_call`, that the withheld
+reasoning produced. OpenAI refuses such an item without the reasoning item
+that produced it ("provided without its required 'reasoning' item"), and the
+item can't go without its id, as the other items do. The answer that used the
+search stays, with its URL citations, and `x-vsr-warnings` reports a `dropped`
+diagnostic for `content.server_tool`.
 The Router's `previous_response_id` store retains the ciphertext with the item.
 A blob's format does not establish its account or model provenance; replay still
 requires a compatible provider context.
