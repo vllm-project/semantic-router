@@ -5,9 +5,11 @@
 kernels for `cuda:sm_90`, as d3-edge's `cuda:sm_89` reference and pins do for
 NVIDIA L4 ([`d3-edge-cuda-validation.md`](d3-edge-cuda-validation.md)).
 
-- **Date:** 2026-12-12.
+- **Date:** 2026-12-12; package parity and the recheck on 2026-12-16.
 - **Hardware:** NVIDIA H200 (`sm_90`, 143771 MiB), driver 580.196.11.
-- **Head:** `0db1d6162ee8e77e7c94099de6629214e7b1d8e8`.
+- **Head:** `0db1d6162ee8e77e7c94099de6629214e7b1d8e8` for the recording;
+  `defe9448db20152711c694dbe56c42730fe087b3` for the package parity and the
+  recheck.
 - **Stack:** a venv, not the published image: Python 3.12.16, torch
   2.10.0+cu128 (the version `Dockerfile.extproc` pins for CUDA), Triton 3.6.0,
   fla-core 0.5.2. The package side ran Transformers 5.17.0 and torchvision
@@ -52,6 +54,43 @@ The reference is a hardware key, so other NVIDIA architectures still serve
 ```text
 golden: {status: matched, checked: 5, matched: 5, reference: cuda:sm_90}
 ```
+
+## Package parity
+
+The package's own runtime (`d3_server.py --device cuda:0 --verify full
+--no-warmup`) and the native runtime answered the 19 requests of
+`tools/decision3_parity.py` and the two golden requests on the same H200: 21
+requests, 73 questions, each sent twice.
+
+```text
+package vs native start 1: 21/21 answered, 73/73 decisions equal, max |dp| 0.0087 on 20 requests
+package vs native start 2: 21/21 answered, 73/73 decisions equal, max |dp| 0.0087 on 20 requests
+native start 1 vs start 2: 21/21 exact, max_numeric_delta=0.0
+```
+
+Each native start had its own empty Triton cache and reported
+`golden: {status: matched, checked: 5, matched: 5, reference: cuda:sm_90}`.
+
+Unlike d3-edge on NVIDIA L4
+([`d3-edge-cuda-validation.md`](d3-edge-cuda-validation.md)), the two runtimes
+are not bit-identical, so the tool's own exact count is 0 of 21:
+
+- **Probabilities.** No request is exact. The largest difference is 0.0087
+  (`video`); the golden requests differ by at most 0.0016 (text) and 0.0015
+  (image).
+- **`marker-text`.** The 21st request differs by 0.3143 and reads 213 tokens
+  natively against 207 in the package. Its state holds literal control tokens
+  (`<|im_start|>`, `<|vision_start|>`), which the native runtime reads as text
+  since #6997 and the package reads as tokens.
+- **Confidence.** The native runtime writes System One's Choice and Score
+  confidence (#5275); the package writes one minus the normalized entropy. The
+  comparison above leaves confidence out.
+- **Request form.** The package takes `images` and `videos`, so the native
+  runtime ran with `--systemone-schema vllm-sr/4.0`.
+
+On `image_colour`, `green` is 0.2095 from the package and 0.2106 natively, so
+the 0.025 gap to the CPU reference (0.2361) is the device's, not the native
+runtime's.
 
 ## Reproduce
 
