@@ -127,10 +127,12 @@ type OpenAIRouter struct {
 	fallbackCaller              fallbackTransportCaller
 
 	// replayAggregates keeps this generation's recent answers to the replay
-	// aggregate, which scans the whole history, and replayRuns its last scan
-	// of each window the runs list reads.
+	// aggregate, which scans the whole history, replayRuns its last scan of
+	// each window the runs list reads, and replayRunTrees its last read of
+	// each session's run tree.
 	replayAggregates replayReadCache[routerReplayAggregateResponse]
 	replayRuns       replayWindowScans[replayRunList]
+	replayRunTrees   replayWindowScans[routerreplay.RunResponse]
 
 	routerLearningMu      sync.Mutex
 	routerLearningRuntime *routerLearningRuntime

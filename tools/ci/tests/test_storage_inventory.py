@@ -62,10 +62,13 @@ class StorageInventoryTests(unittest.TestCase):
             inventory,
             [
                 "TestPostgresHarnessQueriesIntegration",
+                "TestPostgresListPageKeepsTheToolCallsTheResponseAskedForIntegration",
                 "TestPostgresMetadataIntegration",
                 "TestPostgresProviderCacheIntegration",
                 "TestPostgresQueryBeyondTenThousandIntegration",
                 "TestPostgresQueryRunIntegration",
+                "TestPostgresQueryRunKeepsEachCallsNewStepsIntegration",
+                "TestPostgresQueryRunKeepsTheNewStepsOfRandomTracesIntegration",
                 "TestPostgresReviewMetadataScanIntegration",
                 "TestPostgresReviewQueriesIntegration",
                 "TestPostgresRoutingMemoryScanIntegration",

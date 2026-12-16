@@ -41,9 +41,15 @@ type replayWindowScan[V any] struct {
 // a refresh when that scan is older than the TTL. Callers must not modify the
 // value: other callers share it.
 func (s *replayWindowScans[V]) get(ctx context.Context, key string, scan func(context.Context) (V, error)) (V, time.Time, error) {
+	return s.getWithin(ctx, key, replayWindowScanEntries, scan)
+}
+
+// getWithin is get keeping at most limit scans, for values too large to keep
+// replayWindowScanEntries of.
+func (s *replayWindowScans[V]) getWithin(ctx context.Context, key string, limit int, scan func(context.Context) (V, error)) (V, time.Time, error) {
 	s.mu.Lock()
 	now := time.Now()
-	entry := s.entry(key, now)
+	entry := s.entry(key, now, limit)
 	entry.readAt = now
 	if entry.refreshing == nil && (entry.finished.IsZero() || now.Sub(entry.finished) >= replayWindowScanTTL) {
 		entry.refreshing = make(chan struct{})
@@ -71,9 +77,9 @@ func (s *replayWindowScans[V]) get(ctx context.Context, key string, scan func(co
 }
 
 // entry is key's scan, a new one when it has none, after dropping the idle
-// ones and, when too many remain, the least recently read that isn't
+// ones and, when limit or more remain, the least recently read that isn't
 // refreshing. The caller holds the lock.
-func (s *replayWindowScans[V]) entry(key string, now time.Time) *replayWindowScan[V] {
+func (s *replayWindowScans[V]) entry(key string, now time.Time, limit int) *replayWindowScan[V] {
 	if s.entries == nil {
 		s.entries = make(map[string]*replayWindowScan[V])
 	}
@@ -85,7 +91,7 @@ func (s *replayWindowScans[V]) entry(key string, now time.Time) *replayWindowSca
 			delete(s.entries, cached)
 		}
 	}
-	for len(s.entries) >= replayWindowScanEntries {
+	for len(s.entries) >= limit {
 		oldest := ""
 		for cached, entry := range s.entries {
 			if entry.refreshing == nil && (oldest == "" || entry.readAt.Before(s.entries[oldest].readAt)) {

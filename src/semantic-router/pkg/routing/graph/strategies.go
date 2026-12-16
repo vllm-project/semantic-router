@@ -34,7 +34,8 @@ func (First) Aggregate(_ context.Context, _ *Exec, st *State) error {
 }
 
 // Vote keeps the answer most successful results agree on, compared after
-// trimming space; a tie goes to the answer seen first.
+// trimming space; a tie goes to the answer seen first. Results with no answer
+// text after trimming do not vote.
 type Vote struct{}
 
 // Aggregate counts the votes.
@@ -50,6 +51,9 @@ func (Vote) Aggregate(_ context.Context, _ *Exec, st *State) error {
 			continue
 		}
 		answer := strings.TrimSpace(result.Content())
+		if answer == "" {
+			continue
+		}
 		vote := votes[answer]
 		if vote.count == 0 {
 			vote.first = i

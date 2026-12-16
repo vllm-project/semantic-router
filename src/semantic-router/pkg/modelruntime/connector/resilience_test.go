@@ -93,7 +93,7 @@ func TestMaxInFlightShedsTheCallBeyondIt(t *testing.T) {
 }
 
 // After consecutive failures the breaker refuses calls without sending them,
-// lets one probe through after its open time, and closes on the probe's
+// lets one probe through after its open time plus jitter, and closes on the probe's
 // success. A 4xx answer is not the deployment failing.
 func TestBreakerOpensFailsFastAndRecovers(t *testing.T) {
 	var status atomic.Int32
@@ -108,20 +108,24 @@ func TestBreakerOpensFailsFastAndRecovers(t *testing.T) {
 	options := testOptions()
 	options.Breaker = BreakerOptions{Failures: 2, Open: 150 * time.Millisecond}
 	client := newTestClient(t, server, options)
+	now := time.Unix(1000, 0)
+	client.breaker.now = func() time.Time { return now }
+	client.breaker.jitter = func(max time.Duration) time.Duration { return max }
 
 	for range 2 {
 		if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); err == nil {
 			t.Fatal("a 503 answered")
 		}
 	}
+	// The base interval has elapsed, but the jitter still blocks the probe.
+	now = now.Add(options.Breaker.Open)
 	sent := calls.Load()
 	_, err := client.Do(t.Context(), testOperation, []byte(`{}`))
 	if !errors.Is(err, ErrBreakerOpen) || calls.Load() != sent {
 		t.Fatalf("open breaker = %v with %d calls sent; want it refused unsent", err, calls.Load()-sent)
 	}
 
-	// Past the open time and its probe jitter of up to half of it.
-	time.Sleep(275 * time.Millisecond)
+	now = now.Add(options.Breaker.Open / 2)
 	status.Store(http.StatusOK)
 	if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); err != nil {
 		t.Fatalf("probe = %v", err)

@@ -90,6 +90,12 @@ type RequestContext struct {
 	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
 	// so llm_translation_lossy_total does not count them.
 	protectionReleaseWarnings llmprotocol.Diagnostics
+	// hostedToolPassOvers are the candidates selection passed over for one
+	// that runs the request's hosted tools, for x-vsr-warnings and Replay.
+	hostedToolPassOvers []hostedToolPassOver
+	// searchUnavailableReason is why a call made for a hosted web search was
+	// answered with the search's failure, for x-vsr-warnings.
+	searchUnavailableReason string
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
@@ -254,6 +260,10 @@ type RequestContext struct {
 	CacheWarmthEstimate float64 // [0,1] from EstimateCacheProbability; 0.5 = unknown
 	SessionIdleSeconds  float64 // Seconds since the last locally observed turn for this session
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
+
+	// responseThread holds only the base selector's observations. Protocol
+	// state and Protection keep their own session identities.
+	responseThread *responseThread
 
 	// HistoryTokenCount is the estimated token count of conversation history,
 	// excluding the current turn. Source priority: the newest retained
@@ -480,6 +490,9 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// contentHold is what a stream sends its client before the model's first
+	// answer; nil until the stream's first part.
+	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.
 	structuredOutputPass   *structuredOutputPass

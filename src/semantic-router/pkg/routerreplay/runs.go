@@ -161,6 +161,8 @@ type RunResponse struct {
 	Object string     `json:"object"`
 	Run    RunSummary `json:"run"`
 	Calls  []RunCall  `json:"calls"`
+	// RefreshedAt is when the read of the session this tree comes from finished.
+	RefreshedAt string `json:"refreshed_at,omitempty"`
 }
 
 // RunCall is one call of a run: who made it, how the Router routed it and

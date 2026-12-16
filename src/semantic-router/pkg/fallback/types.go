@@ -231,6 +231,9 @@ func (p FallbackPolicy) Inherit(base FallbackPolicy) FallbackPolicy {
 	if p.CircuitBreaker.HalfOpenProbes == 0 {
 		p.CircuitBreaker.HalfOpenProbes = base.CircuitBreaker.HalfOpenProbes
 	}
+	if p.CircuitBreaker.MinDistinctSessions == 0 {
+		p.CircuitBreaker.MinDistinctSessions = base.CircuitBreaker.MinDistinctSessions
+	}
 	return p
 }
 
@@ -300,7 +303,9 @@ type CircuitBreakerConfig struct {
 	// MinDistinctSessions opens a backend's breaker only when its streak of
 	// failures came from at least this many sessions (a request without one
 	// counts as its own). A session that fails alone is backed off from that
-	// backend by itself. 0 or 1 keeps the breaker shared by every failure.
+	// backend by itself. 1 opens the breaker on the streak alone. 0, like a
+	// field left out, keeps the value of the layer below; when no layer sets
+	// it, the breaker opens on the streak alone too.
 	MinDistinctSessions int `json:"min_distinct_sessions,omitempty" yaml:"min_distinct_sessions,omitempty"`
 }
 
@@ -476,6 +481,45 @@ type ExecutionRecord struct {
 	// Skipped lists the visited candidates dropped before their call, each
 	// with why it could not be prepared.
 	Skipped []SkippedCandidate `json:"skipped,omitempty"`
+
+	// circuitTokens ties a backend admitted by the circuit breaker to the
+	// attempt that must report its outcome. It is not serialized.
+	circuitTokens map[string]uint64
+}
+
+// setCircuitToken records the admission token for a backend selected for an
+// attempt. A zero token means the breaker admitted the attempt while closed and
+// does not need an outcome identity.
+func (e *ExecutionRecord) setCircuitToken(backend string, token uint64) {
+	if e == nil || backend == "" || token == 0 {
+		return
+	}
+	if e.circuitTokens == nil {
+		e.circuitTokens = make(map[string]uint64)
+	}
+	e.circuitTokens[backend] = token
+}
+
+// takeCircuitToken returns and clears the admission token for a backend.
+func (e *ExecutionRecord) takeCircuitToken(backend string) uint64 {
+	if e == nil || backend == "" || e.circuitTokens == nil {
+		return 0
+	}
+	token := e.circuitTokens[backend]
+	delete(e.circuitTokens, backend)
+	return token
+}
+
+// candidateAttempts is how many of the record's attempts max_attempts
+// counts: every call but the routed model's same-model retry.
+func (exec *ExecutionRecord) candidateAttempts() int {
+	count := 0
+	for _, attempt := range exec.Attempts {
+		if !attempt.RetrySameModel {
+			count++
+		}
+	}
+	return count
 }
 
 // SkippedCandidate is a fallback candidate the Router dropped before calling

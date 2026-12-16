@@ -59,6 +59,7 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	if refusal := r.refuseExhaustedSpend(ctx); refusal != nil {
 		return requestDecisionState{}, r.respondBudgetRefused(ctx, "", refusal)
 	}
+	ctx.responseThread = r.openResponseThread(ctx)
 	// Keep the general snapshot payload-free, but attach tool-result text at the
 	// signal-history boundary so opt-in PII rules can inspect it. This is the
 	// only pre-routing path for normal request-body processing.

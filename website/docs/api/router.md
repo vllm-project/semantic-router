@@ -662,7 +662,10 @@ and defaults to `24h`. Each answer comes from the window's last finished scan,
 which the Router refreshes in the background once it is 30 seconds old, so a
 read waits only when nobody has read that window yet; `refreshed_at` says when
 that scan finished and `since` where its window started. A run reads every
-recipe of its session. See
+recipe of its session, and comes from the Router's last read of that session,
+refreshed the same way, with its own `refreshed_at`. Of each call's tool trace
+the run reads only what the call adds to the conversation, so a long session's
+run stays quick to read. See
 [Agent runs](../tutorials/plugin/router-replay#agent-runs) for both responses
 and [Model labels](../tutorials/plugin/router-replay#model-labels) for the
 labels.

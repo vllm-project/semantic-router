@@ -284,6 +284,31 @@ func TestFallbackPolicyInherit(t *testing.T) {
 	})
 }
 
+// A layer that leaves min_distinct_sessions out keeps the layer below, as it
+// keeps the breaker's other fields; 1 is how a layer asks for a breaker that
+// opens on the streak alone.
+func TestFallbackPolicyInheritKeepsMinDistinctSessions(t *testing.T) {
+	base := DefaultPolicy()
+	base.CircuitBreaker.MinDistinctSessions = 3
+
+	inherited := FallbackPolicy{MaxAttempts: 5}.Inherit(base)
+	if got := inherited.CircuitBreaker.MinDistinctSessions; got != 3 {
+		t.Errorf("a layer without min_distinct_sessions has %d, want the base's 3", got)
+	}
+	if inherited.CircuitBreaker != base.CircuitBreaker {
+		t.Errorf("a layer without a circuit_breaker has %+v, want the base's %+v", inherited.CircuitBreaker, base.CircuitBreaker)
+	}
+
+	streakOnly := FallbackPolicy{CircuitBreaker: CircuitBreakerConfig{MinDistinctSessions: 1}}.Inherit(base)
+	if got := streakOnly.CircuitBreaker.MinDistinctSessions; got != 1 {
+		t.Errorf("a layer that sets min_distinct_sessions 1 has %d", got)
+	}
+
+	if got := (FallbackPolicy{}).WithDefaults().CircuitBreaker.MinDistinctSessions; got != 0 {
+		t.Errorf("the default policy has min_distinct_sessions %d, want it unset", got)
+	}
+}
+
 func TestFallbackPolicyUnmarshalYAML(t *testing.T) {
 	t.Run("tri-state enabled omitted", func(t *testing.T) {
 		raw := `

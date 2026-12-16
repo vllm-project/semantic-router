@@ -149,18 +149,30 @@ func postgresReplayWhere(filters QueryFilters) (string, []interface{}) {
 }
 
 // postgresSummaryToolTraceColumn keeps a trace's tool names discoverable
-// without returning arguments or results.
+// without returning arguments or results, and of its steps the tool calls the
+// response asked for, by type, source and name alone, as
+// routerreplay.ListSummaryRecord does.
 const postgresSummaryToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace = 'null'::jsonb THEN NULL ELSE
 			jsonb_build_object('flow', tool_trace->'flow', 'stage', tool_trace->'stage', 'tool_names',
 			(SELECT jsonb_agg(name ORDER BY name) FROM (
 			SELECT DISTINCT name FROM (
 			SELECT jsonb_array_elements_text(COALESCE(NULLIF(tool_trace->'tool_names', 'null'::jsonb), '[]'::jsonb)) AS name
 			UNION ALL SELECT step->>'tool_name' FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb)) AS step
-			) names WHERE name IS NOT NULL AND name <> '') distinct_names)) END`
+			) names WHERE name IS NOT NULL AND name <> '') distinct_names), 'steps',
+			(SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('type', step->'type', 'source', step->'source',
+			'tool_name', step->'tool_name')) ORDER BY position)
+			FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb))
+			WITH ORDINALITY AS steps(step, position)
+			WHERE COALESCE(step->>'source', '') <> 'request' AND step->>'type' = 'assistant_tool_call')) END`
 
 // postgresRunToolTraceColumn keeps of a trace what an agent run reads: each
 // step's type, source, tool, call id and status, in order, without the text,
-// arguments or output it carries.
+// arguments or output it carries, and of the history the request repeats only
+// what the call adds. A request repeats every earlier turn, so a session's
+// traces grow with the square of its calls; the run reads the response's
+// steps and, of the request's, those from its last group of assistant tool
+// calls on (the tools its results answer, then the results), else from its
+// last assistant turn on, else every one.
 const postgresRunToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace = 'null'::jsonb THEN NULL ELSE
 			jsonb_strip_nulls(jsonb_build_object('flow', tool_trace->'flow', 'stage', tool_trace->'stage',
 			'tool_names', tool_trace->'tool_names', 'steps_truncated', tool_trace->'steps_truncated',
@@ -168,17 +180,47 @@ const postgresRunToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace =
 			(SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('type', step->'type', 'source', step->'source',
 			'tool_name', step->'tool_name', 'tool_call_id', step->'tool_call_id', 'status', step->'status'))
 			ORDER BY position)
+			FROM (SELECT step, position, asked, max(position) FILTER (WHERE position < last_call AND NOT call) OVER () AS before_call,
+			last_call, last_turn
+			FROM (SELECT step, position, asked, call, max(position) FILTER (WHERE call) OVER () AS last_call,
+			max(position) FILTER (WHERE asked AND step->>'type' IN ('assistant_tool_call', 'assistant_final_response')) OVER () AS last_turn
+			FROM (SELECT step, position, COALESCE(step->>'source', '') = 'request' AS asked,
+			COALESCE(step->>'source', '') = 'request' AND step->>'type' = 'assistant_tool_call' AS call
 			FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb))
-			WITH ORDINALITY AS steps(step, position)))) END`
+			WITH ORDINALITY AS steps(step, position)) marked) bounded) cut
+			WHERE NOT asked OR position >= CASE WHEN last_call IS NOT NULL THEN COALESCE(before_call, 0) + 1
+			ELSE COALESCE(last_turn, 1) END))) END`
+
+// postgresRunRouteDiagnosticsColumn keeps of the route diagnostics what an
+// agent run reads: the session's action and reasons and the Looper's attempts.
+const postgresRunRouteDiagnosticsColumn = `CASE WHEN route_diagnostics IS NULL OR route_diagnostics = 'null'::jsonb THEN NULL ELSE
+			jsonb_strip_nulls(jsonb_build_object('looper', route_diagnostics->'looper',
+			'session_action', route_diagnostics->'session_action', 'session_reason', route_diagnostics->'session_reason',
+			'hard_lock_reason', route_diagnostics->'hard_lock_reason', 'decision_reason', route_diagnostics->'decision_reason')) END`
 
 func postgresSummarySelectColumns() string {
 	return postgresLeanSelectColumns(postgresSummaryToolTraceColumn)
 }
 
 // postgresRunSelectColumns is the summary projection with each tool trace's
-// steps kept as an agent run reads them.
+// steps kept as an agent run reads them, the route diagnostics narrowed to
+// what it reads, and NULL for the documents it doesn't read: the session
+// policy, learning, projections, signal scores, hallucination spans and
+// provider cache, which are most of a record's metadata.
 func postgresRunSelectColumns() string {
-	return postgresLeanSelectColumns(postgresRunToolTraceColumn)
+	columns := strings.Split(postgresRecordSelectColumns, ",")
+	for i, raw := range columns {
+		switch strings.TrimSpace(raw) {
+		case "projections", "projection_scores", "signal_confidences", "signal_values", "session_policy", "learning",
+			"hallucination_spans", "hallucination_span_details", "provider_cache":
+			columns[i] = "NULL"
+		case "route_diagnostics":
+			columns[i] = postgresRunRouteDiagnosticsColumn
+		default:
+			columns[i] = postgresLeanColumn(raw, postgresRunToolTraceColumn)
+		}
+	}
+	return strings.Join(columns, ",")
 }
 
 // postgresLeanSelectColumns reads a record without its request, response,
@@ -187,18 +229,25 @@ func postgresRunSelectColumns() string {
 func postgresLeanSelectColumns(toolTrace string) string {
 	columns := strings.Split(postgresRecordSelectColumns, ",")
 	for i, raw := range columns {
-		switch strings.TrimSpace(raw) {
-		case "request_body", "response_body", "prompt", "tool_definitions":
-			columns[i] = "''"
-		case "projection_trace":
-			columns[i] = "NULL"
-		case "review":
-			columns[i] = postgresReviewSummaryColumn
-		case "tool_trace":
-			columns[i] = toolTrace
-		}
+		columns[i] = postgresLeanColumn(raw, toolTrace)
 	}
 	return strings.Join(columns, ",")
+}
+
+// postgresLeanColumn is how a lean projection reads one column of
+// postgresRecordSelectColumns, as written there.
+func postgresLeanColumn(raw, toolTrace string) string {
+	switch strings.TrimSpace(raw) {
+	case "request_body", "response_body", "prompt", "tool_definitions":
+		return "''"
+	case "projection_trace":
+		return "NULL"
+	case "review":
+		return postgresReviewSummaryColumn
+	case "tool_trace":
+		return toolTrace
+	}
+	return raw
 }
 
 // QueryRun reads the records the filters select, oldest first, as an agent
