@@ -207,7 +207,7 @@ func (r *OpenAIRouter) encodeUnstreamedRequest(dispatch *providerDispatch, ctx *
 	if err != nil {
 		return nil, err
 	}
-	r.requestUnstoredOnCallerLogin(format, &request)
+	r.requestUnstored(ctx, format, &request)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
