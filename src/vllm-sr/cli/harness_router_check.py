@@ -423,20 +423,35 @@ def _decision_models(decision: dict) -> list[str]:
 # The providers whose Messages backends the Router sends Anthropic server tools,
 # such as the web_search_20250305 Claude Code's WebSearch declares.
 SERVER_TOOL_PROVIDERS = ("anthropic", "anthropic-compatible")
+# The provider whose Responses backends run OpenAI's hosted web search, which
+# the Router sends WebSearch as; a model of another provider runs it when its
+# capabilities list server_tools.
+HOSTED_TOOL_PROVIDER = "openai"
 
 
 def web_search_served(doc: dict | None, entrypoint: str) -> bool | None:
-    """Whether a model a request for entrypoint can reach has a Messages backend
-    that runs Anthropic's server tools; without one the Router refuses every
-    WebSearch. None when the configuration is unknown or maps entrypoint
-    nowhere."""
+    """Whether a model a request for entrypoint can reach runs web search: a
+    Messages backend that runs Anthropic's server tools, or a Responses backend
+    that runs OpenAI's hosted web search, which receives WebSearch as OpenAI's
+    tool. Without one the Router refuses every WebSearch. None when the
+    configuration is unknown or maps entrypoint nowhere."""
     reachable = entrypoint_models(doc, entrypoint) if doc else None
     if not reachable:
         return None
     formats = _model_formats(doc)
+
+    def searches(model: dict, ref: dict) -> bool:
+        provider = str(ref.get("provider") or "").lower()
+        api_format = formats.get(model["name"])
+        if api_format in ("messages", "") and provider in SERVER_TOOL_PROVIDERS:
+            return True
+        return api_format == "responses" and (
+            provider == HOSTED_TOOL_PROVIDER
+            or "server_tools" in (model.get("capabilities") or [])
+        )
+
     return any(
-        formats.get(model["name"]) in ("messages", "")
-        and str(ref.get("provider") or "").lower() in SERVER_TOOL_PROVIDERS
+        searches(model, ref)
         for model in _get(doc, "providers", "models") or []
         if isinstance(model, dict) and model.get("name") in reachable
         for ref in model.get("backend_refs") or []

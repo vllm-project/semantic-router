@@ -297,10 +297,7 @@ func setCoreEnums(root *jsonschema.Schema) {
 		}
 		apis.PropertyNames = &jsonschema.Schema{Enum: names}
 	}
-	setDefinitionPropertyEnum(root, "CanonicalRouterGlobal", "config_source", []string{
-		string(routerconfig.ConfigSourceFile),
-		string(routerconfig.ConfigSourceKubernetes),
-	})
+	setDefinitionPropertyEnum(root, "CanonicalRouterGlobal", "config_source", routerconfig.SupportedConfigSources())
 	setDefinitionPropertyItemsEnum(root, "CanonicalRouterGlobal", "allow_lossy_translation", llmprotocol.OptInLossyFields())
 	setDefinitionPropertyItemsEnum(root, "CanonicalEntrypoint", "allow_lossy_translation", llmprotocol.OptInLossyFields())
 	setDefinitionPropertyItemsEnum(root, "CanonicalProviderModel", "unsupported_capabilities", llmprotocol.UnsupportedCapabilityNames())
