@@ -100,16 +100,16 @@ this table with every `uv.lock` under this tree.
 | [`model_classifier/hallucination_detection_classifier`](model_classifier/hallucination_detection_classifier/) | yes | `uv sync --locked` |
 | [`model_classifier/modality_routing_classifier`](model_classifier/modality_routing_classifier/) | yes | `uv sync --locked` |
 | [`model_classifier/pii_model_fine_tuning_lora`](model_classifier/pii_model_fine_tuning_lora/) | yes | `uv sync --locked` |
+| [`model_classifier/prompt_guard_fine_tuning_lora`](model_classifier/prompt_guard_fine_tuning_lora/) | yes | `uv sync --locked` |
 | [`model_classifier/safety_classifier`](model_classifier/safety_classifier/) | no | no `uv.lock` yet |
 | [`model_classifier/user_feedback_classifier`](model_classifier/user_feedback_classifier/) | yes | `uv sync --locked` |
 | [`model_embeddings/domain_adapted_embeddings`](model_embeddings/domain_adapted_embeddings/) | no | no `uv.lock` yet |
-| [`model_embeddings/mmbert_32k`](model_embeddings/mmbert_32k/) | no | no `uv.lock` yet |
-| [`model_embeddings/multimodal/large`](model_embeddings/multimodal/large/) | no | no `uv.lock` yet |
-| [`model_embeddings/multimodal/small`](model_embeddings/multimodal/small/) | no | no `uv.lock` yet |
+| [`model_embeddings/mmbert_32k`](model_embeddings/mmbert_32k/) | yes | `uv sync --locked` |
+| [`model_embeddings/multimodal/large`](model_embeddings/multimodal/large/) | yes | `uv sync --locked` |
+| [`model_embeddings/multimodal/small`](model_embeddings/multimodal/small/) | yes | `uv sync --locked` |
 | [`model_eval`](model_eval/) | yes | `uv sync --locked` |
 | [`model_experiment/mmlu_pro_solver_lora`](model_experiment/mmlu_pro_solver_lora/) | yes | `uv sync --locked` |
-| [`model_selection/ml_model_selection`](model_selection/ml_model_selection/) | yes | `uv sync --locked` |
-| [`model_selection/rl_model_selection`](model_selection/rl_model_selection/) | no | no `uv.lock` yet |
+| [`model_selection/rl_model_selection`](model_selection/rl_model_selection/) | yes | `uv sync --locked` |
 
 ## Torch build
 
