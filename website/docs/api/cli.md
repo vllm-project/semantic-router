@@ -761,8 +761,9 @@ Usage: vllm-sr config apply [OPTIONS]
 Plan, compare-and-swap, persist, and hot-reload a configuration.
 
 For a change that requires a restart, a local stack can stage a complete
-configuration for the next `vllm-sr serve`. Apply merge patches to the
-complete source configuration first, then use `--mode replace`.
+configuration for the next `vllm-sr serve`; until then the Router serves the
+active config. Apply merge patches to the complete source configuration
+first, then use `--mode replace`.
 
 | Parameter | Description |
 | --- | --- |
