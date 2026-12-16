@@ -133,7 +133,7 @@ func ProjectServerToolsForFormat(request Request, target WireFormat, policy Poli
 	projected, diagnostics, err := ProjectServerTools(request, target, policy.AllowedLossyFields, runs, func(tool Tool) error {
 		switch {
 		case tool.ServerToolFormat() == OpenAIResponsesV1:
-			return HostedToolRefusal(tool, target)
+			return HostedToolRefusal(tool, target, ServerToolPurpose(request))
 		case target == OpenAIResponsesV1:
 			return NewError(ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
 				"Anthropic tool %q (%s) runs only on an Anthropic backend, and this request goes to the %s API",
@@ -155,11 +155,18 @@ func ProjectServerToolsForFormat(request Request, target WireFormat, policy Poli
 }
 
 // HostedToolRefusal refuses a hosted tool written for the Responses API on a
-// backend that does not run it, naming the setting that accepts the loss.
-func HostedToolRefusal(tool Tool, target WireFormat) error {
+// backend that does not run it, naming the setting that accepts the loss, or
+// saying that it never drops the tool a request is made for.
+func HostedToolRefusal(tool Tool, target WireFormat, purpose bool) error {
 	return NewError(ErrorUnsupportedFeature, "unsupported_tool", fmt.Sprintf(
 		"Responses tool type %q runs only on a Responses backend that runs hosted tools, or as Anthropic's web search, and this request's backend does not (the %s API)%s",
-		serverToolType(tool.Raw), target.APIName(), OptInHint(LossyFieldWebSearchTool)), nil)
+		serverToolType(tool.Raw), target.APIName(), WebSearchHint(purpose)), nil)
+}
+
+// ServerToolType is the type a server tool's definition names, such as
+// web_search_20250305.
+func ServerToolType(tool Tool) string {
+	return serverToolType(tool.Raw)
 }
 
 func serverToolType(raw json.RawMessage) string {

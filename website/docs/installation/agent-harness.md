@@ -699,16 +699,16 @@ Claude Code's WebSearch runs as a request of its own that declares
 Anthropic's server tool `web_search_20250305`. The Router carries it to a model
 whose backend is `anthropic` or `anthropic-compatible`, or, as OpenAI's hosted
 web search, to a Responses model that runs it: one of the `openai` provider,
-or whose `capabilities` list `server_tools`. The decision that request matches
-must name one; see
-[Anthropic server tools](protocol-compatibility#anthropic-server-tools) and
-[Web search across vendors](protocol-compatibility#web-search-across-vendors).
-A decision that sends it to another backend, such as a Chat or a `vllm` one,
-gets a 400 before any call, and Claude Code 2.1.325 reports it as the search's
-error:
+or whose `capabilities` list `server_tools`. Of the decision that request
+matches, the first such model in order answers, past any that cannot search;
+see [Hosted tools go to a model that runs them](protocol-compatibility#hosted-tools-go-to-a-model-that-runs-them)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
+A decision with no such model gets a 400 before any call, even with
+`tools.web_search` accepted, since the search is the call's only tool, and
+Claude Code 2.1.325 reports it as the search's error:
 
 ```text
-API Error: 400 Anthropic tool "web_search" (web_search_20250305) runs only on a backend that runs Anthropic's or OpenAI's web search, and model "qwen-chat" is served by provider vllm over openai.chat.v1; an operator can accept this loss by listing tools.web_search in global.router.allow_lossy_translation or, for an entrypoint that sets its own list, in that entrypoint's allow_lossy_translation
+API Error: 400 no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up
 ```
 
 When no model the entrypoint reaches has such a backend, every search would
