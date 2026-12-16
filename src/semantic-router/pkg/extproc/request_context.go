@@ -375,6 +375,9 @@ type RequestContext struct {
 	// toolTurnHold is the decision and model a tool-loop continuation reuses
 	// instead of evaluating signals (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
+	// compactionContinuity is the conversation a compacted start continues,
+	// resolved once for the request.
+	compactionContinuity *compactionContinuity
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove
