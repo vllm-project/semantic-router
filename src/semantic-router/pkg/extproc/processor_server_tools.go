@@ -33,7 +33,7 @@ const hostedToolProvider = "openai"
 //     before the request is sent.
 //
 // Selection and fallback pass over a backend that refuses, for one that runs
-// the tool, and over one that would leave it out, while another runs it
+// the tool, and over one that would leave out the tool a request is made for
 // (preferHostedToolRunners). History the tools left in an earlier turn goes
 // only to a backend that reads it, and is sent without it elsewhere.
 func (r *OpenAIRouter) projectServerToolsForBackend(
@@ -142,14 +142,15 @@ func hostedToolRefusal(tool llmprotocol.Tool, model, provider string, target llm
 		tool.Name, model, servedBy(provider), target, llmprotocol.WebSearchHint(purpose)), nil)
 }
 
-// hostedToolRouteRefusal refuses a request whose server tools no candidate
-// of its decision runs, in any form: each of considered, the candidates
-// other checks left, would leave one out or refuse it. It names the decision
-// and the tools, with the setting that accepts the loss of a web search, or
-// that never drops a tool the request is made for. Nil when a candidate runs
+// hostedToolRouteRefusal refuses a request made for its server tools that no
+// candidate of its decision runs, in any form: each of considered, the
+// candidates other checks left, refused them. It names the decision and the
+// tools, and that the setting accepting a web search's loss never drops a
+// tool the request is made for. Nil for a turn that merely carries the
+// tools, which keeps its first candidate's refusal, and when a candidate runs
 // them and was excluded for another reason.
 func (r *OpenAIRouter) hostedToolRouteRefusal(request *llmprotocol.Request, decisionName string, considered []config.ModelRef) error {
-	if request == nil || len(considered) == 0 {
+	if request == nil || len(considered) == 0 || !llmprotocol.ServerToolPurpose(*request) {
 		return nil
 	}
 	var lost []llmprotocol.Tool
@@ -169,7 +170,7 @@ func (r *OpenAIRouter) hostedToolRouteRefusal(request *llmprotocol.Request, deci
 		code = "unsupported_tool"
 	}
 	if slices.ContainsFunc(lost, llmprotocol.IsWebSearchTool) {
-		hint = llmprotocol.WebSearchHint(llmprotocol.ServerToolPurpose(*request))
+		hint = llmprotocol.WebSearchHint(true)
 	}
 	return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, code, fmt.Sprintf(
 		"no model of decision %q runs the request's %s%s", decisionName, describeServerTools(lost), hint), nil)

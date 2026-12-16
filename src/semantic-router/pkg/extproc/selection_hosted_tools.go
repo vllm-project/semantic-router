@@ -10,11 +10,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
-// A request that carries hosted tools, such as the web search Codex declares
-// on every call, goes to its decision's candidates that run them, as written
-// or as the other vendor's web search, in the decision's order. A candidate
-// that would leave a tool out answers only when none of them can, and never
-// a request made for the tool (llmprotocol.ServerToolPurpose).
+// A request made for its hosted tools (llmprotocol.ServerToolPurpose), such
+// as Claude Code's WebSearch call, goes to its decision's candidates that run
+// them, as written or as the other vendor's web search, in the decision's
+// order, and is never answered without them. A turn that merely carries a
+// hosted tool, as every Codex call carries web search, keeps the decision's
+// order: whether the turn searches is the model's call, so the tool never
+// chooses the model, and the model chosen gets it in the form it runs or,
+// with the loss accepted, without it.
 
 // hostedToolPassOver is a candidate selection passed over for one that runs
 // the request's hosted tools: its model, the field it could not carry and why.
@@ -25,17 +28,17 @@ type hostedToolPassOver struct {
 }
 
 // preferHostedToolRunners keeps, of eligible, the candidates that run every
-// server tool the request carries, in their order, when any does and they are
-// enough for the decision. It notes each candidate of considered, those the
-// other checks left, passed over for its tools: one left out here, or one
-// whose projection refused them.
+// server tool a request made for them carries, in their order, when any does
+// and they are enough for the decision. It notes each candidate of
+// considered, those the other checks left, passed over for its tools: one
+// left out here, or one whose projection refused them.
 func (r *OpenAIRouter) preferHostedToolRunners(
 	ctx *RequestContext,
 	request *llmprotocol.Request,
 	decision *config.Decision,
 	considered, eligible []config.ModelRef,
 ) []config.ModelRef {
-	if request == nil || !carriesServerTools(*request) {
+	if request == nil || !llmprotocol.ServerToolPurpose(*request) {
 		return eligible
 	}
 	capable := make([]config.ModelRef, 0, len(eligible))
@@ -61,10 +64,6 @@ func (r *OpenAIRouter) preferHostedToolRunners(
 		})
 	}
 	return capable
-}
-
-func carriesServerTools(request llmprotocol.Request) bool {
-	return slices.ContainsFunc(request.Tools, func(tool llmprotocol.Tool) bool { return tool.Kind == llmprotocol.ToolKindServer })
 }
 
 func (ctx *RequestContext) notePassOver(passOver hostedToolPassOver) {

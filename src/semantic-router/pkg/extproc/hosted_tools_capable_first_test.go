@@ -8,93 +8,100 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
-// gemmaPassedOver is how x-vsr-warnings names chat-only, passed over for the
-// web search it cannot run, and passedOverInReplay how Replay does.
-const gemmaPassedOver = `passed_over;model="chat-only";field="tools.web_search";reason="runs no web search (web_search), which search-claude runs"`
-
-var passedOverInReplay = []routerreplay.PassedOverCandidate{
-	{Model: "chat-only", Field: "tools.web_search", Reason: "runs no web search (web_search), which search-claude runs"},
+// requireAnsweredWithoutSearch checks an answer the model gave without the
+// web search it cannot run: its call carried no web search, and the client
+// is told the tool was dropped, with nobody passed over for it.
+func requireAnsweredWithoutSearch(t *testing.T, answer servedCall, model string) {
+	t.Helper()
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	require.Equal(t, model, answer.called[len(answer.called)-1])
+	sent, err := json.Marshal(answer.bodies[len(answer.bodies)-1])
+	require.NoError(t, err)
+	require.NotContains(t, string(sent), "web_search")
+	require.Contains(t, string(answer.body), "ok from "+model)
+	warnings := answer.header.Get("x-vsr-warnings")
+	require.Contains(t, warnings, `protocol;action=dropped`)
+	require.Contains(t, warnings, `field="tools.web_search"`)
+	require.NotContains(t, warnings, "passed_over")
+	require.Empty(t, answer.record.RouteDiagnostics.PassedOver)
 }
 
-// A Codex turn on a route whose first model cannot search, as Gemma before
-// Haiku on a free route, goes to the first one that can, which searches as
-// Anthropic's tool, whether the operator accepts losing the search or not.
-// The model that cannot is never called, and the client and Replay say why it
-// was passed over.
-func TestCodexSearchesOnTheFirstCandidateThatRunsIt(t *testing.T) {
-	for name, edits := range map[string][]func(string) string{
-		"loss accepted":     {withSearchModels, acceptingWebSearchLoss},
-		"loss not accepted": {withSearchModels},
-	} {
+// A Codex turn carries web search on every call, which says nothing about
+// whether the turn will search, so the tool never chooses the model: on a
+// route of Gemma before Haiku, Gemma answers, without searching and with the
+// warning, though Haiku runs the search. So does Gemini before Claude.
+func TestACodexTurnKeepsTheDecisionsOrder(t *testing.T) {
+	for rung, model := range map[string]string{"QUICKFREE": "chat-only", "GEMINICLAUDE": "gemini-chat"} {
 		for _, stream := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/stream=%t", name, stream), func(t *testing.T) {
-				answer := newServedModelHarness(t, edits...).send(t, "/v1/responses", codexSearchTurn("QUICKFREE Which Go release is current?", stream, ""))
-				require.Equal(t, http.StatusOK, answer.status, string(answer.body))
-				require.Equal(t, []string{"search-claude"}, answer.called)
-				require.Contains(t, sentTools(t, answer.bodies[0]), `{"name":"web_search","type":"web_search_20250305"}`)
-				require.Contains(t, string(answer.body), translatedCall)
-				require.Contains(t, answer.header.Get("x-vsr-warnings"), gemmaPassedOver)
-				require.Equal(t, passedOverInReplay, answer.record.RouteDiagnostics.PassedOver)
+			t.Run(fmt.Sprintf("%s/stream=%t", model, stream), func(t *testing.T) {
+				answer := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).
+					send(t, "/v1/responses", codexSearchTurn(rung+" Which Go release is current?", stream, ""))
+				requireAnsweredWithoutSearch(t, answer, model)
+				require.Equal(t, []string{model}, answer.called)
 			})
 		}
 	}
 }
 
-// A GPT-first Codex route whose GPT fails upstream fails over past the model
-// that cannot search to the next one that can, which still searches. The
-// model passed over is never visited, so it neither takes the call's place in
-// the chain nor counts as a failure of its backend.
-func TestCodexFailsOverToTheNextCandidateThatRunsIt(t *testing.T) {
+// Without the loss accepted, a Codex turn keeps the refusal it always had:
+// the model that cannot search refuses the tool, so selection passes over it
+// for the next, which searches as Anthropic's tool.
+func TestACodexTurnWithoutTheLossPassesOverAModelThatRefuses(t *testing.T) {
+	answer := newServedModelHarness(t, withSearchModels).send(t, "/v1/responses", codexSearchTurn("QUICKFREE Which Go release is current?", false, ""))
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	require.Equal(t, []string{"search-claude"}, answer.called)
+	require.Contains(t, string(answer.body), translatedCall)
+	require.NotContains(t, answer.header.Get("x-vsr-warnings"), "passed_over")
+}
+
+// A Codex turn on a route whose first model is a GPT that searches gets the
+// search natively, as written.
+func TestACodexTurnOnAGPTSearchesNatively(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
-			h := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss)
-			answer := h.send(t, "/v1/responses", codexSearchTurn("GPTFIRST Which Go release is current?", stream, ""))
+			answer := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).
+				send(t, "/v1/responses", codexSearchTurn("GPTCLAUDE Which Linux kernel is the latest stable one?", stream, ""))
 			require.Equal(t, http.StatusOK, answer.status, string(answer.body))
-			require.Equal(t, []string{"fail-model", "search-claude"}, answer.called)
-			require.Contains(t, string(answer.body), translatedCall)
-			warnings := answer.header.Get("x-vsr-warnings")
-			require.Contains(t, warnings, `fallback;model="fail-search-gpt";status=503`)
-			require.Contains(t, warnings, `passed_over;model="chat-only";field="tools.web_search";reason="runs no web search (web_search), which fail-search-gpt runs"`)
-
-			var chain fallback.ExecutionRecord
-			require.NoError(t, json.Unmarshal([]byte(fallbackOutcome(t, answer.record)["execution_record"]), &chain))
-			require.NotContains(t, chain.VisitedModels, "chat-only")
-			require.Empty(t, chain.Skipped)
-			for _, attempt := range chain.Attempts {
-				require.NotEqual(t, "chat-only", attempt.Model)
-			}
-			require.Equal(t, fallback.StateClosed, h.router.FallbackOrchestrator.CircuitBreaker().GetState("fake-chat-only"))
+			require.Equal(t, []string{"search-gpt"}, answer.called)
+			require.Contains(t, sentTools(t, answer.bodies[0]), mustCompactJSON(t, searchToolAsWritten))
+			require.Contains(t, string(answer.body), `"action":{"type":"search","query":"latest stable Linux kernel","queries":["latest stable Linux kernel"]}`)
+			require.NotContains(t, string(answer.body), "ws_srvtoolu_")
 		})
 	}
 }
 
-// A Codex turn on a route where no model can search, as a Gemini-only one,
-// is refused, naming the setting that accepts the loss. With it accepted,
-// the model answers without searching, and the client is told.
-func TestCodexOnARouteThatRunsNoSearch(t *testing.T) {
+// A GPT-first Codex route whose GPT fails upstream fails over in the
+// decision's order too: the next model answers, without searching when it
+// cannot, though a later one could.
+func TestACodexTurnFailsOverInTheDecisionsOrder(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			answer := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).
+				send(t, "/v1/responses", codexSearchTurn("GPTFIRST Which Go release is current?", stream, ""))
+			require.Equal(t, []string{"fail-model", "chat-only"}, answer.called)
+			requireAnsweredWithoutSearch(t, answer, "chat-only")
+			require.Contains(t, answer.header.Get("x-vsr-warnings"), `fallback;model="fail-search-gpt";status=503`)
+		})
+	}
+}
+
+// A Codex turn on a route where no model can search keeps its first model's
+// refusal, naming the setting that accepts the loss; with it accepted, the
+// model answers without searching, and the client is told.
+func TestACodexTurnOnARouteThatRunsNoSearch(t *testing.T) {
 	refused := newServedModelHarness(t, withSearchModels).send(t, "/v1/responses", codexSearchTurn("CHATONLY What changed in the latest kernel?", false, ""))
 	require.Equal(t, http.StatusBadRequest, refused.status, string(refused.body))
-	require.Contains(t, string(refused.body), `no model of decision \"chatonly\" runs the request's web search (web_search)`)
+	require.Contains(t, string(refused.body), `Responses tool type \"web_search\" runs only on a Responses backend that runs hosted tools`)
 	require.Contains(t, string(refused.body), "tools.web_search in global.router.allow_lossy_translation")
 	require.Empty(t, refused.called)
 
 	for _, stream := range []bool{false, true} {
-		dropped := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).
+		answer := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).
 			send(t, "/v1/responses", codexSearchTurn("CHATONLY What changed in the latest kernel?", stream, ""))
-		require.Equal(t, http.StatusOK, dropped.status, string(dropped.body))
-		require.Equal(t, []string{"chat-only"}, dropped.called)
-		sent, err := json.Marshal(dropped.bodies[0])
-		require.NoError(t, err)
-		require.NotContains(t, string(sent), "web_search")
-		require.Contains(t, string(dropped.body), "ok from chat-only")
-		warnings := dropped.header.Get("x-vsr-warnings")
-		require.Contains(t, warnings, `protocol;action=dropped`)
-		require.Contains(t, warnings, `field="tools.web_search"`)
-		require.NotContains(t, warnings, "passed_over")
+		requireAnsweredWithoutSearch(t, answer, "chat-only")
 	}
 }
 
@@ -123,7 +130,9 @@ func TestAWebSearchCallIsNeverAnsweredWithoutSearching(t *testing.T) {
 }
 
 // Claude Code's WebSearch call on a route whose first model cannot search
-// reaches the first one that can, which runs Anthropic's search as sent.
+// reaches the first one that can, which runs Anthropic's search as sent, and
+// the client and Replay say why the first was passed over. The model passed
+// over is never called.
 func TestAWebSearchCallReachesTheFirstCandidateThatRunsIt(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
@@ -133,8 +142,10 @@ func TestAWebSearchCallReachesTheFirstCandidateThatRunsIt(t *testing.T) {
 			require.Equal(t, []string{"search-claude"}, answer.called)
 			require.Equal(t, []string{`{"max_uses":8,"name":"web_search","type":"web_search_20250305"}`}, sentTools(t, answer.bodies[0]))
 			require.Contains(t, string(answer.body), "srvtoolu_1")
-			require.Contains(t, answer.header.Get("x-vsr-warnings"),
-				`passed_over;model="chat-only";field="tools.web_search";reason="runs no web search (web_search_20250305), which search-claude runs"`)
+			reason := "runs no web search (web_search_20250305), which search-claude runs"
+			require.Contains(t, answer.header.Get("x-vsr-warnings"), `passed_over;model="chat-only";field="tools.web_search";reason="`+reason+`"`)
+			require.Equal(t, []routerreplay.PassedOverCandidate{{Model: "chat-only", Field: "tools.web_search", Reason: reason}},
+				answer.record.RouteDiagnostics.PassedOver)
 		})
 	}
 }

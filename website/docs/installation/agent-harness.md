@@ -701,7 +701,7 @@ whose backend is `anthropic` or `anthropic-compatible`, or, as OpenAI's hosted
 web search, to a Responses model that runs it: one of the `openai` provider,
 or whose `capabilities` list `server_tools`. Of the decision that request
 matches, the first such model in order answers, past any that cannot search;
-see [Hosted tools go to a model that runs them](protocol-compatibility#hosted-tools-go-to-a-model-that-runs-them)
+see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
 and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
 A decision with no such model gets a 400 before any call, even with
 `tools.web_search` accepted, since the search is the call's only tool, and
