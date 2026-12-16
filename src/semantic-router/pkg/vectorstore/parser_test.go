@@ -134,6 +134,14 @@ var _ = Describe("ExtractText", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal("Row 1:\n  Name: Alice\n  City: NYC\n"))
 		})
+
+		It("should parse a quoted first header after a byte order mark", func() {
+			content := []byte("\xef\xbb\xbf\"Last, First\",City\r\n\"Doe, Jane\",NYC\r\n")
+			result, err := ExtractText(content, "bom-quoted.csv")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal("Row 1:\n  Last, First: Doe, Jane\n  City: NYC\n"))
+		})
 	})
 
 	Context("with .html files", func() {
