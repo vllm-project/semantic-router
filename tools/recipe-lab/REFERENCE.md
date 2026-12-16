@@ -686,6 +686,15 @@ Pass the packet explicitly to `tree`/`state`/`decide`. Missing projection scores
 or undecidable edited routes leave signatures partial and block structural
 certification.
 
+**Observe tool-loop waits.** When normalizing completed SR records,
+Recipe Lab records `tool_wait_ms` only for adjacent committed dispatches
+in the same session and instruction with a matching serial `parent_batch`.
+It subtracts the previous request duration from the interval between
+request starts. This estimate includes client and scheduling delays.
+Cache hits, failed requests, ambiguous order, missing history and overlaps
+leave it absent. Neither this estimate nor `tool_window.revisited` enters
+routing or scoring.
+
 **Audit a recorded tool-turn window.** For a parent with `tool_turn_hold`,
 supply the exact configuration and a complete export of Router replay
 records from the start of each session. Use JSON arrays or JSONL with one

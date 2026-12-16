@@ -11,6 +11,13 @@ type toolBatch struct {
 	operation, output [sha256.Size]byte
 }
 
+// SerialPredecessor identifies the immediately preceding complete foreground
+// batch for diagnostics. Revisited indicates an exact return after a different
+// operation. Neither observation is a routing condition.
+func (e *ToolEvidence) SerialPredecessor() (string, bool) {
+	return e.parentBatch, e.revisited
+}
+
 // For any starting prefix the most recent still-open failure in each class
 // suffices. Outcomes already reflect all paired, ordered retries in this
 // request. An old failed call with a matching success is marked recovered.

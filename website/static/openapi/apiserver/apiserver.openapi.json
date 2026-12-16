@@ -23539,8 +23539,14 @@
                                   "origin": {
                                     "type": "string"
                                   },
+                                  "parent_batch": {
+                                    "type": "string"
+                                  },
                                   "previous": {
                                     "type": "string"
+                                  },
+                                  "revisited": {
+                                    "type": "boolean"
                                   },
                                   "sequence": {
                                     "type": "integer"
@@ -31917,8 +31923,14 @@
                             "origin": {
                               "type": "string"
                             },
+                            "parent_batch": {
+                              "type": "string"
+                            },
                             "previous": {
                               "type": "string"
+                            },
+                            "revisited": {
+                              "type": "boolean"
                             },
                             "sequence": {
                               "type": "integer"

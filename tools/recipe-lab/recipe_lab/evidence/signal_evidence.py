@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timedelta
+from http import HTTPStatus
 from pathlib import Path
 
 SCHEMA = "recipe-lab-signal-evidence-v1"
@@ -162,6 +164,12 @@ def tool_window(value):
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             return None
         trace[field] = digest
+    # Optional observations cannot invalidate a previously replayable dispatch.
+    parent = value.get("parent_batch")
+    if isinstance(parent, str) and re.fullmatch("[0-9a-f]{64}", parent):
+        trace["parent_batch"] = parent
+        if value.get("revisited") is True:
+            trace["revisited"] = True
     if "exit" in value:
         if value["exit"] not in (
             "instruction",
@@ -273,9 +281,63 @@ def _replay_id(record):
     return next(iter(identities), None)
 
 
+def _start_time(record):
+    stamp = record.get("timestamp")
+    if not isinstance(stamp, str) or "T" not in stamp:
+        return None
+    if record.get("from_cache") or record.get("lifecycle_state") != "completed":
+        return None
+    status = record.get("response_status")
+    if status is not None and (
+        type(status) is not int
+        or not HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES
+    ):
+        return None
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _record_tool_waits(rows, starts):
+    """Estimate client-side gaps after routing. Never produce a signal or a cost."""
+    indexed = {}
+    for row in rows:
+        trace = row.get("tool_window", {})
+        if trace.get("committed"):
+            key = trace["session"], trace["sequence"]
+            indexed[key] = row if key not in indexed else None
+    for (session, seq), row in indexed.items():
+        prior = indexed.get((session, seq - 1))
+        if not row or not prior:
+            continue
+        cur, prev = row["tool_window"], prior["tool_window"]
+        if (
+            not cur["active"]
+            or not prev["active"]
+            or cur["turn"] != prev["turn"]
+            or not cur.get("batch")
+            or not prev.get("batch")
+            or cur["batch"] == prev["batch"]
+            or cur.get("parent_batch") != prev["batch"]
+        ):
+            continue
+        start = starts.get(row["request_id"])
+        before = starts.get(prior["request_id"])
+        if not start or not before:
+            continue
+        try:
+            elapsed = (start - before) // timedelta(milliseconds=1)
+        except TypeError:  # Mixed offset-aware and local timestamps.
+            continue
+        if elapsed >= prior["duration_ms"]:
+            row["tool_wait_ms"] = elapsed - prior["duration_ms"]
+
+
 def normalize(records):
     """Return one packet with the observed routing facts per request."""
     rows, excluded, seen = [], {}, set()
+    starts = {}
     for record in records:
         if not isinstance(record, dict):
             raise ValueError("replay record must be an object")
@@ -308,6 +370,9 @@ def normalize(records):
                 **_diagnostic_fields(record),
             }
         )
+        if "tool_window" in rows[-1]:
+            starts[request_id] = _start_time(record)
+    _record_tool_waits(rows, starts)
     rows.sort(key=lambda row: row["request_id"])
     return {
         "schema": SCHEMA,

@@ -80,7 +80,9 @@ func replayToolWindow(ctx *RequestContext) *routerreplay.ToolWindowDiagnostics {
 	digest := sha256.Sum256([]byte(p.SessionID))
 	d.Session = hex.EncodeToString(digest[:])
 	if ctx.toolEvidence != nil {
-		d.Batch = ctx.toolEvidence().Progress().BatchKey
+		evidence := ctx.toolEvidence()
+		d.Batch = evidence.Progress().BatchKey
+		d.ParentBatch, d.Revisited = evidence.SerialPredecessor()
 	}
 	d.Action = "evaluate"
 	if h := p.HoldWindow; h != nil {

@@ -93,6 +93,10 @@ It contains no tool arguments or results.
 - On `open`, `triggers` lists the decision engine's matching rule keys.
   On `hold`, `origin` identifies the opening prefix and `previous` the
   last served prefix. A repeated `batch` preserves the step.
+- `parent_batch` identifies the immediately preceding serial tool batch.
+  It can differ from `previous`. The optional `revisited` flag records a
+  return to the same operation and result after a different operation.
+  These observations do not trigger a hold.
 - `exit` explains why the hold ended. `suppressed` names the conditions
   consumed by the previous owner and the reason for each. These may still
   be filtered after the exit.

@@ -34,3 +34,20 @@ func TestToolWindowProgressDistinguishesOutputFromIdentity(t *testing.T) {
 	checkWindowRoutes(t, toolTurnWindowRouter(t, 1, "progress"), "wppwww",
 		readPassed, readPassed, readPassed, readPassed, readPassed, readPassed)
 }
+
+func TestToolWindowRevisitIsOnlyRecorded(t *testing.T) {
+	r := toolTurnWindowRouter(t, 2, "progress")
+	steps := []claudeCodeStep{readPassed, editApplied, readPassed, readPassed}
+	var last string
+	for i := range steps {
+		ctx := evaluateWindowPrefix(t, r, steps[:i+1]...)
+		if err := commitAgenticSessionDecision(ctx); err != nil {
+			t.Fatal(err)
+		}
+		d := replayToolWindow(ctx)
+		if d.ParentBatch != last || d.Revisited != (i == 2) || (d.Action == "open") != (i == 3) {
+			t.Fatalf("step %d: %+v", i, d)
+		}
+		last = d.Batch
+	}
+}

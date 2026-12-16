@@ -81,7 +81,9 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		}
 	}
 	var previous *completedCall
+	var previousKey string
 	var recoveredAt map[[sha256.Size]byte]int
+	var revisit bool
 	var lastCompletion int
 	// Hash each completed prefix, including the visible instruction. A
 	// compressed, replaced or truncated prefix cannot continue a hold.
@@ -94,6 +96,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 	}
 	e.batches = make(map[string]toolBatch)
 	for i, item := range calls {
+		var key string
 		if item.ambiguous || item.result == nil {
 			continue
 		}
@@ -106,7 +109,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		// causal order and cannot continue a sequential prefix.
 		_ = encoder.Encode([]any{item.batch, item.issued, item.completed, item.call.ID, item.resultKey})
 		if i+1 == len(calls) || calls[i+1].batch != item.batch {
-			key := fmt.Sprintf("%x", h.Sum(nil))
+			key = fmt.Sprintf("%x", h.Sum(nil))
 			e.batches[key] = toolBatch{
 				calls: p.CompletedToolCalls, message: item.batch + 1,
 				result: item.resultKey, failedRetry: item.repeated,
@@ -136,6 +139,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		e.outcomes.observe(item)
 		if parallel || item.partial || strings.TrimSpace(item.view.Result) == "" || runsInBackground(item.call.Arguments) {
 			previous = nil
+			revisit = false
 			p.RepeatedToolResults = 0
 			continue
 		}
@@ -151,6 +155,10 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			if at := recoveredAt[item.operation]; item.failed && !item.repeated && at > 0 && at < item.issued {
 				p.RecurredFailures++
 			}
+			if previous != nil {
+				e.parentBatch = previousKey
+				e.revisited = revisit && previous.operation != item.operation
+			}
 			e.projectFailureProbe(previous, item)
 			e.outcomes.feedback = true
 			e.outcomes.partial = item.view.Outcome == "partial_verification"
@@ -165,11 +173,12 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		} else {
 			p.RepeatedToolResults = 0
 		}
-		previous = item
+		revisit = revisit || item.resultKey == calls[len(calls)-1].resultKey
+		previous, previousKey = item, key
 	}
 	if p.BatchKey == "" || p.Incomplete {
 		p.BatchKey = ""
-		p.RecurredFailures = 0
+		e.parentBatch, e.revisited, p.RecurredFailures = "", false, 0
 		e.probe = nil
 		p.RepeatedToolResults, p.RepairFailures, p.RecoveredFailures = 0, 0, 0
 	}

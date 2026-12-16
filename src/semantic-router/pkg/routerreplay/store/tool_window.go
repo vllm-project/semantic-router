@@ -9,21 +9,25 @@ import (
 // dispatch separately. Identifiers are one-way digests of scoped session
 // and tool prefixes. Never store command text, arguments or tool output.
 type ToolWindowDiagnostics struct {
-	Version    int               `json:"version"`
-	Session    string            `json:"session,omitempty"`
-	Sequence   int               `json:"sequence"`
-	Turn       int               `json:"turn"`
-	Committed  bool              `json:"committed"`
-	Active     bool              `json:"active"`
-	Batch      string            `json:"batch,omitempty"`
-	Previous   string            `json:"previous,omitempty"`
-	Origin     string            `json:"origin,omitempty"`
-	Exit       string            `json:"exit,omitempty"`
-	Suppressed map[string]string `json:"suppressed,omitempty"`
-	Triggers   []string          `json:"triggers,omitempty"`
-	Action     string            `json:"action"`
-	Step       int               `json:"step"`
-	Limit      int               `json:"limit"`
+	Version   int    `json:"version"`
+	Session   string `json:"session,omitempty"`
+	Sequence  int    `json:"sequence"`
+	Turn      int    `json:"turn"`
+	Committed bool   `json:"committed"`
+	Active    bool   `json:"active"`
+	Batch     string `json:"batch,omitempty"`
+	// ParentBatch follows the request's serial history, even outside a hold.
+	// Previous below instead identifies the last dispatch served by the hold.
+	ParentBatch string            `json:"parent_batch,omitempty"`
+	Revisited   bool              `json:"revisited,omitempty"`
+	Previous    string            `json:"previous,omitempty"`
+	Origin      string            `json:"origin,omitempty"`
+	Exit        string            `json:"exit,omitempty"`
+	Suppressed  map[string]string `json:"suppressed,omitempty"`
+	Triggers    []string          `json:"triggers,omitempty"`
+	Action      string            `json:"action"`
+	Step        int               `json:"step"`
+	Limit       int               `json:"limit"`
 }
 
 func (d *ToolWindowDiagnostics) Clone() *ToolWindowDiagnostics {

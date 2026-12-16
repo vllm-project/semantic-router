@@ -32,3 +32,24 @@ func TestToolFailureRecurrenceIsAnEventSeparateFromRetry(t *testing.T) {
 		t.Fatalf("carried recovery across an instruction: %+v", p)
 	}
 }
+
+func TestToolSerialPredecessorAndRevisit(t *testing.T) {
+	var req llmprotocol.Request
+	a := progressRun(&req, "a", "one", "ready")
+	b := progressRun(&req, "b", "two", "ready")
+	c := progressRun(&req, "c", "one", "ready")
+	d := progressRun(&req, "d", "one", "ready")
+	if parent, seen := b.SerialPredecessor(); parent != a.Progress().BatchKey || seen {
+		t.Fatal("equal output from a different operation is not a revisit")
+	}
+	if parent, seen := c.SerialPredecessor(); parent != b.Progress().BatchKey || !seen || c.Progress().RepeatedToolResults != 0 {
+		t.Fatal("a return after a different operation is diagnostic only")
+	}
+	if parent, seen := d.SerialPredecessor(); parent != c.Progress().BatchKey || seen || d.Progress().RepeatedToolResults != 1 {
+		t.Fatal("an immediate repeat must not also count as a revisit")
+	}
+	progressRun(&req, "empty", "other", "")
+	if parent, seen := progressRun(&req, "gap", "one", "ready").SerialPredecessor(); parent != "" || seen {
+		t.Fatal("missing feedback joined unrelated observations")
+	}
+}

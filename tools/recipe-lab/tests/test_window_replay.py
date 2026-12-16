@@ -70,6 +70,67 @@ def _opening():
     return _row(1, "open", repeat=1, triggers=[REPEAT])
 
 
+def _timed_rows():
+    first = dict(_row(1), timestamp="2026-01-01T01:00:00.100Z")
+    second = dict(
+        _row(2, batch=B, parent_batch=A, revisited=True),
+        timestamp="2026-01-01T01:00:00.507Z",
+    )
+    return first, second
+
+
+def test_tool_wait_is_post_dispatch_diagnostics_only():
+    first, second = _timed_rows()
+    first["route_diagnostics"] = {"tool_window": first.pop("tool_window")}
+    second["tool_window"]["private"] = "ignored"
+    rows = signal_evidence.normalize([second, first])["requests"]
+    assert "tool_wait_ms" not in rows[1]
+    assert rows[0]["tool_wait_ms"] == 400
+    assert rows[0]["tool_window"]["revisited"]
+    assert "private" not in rows[0]["tool_window"]
+    assert rows[0]["signal_values"] == second["signal_values"]
+    assert rows[0]["duration_ms"] == 7
+    usual = window_replay.audit(_recipe(), [first, second])
+    second["timestamp"] = "2026-01-01T05:00:00.000Z"
+    assert window_replay.audit(_recipe(), [first, second]) == usual
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"turn": 2},
+        {"sequence": 3},
+        {"session": C},
+        {"batch": A},
+        {"parent_batch": C},
+        {"parent_batch": "not-a-digest"},
+        {"active": False},
+        {"committed": False},
+    ],
+)
+def test_wait_requires_adjacent_unambiguous_serial_prefix(changes):
+    first, second = _timed_rows()
+    second["tool_window"].update(changes)
+    rows = signal_evidence.normalize([first, second])["requests"]
+    assert all("tool_wait_ms" not in row for row in rows)
+
+
+def test_no_estimate_for_overlaps_cache_errors_or_duplicate_sequences():
+    first, second = _timed_rows()
+    for before in [
+        dict(first, duration_ms=500),
+        dict(first, timestamp="invalid"),
+        dict(first, timestamp="2026-01-01T01:00:00"),
+        dict(first, response_status=500),
+        dict(first, from_cache=True),
+    ]:
+        rows = signal_evidence.normalize([before, second])["requests"]
+        assert all("tool_wait_ms" not in row for row in rows)
+    duplicate = dict(first, request_id="another")
+    rows = signal_evidence.normalize([first, duplicate, second])["requests"]
+    assert all("tool_wait_ms" not in row for row in rows)
+
+
 def test_interleaving_resend_limit_and_fresh_or_branch():
     first = _opening()
     first["route_diagnostics"] = {"tool_window": first.pop("tool_window")}
