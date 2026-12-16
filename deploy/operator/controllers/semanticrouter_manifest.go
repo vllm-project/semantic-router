@@ -77,8 +77,8 @@ func (r *SemanticRouterReconciler) generateService(sr *vllmv1alpha1.SemanticRout
 	// The named target resolves to each Pod's own grpc container port, which
 	// follows the port the Router serves ext_proc on, so old and new Pods both
 	// keep receiving traffic while a port change rolls out. reconcileService
-	// targets the port by number while ready Pods may serve another port than
-	// they declare (keepNumericExtProcTarget).
+	// targets a port by number instead while any Pod may serve another port
+	// than it declares (applyExtProcServiceTarget).
 	traffic := corev1.ServicePort{
 		Name:       "grpc",
 		Port:       servicePortOrDefault(sr.Spec.Service.GRPC.Port, DefaultGRPCPort),

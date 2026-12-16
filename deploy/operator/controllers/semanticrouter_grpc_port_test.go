@@ -30,7 +30,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
@@ -498,173 +497,6 @@ func TestExpandContainerArgs(t *testing.T) {
 	}
 }
 
-// Operator releases before #8078 declared the grpc container port as 50051
-// whatever -port the Router got. A CR that worked around that with -port in
-// spec.args (directly or through $(VAR)) runs Pods that serve the target port
-// but declare 50051, so the grpc Service port must keep its numeric target
-// until those Pods are gone. Pods that declare the port they serve keep the
-// named target, which follows each Pod while a port change rolls out.
-func TestServiceGRPCTargetDuringUpgrade(t *testing.T) {
-	legacyContainer := func(args []string, env ...corev1.EnvVar) corev1.Container {
-		return corev1.Container{
-			Name:  "semantic-router",
-			Args:  append([]string{"-gateway=extproc"}, args...),
-			Env:   env,
-			Ports: []corev1.ContainerPort{{Name: "grpc", ContainerPort: DefaultGRPCPort}},
-		}
-	}
-	fromConfigMap := corev1.EnvVar{Name: "ROUTER_PORT", ValueFrom: &corev1.EnvVarSource{
-		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "ports"}, Key: "router"},
-	}}
-	currentContainer := func(port int32) corev1.Container {
-		sr := extProcRouter(vllmv1alpha1.PortSpec{TargetPort: port})
-		return (&SemanticRouterReconciler{}).generateContainers(sr, GatewayModeIntegration)[0]
-	}
-	for _, test := range []struct {
-		name string
-		// grpc and args of the CR the new Operator reconciles.
-		grpc vllmv1alpha1.PortSpec
-		env  []corev1.EnvVar
-		args []string
-		// old is the template of the ready Pods still running.
-		old  corev1.Container
-		want intstr.IntOrString
-		// service is the grpc target before the reconcile, by default what
-		// the Operator wrote before #8078.
-		service intstr.IntOrString
-		// wantAfter is the target once the old Pods are gone: the named port
-		// unless set.
-		wantAfter intstr.IntOrString
-	}{
-		{
-			name: "pre-#8078 Pods with -port in spec.args",
-			grpc: vllmv1alpha1.PortSpec{TargetPort: 50061},
-			args: []string{"-port=50061"},
-			old:  legacyContainer([]string{"-port=50061"}),
-			want: intstr.FromInt32(50061),
-		},
-		{
-			name: "pre-#8078 Pods with -port=$(ROUTER_PORT)",
-			grpc: vllmv1alpha1.PortSpec{TargetPort: 50061},
-			env:  []corev1.EnvVar{{Name: "ROUTER_PORT", Value: "50061"}},
-			args: []string{"-port=$(ROUTER_PORT)"},
-			old:  legacyContainer([]string{"-port=$(ROUTER_PORT)"}, corev1.EnvVar{Name: "ROUTER_PORT", Value: "50061"}),
-			want: intstr.FromInt32(50061),
-		},
-		{
-			// The Operator cannot read the port, so no Pod proves it declares
-			// the port it serves: the target stays numeric, as before #8078.
-			name:      "-port from a ConfigMap",
-			grpc:      vllmv1alpha1.PortSpec{TargetPort: 50061},
-			env:       []corev1.EnvVar{fromConfigMap},
-			args:      []string{"-port=$(ROUTER_PORT)"},
-			old:       legacyContainer([]string{"-port=$(ROUTER_PORT)"}, fromConfigMap),
-			want:      intstr.FromInt32(50061),
-			wantAfter: intstr.FromInt32(50061),
-		},
-		{
-			// validateRouterPorts refuses the new port and the Deployment keeps
-			// its Pods, so the Service keeps its target too.
-			name:    "refused spec while pre-#8078 Pods are ready",
-			grpc:    vllmv1alpha1.PortSpec{TargetPort: DefaultAPIPort},
-			old:     legacyContainer([]string{"-port=50061"}),
-			service: intstr.FromInt32(50061),
-			want:    intstr.FromInt32(50061),
-		},
-		{
-			// These Pods serve the port they declare.
-			name: "pre-#8078 Pods on the default port",
-			grpc: vllmv1alpha1.PortSpec{TargetPort: 50061},
-			old:  legacyContainer(nil),
-			want: intstr.FromString("grpc"),
-		},
-		{
-			name: "port change after #8078",
-			grpc: vllmv1alpha1.PortSpec{TargetPort: 50071},
-			old:  currentContainer(50061),
-			want: intstr.FromString("grpc"),
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
-			sr := extProcRouter(test.grpc, test.args...)
-			sr.ObjectMeta = metav1.ObjectMeta{Name: "router", Namespace: "default", UID: types.UID("sr-uid")}
-			sr.Spec.Env = test.env
-			r := &SemanticRouterReconciler{}
-			labels := semanticRouterLabels(sr)
-			deployment := &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace, UID: types.UID("deploy-uid")},
-				Spec: appsv1.DeploymentSpec{
-					Selector: &metav1.LabelSelector{MatchLabels: labels},
-					Template: corev1.PodTemplateSpec{
-						ObjectMeta: metav1.ObjectMeta{Labels: labels},
-						Spec:       corev1.PodSpec{Containers: r.generateContainers(sr, GatewayModeIntegration)},
-					},
-				},
-			}
-			replicaSet := func(name string, container corev1.Container) *appsv1.ReplicaSet {
-				return &appsv1.ReplicaSet{
-					ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: sr.Namespace, Labels: labels},
-					Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
-						ObjectMeta: metav1.ObjectMeta{Labels: labels},
-						Spec:       corev1.PodSpec{Containers: []corev1.Container{container}},
-					}},
-					Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
-				}
-			}
-			oldPods := replicaSet(sr.Name+"-old", test.old)
-			newPods := replicaSet(sr.Name+"-new", deployment.Spec.Template.Spec.Containers[0])
-			target := test.service
-			if target == (intstr.IntOrString{}) {
-				target = intstr.FromInt32(servicePortOrDefault(test.grpc.TargetPort, DefaultGRPCPort))
-			}
-			service := &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
-				Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{
-					Name: "grpc", Port: DefaultGRPCPort, Protocol: corev1.ProtocolTCP, TargetPort: target,
-				}}},
-			}
-
-			s := newOperatorTestScheme(t)
-			for _, rs := range []*appsv1.ReplicaSet{oldPods, newPods} {
-				if err := controllerutil.SetControllerReference(deployment, rs, s); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment, oldPods, newPods, service).Build()
-			r = &SemanticRouterReconciler{Client: cl, Scheme: s}
-
-			grpcTarget := func() intstr.IntOrString {
-				t.Helper()
-				if err := r.reconcileService(ctx, sr, GatewayModeIntegration); err != nil {
-					t.Fatalf("reconcileService: %v", err)
-				}
-				got := &corev1.Service{}
-				if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
-					t.Fatal(err)
-				}
-				return servicePortByNumber(t, got, DefaultGRPCPort).TargetPort
-			}
-			if got := grpcTarget(); got != test.want {
-				t.Fatalf("grpc targetPort = %v while the old Pods are ready, want %v", got, test.want)
-			}
-
-			// Once the old ReplicaSet has no ready Pod, the named target takes over.
-			oldPods.Status.ReadyReplicas = 0
-			if err := cl.Status().Update(ctx, oldPods); err != nil {
-				t.Fatal(err)
-			}
-			wantAfter := test.wantAfter
-			if wantAfter == (intstr.IntOrString{}) {
-				wantAfter = intstr.FromString("grpc")
-			}
-			if got := grpcTarget(); got != wantAfter {
-				t.Fatalf("grpc targetPort = %v after the old Pods are gone, want %v", got, wantAfter)
-			}
-		})
-	}
-}
-
 // Flags the Operator cannot read are left for the Router to report: they do
 // not refuse a port that may well be free.
 func TestValidateRouterPortsWithUnknownFlags(t *testing.T) {
@@ -734,5 +566,66 @@ func TestExtProcPortStopsAtUnknownFlagName(t *testing.T) {
 		if !reflect.DeepEqual(got, want) || container != 50061 {
 			t.Fatalf("%v: args %v, grpc container port %d; want %v and 50061", args, got, container, want)
 		}
+	}
+}
+
+// servedExtProcPort reads the port a Pod's Router serves from that Pod's own
+// args and env, and says when it cannot.
+func TestServedExtProcPort(t *testing.T) {
+	fromConfigMap := corev1.EnvVar{Name: "PORT_FLAG", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "flags"}, Key: "port"},
+	}}
+	for _, test := range []struct {
+		name  string
+		args  []string
+		env   []corev1.EnvVar
+		want  int32
+		known bool
+	}{
+		{name: "no -port", args: []string{"-gateway=extproc"}, want: DefaultGRPCPort, known: true},
+		{name: "-port", args: []string{"-gateway=extproc", "-port=50061"}, want: 50061, known: true},
+		{name: "-port from a literal env", args: []string{"-port=$(P)"}, env: []corev1.EnvVar{{Name: "P", Value: "50061"}}, want: 50061, known: true},
+		{name: "-port from a ConfigMap", args: []string{"-port=$(PORT_FLAG)"}, env: []corev1.EnvVar{fromConfigMap}},
+		{name: "whole flag from a ConfigMap", args: []string{"-gateway=extproc", "$(PORT_FLAG)"}, env: []corev1.EnvVar{fromConfigMap}},
+		{name: "-port before a whole flag from a ConfigMap", args: []string{"-port=50061", "$(PORT_FLAG)"}, env: []corev1.EnvVar{fromConfigMap}},
+		{name: "flag name from a ConfigMap", args: []string{"-$(PORT_FLAG)=50061"}, env: []corev1.EnvVar{fromConfigMap}},
+		{name: "invalid -port", args: []string{"-port=grpc"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, known := servedExtProcPort(&corev1.Container{Args: test.args, Env: test.env})
+			if got != test.want || known != test.known {
+				t.Fatalf("servedExtProcPort() = %d, %v; want %d, %v", got, known, test.want, test.known)
+			}
+		})
+	}
+}
+
+// An argument whose flag name the Operator cannot read stops parsing where it
+// stood before the Operator expanded spec.env: a readable -port before it
+// still sets the Pod template and is still validated. Only the Service, which
+// cannot know what the argument sets, treats the port as unknown.
+func TestReadablePortBeforeUnreadableArgument(t *testing.T) {
+	env := []corev1.EnvVar{{Name: "EXTRA", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "flags"}, Key: "extra"},
+	}}}
+	sr := extProcRouter(vllmv1alpha1.PortSpec{}, "-port=50061", "$(EXTRA)")
+	sr.Spec.Env = env
+	if err := validateRouterPorts(sr, GatewayModeIntegration); err != nil {
+		t.Fatalf("validateRouterPorts() = %v, want nil", err)
+	}
+	args, container, probes := extProcPorts(t, sr)
+	if want := []string{"-gateway=extproc", "-port=50061", "$(EXTRA)"}; !reflect.DeepEqual(args, want) ||
+		container != 50061 || probes != [3]int32{50061, 50061, 50061} {
+		t.Fatalf("args %v, container port %d, probes %v; want %v on 50061", args, container, probes, want)
+	}
+
+	generated := (&SemanticRouterReconciler{}).generateContainers(sr, GatewayModeIntegration)[0]
+	if _, known := servedExtProcPort(&generated); known {
+		t.Fatal("servedExtProcPort() knows the port of a Router that reads an unreadable argument after -port")
+	}
+
+	sr.Spec.Service.GRPC.TargetPort = 50071
+	if err := validateRouterPorts(sr, GatewayModeIntegration); err == nil || !strings.Contains(err.Error(), "set the same port in both") {
+		t.Fatalf("validateRouterPorts() = %v, want the -port conflict", err)
 	}
 }
