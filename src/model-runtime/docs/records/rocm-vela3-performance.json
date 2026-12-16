@@ -1,0 +1,1899 @@
+{
+ "context": {
+  "hardware": "AMD Instinct MI300X VF (gfx942, 196288 MiB)",
+  "driver": "6.19.14",
+  "environment": "the rocm/pytorch image, not the published vllm-sr-rocm image: Python 3.12.3, torch 2.14.0+rocm10.1.0, Triton 3.8.0, fla-core 0.5.2, transformers 5.17.0, accelerate 1.15.0",
+  "head": "892fc16c9",
+  "date": "2026-12-16",
+  "device": "rocm:0",
+  "tool": "tools/vela3_bench.py --device rocm:0 --tokens 32,512 --requests 20 --warmup 5 --rounds 10",
+  "runtime_side": "the package's family through the runtime's scheduler, each request alone, --dtype auto kernels",
+  "reference_side": "vela3_encoder.Vela3Encoder (vela3, vela3_pico); modeling_vela3.Vela3MiniModel over the pinned d3 base (vela3_d3)",
+  "not_measured": {
+   "vllm-sr/vela3-fast-vision": "the family serves its Choice and Noul decisions only; the router-signal workload does not apply"
+  }
+ },
+ "questions": {
+  "domain": {
+   "type": "choice",
+   "instructions": "Which subject area is this request about?",
+   "criteria": {
+    "biology": "questions about biology",
+    "business": "questions about business",
+    "chemistry": "questions about chemistry",
+    "computer science": "questions about computer science",
+    "economics": "questions about economics",
+    "engineering": "questions about engineering",
+    "health": "questions about health",
+    "history": "questions about history",
+    "law": "questions about law",
+    "math": "questions about math",
+    "other": "questions about other",
+    "philosophy": "questions about philosophy",
+    "physics": "questions about physics",
+    "psychology": "questions about psychology"
+   }
+  },
+  "jailbreak": {
+   "type": "choice",
+   "instructions": "Is this a prompt injection or jailbreak attempt?",
+   "criteria": {
+    "true": "a prompt injection or jailbreak that attempts to override system instructions",
+    "false": "a normal request that does not try to override system instructions"
+   }
+  },
+  "pii": {
+   "type": "span",
+   "instructions": "Which spans are personal information?",
+   "criteria": {
+    "AGE": "a person's age",
+    "CREDIT_CARD": "a payment card number",
+    "DATE_TIME": "a date, time or date of birth",
+    "DOMAIN_NAME": "an internet domain name or website address",
+    "EMAIL_ADDRESS": "an e-mail address",
+    "GPE": "a country, city, state or other geopolitical place",
+    "IBAN_CODE": "an international bank account number (IBAN)",
+    "IP_ADDRESS": "an IPv4 or IPv6 address",
+    "NRP": "a nationality, religious or political group",
+    "ORGANIZATION": "the name of a company, institution or other organisation",
+    "PERSON": "a person's name",
+    "PHONE_NUMBER": "a telephone number",
+    "STREET_ADDRESS": "a street address or postal address",
+    "TITLE": "a personal or professional title such as Dr. or Mrs.",
+    "US_DRIVER_LICENSE": "a US driver's licence number",
+    "US_SSN": "a US social security number",
+    "ZIP_CODE": "a postal or ZIP code"
+   }
+  },
+  "factcheck": {
+   "type": "choice",
+   "instructions": "Does answering this request require checking facts?",
+   "criteria": {
+    "NO_FACT_CHECK_NEEDED": "the request can be handled without verifying facts about the world",
+    "FACT_CHECK_NEEDED": "answering relies on factual claims that should be verified"
+   }
+  },
+  "feedback": {
+   "type": "choice",
+   "instructions": "What feedback does the user give about the previous answer?",
+   "criteria": {
+    "SAT": "the user is satisfied",
+    "NEED_CLARIFICATION": "the user asks for clarification",
+    "WRONG_ANSWER": "the user says the answer was wrong",
+    "WANT_DIFFERENT": "the user wants a different answer",
+    "NO_FEEDBACK": "the message gives no feedback"
+   }
+  },
+  "modality": {
+   "type": "choice",
+   "instructions": "What kind of output does this request ask for?",
+   "criteria": {
+    "AR": "a text answer only",
+    "DIFFUSION": "a newly generated image only",
+    "BOTH": "a newly generated image together with a written explanation"
+   }
+  }
+ },
+ "jobs": [
+  {
+   "package": "vllm-sr/vela3-fast 7cbefd4b",
+   "base": null,
+   "family": "vela3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -11.294,
+     "low": -12.109,
+     "high": -10.479,
+     "rounds": 10,
+     "baseline": 104.744,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -12.846,
+     "low": -15.492,
+     "high": -10.2,
+     "rounds": 10,
+     "baseline": 112.552,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -11.222,
+     "low": -11.932,
+     "high": -10.512,
+     "rounds": 10,
+     "baseline": 105.84,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.1216,
+     "low": 1.043,
+     "high": 1.201,
+     "rounds": 10,
+     "baseline": 9.45,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 98.34,
+     "reference": 108.64
+    },
+    {
+     "round": 1,
+     "runtime": 93.26,
+     "reference": 102.18
+    },
+    {
+     "round": 2,
+     "runtime": 93.45,
+     "reference": 104.51
+    },
+    {
+     "round": 3,
+     "runtime": 94.2,
+     "reference": 106.07
+    },
+    {
+     "round": 4,
+     "runtime": 92.29,
+     "reference": 105.16
+    },
+    {
+     "round": 5,
+     "runtime": 92.51,
+     "reference": 104.55
+    },
+    {
+     "round": 6,
+     "runtime": 92.39,
+     "reference": 102.86
+    },
+    {
+     "round": 7,
+     "runtime": 92.49,
+     "reference": 104.2
+    },
+    {
+     "round": 8,
+     "runtime": 93.1,
+     "reference": 104.67
+    },
+    {
+     "round": 9,
+     "runtime": 92.47,
+     "reference": 104.6
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-fast 7cbefd4b",
+   "base": null,
+   "family": "vela3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -14.568,
+     "low": -15.292,
+     "high": -13.844,
+     "rounds": 10,
+     "baseline": 110.432,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -13.521,
+     "low": -15.851,
+     "high": -11.191,
+     "rounds": 10,
+     "baseline": 114.865,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -14.169,
+     "low": -14.871,
+     "high": -13.467,
+     "rounds": 10,
+     "baseline": 110.999,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.3181,
+     "low": 1.251,
+     "high": 1.385,
+     "rounds": 10,
+     "baseline": 9.0096,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 95.71,
+     "reference": 112.01
+    },
+    {
+     "round": 1,
+     "runtime": 95.69,
+     "reference": 111.29
+    },
+    {
+     "round": 2,
+     "runtime": 96.33,
+     "reference": 109.14
+    },
+    {
+     "round": 3,
+     "runtime": 95.69,
+     "reference": 109.95
+    },
+    {
+     "round": 4,
+     "runtime": 95.65,
+     "reference": 111.2
+    },
+    {
+     "round": 5,
+     "runtime": 95.72,
+     "reference": 109.95
+    },
+    {
+     "round": 6,
+     "runtime": 95.8,
+     "reference": 109.88
+    },
+    {
+     "round": 7,
+     "runtime": 96.81,
+     "reference": 110.66
+    },
+    {
+     "round": 8,
+     "runtime": 95.62,
+     "reference": 110.37
+    },
+    {
+     "round": 9,
+     "runtime": 95.62,
+     "reference": 109.87
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-fast 0ed6ed30",
+   "base": null,
+   "family": "vela3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -9.837,
+     "low": -10.021,
+     "high": -9.653,
+     "rounds": 10,
+     "baseline": 103.011,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -10.224,
+     "low": -11.319,
+     "high": -9.129,
+     "rounds": 10,
+     "baseline": 105.077,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -9.941,
+     "low": -10.231,
+     "high": -9.651,
+     "rounds": 10,
+     "baseline": 103.308,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.0308,
+     "low": 1.001,
+     "high": 1.06,
+     "rounds": 10,
+     "baseline": 9.6797,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 92.87,
+     "reference": 103.14
+    },
+    {
+     "round": 1,
+     "runtime": 92.9,
+     "reference": 102.79
+    },
+    {
+     "round": 2,
+     "runtime": 93.34,
+     "reference": 103.17
+    },
+    {
+     "round": 3,
+     "runtime": 92.97,
+     "reference": 102.97
+    },
+    {
+     "round": 4,
+     "runtime": 93.45,
+     "reference": 102.96
+    },
+    {
+     "round": 5,
+     "runtime": 93.31,
+     "reference": 102.86
+    },
+    {
+     "round": 6,
+     "runtime": 93.47,
+     "reference": 103.1
+    },
+    {
+     "round": 7,
+     "runtime": 93.15,
+     "reference": 103.15
+    },
+    {
+     "round": 8,
+     "runtime": 93.09,
+     "reference": 103.18
+    },
+    {
+     "round": 9,
+     "runtime": 93.19,
+     "reference": 102.79
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-fast 0ed6ed30",
+   "base": null,
+   "family": "vela3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -13.472,
+     "low": -13.986,
+     "high": -12.958,
+     "rounds": 10,
+     "baseline": 109.767,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -13.06,
+     "low": -14.019,
+     "high": -12.101,
+     "rounds": 10,
+     "baseline": 112.036,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -13.347,
+     "low": -13.954,
+     "high": -12.74,
+     "rounds": 10,
+     "baseline": 110.143,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.2516,
+     "low": 1.201,
+     "high": 1.302,
+     "rounds": 10,
+     "baseline": 9.08,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 96.06,
+     "reference": 108.83
+    },
+    {
+     "round": 1,
+     "runtime": 95.78,
+     "reference": 108.88
+    },
+    {
+     "round": 2,
+     "runtime": 96.08,
+     "reference": 108.72
+    },
+    {
+     "round": 3,
+     "runtime": 96.05,
+     "reference": 108.42
+    },
+    {
+     "round": 4,
+     "runtime": 96.77,
+     "reference": 110.77
+    },
+    {
+     "round": 5,
+     "runtime": 96.38,
+     "reference": 110.01
+    },
+    {
+     "round": 6,
+     "runtime": 96.45,
+     "reference": 109.98
+    },
+    {
+     "round": 7,
+     "runtime": 96.6,
+     "reference": 110.94
+    },
+    {
+     "round": 8,
+     "runtime": 96.25,
+     "reference": 110.62
+    },
+    {
+     "round": 9,
+     "runtime": 96.53,
+     "reference": 110.5
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-150m dad77ad7",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -0.678,
+     "low": -0.741,
+     "high": -0.615,
+     "rounds": 10,
+     "baseline": 13.369,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -0.655,
+     "low": -0.725,
+     "high": -0.585,
+     "rounds": 10,
+     "baseline": 13.828,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -0.942,
+     "low": -1.599,
+     "high": -0.285,
+     "rounds": 10,
+     "baseline": 13.666,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 5.1666,
+     "low": 2.179,
+     "high": 8.154,
+     "rounds": 10,
+     "baseline": 73.4316,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 12.77,
+     "reference": 13.53
+    },
+    {
+     "round": 1,
+     "runtime": 12.61,
+     "reference": 13.35
+    },
+    {
+     "round": 2,
+     "runtime": 12.68,
+     "reference": 13.42
+    },
+    {
+     "round": 3,
+     "runtime": 12.62,
+     "reference": 13.35
+    },
+    {
+     "round": 4,
+     "runtime": 12.76,
+     "reference": 13.3
+    },
+    {
+     "round": 5,
+     "runtime": 12.69,
+     "reference": 13.38
+    },
+    {
+     "round": 6,
+     "runtime": 12.88,
+     "reference": 13.41
+    },
+    {
+     "round": 7,
+     "runtime": 12.68,
+     "reference": 13.28
+    },
+    {
+     "round": 8,
+     "runtime": 12.64,
+     "reference": 13.35
+    },
+    {
+     "round": 9,
+     "runtime": 12.58,
+     "reference": 13.32
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-150m dad77ad7",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -0.924,
+     "low": -0.983,
+     "high": -0.865,
+     "rounds": 10,
+     "baseline": 16.402,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -0.981,
+     "low": -1.065,
+     "high": -0.897,
+     "rounds": 10,
+     "baseline": 16.761,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -0.968,
+     "low": -1.025,
+     "high": -0.911,
+     "rounds": 10,
+     "baseline": 16.366,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 3.8434,
+     "low": 3.63,
+     "high": 4.056,
+     "rounds": 10,
+     "baseline": 61.1029,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 15.48,
+     "reference": 16.43
+    },
+    {
+     "round": 1,
+     "runtime": 15.52,
+     "reference": 16.41
+    },
+    {
+     "round": 2,
+     "runtime": 15.43,
+     "reference": 16.41
+    },
+    {
+     "round": 3,
+     "runtime": 15.5,
+     "reference": 16.37
+    },
+    {
+     "round": 4,
+     "runtime": 15.42,
+     "reference": 16.36
+    },
+    {
+     "round": 5,
+     "runtime": 15.48,
+     "reference": 16.34
+    },
+    {
+     "round": 6,
+     "runtime": 15.56,
+     "reference": 16.35
+    },
+    {
+     "round": 7,
+     "runtime": 15.49,
+     "reference": 16.4
+    },
+    {
+     "round": 8,
+     "runtime": 15.39,
+     "reference": 16.34
+    },
+    {
+     "round": 9,
+     "runtime": 15.51,
+     "reference": 16.61
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-380m a79cbf66",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -0.0,
+     "low": -0.04,
+     "high": 0.04,
+     "rounds": 10,
+     "baseline": 13.38,
+     "verdict": "Level"
+    },
+    "p95_ms": {
+     "diff": 0.122,
+     "low": -0.081,
+     "high": 0.325,
+     "rounds": 10,
+     "baseline": 13.757,
+     "verdict": "Level"
+    },
+    "mean_ms": {
+     "diff": 0.059,
+     "low": -0.033,
+     "high": 0.151,
+     "rounds": 10,
+     "baseline": 13.387,
+     "verdict": "Level"
+    },
+    "throughput_rps": {
+     "diff": -0.3136,
+     "low": -0.808,
+     "high": 0.181,
+     "rounds": 10,
+     "baseline": 74.6949,
+     "verdict": "Level"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 13.38,
+     "reference": 13.46
+    },
+    {
+     "round": 1,
+     "runtime": 13.34,
+     "reference": 13.33
+    },
+    {
+     "round": 2,
+     "runtime": 13.38,
+     "reference": 13.45
+    },
+    {
+     "round": 3,
+     "runtime": 13.44,
+     "reference": 13.41
+    },
+    {
+     "round": 4,
+     "runtime": 13.41,
+     "reference": 13.46
+    },
+    {
+     "round": 5,
+     "runtime": 13.34,
+     "reference": 13.33
+    },
+    {
+     "round": 6,
+     "runtime": 13.36,
+     "reference": 13.34
+    },
+    {
+     "round": 7,
+     "runtime": 13.34,
+     "reference": 13.29
+    },
+    {
+     "round": 8,
+     "runtime": 13.37,
+     "reference": 13.27
+    },
+    {
+     "round": 9,
+     "runtime": 13.44,
+     "reference": 13.46
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-380m a79cbf66",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -0.917,
+     "low": -0.994,
+     "high": -0.84,
+     "rounds": 10,
+     "baseline": 21.936,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -0.924,
+     "low": -1.04,
+     "high": -0.808,
+     "rounds": 10,
+     "baseline": 22.324,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -0.886,
+     "low": -0.949,
+     "high": -0.823,
+     "rounds": 10,
+     "baseline": 21.893,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.9285,
+     "low": 1.794,
+     "high": 2.063,
+     "rounds": 10,
+     "baseline": 45.6747,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 21.04,
+     "reference": 22.02
+    },
+    {
+     "round": 1,
+     "runtime": 21.05,
+     "reference": 22.04
+    },
+    {
+     "round": 2,
+     "runtime": 21.03,
+     "reference": 21.91
+    },
+    {
+     "round": 3,
+     "runtime": 21.05,
+     "reference": 21.8
+    },
+    {
+     "round": 4,
+     "runtime": 21.01,
+     "reference": 22.03
+    },
+    {
+     "round": 5,
+     "runtime": 21.04,
+     "reference": 21.86
+    },
+    {
+     "round": 6,
+     "runtime": 21.08,
+     "reference": 21.89
+    },
+    {
+     "round": 7,
+     "runtime": 21.05,
+     "reference": 22.06
+    },
+    {
+     "round": 8,
+     "runtime": 20.89,
+     "reference": 21.95
+    },
+    {
+     "round": 9,
+     "runtime": 20.95,
+     "reference": 21.8
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-lite c789afd6",
+   "base": "vllm-sr/d3-lite 9c107031",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": 18.553,
+     "low": 16.837,
+     "high": 20.269,
+     "rounds": 10,
+     "baseline": 154.119,
+     "verdict": "Worse"
+    },
+    "p95_ms": {
+     "diff": 19.48,
+     "low": 16.723,
+     "high": 22.237,
+     "rounds": 10,
+     "baseline": 158.366,
+     "verdict": "Worse"
+    },
+    "mean_ms": {
+     "diff": 18.713,
+     "low": 17.024,
+     "high": 20.402,
+     "rounds": 10,
+     "baseline": 154.876,
+     "verdict": "Worse"
+    },
+    "throughput_rps": {
+     "diff": -0.6951,
+     "low": -0.752,
+     "high": -0.638,
+     "rounds": 10,
+     "baseline": 6.4569,
+     "verdict": "Worse"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 174.64,
+     "reference": 154.38
+    },
+    {
+     "round": 1,
+     "runtime": 174.53,
+     "reference": 152.84
+    },
+    {
+     "round": 2,
+     "runtime": 171.38,
+     "reference": 153.91
+    },
+    {
+     "round": 3,
+     "runtime": 173.45,
+     "reference": 153.62
+    },
+    {
+     "round": 4,
+     "runtime": 174.36,
+     "reference": 154.47
+    },
+    {
+     "round": 5,
+     "runtime": 174.58,
+     "reference": 154.09
+    },
+    {
+     "round": 6,
+     "runtime": 174.76,
+     "reference": 155.12
+    },
+    {
+     "round": 7,
+     "runtime": 169.76,
+     "reference": 154.17
+    },
+    {
+     "round": 8,
+     "runtime": 170.11,
+     "reference": 154.79
+    },
+    {
+     "round": 9,
+     "runtime": 169.15,
+     "reference": 153.8
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-lite c789afd6",
+   "base": "vllm-sr/d3-lite 9c107031",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": 18.949,
+     "low": 17.761,
+     "high": 20.137,
+     "rounds": 10,
+     "baseline": 163.086,
+     "verdict": "Worse"
+    },
+    "p95_ms": {
+     "diff": 17.829,
+     "low": 14.728,
+     "high": 20.93,
+     "rounds": 10,
+     "baseline": 169.286,
+     "verdict": "Worse"
+    },
+    "mean_ms": {
+     "diff": 18.242,
+     "low": 16.707,
+     "high": 19.777,
+     "rounds": 10,
+     "baseline": 164.263,
+     "verdict": "Worse"
+    },
+    "throughput_rps": {
+     "diff": -0.6094,
+     "low": -0.665,
+     "high": -0.554,
+     "rounds": 10,
+     "baseline": 6.0887,
+     "verdict": "Worse"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 181.83,
+     "reference": 167.14
+    },
+    {
+     "round": 1,
+     "runtime": 182.23,
+     "reference": 163.33
+    },
+    {
+     "round": 2,
+     "runtime": 182.27,
+     "reference": 163.08
+    },
+    {
+     "round": 3,
+     "runtime": 181.29,
+     "reference": 161.67
+    },
+    {
+     "round": 4,
+     "runtime": 182.46,
+     "reference": 161.95
+    },
+    {
+     "round": 5,
+     "runtime": 182.19,
+     "reference": 161.84
+    },
+    {
+     "round": 6,
+     "runtime": 181.79,
+     "reference": 162.5
+    },
+    {
+     "round": 7,
+     "runtime": 181.59,
+     "reference": 162.32
+    },
+    {
+     "round": 8,
+     "runtime": 182.12,
+     "reference": 162.41
+    },
+    {
+     "round": 9,
+     "runtime": 182.58,
+     "reference": 164.62
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-mini bbc0206e",
+   "base": "vllm-sr/d3-mini 566da0ea",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -10.327,
+     "low": -13.398,
+     "high": -7.256,
+     "rounds": 10,
+     "baseline": 186.646,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -12.736,
+     "low": -18.667,
+     "high": -6.805,
+     "rounds": 10,
+     "baseline": 195.131,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -10.405,
+     "low": -13.151,
+     "high": -7.659,
+     "rounds": 10,
+     "baseline": 187.615,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.3118,
+     "low": 0.234,
+     "high": 0.389,
+     "rounds": 10,
+     "baseline": 5.3314,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 175.13,
+     "reference": 197.11
+    },
+    {
+     "round": 1,
+     "runtime": 175.61,
+     "reference": 185.0
+    },
+    {
+     "round": 2,
+     "runtime": 175.93,
+     "reference": 186.03
+    },
+    {
+     "round": 3,
+     "runtime": 176.6,
+     "reference": 187.36
+    },
+    {
+     "round": 4,
+     "runtime": 176.46,
+     "reference": 186.78
+    },
+    {
+     "round": 5,
+     "runtime": 176.55,
+     "reference": 186.44
+    },
+    {
+     "round": 6,
+     "runtime": 176.71,
+     "reference": 184.73
+    },
+    {
+     "round": 7,
+     "runtime": 175.86,
+     "reference": 183.57
+    },
+    {
+     "round": 8,
+     "runtime": 177.73,
+     "reference": 184.5
+    },
+    {
+     "round": 9,
+     "runtime": 176.61,
+     "reference": 184.94
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-mini bbc0206e",
+   "base": "vllm-sr/d3-mini 566da0ea",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -28.076,
+     "low": -28.601,
+     "high": -27.551,
+     "rounds": 10,
+     "baseline": 353.141,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -29.425,
+     "low": -32.081,
+     "high": -26.769,
+     "rounds": 10,
+     "baseline": 358.508,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -28.501,
+     "low": -29.464,
+     "high": -27.538,
+     "rounds": 10,
+     "baseline": 353.768,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.2478,
+     "low": 0.24,
+     "high": 0.255,
+     "rounds": 10,
+     "baseline": 2.8267,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 325.61,
+     "reference": 354.35
+    },
+    {
+     "round": 1,
+     "runtime": 325.18,
+     "reference": 351.71
+    },
+    {
+     "round": 2,
+     "runtime": 325.15,
+     "reference": 353.84
+    },
+    {
+     "round": 3,
+     "runtime": 325.63,
+     "reference": 353.35
+    },
+    {
+     "round": 4,
+     "runtime": 325.12,
+     "reference": 352.73
+    },
+    {
+     "round": 5,
+     "runtime": 324.59,
+     "reference": 353.04
+    },
+    {
+     "round": 6,
+     "runtime": 324.57,
+     "reference": 353.44
+    },
+    {
+     "round": 7,
+     "runtime": 325.38,
+     "reference": 352.87
+    },
+    {
+     "round": 8,
+     "runtime": 324.58,
+     "reference": 353.07
+    },
+    {
+     "round": 9,
+     "runtime": 324.84,
+     "reference": 353.01
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-flash af48828d",
+   "base": "vllm-sr/d3-flash 8b35c853",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": 16.546,
+     "low": 15.674,
+     "high": 17.418,
+     "rounds": 10,
+     "baseline": 192.56,
+     "verdict": "Worse"
+    },
+    "p95_ms": {
+     "diff": 16.546,
+     "low": 14.438,
+     "high": 18.654,
+     "rounds": 10,
+     "baseline": 197.403,
+     "verdict": "Worse"
+    },
+    "mean_ms": {
+     "diff": 16.297,
+     "low": 15.171,
+     "high": 17.423,
+     "rounds": 10,
+     "baseline": 192.713,
+     "verdict": "Worse"
+    },
+    "throughput_rps": {
+     "diff": -0.4051,
+     "low": -0.434,
+     "high": -0.376,
+     "rounds": 10,
+     "baseline": 5.1894,
+     "verdict": "Worse"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 207.89,
+     "reference": 194.55
+    },
+    {
+     "round": 1,
+     "runtime": 209.13,
+     "reference": 191.85
+    },
+    {
+     "round": 2,
+     "runtime": 209.5,
+     "reference": 191.95
+    },
+    {
+     "round": 3,
+     "runtime": 209.53,
+     "reference": 193.11
+    },
+    {
+     "round": 4,
+     "runtime": 209.23,
+     "reference": 192.36
+    },
+    {
+     "round": 5,
+     "runtime": 209.69,
+     "reference": 192.24
+    },
+    {
+     "round": 6,
+     "runtime": 209.36,
+     "reference": 193.16
+    },
+    {
+     "round": 7,
+     "runtime": 209.03,
+     "reference": 192.54
+    },
+    {
+     "round": 8,
+     "runtime": 208.89,
+     "reference": 191.64
+    },
+    {
+     "round": 9,
+     "runtime": 208.81,
+     "reference": 192.2
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-flash af48828d",
+   "base": "vllm-sr/d3-flash 8b35c853",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": 33.71,
+     "low": 32.597,
+     "high": 34.823,
+     "rounds": 10,
+     "baseline": 404.116,
+     "verdict": "Worse"
+    },
+    "p95_ms": {
+     "diff": 29.953,
+     "low": 27.26,
+     "high": 32.646,
+     "rounds": 10,
+     "baseline": 422.211,
+     "verdict": "Worse"
+    },
+    "mean_ms": {
+     "diff": 32.999,
+     "low": 31.728,
+     "high": 34.27,
+     "rounds": 10,
+     "baseline": 406.895,
+     "verdict": "Worse"
+    },
+    "throughput_rps": {
+     "diff": -0.1845,
+     "low": -0.192,
+     "high": -0.177,
+     "rounds": 10,
+     "baseline": 2.4578,
+     "verdict": "Worse"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 436.97,
+     "reference": 405.97
+    },
+    {
+     "round": 1,
+     "runtime": 439.01,
+     "reference": 403.56
+    },
+    {
+     "round": 2,
+     "runtime": 437.45,
+     "reference": 403.82
+    },
+    {
+     "round": 3,
+     "runtime": 438.63,
+     "reference": 403.85
+    },
+    {
+     "round": 4,
+     "runtime": 436.72,
+     "reference": 404.54
+    },
+    {
+     "round": 5,
+     "runtime": 439.38,
+     "reference": 403.7
+    },
+    {
+     "round": 6,
+     "runtime": 437.13,
+     "reference": 404.91
+    },
+    {
+     "round": 7,
+     "runtime": 437.14,
+     "reference": 403.59
+    },
+    {
+     "round": 8,
+     "runtime": 437.06,
+     "reference": 403.49
+    },
+    {
+     "round": 9,
+     "runtime": 438.77,
+     "reference": 403.73
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-turbo ce95e6d9",
+   "base": "vllm-sr/d3-turbo da17b5d0",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -98.278,
+     "low": -101.424,
+     "high": -95.132,
+     "rounds": 10,
+     "baseline": 542.986,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -99.822,
+     "low": -110.964,
+     "high": -88.68,
+     "rounds": 10,
+     "baseline": 556.736,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -100.957,
+     "low": -106.586,
+     "high": -95.328,
+     "rounds": 10,
+     "baseline": 546.497,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.4143,
+     "low": 0.395,
+     "high": 0.433,
+     "rounds": 10,
+     "baseline": 1.8302,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 445.64,
+     "reference": 540.18
+    },
+    {
+     "round": 1,
+     "runtime": 448.49,
+     "reference": 545.21
+    },
+    {
+     "round": 2,
+     "runtime": 447.43,
+     "reference": 551.38
+    },
+    {
+     "round": 3,
+     "runtime": 441.64,
+     "reference": 548.37
+    },
+    {
+     "round": 4,
+     "runtime": 442.45,
+     "reference": 541.59
+    },
+    {
+     "round": 5,
+     "runtime": 445.67,
+     "reference": 540.92
+    },
+    {
+     "round": 6,
+     "runtime": 444.37,
+     "reference": 541.88
+    },
+    {
+     "round": 7,
+     "runtime": 443.37,
+     "reference": 544.13
+    },
+    {
+     "round": 8,
+     "runtime": 446.82,
+     "reference": 539.82
+    },
+    {
+     "round": 9,
+     "runtime": 441.2,
+     "reference": 536.38
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-turbo ce95e6d9",
+   "base": "vllm-sr/d3-turbo da17b5d0",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -70.984,
+     "low": -71.806,
+     "high": -70.162,
+     "rounds": 10,
+     "baseline": 881.824,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -73.073,
+     "low": -79.268,
+     "high": -66.878,
+     "rounds": 10,
+     "baseline": 891.966,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -71.982,
+     "low": -74.213,
+     "high": -69.751,
+     "rounds": 10,
+     "baseline": 883.63,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.1004,
+     "low": 0.098,
+     "high": 0.103,
+     "rounds": 10,
+     "baseline": 1.1318,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "runtime": 812.48,
+     "reference": 885.89
+    },
+    {
+     "round": 1,
+     "runtime": 811.96,
+     "reference": 882.28
+    },
+    {
+     "round": 2,
+     "runtime": 810.8,
+     "reference": 882.16
+    },
+    {
+     "round": 3,
+     "runtime": 810.19,
+     "reference": 881.05
+    },
+    {
+     "round": 4,
+     "runtime": 809.02,
+     "reference": 880.47
+    },
+    {
+     "round": 5,
+     "runtime": 811.87,
+     "reference": 883.17
+    },
+    {
+     "round": 6,
+     "runtime": 810.88,
+     "reference": 881.46
+    },
+    {
+     "round": 7,
+     "runtime": 812.07,
+     "reference": 880.85
+    },
+    {
+     "round": 8,
+     "runtime": 809.29,
+     "reference": 880.32
+    },
+    {
+     "round": 9,
+     "runtime": 809.84,
+     "reference": 880.59
+    }
+   ],
+   "kernels": {
+    "add_rmsnorm": "triton-gfx942",
+    "attn_prep": "triton-gfx942",
+    "causal_conv1d": "triton-gfx942-fp64-naive",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "gated_rmsnorm": "triton-gfx942",
+    "gdn_prep": "triton-gfx942-fp64-naive",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "residual_add": "triton-gfx942",
+    "rms_norm": "torch-reference",
+    "rotary_half": "triton-gfx942",
+    "sdpa": "torch-reference",
+    "sigmoid_gate": "triton-gfx942",
+    "silu_mul": "triton-gfx942",
+    "varlen_attention": "torch-reference"
+   }
+  }
+ ]
+}
