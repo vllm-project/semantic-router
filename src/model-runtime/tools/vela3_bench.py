@@ -110,7 +110,7 @@ def load_reference(
         sys.modules["modeling_vela3"] = module
         spec.loader.exec_module(module)
         model = module.Vela3MiniModel.from_pretrained(
-            str(package), base_path=str(base), device=device
+            str(package), base_path=str(base), device=device.replace("rocm", "cuda")
         )
         return lambda state, asked: model.system_one(
             state=state, questions={k: package_question(q) for k, q in asked.items()}
