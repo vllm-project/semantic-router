@@ -21,17 +21,22 @@ tests read it from testdata or by a path core_test_selection.INPUTS lists. A
 README or any other file no Router build or test reads overlaps only a change
 to the same path.
 A main commit also overlaps when it changes a Router package that the PR's
-packages import, read from go list on the trusted main checkout, or the go.mod
-or go.sum of a module with a PR file that Go compiles, a package embeds, or
-tests read from testdata. go list builds without the tags CI sets, so the
-imports of the files it leaves out are read from the files themselves. A file
-a package embeds through go:embed changes that package, even one main deleted
-while the pattern that embedded it still matches other files. The imports of
+packages import, read from go list on the trusted main checkout. go list
+builds for one platform without the tags CI sets, so the files it leaves out,
+and packages only a build tag includes, are read from the checkout and join
+the graph as if no constraint applied. A file a package embeds through
+go:embed changes that package, even one main deleted while the pattern that
+embedded it still matches other files. The imports and go:embed patterns of
 each Router Go file the PR changes are read from its copy at the PR head,
 through the API, and join that graph; files Go ignores add none. An import of
 a Router package main no longer has, as when main deleted or moved it after
 the Gate's base, joins at that package's directory, so main's change there
 still overlaps.
+A go.mod or go.sum change, on either side, overlaps a change to any file of
+the same module (the one whose go.mod is nearest above it) that a package
+builds or tests: in the Router as the graph tells, elsewhere any file but
+documentation. A go.work or go.work.sum change does the same for every module
+below it.
 The target branch is read once, as a commit, and main commits are compared up
 to it. The graph is used only when its checkout is the Gate's base or one of
 those commits; a checkout outside that range can lack an import edge that no
@@ -133,8 +138,9 @@ PENDING_STEPS = {
         "Run Stale Base again as a new run; a new run checks out current " "main."
     ),
 }
-# A change to either file changes how every package of its module builds.
-GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
+# A change to go.mod or go.sum changes how every package of its module
+# builds; to go.work or go.work.sum, every module of the workspace.
+GO_MODULE_FILES = frozenset({"go.mod", "go.sum", "go.work", "go.work.sum"})
 # The Router entries of core_test_selection.INPUTS: testdata that one
 # package's tests read from another package by path, which no import shows.
 # Each prefix maps to the units of the packages whose tests read it. Entries
@@ -523,6 +529,39 @@ def go_imports(source: str) -> frozenset[str]:
     return frozenset(found)
 
 
+# A //go:embed directive line, and one pattern on it: bare, or a Go string.
+_EMBED_DIRECTIVE = re.compile(r"^[ \t]*//go:embed(?:[ \t]+(.*))?$", re.M)
+_EMBED_ARGUMENT = re.compile(r'"(?:[^"\\\n]|\\.)*"|`[^`]*`|[^\s"`]+')
+
+
+def go_embed_patterns(source: str) -> tuple[str, ...]:
+    """Return the patterns of a Go source file's //go:embed directives.
+
+    A directive is a line comment starting //go:embed, indented or not, then
+    patterns separated by spaces, each bare or a quoted Go string. One in an
+    odd place, as inside a raw string, is read too, which can only add a
+    match. Kept apart from go_imports, whose header reading matches go/parser.
+    """
+    found: list[str] = []
+    for match in _EMBED_DIRECTIVE.finditer(source):
+        for argument in _EMBED_ARGUMENT.findall(match.group(1) or ""):
+            found.append(_go_string(argument) if argument[0] in '"`' else argument)
+    return tuple(found)
+
+
+@dataclass(frozen=True)
+class GoSource:
+    """What one Go file declares that the graph needs: the import paths of
+    its header and the patterns of its go:embed directives."""
+
+    imports: frozenset[str] = frozenset()
+    embeds: tuple[str, ...] = ()
+
+    @classmethod
+    def parse(cls, source: str) -> GoSource:
+        return cls(go_imports(source), go_embed_patterns(source))
+
+
 def _frozen(edges: Mapping[str, Iterable[str]]) -> dict[str, frozenset[str]]:
     return {package: frozenset(others) for package, others in edges.items()}
 
@@ -644,7 +683,7 @@ class GoGraph:
     with a trailing slash. Imports from outside the module are left out.
     """
 
-    # go list's packages on main, plus, after with_imports, each Router
+    # go list's packages on main, plus, after with_sources, each Router
     # directory the PR's files import that main has no package in
     packages: frozenset[str]
     # package -> packages whose non-test code imports it
@@ -668,21 +707,22 @@ class GoGraph:
         cls,
         root: Path,
         records: Iterable[dict],
-        left_out_imports: Mapping[str, Iterable[str]] | None = None,
+        left_out: Mapping[str, GoSource] | None = None,
     ) -> GoGraph:
         """Build the graph from go list -json records.
 
-        left_out_imports maps each Go file go list left out of the build
-        (IgnoredGoFiles), by repo-relative path, to the import paths it
-        declares (see read_left_out_imports); they join the graph as the
-        record's own imports do.
+        left_out maps each Go file go list left out, by repo-relative path,
+        to what it declares (see read_left_out_sources): every file a record
+        names in IgnoredGoFiles, and any in a directory go list has no record
+        for because build constraints exclude all its files. They join the
+        graph through with_sources, as if no constraint applied.
 
         Raises KeyError for a record without ImportPath, Dir or Module, or a
-        left-out file whose imports are not given, and ValueError for a
-        directory outside root, records that do not all name the same
+        file in IgnoredGoFiles that left_out does not give, and ValueError
+        for a directory outside root, records that do not all name the same
         module, or a go:embed pattern path.Match rejects.
         """
-        left_out = left_out_imports or {}
+        left_out = left_out or {}
         records = list(records)
         units = {
             record["ImportPath"]: Path(record["Dir"]).relative_to(root).as_posix() + "/"
@@ -719,8 +759,8 @@ class GoGraph:
             link(test_importers, unit, record.get("TestImports") or ())
             link(test_importers, unit, record.get("XTestImports") or ())
             for name in record.get("IgnoredGoFiles") or ():
-                edges = test_importers if name.endswith("_test.go") else importers
-                link(edges, unit, left_out[f"{unit}{name}"])
+                if f"{unit}{name}" not in left_out:
+                    raise KeyError(f"no source read for left-out file {unit}{name}")
             for name in record.get("EmbedFiles") or ():
                 embedded.setdefault(f"{unit}{name}", set()).add(unit)
             if record.get("EmbedPatterns"):
@@ -747,7 +787,7 @@ class GoGraph:
             import_units=units,
             module_path=module_path,
             module_unit=module_unit,
-        )
+        ).with_sources(left_out)
 
     def unit_of_import(self, import_path: str) -> str | None:
         """Return the unit an import path names, or None outside the module.
@@ -764,38 +804,66 @@ class GoGraph:
             return f"{self.module_unit}{import_path.removeprefix(prefix)}/"
         return None
 
-    def with_imports(self, imports: Mapping[str, Iterable[str]]) -> GoGraph:
-        """Return this graph plus the import edges of a PR's changed Go files.
+    def with_sources(self, sources: Mapping[str, GoSource]) -> GoGraph:
+        """Return this graph plus what Go files go list did not read declare.
 
-        imports maps a changed Go file to the import paths its copy at the PR
-        head declares. The file's package is its directory, even one main
-        does not have yet, so a package the PR creates is covered. A path in
-        the module that main has no package for is new in the PR, or main
-        deleted or moved its package after the Gate's base. It names the
-        directory the package would be in, which joins packages, so a main
-        commit that changed Go files there, as by deleting them, reaches the
-        importer. Paths outside the module are dropped. A *_test.go file adds
-        a test edge, any other file an import edge, as in from_records. Files
+        sources maps a Go file, by repo-relative path, to its GoSource: a file
+        main's build constraints leave out (see from_records), or a PR's
+        changed file at its head. The file's package is its directory, which
+        joins packages even where main has none, as for a package only a
+        build tag includes or one the PR creates.
+
+        An import of a path in the module names the package's directory,
+        even one main has no package for: it is new, only a build tag
+        includes it, or main deleted or moved it after the Gate's base. That
+        directory joins packages, so a main commit that changed Go files
+        there, as by deleting them, reaches the importer. Paths outside the
+        module are dropped. A *_test.go file adds a test edge and test embed
+        patterns, any other file an import edge and embed patterns. Patterns
+        join the package's own from main, so one a PR removes still matches,
+        which can only add an overlap; one path.Match rejects is dropped,
+        since Go would not build the file. Files outside the module and files
         Go ignores add nothing. This graph is left unchanged.
         """
         packages = set(self.packages)
         importers = {k: set(v) for k, v in self.importers.items()}
         test_importers = {k: set(v) for k, v in self.test_importers.items()}
-        for path in sorted(imports):
-            if not path.endswith(".go") or _go_ignores(path):
+        patterns = {
+            False: dict(self.embed_patterns),
+            True: dict(self.test_embed_patterns),
+        }
+        for path in sorted(sources):
+            if (
+                not path.endswith(".go")
+                or _go_ignores(path)
+                or not path.startswith(self.module_unit)
+            ):
                 continue
             importer = _directory_unit(path)
-            edges = test_importers if path.endswith("_test.go") else importers
-            for import_path in imports[path]:
+            packages.add(importer)
+            is_test = path.endswith("_test.go")
+            edges = test_importers if is_test else importers
+            for import_path in sources[path].imports:
                 target = self.unit_of_import(import_path)
                 if target is not None and target != importer:
                     packages.add(target)
                     edges.setdefault(target, set()).add(importer)
+            parsed = []
+            for pattern in sources[path].embeds:
+                try:
+                    parsed.append(EmbedPattern.parse(pattern))
+                except ValueError:
+                    continue
+            if parsed:
+                kind = patterns[is_test]
+                kind[importer] = (*kind.get(importer, ()), *parsed)
         return replace(
             self,
             packages=frozenset(packages),
             importers=_frozen(importers),
             test_importers=_frozen(test_importers),
+            embed_patterns=patterns[False],
+            test_embed_patterns=patterns[True],
         )
 
     def embedders(self, path: str) -> frozenset[str]:
@@ -932,12 +1000,14 @@ def _hits(
     pr_files: list[str],
     pr_units: set[str],
     graph: GoGraph | None,
+    roots: frozenset[str],
 ) -> tuple[str, ...]:
     """Name each PR unit a main commit's files reach, once, by the closest link.
 
     A shared unit (a file's own, or a package it is an input of) beats a
-    dependency, which beats a module file change. Only a build input
-    reaches importers; a test input stops at the package whose tests read it.
+    dependency, which beats a module file change (see _module_reaches),
+    whichever side changed it. Only a build input reaches importers; a test
+    input stops at the package whose tests read it.
     """
     hits: dict[str, str] = {}
     for unit in {unit_of(path) for path in files} & pr_units:
@@ -950,30 +1020,81 @@ def _hits(
         reached = graph.dependents(set().union(*(i.build for i in inputs.values())))
         for unit in pr_units & reached.keys():
             hits.setdefault(unit, f"{unit} (depends on {reached[unit]})")
-    for module_file in sorted(
-        path for path in files if PurePosixPath(path).name in GO_MODULE_FILES
-    ):
-        directory = PurePosixPath(module_file).parent.as_posix()
-        prefix = "" if directory == "." else f"{directory}/"
+    # A module file main changed, against the PR's files in its scope ...
+    for module_file in sorted(p for p in files if _is_module_file(p)):
         for path in pr_files:
-            if path.startswith(prefix) and _module_change_reaches(path, graph):
-                unit = unit_of(path)
-                hits.setdefault(unit, f"{unit} ({module_file} changed)")
+            if _module_reaches(module_file, path, graph, roots):
+                hits.setdefault(
+                    unit_of(path), f"{unit_of(path)} ({module_file} changed)"
+                )
+    # ... and one the PR changed, against main's files in its scope.
+    for module_file in sorted(p for p in pr_files if _is_module_file(p)):
+        unit = unit_of(module_file)
+        for path in sorted(files):
+            if _module_reaches(module_file, path, graph, roots):
+                hits.setdefault(unit, f"{unit} ({path} changed)")
     return tuple(hits[unit] for unit in sorted(hits))
 
 
-def _module_change_reaches(path: str, graph: GoGraph | None) -> bool:
-    """Whether a change to its module's go.mod or go.sum reaches this file.
+def _is_module_file(path: str) -> bool:
+    return PurePosixPath(path).name in GO_MODULE_FILES
 
-    It does for a file Go compiles, tests included, a file under testdata,
-    which tests read, and a file a package embeds, which takes the graph to
-    know. It does not for another file, such as a README.
-    """
+
+def _prefix(path: str) -> str:
+    """The directory of a path as a unit, "" for the repository root."""
+    directory = PurePosixPath(path).parent.as_posix()
+    return "" if directory == "." else f"{directory}/"
+
+
+def _module_of(path: str, roots: frozenset[str]) -> str | None:
+    """Return the root of the module a path belongs to: the nearest
+    directory above it with a go.mod, or None outside every module."""
+    found = [root for root in roots if path.startswith(root)]
+    return max(found, key=len) if found else None
+
+
+def _is_documentation(path: str) -> bool:
+    name = PurePosixPath(path).name
     return (
-        path.endswith(COMPILED_SUFFIXES)
-        or "testdata" in PurePosixPath(path).parts[:-1]
-        or (graph is not None and bool(graph.embedders(path)))
+        name.lower().endswith(".md")
+        or name.startswith("LICENSE")
+        or (name in {"OWNER", "OWNERS"})
     )
+
+
+def _module_reaches(
+    module_file: str, path: str, graph: GoGraph | None, roots: frozenset[str]
+) -> bool:
+    """Whether a change to module_file and a change to path can meet.
+
+    go.mod and go.sum change how every package of their module builds; a
+    go.work or go.work.sum, every module below its directory. path is in
+    scope when its module, the one whose go.mod is nearest above it, is that
+    module, or is below the go.work. In scope, a change to path meets a
+    module file change when path is a module file itself, or the build or
+    tests of a package read it. In the Router, with the graph, that is a Go
+    file Go builds (in a package main may not have yet) or an input of a
+    package (see GoGraph.inputs_of). Elsewhere, or when the graph could not
+    be loaded, it is any file but documentation: without a graph a file
+    cannot be shown unaffected, and a false STALE costs a branch update
+    where a false FRESH costs an untested merge.
+    """
+    if path == module_file:
+        return False
+    if PurePosixPath(module_file).name.startswith("go.work"):
+        if not path.startswith(_prefix(module_file)) or (
+            _module_of(path, roots) is None
+        ):
+            return False
+    elif _module_of(path, roots) != _module_of(module_file, roots):
+        return False
+    if _is_module_file(path):
+        return True
+    if graph is not None and _module_of(path, roots) == graph.module_unit:
+        inputs = graph.inputs_of(path)
+        builds = path.endswith(".go") and not _go_ignores(path)
+        return builds or bool(inputs.build or inputs.test)
+    return not _is_documentation(path)
 
 
 def evaluate(
@@ -985,15 +1106,20 @@ def evaluate(
     *,
     graph: GoGraph | None = None,
     pending_reason: str = "",
-    pr_imports: Mapping[str, Iterable[str]] | None = None,
+    pr_sources: Mapping[str, GoSource] | None = None,
+    modules: Iterable[str] = (),
 ) -> Verdict:
     """Compare the PR's units with every main commit made after the Gate's base.
 
     A main commit overlaps the PR when it changes a unit the PR changes, a Go
-    package the PR's packages import (given graph), or the go.mod or go.sum
-    of a module a PR file belongs to (see _module_change_reaches). The
-    imports of the PR's changed Go files at its head (pr_imports, file ->
-    import paths) join main's graph first.
+    package the PR's packages import (given graph), or a module file whose
+    module the other side changes (see _module_reaches). The imports and
+    go:embed patterns of the PR's changed Go files at its head (pr_sources)
+    join main's graph first.
+
+    modules are the module roots of the checkout, each a directory with a
+    go.mod as a unit ("" for the repository root); the directory of each
+    go.mod or go.sum either side changes, and the graph's module, are added.
 
     pending_reason says why no overlap cannot mean FRESH: the graph was
     needed but could not be loaded, or the PR head's imports could not all be
@@ -1004,8 +1130,15 @@ def evaluate(
     """
     if not base_sha:
         return Verdict(PENDING, reason=NO_GATE)
-    if graph is not None and pr_imports:
-        graph = graph.with_imports(pr_imports)
+    if graph is not None and pr_sources:
+        graph = graph.with_sources(pr_sources)
+    roots = frozenset(modules) | {
+        _prefix(path)
+        for path in (*pr_files, *(p for c in main_commits for p in c.files))
+        if PurePosixPath(path).name in {"go.mod", "go.sum"}
+    }
+    if graph is not None:
+        roots |= {graph.module_unit}
     pr_units = set().union(*(_units(path, graph) for path in pr_files))
     compared = [c for c in main_commits if not _is_own_commit(c, pr_number)]
     overlaps = []
@@ -1013,7 +1146,7 @@ def evaluate(
         if commit.truncated:
             overlaps.append(Overlap(commit.sha, commit.subject, (TOO_MANY_FILES,)))
             continue
-        hit = _hits(commit.files, pr_files, pr_units, graph)
+        hit = _hits(commit.files, pr_files, pr_units, graph, roots)
         if hit:
             overlaps.append(Overlap(commit.sha, commit.subject, hit))
     if overlaps:
@@ -1309,11 +1442,10 @@ def read_blob(repo: str, sha: str, timeout: float = GH_TIMEOUT_SECONDS) -> str:
     return base64.b64decode(blob["content"]).decode(errors="replace")
 
 
-def read_head_imports(
-    repo: str, go_files: Mapping[str, str]
-) -> dict[str, frozenset[str]]:
-    """Read the imports of each changed Router Go file from its copy at the
-    PR head. go_files maps the file to its blob sha (see router_go_files).
+def read_head_sources(repo: str, go_files: Mapping[str, str]) -> dict[str, GoSource]:
+    """Read the imports and go:embed patterns of each changed Router Go file
+    from its copy at the PR head. go_files maps the file to its blob sha (see
+    router_go_files).
 
     Every read ends within HEAD_READ_SECONDS of the first: each gets no more
     time than is left. A read the limit cuts off, or one it leaves no time
@@ -1340,7 +1472,8 @@ def read_head_imports(
     finally:
         pool.shutdown(cancel_futures=True)
     return {
-        path: go_imports(source) for path, source in zip(paths, sources, strict=True)
+        path: GoSource.parse(source)
+        for path, source in zip(paths, sources, strict=True)
     }
 
 
@@ -1350,17 +1483,18 @@ def _error_text(error: BaseException) -> str:
     return f"{type(error).__name__}: {error}" + (f"\n{detail}" if detail else "")
 
 
-def head_imports_or_reason(
+def head_sources_or_reason(
     repo: str, go_files: Mapping[str, str]
-) -> tuple[dict[str, frozenset[str]] | None, str]:
-    """Read the PR head's imports (see read_head_imports) and log how it went.
+) -> tuple[dict[str, GoSource] | None, str]:
+    """Read the PR head's Go files (see read_head_sources) and log how it went.
 
-    Returns the imports and "", or None and why a result without them cannot
-    be FRESH: a failed read (NO_HEAD_READ) or the time limit (NO_HEAD_TIME).
+    Returns their sources and "", or None and why a result without them
+    cannot be FRESH: a failed read (NO_HEAD_READ) or the time limit
+    (NO_HEAD_TIME).
     """
     started = time.monotonic()
     try:
-        imports = read_head_imports(repo, go_files)
+        sources = read_head_sources(repo, go_files)
     except HeadReadTimeoutError:
         print(
             f"Not all {len(go_files)} changed Router Go file(s) at the PR head "
@@ -1376,11 +1510,11 @@ def head_imports_or_reason(
         )
         return None, NO_HEAD_READ
     print(
-        f"Read {len(imports)} changed Router Go file(s) at the PR head in "
+        f"Read {len(sources)} changed Router Go file(s) at the PR head in "
         f"{time.monotonic() - started:.1f}s of {HEAD_READ_SECONDS}s",
         file=sys.stderr,
     )
-    return imports, ""
+    return sources, ""
 
 
 def needs_graph(
@@ -1404,21 +1538,49 @@ def needs_graph(
     )
 
 
-def read_left_out_imports(root: Path, records: list[dict]) -> dict[str, frozenset[str]]:
-    """Read the imports of each Go file go list left out of the build.
+def _raise(error: OSError) -> None:
+    raise error
 
-    go list builds without the tags CI sets (integration, dev, race), so it
-    names such a file in IgnoredGoFiles without its imports, as it does a
-    file for another platform. They are read from the file, by repo-relative
-    path, as a PR file's are whatever its build constraints; that can only
-    add an edge. Raises OSError for a file that cannot be read.
+
+def read_left_out_sources(root: Path, records: list[dict]) -> dict[str, GoSource]:
+    """Read each Router Go file go list left out of the build.
+
+    go list builds for one platform without the tags CI sets (integration,
+    dev, race), so it names such a file in IgnoredGoFiles without its imports
+    or go:embed patterns. A directory whose files all need such a tag has no
+    record at all, and is found by walking the module: one with a Go file
+    whose name Go builds, outside testdata, names starting with "_" or ".",
+    vendor and nested modules, that no record covers. Every such file is
+    read, by repo-relative path, as a PR file is whatever its build
+    constraints; that can only add an edge or a pattern.
+
+    Raises OSError for a file or directory that cannot be read.
     """
-    found: dict[str, frozenset[str]] = {}
+    found: dict[str, GoSource] = {}
+
+    def read(path: Path) -> None:
+        source = path.read_text(encoding="utf-8", errors="replace")
+        found[path.relative_to(root).as_posix()] = GoSource.parse(source)
+
     for record in records:
         for name in record.get("IgnoredGoFiles") or ():
-            path = Path(record["Dir"], name)
-            source = path.read_text(encoding="utf-8", errors="replace")
-            found[path.relative_to(root).as_posix()] = go_imports(source)
+            read(Path(record["Dir"], name))
+    module = root / MODULE_PATH
+    covered = {Path(record["Dir"]) for record in records}
+    for directory, names, files in os.walk(module, onerror=_raise):
+        here = Path(directory)
+        names[:] = sorted(
+            name
+            for name in names
+            if not name.startswith(("_", "."))
+            and name not in {"testdata", "vendor"}
+            and not (here / name / "go.mod").exists()
+        )
+        if here in covered:
+            continue
+        for name in sorted(files):
+            if name.endswith(".go") and not name.startswith(("_", ".")):
+                read(here / name)
     return found
 
 
@@ -1431,7 +1593,37 @@ def load_router_graph() -> GoGraph:
     """
     records = load_graph(REPO_ROOT, dict(os.environ), timeout=GRAPH_TIMEOUT_SECONDS)
     return GoGraph.from_records(
-        REPO_ROOT, records, read_left_out_imports(REPO_ROOT, records)
+        REPO_ROOT, records, read_left_out_sources(REPO_ROOT, records)
+    )
+
+
+def go_module_roots(root: Path = REPO_ROOT) -> frozenset[str]:
+    """Return the module roots of the checkout: each directory with a tracked
+    go.mod, as a unit ("" for the repository root).
+
+    A go.mod Go would ignore, as a fixture under testdata, makes no root:
+    such a file belongs to the module around it. They only refine which
+    module a path is in, so a failure to list them, logged, gives none: the
+    roots of the go.mod and go.sum files the PR and main change still count,
+    and a nested module then counts as part of its parent, which can only
+    add an overlap.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", ":(glob)**/go.mod"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        print(
+            f"The checkout's Go modules could not be listed: {_error_text(error)}",
+            file=sys.stderr,
+        )
+        return frozenset()
+    return frozenset(
+        _prefix(path) for path in listed.split("\0") if path and not _go_ignores(path)
     )
 
 
@@ -1450,14 +1642,14 @@ def graph_aligned(revision: str | None, base: str, listed: list[dict]) -> bool:
     )
 
 
-def graph_and_head_imports(
+def graph_and_head_sources(
     repo: str, go_files: Mapping[str, str]
-) -> tuple[GoGraph | None, dict[str, frozenset[str]] | None, str]:
-    """Load the Router graph, then read the PR head's imports, and log both.
+) -> tuple[GoGraph | None, dict[str, GoSource] | None, str]:
+    """Load the Router graph, then read the PR head's Go files, and log both.
 
-    Returns the graph, the imports and "", or what could be had and why a
-    result without the rest cannot be FRESH (NO_GRAPH, or see
-    head_imports_or_reason).
+    Returns the graph, the head's sources and "", or what could be had and
+    why a result without the rest cannot be FRESH (NO_GRAPH, or see
+    head_sources_or_reason).
     """
     started = time.monotonic()
     try:
@@ -1475,9 +1667,9 @@ def graph_and_head_imports(
         f"of {GRAPH_TIMEOUT_SECONDS}s",
         file=sys.stderr,
     )
-    # Only a loaded graph can use the imports, so they are read now.
-    pr_imports, reason = head_imports_or_reason(repo, go_files)
-    return graph, pr_imports, reason
+    # Only a loaded graph can use the head's sources, so they are read now.
+    pr_sources, reason = head_sources_or_reason(repo, go_files)
+    return graph, pr_sources, reason
 
 
 def read_pull(repo: str, pr_number: int) -> tuple[str, dict]:
@@ -1520,11 +1712,11 @@ def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdic
             commits.append(fetch_commit(repo, item))
         except GitReadError:
             commit_read_failed = True
-    graph, graph_revision, pending_reason, pr_imports = None, None, "", None
+    graph, graph_revision, pending_reason, pr_sources = None, None, "", None
     if needs_graph(pr_number, pr_files, commits):
         graph_revision = read_graph_revision()
         if graph_aligned(graph_revision, base, listed):
-            graph, pr_imports, pending_reason = graph_and_head_imports(
+            graph, pr_sources, pending_reason = graph_and_head_sources(
                 repo, pull_files.go_files
             )
         else:
@@ -1537,6 +1729,10 @@ def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdic
             pending_reason = NO_GRAPH_REV
     if commit_read_failed:
         pending_reason = pending_reason or NO_COMMIT_READ
+    # Module roots only refine the module file rule; skip the listing when
+    # neither side changed a module file.
+    touched = (*pr_files, *(path for commit in commits for path in commit.files))
+    modules = go_module_roots() if any(map(_is_module_file, touched)) else ()
     verdict = evaluate(
         pr_number,
         pr_files,
@@ -1545,7 +1741,8 @@ def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdic
         pr_truncated,
         graph=graph,
         pending_reason=pending_reason,
-        pr_imports=pr_imports,
+        pr_sources=pr_sources,
+        modules=modules,
     )
     return head, replace(verdict, target_sha=target, graph_revision=graph_revision)
 
