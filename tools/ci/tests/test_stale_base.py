@@ -2999,12 +2999,14 @@ class FetchTests(unittest.TestCase):
 
     def test_a_compare_commit_without_a_sha_is_rejected(self) -> None:
         for commits in ([{"commit": {}}], [{"sha": None}], ["1" * 40]):
-            with self.subTest(commits=commits):
-                with self.assertRaises(stale_base.GitReadError):
-                    stale_base._checked(
-                        lambda c=commits: [{"status": "ahead", "commits": c}],
-                        stale_base._comparison_pages,
-                    )
+            with (
+                self.subTest(commits=commits),
+                self.assertRaises(stale_base.GitReadError),
+            ):
+                stale_base._checked(
+                    lambda c=commits: [{"status": "ahead", "commits": c}],
+                    stale_base._comparison_pages,
+                )
 
     def test_a_listed_commit_without_a_message_still_counts(self) -> None:
         # An empty subject cannot pass as the PR's own squash commit.
@@ -3552,9 +3554,9 @@ class MainTests(unittest.TestCase):
             ) as publish_checking,
             mock.patch.object(stale_base, "check", side_effect=RuntimeError("boom")),
             mock.patch.object(stale_base, "publish_stopped") as publish_stopped,
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(RuntimeError):
-                stale_base.main(["--repo", "o/r", "--pr", str(PR), "--publish"])
+            stale_base.main(["--repo", "o/r", "--pr", str(PR), "--publish"])
         publish_checking.assert_called_once_with("o/r", head)
         publish_stopped.assert_called_once_with("o/r", head)
 
