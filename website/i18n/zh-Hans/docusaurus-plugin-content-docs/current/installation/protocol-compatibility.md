@@ -328,6 +328,16 @@ global:
 
 用于再次取用代码执行容器的请求字段 `container` 仍不受支持，因此每个请求都在一个新容器中开始。
 
+### OpenAI 托管网页搜索 {#openai-hosted-web-search}
+
+除非 Codex 的 `web_search` 设置为 `disabled`，它会在每个 Responses 调用中声明 OpenAI 的托管工具 `web_search`（较旧的客户端为 `web_search_preview`）。这个工具在 OpenAI 一侧运行，而 Router 不在任何后端上运行它，因此无论后端是什么，声明它的请求都会被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`。
+
+在 `global.router.allow_lossy_translation` 中列出 `tools.web_search` 可以让这类客户端继续工作：
+
+- **不带该工具。** 请求在每种后端格式上都会不带网页搜索工具发送到后端，因此模型不经搜索直接回答。请求的其他工具保持不变。
+- **会报告。** `x-vsr-warnings` 会为 `tools.web_search` 报告一条 `dropped` 诊断。
+- **强制搜索。** 强制使用网页搜索的 `tool_choice` 仍会被拒绝，因为没有后端能满足它。
+
 ### 可选的采样控制 {#optional-sampling-controls}
 
 `seed`、`top_k`、`frequency_penalty`、`presence_penalty`、`repetition_penalty`、`min_p` 和 `logit_bias` 只影响模型如何采样其回答。模型永远不会因为其中某一项而被跳过，因此当客户端发送 `seed` 时，固定到某个 Messages 模型的路由仍由该模型作答：
@@ -557,7 +567,7 @@ providers:
       allow_lossy_translation: [tool_result.is_error]
   ```
 
-  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）和 `reasoning_budget_tokens`（见上文的 Chat 推理预算）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
+  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）、`reasoning_budget_tokens`（见上文的 Chat 推理预算）和 `tools.web_search`（OpenAI 的托管网页搜索工具，见上文的 OpenAI 托管网页搜索）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
 - 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。不是可读错误的提供方错误体（例如空响应体）会带着提供方的 HTTP 状态码到达客户端，消息写明该状态码以及收到的内容；错误体的文本不会被转发，因为提供方可能在其中回显提示词，开启响应捕获时 Router Replay 会保留它。
 - 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会被解释为 null，并附带一条有界的兼容性诊断。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。显式的 null 不需要诊断；`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
 - 当 OpenAI 兼容的 Chat 提供方在 `choices[].stop_reason` 中给出匹配到的停止字符串时（vLLM 就是这样），Anthropic Messages 客户端会收到带有该序列的 `stop_sequence` 停止原因。Chat 和 Responses 客户端不受影响。

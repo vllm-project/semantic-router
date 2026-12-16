@@ -567,6 +567,25 @@ as ordinary `tool_use` blocks:
 The request field `container`, which picks up a code execution container
 again, stays unsupported, so each request starts in a new one.
 
+### OpenAI hosted web search
+
+Codex declares OpenAI's hosted `web_search` tool (`web_search_preview` in
+older clients) on every Responses call, unless its `web_search` setting is
+`disabled`. The tool runs on OpenAI's side, and the Router runs it on no
+backend, so it refuses a request that declares it, with HTTP 400 and the code
+`unsupported_tool`, whatever the backend.
+
+Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps
+such a client working instead:
+
+- **Without the tool.** The request reaches the backend without the web
+  search tool, on every backend format, so the model answers without
+  searching. Its other tools stay.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `tools.web_search`.
+- **A forced search.** A `tool_choice` that forces web search is still
+  refused, since no backend would honor it.
+
 ### Optional sampling controls
 
 `seed`, `top_k`, `frequency_penalty`, `presence_penalty`,
@@ -1077,8 +1096,10 @@ tools or error translation.
   for deferred tool loading, all described above,
   `reasoning.signature` for signed thinking in a response or in a Messages
   request's history (see signed reasoning above), `store` (see stored
-  completions above), and `reasoning_budget_tokens` (see Chat reasoning budgets
-  above). Every other lossy translation still fails closed.
+  completions above), `reasoning_budget_tokens` (see Chat reasoning budgets
+  above), and `tools.web_search` for OpenAI's hosted web search tool (see
+  OpenAI hosted web search above). Every other lossy translation still fails
+  closed.
   An entrypoint's own `allow_lossy_translation` replaces the global list for
   the requests that name it, and `[]` accepts no loss; see
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
