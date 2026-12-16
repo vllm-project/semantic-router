@@ -67,8 +67,14 @@ class HelmGrafanaLiveTests(unittest.TestCase):
             path = Path(tmp) / "values.yaml"
             path.write_text(yaml.safe_dump(values))
             return subprocess.run(
-                ["helm", "template", "live-test", "deploy/helm/semantic-router"]
-                + ["-f", str(path)],
+                [
+                    "helm",
+                    "template",
+                    "live-test",
+                    "deploy/helm/semantic-router",
+                    "-f",
+                    str(path),
+                ],
                 cwd=ROOT,
                 text=True,
                 capture_output=True,
