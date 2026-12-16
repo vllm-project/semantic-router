@@ -703,13 +703,11 @@ or whose `capabilities` list `server_tools`. Of the decision that request
 matches, the first such model in order answers, past any that cannot search;
 see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
 and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
-A decision with no such model gets a 400 before any call, even with
-`tools.web_search` accepted, since the search is the call's only tool, and
-Claude Code 2.1.325 reports it as the search's error:
-
-```text
-API Error: 400 no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up
-```
+A decision with no such model gets no model call: even with
+`tools.web_search` accepted, since the search is the call's only tool, the
+Router answers it with the search's failure in Anthropic's own shape, and
+Claude Code 2.1.341 tells its model `Web search error: unavailable` and
+carries on.
 
 When no model the entrypoint reaches has such a backend, every search would
 fail that way, so `vllm-sr connect claude-code` adds `WebSearch` to

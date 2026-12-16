@@ -93,6 +93,9 @@ type RequestContext struct {
 	// hostedToolPassOvers are the candidates selection passed over for one
 	// that runs the request's hosted tools, for x-vsr-warnings and Replay.
 	hostedToolPassOvers []hostedToolPassOver
+	// searchUnavailableReason is why a call made for a hosted web search was
+	// answered with the search's failure, for x-vsr-warnings.
+	searchUnavailableReason string
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
