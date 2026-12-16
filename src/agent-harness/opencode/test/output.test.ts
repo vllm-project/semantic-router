@@ -8,7 +8,7 @@ import {
 import { parseSettings } from "../src/settings.ts";
 import { parsePii, hide, piiIn, secretsIn } from "../src/masking.ts";
 import { addedPlaceholders } from "../src/output-hooks.ts";
-import type { Tag } from "../src/masking.ts";
+import type { Span, Tag } from "../src/masking.ts";
 import type { Reply, Result } from "../src/runtime.ts";
 const config = parseSettings({});
 const secret = ["FAKE", "1234", "SECRET", "5678"].join("");
@@ -67,7 +67,7 @@ test("secret rules run before remote classification, including numbered native r
   );
 });
 
-test("Unicode codepoint offsets are checked exactly and invalid spans make coverage unavailable", () => {
+test("PII offsets count code points; a span of the wrong shape is skipped, and one off its text is found by its text", () => {
   const text = "😀王小明 alice@example.test";
   const good = {
     label: "PERSON",
@@ -76,28 +76,49 @@ test("Unicode codepoint offsets are checked exactly and invalid spans make cover
     end: 4,
     probability: 0.99,
   };
-  const reply = (span: unknown): Reply => ({
+  const reply = (...spans: unknown[]): Reply => ({
     answers: { pii: { noul: 0.99 } },
-    spans: { pii: [span] },
+    spans: { pii: spans },
   });
+  const hidden = (spans: Span[]) => hide(text, piiIn(text, spans, 0.7)).text;
   assert.equal(
-    hide(text, piiIn(text, parsePii(reply(good), text)!, 0.7)).text,
+    hidden(parsePii(reply(good))!),
     "😀[vsr:name] alice@example.test",
   );
+  assert.deepEqual(parsePii(reply({ ...good, start: "1" }, good)), [good]);
+  for (const probability of [-1, Infinity, NaN, 1.5])
+    assert.deepEqual(parsePii(reply({ ...good, probability }, good)), [good]);
   for (const span of [
     { ...good, start: 2 },
     { ...good, end: 100 },
-    { ...good, end: 1 },
-    { ...good, start: -1 },
     { ...good, start: 0.5 },
-    { ...good, probability: NaN },
-    { ...good, text: "different" },
   ])
-    assert.equal(parsePii(reply(span), text), undefined);
-  assert.equal(
-    parsePii({ answers: { pii: { noul: 0 } }, spans: {} }, text),
-    undefined,
-  );
+    assert.equal(hidden([span]), "😀[vsr:name] alice@example.test");
+  assert.equal(hidden([{ ...good, text: "different" }]), text);
+  assert.deepEqual(parsePii({ answers: { pii: { noul: 0 } }, spans: {} }), []);
+  assert.equal(parsePii({ answers: {}, spans: {} }), undefined);
+});
+
+test("a malformed span neither stops the PII check nor keeps the other spans from hiding", async () => {
+  const text = "mail alice@example.test today";
+  const broken = {
+    decide: async (state: unknown, questions: Record<string, unknown>) => {
+      if (!questions.pii) return runtime.decide(state, questions);
+      const found = pii(String(state));
+      return success(
+        { pii: { noul: 0.99 } },
+        {
+          pii: [
+            { label: "PERSON", start: "x", end: 3, probability: 0.9 },
+            ...(found.ok ? (found.value.spans.pii as unknown[]) : []),
+          ],
+        },
+      );
+    },
+  };
+  const result = await inspectOutput("shell", text, config, broken);
+  assert.ok(result.text.startsWith("mail [vsr:email] today\n"));
+  assert.equal(result.decisions[0]?.outcome, "redacted");
 });
 
 test("masking unions overlapping spans instead of exposing an intersecting suffix", () => {
@@ -106,9 +127,8 @@ test("masking unions overlapping spans instead of exposing an intersecting suffi
       { from: 0, to: 6, tag: "name" },
       { from: 4, to: 10, tag: "secret" },
     ]).text,
-    "[vsr:secret]",
+    "[vsr:name]",
   );
-  assert.throws(() => hide("abc", [{ from: 0, to: 99, tag: "name" }]));
   assert.equal(
     hide(`0001| API_KEY=${secret}`, secretsIn(`0001| API_KEY=${secret}`)).text,
     "0001| API_KEY=[vsr:secret]",
@@ -176,7 +196,7 @@ test("coverage ceilings, malformed replies and cancellation cannot create clean 
   const unavailable = {
     decide: async (): Promise<Result<Reply>> => ({
       ok: true,
-      value: { answers: { pii: { noul: 0.2 } }, spans: {} },
+      value: { answers: {}, spans: {} },
       elapsedMs: 0,
     }),
   };

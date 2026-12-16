@@ -1,4 +1,7 @@
-// Secret rules and label policy retained from Claude revision 4021f944f.
+// The Claude Code plugin's hooks/lib/redact.ts, ported: both plugins hide the same text. On purpose it differs in
+// three ways: a tag can be a listener rule's name (isTagName); secretsIn also reads each line of OpenCode's
+// numbered read output without its number, so the rules anchored at a line's start still match; and a span's
+// probability must be in [0, 1] (isSpan).
 import { isRecord } from "./settings.ts";
 import type { Reply } from "./runtime.ts";
 export const TAGS = [
@@ -52,41 +55,19 @@ export function probability(value: unknown): value is number {
     value <= 1
   );
 }
-// A malformed span makes the coverage unavailable, rather than silently disappearing.
-export function parsePii(reply: Reply, text: string): Span[] | undefined {
-  if (
-    !isRecord(reply.answers.pii) ||
-    !probability(reply.answers.pii.noul) ||
-    !Array.isArray(reply.spans.pii)
-  )
-    return;
-  const points = Array.from(text);
-  const spans: Span[] = [];
-  for (const span of reply.spans.pii) {
-    if (
-      !isRecord(span) ||
-      typeof span.label !== "string" ||
-      typeof span.text !== "string" ||
-      !probability(span.probability) ||
-      typeof span.start !== "number" ||
-      typeof span.end !== "number" ||
-      !Number.isInteger(span.start) ||
-      !Number.isInteger(span.end) ||
-      span.start < 0 ||
-      span.end <= span.start ||
-      span.end > points.length ||
-      points.slice(span.start, span.end).join("") !== span.text
-    )
-      return;
-    spans.push({
-      label: span.label,
-      text: span.text,
-      probability: span.probability,
-      start: span.start,
-      end: span.end,
-    });
-  }
-  return spans;
+const isSpan = (value: unknown): value is Span =>
+  isRecord(value) &&
+  typeof value.label === "string" &&
+  typeof value.text === "string" &&
+  typeof value.start === "number" &&
+  typeof value.end === "number" &&
+  // Stricter than redact.ts: the surest span's probability is recorded as a score, which must be one.
+  probability(value.probability);
+
+// A span of the wrong shape is skipped, and the others still hide what they found.
+export function parsePii({ answers, spans }: Reply): Span[] | undefined {
+  if (!isRecord(answers.pii) || typeof answers.pii.noul !== "number") return;
+  return Array.isArray(spans.pii) ? spans.pii.filter(isSpan) : [];
 }
 // A key that names a credential (`token`, `api_key`, `client_secret`, `db_password`, `access_token`), the keyword
 // ending the key or followed by `_`, `-` or `.`: not `tokens`, `tokenizer` or `secretary`. `pass` only as a word of
@@ -267,13 +248,16 @@ export function piiIn(
     if (tag === undefined || span.probability < line) return [];
     let from = offsets[span.start];
     let to = offsets[span.end];
+    // Offsets that do not point at the span's text: the text where it first stands.
     if (
       from === undefined ||
       to === undefined ||
-      text.slice(from, to) !== span.text ||
-      span.text === ""
-    )
-      return [];
+      text.slice(from, to) !== span.text
+    ) {
+      from = text.indexOf(span.text);
+      to = from + span.text.length;
+    }
+    if (from < 0 || span.text === "") return [];
     while (from > 0 && WORD.test(text[from - 1]!) && WORD.test(text[from]!))
       from--;
     while (to < text.length && WORD.test(text[to]!) && WORD.test(text[to - 1]!))
@@ -295,25 +279,16 @@ export type Hidden = { text: string; counts: Counts };
 // The Router's masking plugin leaves text of this shape alone (placeholderPattern in pkg/masking), so keep it.
 export const tagText = (tag: string) => `[vsr:${tag}]`;
 
-// Union overlapping intervals so an intersecting span cannot leave a sensitive suffix exposed.
+// Replaces each found piece with its tag. Pieces that overlap are hidden as one, under the tag of the one that starts
+// first (the longer at an equal start), so the tail of a piece that crosses another is not left in clear text.
 export function hide(text: string, found: readonly Found[]): Hidden {
   const merged: Found[] = [];
   for (const item of [...found].sort(
     (a, b) => a.from - b.from || b.to - a.to,
   )) {
-    if (
-      !Number.isInteger(item.from) ||
-      !Number.isInteger(item.to) ||
-      item.from < 0 ||
-      item.to <= item.from ||
-      item.to > text.length
-    )
-      throw new Error("Invalid masking interval");
     const prior = merged.at(-1);
-    if (prior && item.from < prior.to) {
-      prior.to = Math.max(prior.to, item.to);
-      if (item.tag === "secret") prior.tag = "secret";
-    } else merged.push({ ...item });
+    if (prior && item.from < prior.to) prior.to = Math.max(prior.to, item.to);
+    else merged.push({ ...item });
   }
   const counts: Counts = {};
   let out = "",
