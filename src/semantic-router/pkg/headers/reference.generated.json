@@ -71,7 +71,7 @@
       "sensitivity": "none",
       "owner": "response_contract",
       "version": "v0.5",
-      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the request's hosted tool, with its `model`, `field` and `reason`, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
+      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
     },
     {
       "name": "x-vsr-selected-recipe",
@@ -1347,7 +1347,7 @@
     },
     {
       "code": "passed_over",
-      "doc": "A candidate of the decision was passed over for one that runs the request's hosted tool, such as web search, with its `model`, the `field` it could not carry and the `reason`."
+      "doc": "A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`."
     },
     {
       "code": "fallback",
