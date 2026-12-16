@@ -31,6 +31,8 @@ ARTIFACT_SCHEMA_VERSION = "confidence-calibration-artifact/v1"
 MANIFEST_SCHEMA_VERSION = "confidence-calibration/v1"
 SPLITS = ("train", "calibration", "held_out")
 DEFAULT_BIN_COUNT = 10
+# Field of a decision that holds the threshold the artifact proposes.
+THRESHOLD_CONFIG_PATH = "algorithm.escalate.accept.confidence.gte"
 
 # Confidence methods of `algorithm: escalate` that read token logprobs, and the
 # normalization each one applies at runtime (pkg/looper/escalate.go).
@@ -316,7 +318,7 @@ def build_artifact(manifest_path: Path) -> dict[str, Any]:
     candidate_diff = None
     if selection["status"] == "candidate":
         candidate_diff = {
-            "path": "algorithm.confidence.threshold",
+            "path": THRESHOLD_CONFIG_PATH,
             "from": policy.get("current_threshold"),
             # This value is executable policy, not a display-only metric.
             # Rounding can cross a score boundary and invalidate the metrics.

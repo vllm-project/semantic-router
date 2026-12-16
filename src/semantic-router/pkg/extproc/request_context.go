@@ -66,6 +66,11 @@ const (
 	// requests, so it cannot carry cross-turn state; not trusted for
 	// sticky state.
 	SessionProvenanceRequestID SessionProvenance = "request_id"
+	// SessionProvenanceHarness: SessionID is the session an agent harness
+	// declares in the request body rather than a header, such as the
+	// conversation Antigravity names in its system prompt — an explicit
+	// declaration, trusted as a header is.
+	SessionProvenanceHarness SessionProvenance = "harness"
 )
 
 // RequestContext holds the context for processing a request.
@@ -206,11 +211,12 @@ type RequestContext struct {
 	// Session-aware transition metadata
 	SessionID string // Derived from ConversationID (Response API) or message hash (Chat Completions)
 	// SessionProvenance records how SessionID was derived. Only
-	// SessionProvenanceResponseAPI and SessionProvenanceHeader are trusted
-	// enough for session-scoped sticky tool-set selection (issue #3347) to
-	// bind state to — the others are heuristic/derived signals a caller
-	// could influence or collide, not an explicit session declaration. See
-	// ResolveStickyToolIdentity in sticky_tool_identity.go.
+	// SessionProvenanceResponseAPI, SessionProvenanceHeader and
+	// SessionProvenanceHarness are trusted enough for session-scoped sticky
+	// tool-set selection (issue #3347) to bind state to — the others are
+	// heuristic/derived signals a caller could influence or collide, not an
+	// explicit session declaration. See ResolveStickyToolIdentity in
+	// sticky_tool_identity.go.
 	SessionProvenance SessionProvenance
 	// SessionIDHeader names the header that pinned SessionID, when one did,
 	// of the sessionIDHeaders the Router reads in order.
@@ -220,6 +226,10 @@ type RequestContext struct {
 	// once per request.
 	conversationStartID    string
 	conversationStartTaken bool
+	// antigravityIdentity is read through antigravity, which takes it once
+	// per request.
+	antigravityIdentity antigravityIdentity
+	antigravityTaken    bool
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
@@ -244,6 +254,10 @@ type RequestContext struct {
 	CacheWarmthEstimate float64 // [0,1] from EstimateCacheProbability; 0.5 = unknown
 	SessionIdleSeconds  float64 // Seconds since the last locally observed turn for this session
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
+
+	// responseThread holds only the base selector's observations. Protocol
+	// state and Protection keep their own session identities.
+	responseThread *responseThread
 
 	// HistoryTokenCount is the estimated token count of conversation history,
 	// excluding the current turn. Source priority: the newest retained
@@ -477,6 +491,9 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// contentHold is what a stream sends its client before the model's first
+	// answer; nil until the stream's first part.
+	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.
 	structuredOutputPass   *structuredOutputPass

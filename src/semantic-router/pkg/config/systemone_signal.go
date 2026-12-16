@@ -136,11 +136,12 @@ type SystemOneInput struct {
 	// repair escalation. No eligible event means no model call. This input
 	// is exclusive and requires request: false to keep its read bounded.
 	ToolFailureReview bool `yaml:"tool_failure_review,omitempty"`
-	// MaxStateBytes caps, tail-first, each conversation-sized part the rule
-	// reads - tool results, previous turns, the current turn - so the state
-	// stays within the answering deployment's question budget. 0, the
-	// default, keeps every part whole; a rule that must scan a part in full,
-	// such as a safety span scan, should not set it.
+	// MaxStateBytes caps each conversation-sized part the rule reads, so the
+	// state stays within the answering deployment's question budget: tool
+	// results and previous turns keep their tail, and the current turn its
+	// head and its tail, where a long turn's instruction and question sit. 0,
+	// the default, keeps every part whole; a rule that must scan a part in
+	// full, such as a safety span scan, should not set it.
 	MaxStateBytes int `yaml:"max_state_bytes,omitempty"`
 	// Request false leaves the current user turn out, so a request-stage rule
 	// reads only the earlier user turns or the tool results it names, and is
