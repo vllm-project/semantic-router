@@ -3030,6 +3030,14 @@ class Model(ModelFacts):
         "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
         "Router leaves out of this model's requests, or developer_role.",
     )
+    max_tools: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The most tools the model's backends accept in one "
+        "request, such as 512 for Gemini on Vertex AI. Auto routing passes the "
+        "model over for a request that declares more; unset, "
+        "global.router.max_tools_per_request bounds it.",
+    )
     tokenizer: Optional[str] = Field(
         default=None,
         description="Counts the model's prompts for the context window check: "

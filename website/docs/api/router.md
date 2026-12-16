@@ -655,8 +655,17 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | Read one agent run as a tree of its agents and calls |
 | `GET` | `/api/v1/observability/replays/models` | List the configured models with the label the Dashboard's **Requests** page shows for each, no two alike |
 
-The runs list takes the list's filters, `limit` and `offset`; a run reads every
-recipe of its session. See
+The runs list takes the list's filters, `limit` and `offset`, and reads a
+window: `since` is a window back from now (`24h`, `90m`, `7d`, up to the
+retention) or an RFC 3339 time, read as the window back to it to the minute,
+and defaults to `24h`. Each answer comes from the window's last finished scan,
+which the Router refreshes in the background once it is 30 seconds old, so a
+read waits only when nobody has read that window yet; `refreshed_at` says when
+that scan finished and `since` where its window started. A run reads every
+recipe of its session, and comes from the Router's last read of that session,
+refreshed the same way, with its own `refreshed_at`. Of each call's tool trace
+the run reads only what the call adds to the conversation, so a long session's
+run stays quick to read. See
 [Agent runs](../tutorials/plugin/router-replay#agent-runs) for both responses
 and [Model labels](../tutorials/plugin/router-replay#model-labels) for the
 labels.

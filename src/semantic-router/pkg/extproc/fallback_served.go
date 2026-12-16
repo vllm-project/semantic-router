@@ -1,6 +1,8 @@
 package extproc
 
 import (
+	"time"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
@@ -23,6 +25,9 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 	}
 	if ctx.routingMemory != nil {
 		ctx.routingMemory.failedOver = true
+	}
+	if ctx.responseThread != nil && candidate.ref != nil {
+		ctx.responseThread.served(candidate.ref.Model, time.Now())
 	}
 	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil &&
 		sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, owner.SelectedModel, candidate.ref.Model, candidate.ref) {

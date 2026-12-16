@@ -28,6 +28,7 @@ var (
 		validateEntrypointProtectionContracts,
 		validateRoutingInputContracts,
 		validateContextWindowContracts,
+		validateMaxToolsPerRequest,
 		validateRouterHeadersContracts,
 		validateDrainTimeoutContract,
 		validateBudgetsContract,

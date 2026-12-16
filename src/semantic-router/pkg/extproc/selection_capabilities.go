@@ -74,6 +74,9 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 	if err != nil {
 		return err
 	}
+	if err = r.modelToolLimitMismatch(ref.Model, len(preview.Tools)); err != nil {
+		return err
+	}
 	demand, err := selection.EffectiveCandidateDemand(&preview, decision)
 	if err != nil {
 		return err

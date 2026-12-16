@@ -23,7 +23,7 @@ func (OpenAIResponsesCodec) Capabilities() llmprotocol.CapabilitySet {
 		llmprotocol.CapabilityReasoningEffort, llmprotocol.CapabilityRequestMetadata,
 		llmprotocol.CapabilityRequestStorage, llmprotocol.CapabilityAutomaticStorage,
 		llmprotocol.CapabilityConversationState,
-		llmprotocol.CapabilityTextVerbosity,
+		llmprotocol.CapabilityTextVerbosity, llmprotocol.CapabilityServerTools,
 	)
 }
 
@@ -141,9 +141,15 @@ type responsesItemWire struct {
 	Phase            json.RawMessage `json:"phase,omitempty"`
 	EncryptedContent json.RawMessage `json:"encrypted_content,omitempty"`
 	Result           *string         `json:"result,omitempty"`
+	Action           json.RawMessage `json:"action,omitempty"`
+	// raw is a hosted tool's item as written, which it encodes as.
+	raw json.RawMessage
 }
 
 func (wire responsesItemWire) MarshalJSON() ([]byte, error) {
+	if len(wire.raw) > 0 {
+		return wire.raw, nil
+	}
 	type itemAlias responsesItemWire
 	body, err := json.Marshal(itemAlias(wire))
 	if err != nil {
@@ -431,10 +437,27 @@ func decodeResponsesTool(
 	if toolType == "namespace" {
 		return decodeResponsesNamespaceTool(body, request, policy, diagnostics)
 	}
+	if isResponsesWebSearchTool(toolType) {
+		request.Tools = append(request.Tools, llmprotocol.Tool{
+			Kind: llmprotocol.ToolKindServer, Name: toolType, Raw: append(json.RawMessage(nil), body...),
+			RawFormat: llmprotocol.OpenAIResponsesV1,
+		})
+		return nil
+	}
 	if toolType != "function" {
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "Responses tool type "+strconv.Quote(toolType)+" is unsupported; only function, custom and image_generation tools enter the model protocol", nil)
 	}
 	return decodeResponsesFunctionTool(body, request, policy, diagnostics)
+}
+
+// isResponsesWebSearchTool names OpenAI's hosted web search tool, by each name
+// it has had.
+func isResponsesWebSearchTool(toolType string) bool {
+	switch toolType {
+	case "web_search", "web_search_2025_08_26", "web_search_preview", "web_search_preview_2025_03_11":
+		return true
+	}
+	return false
 }
 
 func decodeResponsesCustomTool(

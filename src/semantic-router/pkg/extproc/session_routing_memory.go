@@ -44,6 +44,8 @@ type routingMemoryRequest struct {
 	signals *classification.SignalResults
 	facts   classification.ConversationFacts
 	decided bool
+	// unscored is why the policy last scored no action for the instruction.
+	unscored string
 	// failedOver is whether a fallback served the request, failover what the
 	// session's failover did in it, and failoverNoted how many of the
 	// fallback chain's attempts it has read.
@@ -125,6 +127,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
 			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, FallbackCause: answers.fallbackCause,
 		})
+		trace.UnscoredReason = request.unscored
 		request.trace = &trace
 	}
 	if request.gate != nil && request.gate.Mode != "" {

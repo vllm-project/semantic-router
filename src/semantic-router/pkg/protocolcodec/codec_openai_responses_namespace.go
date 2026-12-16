@@ -85,6 +85,10 @@ func encodeResponsesToolList(request llmprotocol.Request) []any {
 	tools := make([]any, 0, len(request.Tools)+1)
 	namespaces := make(map[string]int)
 	for _, tool := range request.Tools {
+		if tool.Kind == llmprotocol.ToolKindServer {
+			tools = append(tools, tool.Raw)
+			continue
+		}
 		if !request.KeepToolNamespaces || tool.Namespace == "" {
 			tools = append(tools, encodeResponsesTool(tool))
 			continue

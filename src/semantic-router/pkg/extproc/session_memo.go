@@ -80,14 +80,24 @@ func (memo *sessionMemo) put(key sessionMemoKey, value, model string, ttl time.D
 }
 
 func (memo *sessionMemo) putLocal(key sessionMemoKey, value, model string, ttl time.Duration, now time.Time) {
+	memo.putLocalIfCurrent(key, "", value, model, ttl, now)
+}
+
+// A nonempty expected value ties an update to the entry it was issued for.
+func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, model string, ttl time.Duration, now time.Time) {
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
 	if element, ok := memo.entries[key]; ok {
 		entry := element.Value.(*sessionMemoEntry)
+		if expected != "" && (entry.value != expected || entry.expires.Before(now)) {
+			return
+		}
 		memo.bytes -= entry.size()
 		entry.value, entry.model, entry.expires = value, model, now.Add(ttl)
 		memo.bytes += entry.size()
 		memo.order.MoveToFront(element)
+	} else if expected != "" {
+		return
 	} else {
 		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl)}
 		memo.entries[key] = memo.order.PushFront(entry)

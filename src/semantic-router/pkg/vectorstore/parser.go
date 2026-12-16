@@ -50,17 +50,12 @@ func ExtractText(content []byte, filename string) (string, error) {
 
 // extractJSON pretty-prints JSON for readability.
 func extractJSON(content []byte) (string, error) {
-	var data interface{}
-	if err := json.Unmarshal(content, &data); err != nil {
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, content, "", "  "); err != nil {
 		return "", fmt.Errorf("failed to parse JSON: %w", err)
 	}
 
-	pretty, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("failed to format JSON: %w", err)
-	}
-
-	return string(pretty), nil
+	return pretty.String(), nil
 }
 
 // extractCSV converts CSV rows to a readable text representation.

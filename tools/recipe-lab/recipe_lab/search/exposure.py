@@ -14,14 +14,17 @@ unknown rather than unchanged.
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 
+from recipe_lab.actions import condition_action
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
 from recipe_lab.actions.semantic_space import apply_semantic
+from recipe_lab.actions.window_action import apply_window, load_space, window_bounds
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.core.loop_evidence import target as route_target
 from recipe_lab.search import rule_replay
@@ -30,7 +33,7 @@ SCHEMA = "recipe-lab-exposure-v1"
 PACKET_SCHEMA = "recipe-lab-signal-evidence-v1"
 
 
-def load(path):
+def load(path, *, expected_config=None):
     """Read one signal-evidence packet and its per-request rows."""
     raw = Path(path).read_bytes()
     packet = json.loads(raw)
@@ -38,6 +41,11 @@ def load(path):
         packet.get("schema") == PACKET_SCHEMA,
         "expected a signal-evidence packet",
     )
+    if expected_config is not None:
+        check(
+            packet.get("router_config_sha256", expected_config) == expected_config,
+            "signal evidence belongs to another parent config",
+        )
     rows = packet.get("requests")
     check(isinstance(rows, list), "signal-evidence packet lacks requests")
     for row in rows:
@@ -50,6 +58,80 @@ def load(path):
             "signal-evidence rows need a request_id and a recorded decision",
         )
     return raw, rows
+
+
+def _harness_ids(path, task):
+    """Map one harness request log's join key to its task."""
+    scope = {}
+    if not path.is_file():
+        return scope
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        headers = row.get("response_headers")
+        if not isinstance(headers, dict):
+            continue
+        replay_id = headers.get("x-vsr-replay-id")
+        key = (
+            replay_id
+            if isinstance(replay_id, str) and replay_id
+            else row.get("request_id")
+        )
+        if isinstance(key, str) and key:
+            scope[key] = task
+    return scope
+
+
+def _request_ids(path, task):
+    """Read one evidence request file and its adjacent harness request logs."""
+    scope = _harness_ids(path, task)
+    seen = {path.resolve()}
+    for depth in (6, 5, 4, 7):
+        if len(path.parents) <= depth:
+            continue
+        log = path.parents[depth] / "requests.jsonl"
+        if not log.is_file() or log.resolve() in seen:
+            continue
+        seen.add(log.resolve())
+        scope.update(_harness_ids(log, task))
+    if scope:
+        return scope
+    check(path.is_file(), f"measurement request file is missing: {path}")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        request_id = row.get("request_id")
+        if isinstance(request_id, str) and request_id:
+            scope[request_id] = task
+    return scope
+
+
+def _evidence_task(path, cases):
+    """Attribute one evidence path to a task without guessing."""
+    for depth in (2, 1, 0):
+        if len(path.parents) > depth and path.parents[depth].name in cases:
+            return path.parents[depth].name
+    if len(cases) == 1:
+        return next(iter(cases))
+    return None
+
+
+def request_scope(measurement):
+    """Map the observed request IDs of one development measurement to its tasks."""
+    scope = {}
+    cases = measurement.get("cases") or {}
+    for name in measurement.get("evidence") or {}:
+        path = Path(name)
+        if path.name != "requests.jsonl" or len(path.parents) < 1:
+            continue
+        task = _evidence_task(path, cases)
+        if task is None:
+            continue
+        for request_id, task_name in _request_ids(path, task).items():
+            scope.setdefault(request_id, task_name)
+    return scope
 
 
 def _space(action, schema, base_sha, public, recipe_name, **fields):
@@ -75,9 +157,84 @@ def _materialize(doc, action, raw, value, *, base_sha, public):
         changed, _ = apply_projection(doc, raw, value=value, **kwargs)
     elif action == "semantic_cutoff":
         changed, _ = apply_semantic(doc, raw, cutoff=value, **kwargs)
-    else:
+    elif action == "tool_result_window_upper":
+        changed, _ = apply_window(doc, load_space(raw), upper=value, **kwargs)
+    elif action == "toggle_conversation_condition":
+        changed, _ = condition_action.apply_condition(doc, raw, present=value, **kwargs)
+    elif action == "first_tool_model":
         changed, _ = first_tool_edit(doc, raw, model=value, **kwargs)
+    else:
+        raise ValueError(f"unsupported exposure edit action: {action}")
     return changed
+
+
+def _window_entries(doc, recipe_name, base_sha, public, spaces):
+    """Declared window uppers that are not the parent's current bound."""
+    for raw in spaces:
+        try:
+            space = load_space(raw)
+        except ValueError:
+            continue
+        if (
+            space["base_config_sha256"] != base_sha
+            or space["public_model"] != public
+            or space["recipe"] != recipe_name
+        ):
+            continue
+        try:
+            lower, before = window_bounds(doc, space)
+        except ValueError:
+            continue
+        for upper in space["allowed_upper"]:
+            if upper == before:
+                continue
+            yield (
+                {
+                    "family": "tool_result_window_upper",
+                    "decision": space["decision"],
+                    "signal": space["upper_signal"],
+                    "class": upper,
+                    "lower": lower,
+                    "before": before,
+                },
+                "tool_result_window_upper",
+                raw,
+                upper,
+            )
+
+
+def _condition_entries(doc, recipe_name, base_sha, public, spaces):
+    """Declared conversation conditions whose opposite state is a candidate."""
+    recipe = route_target(doc, public)
+    for raw in spaces:
+        try:
+            space = condition_action.load_space(raw)
+        except ValueError:
+            continue
+        if (
+            space["base_config_sha256"] != base_sha
+            or space["public_model"] != public
+            or space["recipe"] != recipe_name
+        ):
+            continue
+        try:
+            current = condition_action.condition_state(recipe, space)
+        except ValueError:
+            continue
+        for state in space["allowed_states"]:
+            if state == current:
+                continue
+            yield (
+                {
+                    "family": "conversation_condition",
+                    "decision": space["decision"],
+                    "signal": space["condition"]["signal"],
+                    "class": state,
+                },
+                "toggle_conversation_condition",
+                raw,
+                state,
+            )
 
 
 def _entries(inventory, recipe_name, base_sha, public):
@@ -282,10 +439,10 @@ def _directions(changed, strong, fast):
     return counts
 
 
-def annotate(doc, space, path, *, public, strong, fast, base_sha):
+def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()):
     """Count changed routes for every re-playable edit class on this parent."""
     check(strong != fast, "distinct planning models are required")
-    raw_packet, rows = load(path)
+    raw_packet, rows = load(path, expected_config=base_sha)
     inventory = space["inventory"]
     parent = route_target(doc, public)
     unknown = {}
@@ -305,9 +462,16 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
             continue
         parent_routes.append((row, replayed))
     entries = []
-    for entry, action, raw, value in _entries(
-        inventory, inventory["recipe"], base_sha, public
-    ):
+    recorded = {str(key) for row in rows for key in (row.get("signal_values") or {})}
+    spaces = [
+        raw if isinstance(raw, bytes) else Path(raw).read_bytes() for raw in edit_spaces
+    ]
+    candidates = itertools.chain(
+        _entries(inventory, inventory["recipe"], base_sha, public),
+        _window_entries(doc, inventory["recipe"], base_sha, public, spaces),
+        _condition_entries(doc, inventory["recipe"], base_sha, public, spaces),
+    )
+    for entry, action, raw, value in candidates:
         if action is None:
             entries.append(entry)
             continue
@@ -320,6 +484,9 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
             continue
         child = route_target(changed, public)
         child_unknown = {}
+        edited_signals = (
+            {entry["signal"]} if action == "tool_result_window_upper" else ()
+        )
         changed_rows, scored, unknown_routes = [], 0, 0
         for row, before in parent_routes:
             probe = row
@@ -328,7 +495,9 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
                 if probe is None:
                     continue
                 scored += 1
-            after, undecided = rule_replay.select_status(child, probe, child_unknown)
+            after, undecided = rule_replay.select_status(
+                child, probe, child_unknown, edited_signals
+            )
             if undecided:
                 # A missing higher-priority score can fall through to a lower
                 # lane; that is not a confirmed route change.
@@ -368,6 +537,18 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
                     directions=None,
                     reason="mapping source score missing on some requests",
                 )
+        if action == "toggle_conversation_condition":
+            if f"conversation:{entry['signal']}" not in recorded:
+                summary.update(
+                    changed_requests=None,
+                    signature=None,
+                    exposure_seconds=None,
+                    directions=None,
+                    reason="condition signal not recorded",
+                    unreplayable=True,
+                )
+            elif child_unknown:
+                summary["partial"] = True
         entries.append(summary)
     return {
         "schema": SCHEMA,

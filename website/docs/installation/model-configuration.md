@@ -509,7 +509,7 @@ recipes:
 | Field | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `false` | Whether a failed attempt moves on to the next candidate. |
-| `max_attempts` | `3` | Attempts across candidates, the first one included. |
+| `max_attempts` | `3` | Attempts across candidates, the first one included. The session failover's [retry of the routed model](../tutorials/learning/session-memory.md#failover-after-a-server-error) is not one. |
 | `total_timeout` | `30s` | Time from the start of the request in which another candidate is tried. A candidate gets at most what is left, and none starts after it runs out. |
 | `per_attempt_timeout` | `10s` | Time for each candidate after the first. It cannot exceed `total_timeout`. |
 | `retryable_status_codes` | `[502, 503, 504]` | Statuses that move on to the next candidate. |
