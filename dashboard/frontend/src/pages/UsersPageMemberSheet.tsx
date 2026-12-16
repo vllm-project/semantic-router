@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Minus, MoreHorizontal, Trash2 } from 'lucide-react'
 
 import PasswordInput from '../components/PasswordInput'
@@ -49,6 +49,8 @@ interface UsersPageMemberSheetProps {
   loadingPermissions: boolean
   submitting: boolean
   error: string | null
+  /** Changes after each successful save, so the draft clears even when the refreshed user is unchanged. */
+  resetKey: number
   onOpenChange: (open: boolean) => void
   onSubmit: (draft: MemberDraft) => void
   onDelete: (user: AdminUser) => void
@@ -63,14 +65,32 @@ export default function UsersPageMemberSheet({
   loadingPermissions,
   submitting,
   error,
+  resetKey,
   onOpenChange,
   onSubmit,
   onDelete,
 }: UsersPageMemberSheetProps) {
   const [draft, setDraft] = useState<MemberDraft>({ role: 'read', status: 'active', password: '' })
+  const draftUserId = useRef<string | null>(null)
+  const draftResetKey = useRef(resetKey)
+  const keepPassword = useRef(false)
+  keepPassword.current = Boolean(error) || submitting
   useEffect(() => {
-    if (user) setDraft({ role: user.role, status: user.status, password: '' })
-  }, [user])
+    if (!user) return
+    const sameUser = draftUserId.current === user.id
+    const savedSinceLastReset = draftResetKey.current !== resetKey
+    draftUserId.current = user.id
+    draftResetKey.current = resetKey
+    // A failed save refreshes the list, which brings a new user object. Keep
+    // the typed password so a retry resends it with the same Idempotency-Key.
+    // Role and status follow the server so a retry cannot revert another
+    // administrator's change.
+    if (sameUser && !savedSinceLastReset && keepPassword.current) {
+      setDraft((current) => ({ role: user.role, status: user.status, password: current.password }))
+      return
+    }
+    setDraft({ role: user.role, status: user.status, password: '' })
+  }, [user, resetKey])
 
   if (!user) return null
   const dirty = draft.role !== user.role || draft.status !== user.status || draft.password !== ''

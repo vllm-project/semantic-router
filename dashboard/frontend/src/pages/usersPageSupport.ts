@@ -30,9 +30,18 @@ export const validateUserPassword = (password: string, mode: 'create' | 'edit') 
 }
 
 // The role write can commit and the password write still fail, so the message
-// has to say which of the two happened.
-export const describeUserUpdateFailure = (error: unknown, roleAndStatusSaved: boolean) => {
+// has to say which of the two happened. A 4xx means the server refused the
+// reset. A lost response or a 5xx can follow a reset that committed, so its
+// outcome is unknown.
+export const describeUserUpdateFailure = (
+  error: unknown,
+  roleAndStatusSaved: boolean,
+  passwordOutcomeUnknown = false,
+) => {
   const reason = error instanceof Error ? error.message : String(error)
+  if (passwordOutcomeUnknown) {
+    return `Role and status were saved. The password may or may not have changed: ${reason}. Save again without editing the password to finish. The retry reuses this request, so the password is reset at most once.`
+  }
   if (!roleAndStatusSaved) {
     return reason
   }

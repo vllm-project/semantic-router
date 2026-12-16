@@ -72,6 +72,14 @@ describe('user update failure reporting', () => {
     expect(message).toContain('Unauthorized')
   })
 
+  it('does not claim the password is unchanged when the reset outcome is unknown', () => {
+    const message = describeUserUpdateFailure(new TypeError('Failed to fetch'), true, true)
+
+    expect(message).toContain('may or may not have changed')
+    expect(message).toContain('Failed to fetch')
+    expect(message).not.toContain('was not changed')
+  })
+
   it('describes non-Error rejections without losing the reason', () => {
     expect(describeUserUpdateFailure('connection reset', true)).toContain('connection reset')
   })
