@@ -2755,6 +2755,59 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
+    """Replay the parent and each discovered policy before allocating trials."""
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+    from recipe_lab.search import search_tree, tool_policy_replay  # noqa: PLC0415
+
+    try:
+        paths = [
+            Path(p).resolve()
+            for p in (
+                args.config,
+                args.signal_evidence,
+                args.prefixes,
+                args.replay_bin,
+                args.output,
+                args.report,
+            )
+        ]
+        if len(set(paths)) != len(paths):
+            raise ValueError("input, report and evidence paths must be distinct")
+        packet = tool_policy_replay.replay(
+            args.config,
+            args.signal_evidence,
+            args.prefixes,
+            args.replay_bin,
+            args.public_model,
+            args.strong,
+            args.fast,
+        )
+        signal_evidence.write(packet, args.output)
+        report = search_tree.tool_preview(
+            args.config,
+            args.output,
+            public=args.public_model,
+            strong=args.strong,
+            fast=args.fast,
+        )
+        signal_evidence.write(report, args.report)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        _fail(str(exc))
+    _print_json(
+        {
+            "output": args.output,
+            "report": args.report,
+            "rows": report["rows"],
+            "candidates": len(report["candidates"]),
+            "behaviors": len(report["behaviors"]),
+            "unchanged": len(report["unchanged"]),
+            "sufficient": report["sufficient"],
+        }
+    )
+    return 0
+
+
 def cmd_window_audit(args: argparse.Namespace) -> int:
     """Check ordered replay against the captured parent only."""
     from recipe_lab.core.layout import select_recipe  # noqa: PLC0415
@@ -4561,6 +4614,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft.add_argument("--ledger", required=True, help="ledger JSONL")
     p_draft.add_argument("--output", required=True, help="output Markdown draft path")
     p_draft.set_defaults(func=cmd_record_draft)
+
+    replay = sub.add_parser(
+        "replay-tool-policies",
+        help="replay isolated tool policies on complete development prefixes",
+    )
+    replay.add_argument("--config", required=True, help="exact development parent YAML")
+    replay.add_argument("--public-model", required=True)
+    replay.add_argument("--strong", required=True)
+    replay.add_argument("--fast", required=True)
+    replay.add_argument(
+        "--prefixes", required=True, help="ordered local development requests JSONL"
+    )
+    replay.add_argument(
+        "--signal-evidence", required=True, help="normalized parent signal evidence"
+    )
+    replay.add_argument(
+        "--replay-bin", required=True, help="local replay_tool_windows executable"
+    )
+    replay.add_argument(
+        "--output", required=True, help="augmented development evidence packet"
+    )
+    replay.add_argument(
+        "--report", required=True, help="diagnostics and exploration preview"
+    )
+    replay.set_defaults(func=cmd_replay_tool_policies)
 
     audit = sub.add_parser(
         "audit-tool-windows",

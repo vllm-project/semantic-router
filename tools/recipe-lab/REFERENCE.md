@@ -729,6 +729,74 @@ mode relies on session IDs, timestamps and turn indices. Missing events
 cannot always be detected. Never use a parent's gates to score a modified
 policy. Stateless candidate replay still reports `stateful_tool_turn_hold`.
 
+### Replay tool policy candidates
+
+Use this opt-in path for a development parent with two static backends, a
+lower-priority fast fallback and positive conversation triggers. Supported
+triggers include repeated tool results or replies, timeouts and failures.
+Use individual leaves or flat disjunctions. The replay rejects model-backed
+signals, dynamic selectors, plugins and compound guards. It evaluates only
+the target recipe in an isolated local process. It never calls a backend.
+
+Build the helper from the same revision as the measured Router. From
+`tools/recipe-lab`, with `$WORK` an absolute workspace path, run
+
+```bash
+(cd ../../src/semantic-router && go build -o "$WORK/replay-tool-windows" \
+  ../../tools/recipe-lab/replay_tool_windows/main.go)
+python -m recipe_lab.cli signal-evidence --records "$WORK/parent.jsonl" \
+  --output "$WORK/signals.json"
+python -m recipe_lab.cli replay-tool-policies --config "$WORK/parent.yaml" \
+  --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" \
+  --signal-evidence "$WORK/signals.json" --prefixes "$WORK/dev-prefixes.jsonl" \
+  --replay-bin "$WORK/replay-tool-windows" --output "$WORK/tool-evidence.json" \
+  --report "$WORK/tool-report.json"
+python recipe_lab/loop.py --workspace "$WORK" decide \
+  --parent "$PARENT" --fast "$FAST" --signal-evidence "$WORK/tool-evidence.json" \
+  > "$WORK/decision.json"
+python recipe_lab/loop.py --workspace "$WORK" propose --base "$PARENT" \
+  --decision-receipt "$WORK/decision.json" --out "$WORK/child.yaml"
+```
+
+Only propose an executable selection. Respect a measurement request or stop.
+Keep the raw prefix file local. Each line contains the full request at one
+dispatch. Set `request_id` to the signal packet's nonempty `replay_id` when
+available, otherwise use its `request_id`. Use `protocol` equal to `openai`
+(default, Chat Completions) or `anthropic` (Messages).
+
+```json
+{"request_id":"r1","protocol":"openai","request":{"model":"chat","messages":[{"role":"user","content":"Check the result"}]}}
+```
+
+Include every dispatch in each session from sequence 1 in order. The
+parent's committed window provides the session and sequence. If the parent
+has no holds, include an opaque `session` and integer `sequence` on each
+line. Use development data only. Keep separate packets for distinct
+parents. The tree requires exact coverage of its measured scope, including
+any additional baseline prefixes. Supply a fresh packet when the scope
+changes. External edit spaces and legacy comparisons cannot be mixed into
+this search. Ordinary signal packets retain the stateless checks.
+
+The helper commits a separate history per candidate and session. It checks
+the parent decision, model and window diagnostics before releasing evidence.
+The report includes single edits and joint step/exit edits. Integer fields
+use adjacent positive values. A hold also has a disabled value, `0`, which
+removes the entire block. This can expose previously suppressed repeats.
+Removing the trigger instead leaves other triggers intact. Changing one
+shared signal's threshold is skipped when it would affect multiple rules.
+
+For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
+`exits` and the directions of delivery changes. `repeat_on_return` counts
+repetition already visible at handback. `repeat_after_return` counts it
+at the next recorded request in the same instruction, when observed.
+These requests still come from the original execution. Identical model
+sequences share one behavior class for this packet. A new packet can
+separate them. The exploration preview has no measurement history and
+does not authorize a trial. The ledger and allocator govern the next step.
+Only actual graded executions can establish quality and elapsed time.
+
+### Screen development runs
+
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development
 matrix format, with one or more fixed arms. Supply DSH start-to-exit time in

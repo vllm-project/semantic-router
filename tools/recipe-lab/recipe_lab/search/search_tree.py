@@ -24,6 +24,7 @@ from recipe_lab.search import (
     interactions,
     legacy_comparisons,
     parameter_space,
+    tool_policy_search,
 )
 from recipe_lab.search.allocator import MECHANISMS
 
@@ -358,6 +359,9 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
         family = node["family"]
         # Two different boundaries can move the same rows into different lanes.
         group = node["class_id"].rsplit(":", 1)[0] if family == "projection" else family
+        if node.get("source") == "native_tool_replay":
+            # Static two-backend routes are comparable across policy fields.
+            group = "native_tool_replay"
         behavior = node.get("route_digest") or tuple(signature)
         grouped.setdefault((group, behavior), []).append(node)
     for nodes in grouped.values():
@@ -366,6 +370,12 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
         observed = [node for node in nodes if node.get("signature") is not None]
         available = observed or nodes
         declared = [node for node in available if node.get("declared")]
+        if nodes[0].get("source") == "native_tool_replay":
+            # Keep ordered coordinates addressable and prefer a single edit
+            # over a redundant joint one. All other proposals remain aliases.
+            declared = [n for n in available if n["ordered"]] or [
+                n for n in available if n["family"] != "joint"
+            ]
         canonical = min(
             declared or available,
             key=(
@@ -1192,6 +1202,68 @@ def _attach_legacy(
         studies.append(study)
 
 
+def tool_preview(config, packet, *, public, strong, fast):
+    """Preview the allocator without inventing a measurement or a decision receipt."""
+    from recipe_lab.search import allocator  # noqa: PLC0415
+
+    data = Path(config).read_bytes()
+    doc = yaml.safe_load(data)
+    result, classes, families = tool_policy_search.project(
+        doc,
+        packet,
+        public=public,
+        strong=strong,
+        fast=fast,
+        base=digest(data),
+        controls=control_map.load()[0],
+        make_class=_class,
+    )
+    by_id = {node["class_id"]: node for node in classes}
+    report = {
+        "scope": "development_prefixes_only",
+        "rows": result["rows"],
+        "parent": result["parent_diagnostics"]["native_tool_replay"],
+        "candidates": [
+            {
+                "class_id": node["class_id"],
+                "proposal": node["proposal"],
+                "config_sha256": node["config_sha256"],
+                "changed_requests": node["changed_requests"],
+                "directions": node["directions"],
+                "route_digest": node["route_digest"],
+                **node["window_summary"],
+            }
+            for node in classes
+        ],
+    }
+    enough = result["rows"] >= exposure.MIN_EVALUATED_REQUESTS
+    excluded = []
+    if enough:
+        _merge_classes(classes, by_id, families)
+        _prune_zero_behavior(
+            classes, excluded, by_id, evaluated=result["rows"], mismatches=0
+        )
+    for family in families:
+        family["classes"] = [by_id[key] for key in family["classes"] if key in by_id]
+    tree = {
+        "root": {"record_id": "offline-preview", "families": families},
+        "evidence": {
+            "exposure": {**result, "sufficient": enough},
+            "signal_evidence_sha256": result["packet_sha256"],
+        },
+    }
+    selection = allocator.select(tree, {}, {"mode": "EXPLORE"})
+    return {
+        **report,
+        "sufficient": enough,
+        "unchanged": [node["class_id"] for node in excluded],
+        "behaviors": (
+            {node["class_id"]: node["aliases"] for node in classes} if enough else {}
+        ),
+        "exploration_preview": selection["selected"],
+    }
+
+
 def build(
     ledger,
     parent_id,
@@ -1240,6 +1312,12 @@ def build(
     files, declared = space_inputs.resolve(edit_spaces)
     edit_spaces = [raw for _, raw in files]
     scores = None
+    native_tools = tool_policy_search.present(signal_evidence)
+    if native_tools:
+        check(
+            not edit_spaces and not declared["pinned"] and not legacy,
+            "native tool replay cannot be mixed with external spaces or legacy comparisons",
+        )
     if signal_evidence is not None:
         parent_scope = exposure.request_scope(parent)
         scope = exposure.request_scope_many(scoped_measurements[1:])
@@ -1256,7 +1334,21 @@ def build(
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
-    if signal_evidence is not None:
+    if native_tools:
+        result, classes, families = tool_policy_search.project(
+            doc,
+            signal_evidence,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base=parent["config_sha256"],
+            controls=controls,
+            make_class=_class,
+            scope=scope,
+            parent_scope=parent_scope,
+        )
+        excluded = []
+    elif signal_evidence is not None:
         result = exposure.annotate(
             doc,
             space,
@@ -1281,9 +1373,10 @@ def build(
             fast=fast,
         )
     inventory = space["inventory"]
-    classes, excluded, families = _inventory_classes(
-        inventory, strong, fast, {row["name"]: row for row in controls["families"]}
-    )
+    if not native_tools:
+        classes, excluded, families = _inventory_classes(
+            inventory, strong, fast, {row["name"]: row for row in controls["families"]}
+        )
     by_id = {item["class_id"]: item for item in classes}
     excluded_ids = {item["class_id"] for item in excluded}
     ancestry = _ancestry(ledger, parent, fast)
@@ -1368,6 +1461,10 @@ def build(
             continue
         study["reward"] = _reward(summary, parent)
         node = by_id.get(class_id)
+        if node is None and (native_tools or family in ("tool_limit", "tool_policy")):
+            study["unmatched_reason"] = "outside replayed tool-policy space"
+            unmatched.append(study)
+            continue
         if node is None:
             representative = _representative(
                 family, class_id, summary.get("action") or {}
@@ -1396,27 +1493,38 @@ def build(
         node["trials"].append(study)
         studies.append(study)
 
-    proposals = _edit_space_classes(
-        doc,
-        edit_spaces,
-        parent,
-        strong,
-        fast,
-        controls,
-        inventory,
-        by_id,
-        classes,
-        families,
-        automatic=(
-            ()
-            if declared["pinned"]
-            else exposure.automatic_spaces(inventory, parent["config_sha256"], public)
-        ),
+    proposals = (
+        {}
+        if native_tools
+        else _edit_space_classes(
+            doc,
+            edit_spaces,
+            parent,
+            strong,
+            fast,
+            controls,
+            inventory,
+            by_id,
+            classes,
+            families,
+            automatic=(
+                ()
+                if declared["pinned"]
+                else exposure.automatic_spaces(
+                    inventory, parent["config_sha256"], public
+                )
+            ),
+        )
     )
     joint_report = {
         "status": "insufficient_evidence",
         "reason": "no development prefix packet",
     }
+    if native_tools:
+        joint_report = {
+            "status": "native_tool_replay",
+            "evaluated": sum(n["family"] == "joint" for n in classes),
+        }
     if signal_evidence is not None and parent_scope and (proposals or joint_spaces):
         _, packet_rows = exposure.load(
             signal_evidence, expected_config=parent["config_sha256"]

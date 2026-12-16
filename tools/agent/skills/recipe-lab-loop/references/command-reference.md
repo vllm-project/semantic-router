@@ -625,6 +625,16 @@ file to `record --config` and `plan-space --config`.
   records supply the complete Router hold and stale-event stream.
   This audit cannot establish the effect of changing a rule.
 
+- `recipe-lab replay-tool-policies --config PARENT.yaml --public-model MODEL
+  --strong S --fast F --signal-evidence PACKET.json --prefixes DEV.jsonl
+  --replay-bin BIN --output AUGMENTED.json --report REPORT.json`
+  checks the recorded parent and replays each supported static tool policy
+  with its own session state. Build the helper from the same router revision.
+  Supply the augmented packet to `recipe_lab/loop.py` when running `decide`
+  for this development parent.
+  The report previews exploration on fixed prefixes. It provides no measured
+  quality or time savings. Keep request bodies local and exclude frozen tasks.
+
 - `recipe-lab signal-evidence --records REPLAYS.jsonl --output PACKET.json`
   (or `--management-url URL`) normalizes router replay records into one
   deterministic `recipe-lab-signal-evidence-v1` packet: per request the

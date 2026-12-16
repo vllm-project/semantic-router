@@ -1,0 +1,394 @@
+"""Tool policies use complete dispatch histories, never parent hold gates."""
+
+import io
+import json
+import os
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import yaml
+from recipe_lab import loop
+from recipe_lab.actions import native_action, tool_policy
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.search import (
+    allocator,
+    exposure,
+    mode_control,
+    parameter_space,
+    search_state,
+    search_tree,
+)
+from recipe_lab.search import tool_policy_replay as replay
+
+
+def document():
+    signals = [
+        {
+            "name": "again",
+            "feature": {"type": "count", "source": {"type": "repeated_tool_result"}},
+            "predicate": {"gte": 1},
+        },
+        {
+            "name": "deadline",
+            "feature": {"type": "exists", "source": {"type": "tool_timeout"}},
+        },
+    ]
+    leaves = [{"type": "conversation", "name": s["name"]} for s in signals]
+    rules = [
+        {
+            "name": "assist:lane",
+            "priority": 9,
+            "rules": {"operator": "OR", "conditions": leaves},
+            "tool_turn_hold": {"steps": 1, "exit": "progress"},
+            "modelRefs": [{"model": "large"}],
+        },
+        {
+            "name": "other",
+            "priority": 1,
+            "rules": {"operator": "AND", "conditions": []},
+            "modelRefs": [{"model": "small"}],
+        },
+    ]
+    return {
+        "version": "v0.5",
+        "entrypoints": [{"name": "entry", "model_names": ["chat"], "recipe": "r"}],
+        "providers": {"models": [{"name": "small"}, {"name": "large"}]},
+        "recipes": [
+            {"name": "r", "signals": {"conversation": signals}, "decisions": rules}
+        ],
+    }
+
+
+def packet(count=24):
+    return {
+        "schema": exposure.PACKET_SCHEMA,
+        "requests": [
+            {
+                "request_id": f"req-{n}",
+                "decision": "other",
+                "selected_model": "small",
+                "duration_ms": 1,
+            }
+            for n in range(count)
+        ],
+    }
+
+
+class PolicyTest(unittest.TestCase):
+    def setUp(self):
+        self.doc = document()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.config = self.root / "config.yaml"
+        self.config.write_text(
+            yaml.safe_dump(self.doc, sort_keys=False), encoding="utf-8"
+        )
+        self.base = digest(self.config.read_bytes())
+        self.packet = self.root / "signals.json"
+        self.prefixes = self.root / "requests.jsonl"
+        self.candidates = replay.inventory(
+            self.doc, "chat", "large", "small", self.base
+        )
+
+    def apply(self, proposal, value=None):
+        return native_action.apply(
+            self.doc,
+            json.dumps(proposal["space"]).encode(),
+            proposal["value"] if value is None else value,
+            public_model="chat",
+            config_sha256=self.base,
+        )
+
+    def test_fields_are_bound_and_independent(self):
+        keys = {}
+        for sha, item in self.candidates.items():
+            child, edit = self.apply(item["proposal"])
+            self.assertEqual(native_action.config_hash(child), sha)
+            if item["family"] == "joint":
+                steps, exit_edit = edit["components"]
+                self.assertEqual(
+                    (steps["field"], exit_edit["field"]), ("steps", "exit")
+                )
+                self.assertEqual(
+                    child["recipes"][0]["decisions"][0]["tool_turn_hold"],
+                    {"steps": 2, "exit": exit_edit["after"]},
+                )
+                continue
+            keys[edit["field"]] = parameter_space.parameter_key(item["class_id"])
+            if edit["field"] == "steps" and edit["after"] == 0:
+                self.assertNotIn("tool_turn_hold", child["recipes"][0]["decisions"][0])
+                for value in (True, 0.0, -1, 33):
+                    with self.assertRaises(ValueError):
+                        self.apply(item["proposal"], value)
+            if edit["field"] == "trigger":
+                leaves = child["recipes"][0]["decisions"][0]["rules"]["conditions"]
+                self.assertEqual(len(leaves), 1)
+                self.assertNotEqual(leaves[0]["name"], edit["signal"])
+        self.assertNotEqual(keys["steps"], keys["gte"])
+        self.assertEqual(len(set(keys.values())), 4)
+        self.assertEqual(self.doc, document())
+        stale = deepcopy(next(iter(self.candidates.values()))["proposal"])
+        stale["space"]["base_config_sha256"] = "0" * 64
+        with self.assertRaises(ValueError):
+            self.apply(stale)
+
+    def test_shared_threshold_is_not_a_local_edit_and_guards_are_rejected(self):
+        decisions = self.doc["recipes"][0]["decisions"]
+        other = deepcopy(decisions[0])
+        other.update(
+            name="second", priority=5, rules={"type": "conversation", "name": "again"}
+        )
+        decisions.append(other)
+        spaces = list(
+            tool_policy.proposals(self.doc, "chat", "large", "small", self.base)
+        )
+        self.assertFalse(any(s["space"].get("field") == "gte" for s in spaces))
+        remove = next(
+            s
+            for s in spaces
+            if s["space"].get("decision") == "second" and s["value"] == "off"
+        )
+        child, _ = self.apply(remove)
+        self.assertEqual(child["recipes"][0]["decisions"], decisions[:2])
+        decisions[0]["rules"]["operator"] = "AND"
+        with self.assertRaises(ValueError):
+            list(tool_policy.proposals(self.doc, "chat", "large", "small", self.base))
+
+    def test_prefixed_dispatches_must_be_complete_and_match(self):
+        rows = packet(2)["requests"]
+        lines = [
+            {
+                "request_id": r["request_id"],
+                "session": "opaque",
+                "sequence": i + 1,
+                "request": {
+                    "model": "chat",
+                    "messages": [{"role": "user", "content": "local-only"}],
+                },
+            }
+            for i, r in enumerate(rows)
+        ]
+        for records in (
+            lines[:1],
+            lines[::-1],
+            lines[:1] * 2,
+            [{**lines[0], "split": "test"}],
+        ):
+            self.prefixes.write_text(
+                "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
+            )
+            with self.assertRaises(ValueError):
+                replay._send(io.BytesIO(), self.prefixes, rows, "chat", False)
+        route = {"model": "small", "decision": "other", "action": "evaluate"}
+        with self.assertRaisesRegex(ValueError, "window mismatch"):
+            replay._verify_parent(route, rows[0], {"action": "hold"})
+        with self.assertRaisesRegex(ValueError, "delivery mismatch"):
+            replay._verify_parent({**route, "model": "large"}, rows[0], None)
+
+    def fixture(self):
+        # The singles are inert except for two aliases with identical delivery.
+        # Both joint candidates have the same count but different destinations.
+        p = packet()
+        rows = p["requests"]
+
+        def state(i=None):
+            mask = "".join("1" if j == i else "0" for j in range(len(rows)))
+            return {"strong_mask": mask, "strong_calls": mask.count("1")}
+
+        routes = {self.base: state()}
+        for sha, c in self.candidates.items():
+            s = c["proposal"]["space"]
+            if c["family"] == "joint":
+                routes[sha] = state(1 if s["steps"][1]["value"] == "repair" else 2)
+            elif s["field"] == "gte" or s["signal"] == "again":
+                routes[sha] = state(0)
+            else:
+                routes[sha] = state()
+        proof = {
+            "schema": replay.SCHEMA,
+            "split": "dev",
+            "parent": self.base,
+            "public": "chat",
+            "strong": "large",
+            "fast": "small",
+            "routes": routes,
+            "requests_sha256": replay.fingerprint(rows),
+        }
+        p.update(
+            router_config_sha256=self.base,
+            tool_policy_replay={**proof, "sha256": replay.fingerprint(proof)},
+        )
+        self.packet.write_text(json.dumps(p), encoding="utf-8")
+        return p
+
+    def test_preview_and_loop_agree_and_materialize_exactly(self):
+        p = self.fixture()
+        preview = search_tree.tool_preview(
+            self.config, self.packet, public="chat", strong="large", fast="small"
+        )
+        self.assertEqual(len(preview["behaviors"]), 3)
+        self.assertEqual(sorted(map(len, preview["behaviors"].values())), [1, 1, 2])
+        self.assertTrue(preview["unchanged"])
+        parent = {
+            "record_id": "base",
+            "split": "dev",
+            "recipe": "r",
+            "public_model": "chat",
+            "strong_model": "large",
+            "config_sha256": self.base,
+            "cases": {},
+        }
+        ledger = SimpleNamespace(
+            measure=lambda ident: parent, path=self.root / "ledger.jsonl"
+        )
+        scope = {r["request_id"]: "task" for r in p["requests"]}
+        with (
+            patch.object(loop, "verify_evidence"),
+            patch.object(loop, "verify"),
+            patch.object(loop, "history_warnings", return_value=[]),
+            patch.object(loop, "baseline_config", return_value=self.doc),
+            patch.object(loop, "released_assignments", return_value=set()),
+            patch.object(loop, "check_visible"),
+            patch.object(exposure, "request_scope", return_value=scope),
+        ):
+            tree = search_tree.build(
+                ledger, "base", fast="small", signal_evidence=self.packet
+            )
+            search_tree.require_sufficient_evidence(tree)
+            state = search_state.build(tree)
+            mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
+            receipt = allocator.select(tree, state, mode)
+            self.assertEqual(len(receipt["candidates"]), 3)
+            self.assertEqual(preview["exploration_preview"], receipt["selected"])
+            self.assertTrue(
+                all(x["timing_evidence"] == "unpaired" for x in receipt["candidates"])
+            )
+            decision = self.root / "receipt.json"
+            decision.write_text(
+                json.dumps({"schema": "recipe-lab-decide-v1", "receipt": receipt}),
+                encoding="utf-8",
+            )
+            args = SimpleNamespace(
+                base="base",
+                decision_receipt=decision,
+                out=self.root / "child.yaml",
+                upper=None,
+                first_tool_model=None,
+                decision_priority=None,
+                choice_label=None,
+                projection_band=None,
+                semantic_cutoff=None,
+                condition=None,
+                remove_rule_branch=None,
+            )
+            loop.propose(ledger, args)
+            self.assertEqual(
+                digest(args.out.read_bytes()), receipt["selected"]["config_sha256"]
+            )
+            scope["missing"] = "task"
+            with self.assertRaisesRegex(ValueError, "development scope"):
+                search_tree.build(
+                    ledger, "base", fast="small", signal_evidence=self.packet
+                )
+
+    def test_stale_changes_to_packet_or_routes_are_rejected(self):
+        for field in ("requests", "routes"):
+            p = self.fixture()
+            if field == "requests":
+                p["requests"][0]["request_id"] = "different"
+            else:
+                p["tool_policy_replay"]["routes"].pop(self.base)
+            self.packet.write_text(json.dumps(p), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stale"):
+                search_tree.tool_preview(
+                    self.config,
+                    self.packet,
+                    public="chat",
+                    strong="large",
+                    fast="small",
+                )
+
+    def test_reenable_one_trigger_and_leave_siblings_untouched(self):
+        disabled = next(
+            c["proposal"]
+            for c in self.candidates.values()
+            if c["proposal"]["space"].get("signal") == "deadline"
+        )
+        child, _ = self.apply(disabled)
+        base = native_action.config_hash(child)
+        enabled = next(
+            p
+            for p in tool_policy.proposals(child, "chat", "large", "small", base)
+            if p["value"] == "on"
+        )
+        restored, _ = native_action.apply(
+            child,
+            json.dumps(enabled["space"]).encode(),
+            "on",
+            public_model="chat",
+            config_sha256=base,
+        )
+        self.assertEqual(restored, self.doc)
+
+    def test_recompute_equivalence_when_new_evidence_separates_aliases(self):
+        p = self.fixture()
+        proof = p["tool_policy_replay"]
+        p["requests"].append({**p["requests"][0], "request_id": "new-prefix"})
+        proof["requests_sha256"] = replay.fingerprint(p["requests"])
+        for sha, route in proof["routes"].items():
+            candidate = self.candidates.get(sha, {})
+            space = candidate.get("proposal", {}).get("space", {})
+            hit = (
+                space.get("signal") == "again" and space.get("action") == "tool_policy"
+            )
+            route["strong_mask"] += "1" if hit else "0"
+            route["strong_calls"] += int(hit)
+        proof.pop("sha256")
+        proof["sha256"] = replay.fingerprint(proof)
+        self.packet.write_text(json.dumps(p), encoding="utf-8")
+        report = search_tree.tool_preview(
+            self.config, self.packet, public="chat", strong="large", fast="small"
+        )
+        self.assertEqual(len(report["behaviors"]), 4)
+
+    @unittest.skipUnless(
+        os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"), "requires native replay binary"
+    )
+    def test_native_helper_without_parent_hold(self):
+        self.doc["recipes"][0]["decisions"][0].pop("tool_turn_hold")
+        self.config.write_text(yaml.safe_dump(self.doc), encoding="utf-8")
+        p = packet(2)
+        self.packet.write_text(json.dumps(p), encoding="utf-8")
+        with self.prefixes.open("w", encoding="utf-8") as out:
+            for i, r in enumerate(p["requests"]):
+                obj = {
+                    "request_id": r["request_id"],
+                    "sequence": i + 1,
+                    "session": "anonymous",
+                    "request": {
+                        "model": "chat",
+                        "messages": [{"role": "user", "content": "private payload"}],
+                    },
+                }
+                out.write(json.dumps(obj) + "\n")
+        result = replay.replay(
+            self.config,
+            self.packet,
+            self.prefixes,
+            os.environ["RECIPE_LAB_TOOL_REPLAY_BIN"],
+            "chat",
+            "large",
+            "small",
+        )
+        self.assertNotIn("private payload", json.dumps(result))
+        self.assertTrue(
+            all(
+                r["strong_calls"] == 0
+                for r in result["tool_policy_replay"]["routes"].values()
+            )
+        )
