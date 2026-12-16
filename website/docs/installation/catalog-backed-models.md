@@ -231,6 +231,19 @@ Both models use reasoning on every request and default to `max`. Set
 on Chat Completions and as `reasoning.effort` on Responses.
 [Meta reasoning controls](https://dev.meta.ai/docs/reasoning)
 
+## Inkling 2 Mini on DeepInfra
+
+Use `catalog: thinking-machines/inkling-2-mini` with `provider: deepinfra`.
+The Router sends `thinkingmachines/Inkling-2-Mini` to
+[`/v1/openai/chat/completions`](https://deepinfra.com/thinkingmachines/Inkling-2-Mini/api).
+The model accepts text and images (`image_url`) and returns text.
+
+[DeepInfra](https://deepinfra.com/thinkingmachines/Inkling-2-Mini) takes
+`reasoning_effort` at the top level. The default is `high`. For the shortest
+reasoning, set `use_reasoning: true` and `reasoning_effort: none` on the
+decision's model reference. Reasoning stays on at `none`. The other supported
+levels are `low`, `medium`, `high` and `xhigh`.
+
 ## MiniMax M3.1 Flash
 
 `minimax/minimax-m3.1-flash` identifies the

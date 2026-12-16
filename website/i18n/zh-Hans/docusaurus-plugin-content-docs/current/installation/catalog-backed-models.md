@@ -143,6 +143,16 @@ Wonder 处于预览阶段。两个 API 模型 ID 都使用 Meta 的 Standard 服
 Router 在 Chat Completions 请求中发送顶层字段 `reasoning_effort`，在 Responses 请求中发送嵌套字段
 `reasoning.effort`。[Meta 推理文档](https://dev.meta.ai/docs/reasoning)
 
+## 通过 DeepInfra 使用 Inkling 2 Mini
+
+将模型的 `catalog` 设为 `thinking-machines/inkling-2-mini`，将后端的 `provider` 设为 `deepinfra`。
+路由器向 [`/v1/openai/chat/completions`](https://deepinfra.com/thinkingmachines/Inkling-2-Mini/api) 发送请求，模型 ID 为 `thinkingmachines/Inkling-2-Mini`。
+模型支持文本和图片（`image_url`）输入，输出为文本。
+
+[DeepInfra](https://deepinfra.com/thinkingmachines/Inkling-2-Mini) 在请求顶层接收 `reasoning_effort`，默认值为 `high`。
+如需尽量缩短推理过程，请在决策的模型引用中设置 `use_reasoning: true` 和 `reasoning_effort: none`。
+选择 `none` 时推理仍然开启。其他可选档位为 `low`、`medium`、`high` 和 `xhigh`。
+
 ## MiniMax M3.1 Flash
 
 `minimax/minimax-m3.1-flash` 对应采用 MiniMax Community License 的[官方公开权重](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/262ae6830934f3512211081b8a3f16425b93a239)。MiniMax API 与实验性的 vLLM 映射共用该模型卡，两条映射目前均声明支持 Chat Completions。
