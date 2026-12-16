@@ -345,7 +345,8 @@ def preflight(ledger, args):
             )
             or (
                 configurable
-                and set(protocol) - {"baselines", "objectives", "stage_transitions"}
+                and set(protocol)
+                - {"baselines", "objectives", "stage_transitions", "protected_tasks"}
                 == V2_FIELDS
             )
         ),
@@ -359,6 +360,13 @@ def preflight(ledger, args):
             "recipe-lab-search-preflight-v3",
         ),
         "unknown search protocol",
+    )
+    protected = protocol.get("protected_tasks", [])
+    check(
+        isinstance(protected, list)
+        and all(isinstance(task, str) and task.strip() for task in protected)
+        and len(set(protected)) == len(protected),
+        "protected_tasks must list distinct development task names",
     )
     staged = protocol.get("stage_transitions", False)
     check(type(staged) is bool, "stage_transitions must be boolean")
@@ -577,6 +585,10 @@ def preflight(ledger, args):
             else observed
         )
         comparison_source = "target_dev_prefixes"
+        check(
+            set(protected) <= {r["task"] for r in target_tasks.values()},
+            "protected task outside development allocation",
+        )
         missing = ids["dev"] - target_tasks.keys()
         if missing:
             blockers.append("missing_target_development_tasks")
@@ -609,6 +621,7 @@ def preflight(ledger, args):
     return {
         "schema": "recipe-lab-search-preflight-report-v2",
         **({"stage_transitions": True} if staged else {}),
+        **({"protected_tasks": protected} if protected else {}),
         **(
             {
                 "baselines": baselines.resolve(

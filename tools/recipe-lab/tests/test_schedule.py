@@ -705,3 +705,47 @@ class ScheduleTest(unittest.TestCase):
             plan = self.poll()
         verify.assert_called_once()
         self.assertEqual(plan["status"], "run")
+
+
+def test_full_development_cohort_is_covered_before_scoring():
+    from recipe_lab.evidence import schedule
+    from recipe_lab.search import stages
+
+    tasks = ["one", "two", "three"]
+    card = dict(
+        guard_task="one",
+        target_task="two",
+        repeats=2,
+        budget_episodes=12,
+        decisions={"advance": "keep", "revise": "retry", "drop": "stop"},
+        _cohort=dict(tasks=tasks, strict_parents=[], protected=[], staged=True),
+    )
+    report = dict(
+        base_config_sha256="base",
+        candidate_sha256="child",
+        by_task={t: {"changed": int(t == "three"), "observed": 1} for t in tasks},
+    )
+    history = []
+    for _ in range(stages.minimum_trial_episodes(2, len(tasks))):
+        step = schedule.decision(card, report, history)
+        assert step["status"] == "run"
+        slot = step["next"]
+        history.append(
+            dict(
+                slot,
+                valid=True,
+                seconds=1,
+                strict=slot["task"] != "one" or slot["role"] == "baseline",
+            )
+        )
+    assert len(history) == 12
+    assert len({(r["task"], r["role"], r["repeat"]) for r in history}) == 12
+    result = schedule.decision(
+        card,
+        report,
+        history,
+        feedback={
+            "baseline_feedback": {"external": {"status": "insufficient_evidence"}}
+        },
+    )
+    assert result["status"] == "defer" and result["objective_reward"] is None

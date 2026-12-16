@@ -835,6 +835,10 @@ def _study_location(path, card, action, doc, inventory):
 
 
 def _reward(summary, parent):
+    if summary.get("within_noise"):
+        return None
+    if "objective_reward" in summary:
+        return summary["objective_reward"]
     status = summary["decision"]
     if status == "revise":
         return 0.0
@@ -909,13 +913,25 @@ def _reopen_if(card, summary):
 
 def _study(summary, card):
     status = summary["decision"]
-    counted = status in ("advance", "revise", "drop")
+    counted = status in ("advance", "revise", "drop") and not summary.get(
+        "within_noise"
+    )
     cost = summary.get("cost") or {}
     guard = (summary.get("by_task") or {}).get(summary.get("guard_task") or "", {})
     attempts = guard.get("attempts") or []
-    baseline = next((item for item in attempts if item.get("role") == "baseline"), {})
-    candidate = next((item for item in attempts if item.get("role") == "candidate"), {})
-    guard_regressed = bool(baseline.get("strict")) and not bool(candidate.get("strict"))
+    paired = guard.get("paired") or {}
+    if "paired_regressions" in paired:
+        guard_regressed = paired["paired_regressions"] > 0
+    else:
+        valid = {
+            (a.get("repeat", 1), a["role"]): a.get("strict")
+            for a in attempts
+            if a.get("valid", True)
+        }
+        guard_regressed = any(
+            passed and role == "baseline" and valid.get((rep, "candidate")) is False
+            for (rep, role), passed in valid.items()
+        )
     mechanism = card.get("mechanism")
     return {
         "study": summary["study"],
@@ -944,7 +960,12 @@ def _study(summary, card):
         "reward": None,
         "guard_task": summary["guard_task"],
         "target_task": summary["target_task"],
-        "guard_regressed": guard_regressed,
+        "guard_regressed": guard_regressed and "objective_reward" not in summary,
+        **(
+            {"measurement_cases": list(summary["task_controls_sha256"])}
+            if len(summary.get("task_controls_sha256", {})) > 2
+            else {}
+        ),
         "mechanism": mechanism if mechanism in MECHANISMS else None,
         "candidate_sha256": summary["candidate_sha256"],
         "reflection": {

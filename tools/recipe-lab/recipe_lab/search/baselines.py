@@ -257,6 +257,12 @@ def measurement_attempts(row, tasks=None):
     ]
 
 
+def uses_fresh_parent(item, parent_sha):
+    return (
+        item["policy_sha256"] == parent_sha and item["source"]["kind"] != "direct_model"
+    )
+
+
 def development_feedback(
     ledger, baselines, parent, candidate, fresh_parent, candidate_sha256
 ):
@@ -266,10 +272,7 @@ def development_feedback(
     tasks = {a["task"] for a in candidate}
     result = {}
     for key, item in baselines.items():
-        if (
-            item["policy_sha256"] == parent["config_sha256"]
-            and item["source"]["kind"] != "direct_model"
-        ):
+        if uses_fresh_parent(item, parent["config_sha256"]):
             ref = fresh_parent
         else:
             control = ledger.measure(item["measurement"])
@@ -297,8 +300,30 @@ def development_context(
         candidate_sha256,
     )
     result = {"baseline_feedback": feedback}
-    if enrollment.get("stage_selection") == "declared_baselines":
+    if (
+        enrollment.get("cohort_evaluation")
+        or enrollment.get("stage_selection") == "declared_baselines"
+    ):
         result["baseline_acceptance"] = objectives.acceptance(feedback)
+    if (
+        enrollment.get("cohort_evaluation")
+        and enrollment.get("stage_transitions")
+        and result["baseline_acceptance"] == "not_met"
+    ):
+        # A smaller step towards all objectives may seed a later stage. Only
+        # the original fixed thresholds can qualify a policy for freezing.
+        local = {}
+        for key, item in enrollment["baselines"].items():
+            goal = item["objective"]
+            relaxed = {
+                group: [{**rule, "min_improvement": 0} for rule in goal[group]]
+                for group in ("improve_all", "improve_any")
+                if group in goal
+            }
+            local[key] = objectives.assess(
+                {**goal, **relaxed}, fresh_parent, candidate, item["strong_model"]
+            )
+        result["local_feedback"] = local
     return result
 
 
@@ -375,7 +400,9 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
         "controls_sha256": controls,
         "repeats": repeats,
         "rank": (
-            [sum(a["strict"] for a in attempts), -sum(a["seconds"] for a in attempts)]
+            objectives.rank(
+                attempts, feedback if enrollment.get("cohort_evaluation") else None
+            )
             if acceptance == "met"
             else None
         ),
@@ -397,17 +424,41 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
         by_role[item["role"]].append(
             {**item, "controls_sha256": digest(canonical(case["controls"]).encode())}
         )
+    complete = True
+    if enrollment.get("cohort_evaluation"):
+        expected = {
+            (task, rep)
+            for task in enrollment["development_controls"]
+            for rep in range(1, card["repeats"] + 1)
+        }
+        complete = all(
+            {(a["task"], a["repeat"]) for a in rows if a["valid"]} == expected
+            for rows in by_role.values()
+        )
     return {
         "search_study": enrollment["study"],
         "baseline_policies": {
             k: v["policy_sha256"] for k, v in enrollment["baselines"].items()
         },
-        **development_context(
-            ledger,
-            enrollment,
-            parent,
-            by_role["candidate"],
-            by_role["baseline"],
-            candidate_sha256,
+        **(
+            development_context(
+                ledger,
+                enrollment,
+                parent,
+                by_role["candidate"],
+                by_role["baseline"],
+                candidate_sha256,
+            )
+            if complete
+            else {
+                "baseline_feedback": {
+                    k: {
+                        "status": "insufficient_evidence",
+                        "reason": "incomplete development cohort",
+                    }
+                    for k in enrollment["baselines"]
+                },
+                "baseline_acceptance": "insufficient_evidence",
+            }
         ),
     }

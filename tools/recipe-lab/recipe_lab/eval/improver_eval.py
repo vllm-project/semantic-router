@@ -151,7 +151,16 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         invalid += costs["invalid_attempts"]
         valid_seconds += costs["valid_agent_seconds"]
         invalid_seconds += costs["invalid_attempt_wall_seconds"]
-        if outcome["decision"] == "advance":
+        if enrollment.get("cohort_evaluation"):
+            check(
+                outcome["task_controls_sha256"] == enrollment["development_controls"],
+                "trial task cohort differs from enrollment",
+            )
+        if outcome["decision"] == "advance" and (
+            adaptive
+            or not enrollment.get("cohort_evaluation")
+            or outcome["baseline_acceptance"] == "met"
+        ):
             allowed_selection.add(candidate)
         trials.append(candidate)
         card = parse(card_bytes)
@@ -167,10 +176,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 "episode_ceiling": card["budget_episodes"],
                 "parent_config_sha256": parent_sha,
                 **({"stage_sha256": registered["stage_sha256"]} if adaptive else {}),
-                "controls_sha256": {
-                    task: outcome["task_controls_sha256"][task]
-                    for task in (outcome["guard_task"], outcome["target_task"])
-                },
+                "controls_sha256": outcome["task_controls_sha256"],
             }
         )
     check(policy in allowed_selection, "selection lacks an advancing development trial")

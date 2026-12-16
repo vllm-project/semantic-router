@@ -68,6 +68,10 @@ def objective(name, definitions):
                 rule.get("scale", "absolute") in ("absolute", "relative"),
                 "metric scale must be absolute or relative",
             )
+            check(
+                metric != "lost_passes" or rule.get("scale") != "relative",
+                "lost_passes has no relative reference; use an absolute guard or resolved",
+            )
             seen.add(metric)
             bound = rule.get(margin, 0)
             check(
@@ -131,6 +135,12 @@ def assess(goal, reference, candidate, strong, *, same_policy=False):
         return {(r["task"], r["repeat"]): r for r in valid}
 
     left, right = cells(reference), cells(candidate)
+    for rows, unique in ((reference, left), (candidate, right)):
+        if len(unique) != sum(type(r.get("strict")) is bool for r in rows):
+            return {
+                "status": "insufficient_evidence",
+                "reason": "duplicate valid task-repeat cells",
+            }
     if not left or left.keys() != right.keys():
         return {
             "status": "insufficient_evidence",
@@ -194,3 +204,80 @@ def acceptance(results):
     if "insufficient_evidence" in statuses:
         return "insufficient_evidence"
     return "met" if statuses == {"met"} else "not_met"
+
+
+def rank(attempts, feedback=None):
+    """Use a common cohort and denominator for every contender, including the seed."""
+    values = {
+        QUALITY: sum(a.get("strict") is True for a in attempts),
+        "seconds": -math.fsum(a["seconds"] for a in attempts),
+    }
+    # A joint-success subset changes per comparison and cannot rank policies.
+    # Use absolute total time instead. Only mandatory metrics have comparable
+    # values across all qualified candidates.
+    order = []
+    for comparison in (feedback or {}).values():
+        alternatives = comparison.get("improve_any", ())
+        required = comparison.get("improve_all", ())
+        for rule in (*required, *(alternatives if len(alternatives) == 1 else ())):
+            metric = rule["metric"]
+            if metric == JOINT_TIME:
+                metric = "seconds"
+            if metric not in values:
+                values[metric] = -rule["candidate"]
+            order.append(metric)
+    # Keep ties stable even when a JSON writer reorders baseline identifiers.
+    order = [
+        key
+        for key in (QUALITY, "seconds", "amount", "strong_requests", "requests")
+        if key in order
+    ]
+    return [values[key] for key in dict.fromkeys([*order, QUALITY, "seconds"])]
+
+
+def reward(feedback):
+    """Bound credit by the weakest required baseline, using the declared gains."""
+
+    def gain(rule):
+        if not rule["passed"]:
+            return 0.0
+        if rule["metric"] == QUALITY:
+            return 1.0
+        return min(1.0, rule["gain"] / rule["reference"]) if rule["reference"] else 0.0
+
+    gains = []
+    for comparison in feedback.values():
+        gains.extend(gain(r) for r in comparison.get("improve_all", []))
+        if comparison.get("improve_any"):
+            gains.append(max(gain(r) for r in comparison["improve_any"]))
+    return min(gains, default=0.0)
+
+
+def development_result(feedback, *, staged, local, mde_seconds=None):
+    """Keep exploration separate from qualification for the frozen best."""
+    status = acceptance(feedback)
+    if status == "insufficient_evidence":
+        return "defer", "incomplete declared baseline evidence", None
+    if status == "met":
+        gains = [
+            rule
+            for comparison in feedback.values()
+            for group in ("improve_all", "improve_any")
+            for rule in comparison.get(group, ())
+            if rule["passed"]
+        ]
+        if mde_seconds and all(
+            rule["metric"] in ("seconds", JOINT_TIME) and rule["gain"] < mde_seconds
+            for rule in gains
+        ):
+            return "revise", "paired difference within MDE", None
+        return "advance", "declared baseline objectives met", reward(feedback)
+    if staged and local and acceptance(local) == "met":
+        return "advance", "local progress only; fixed objectives not met", 0.0
+    if any(
+        rule["passed"] is False
+        for comparison in feedback.values()
+        for rule in comparison.get("guards", ())
+    ):
+        return "drop", "declared baseline guard failed", -1.0
+    return "revise", "declared improvement not met", 0.0

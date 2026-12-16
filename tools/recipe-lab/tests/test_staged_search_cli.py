@@ -861,3 +861,58 @@ def test_requested_measurement_runs_against_the_exact_candidate_and_cases(
     following = cli(*stage, "--decide")["receipt"]
     expected_modes = {"STOP"} if scored else {"EXPLORE", "EXPLOIT"}
     assert following["mode"] in expected_modes
+
+
+@pytest.mark.parametrize("protect", [False, True])
+def test_development_cohort_can_trade_a_pass_unless_explicitly_protected(
+    trial, protect
+):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    protocol, common, enrollment = enroll(
+        trial,
+        slots=("cohort",),
+        baselines=[
+            {
+                "id": "original",
+                "source": {"kind": "initial_parent"},
+                "objective": "batch",
+            }
+        ],
+        objectives={
+            "batch": {
+                "guards": [{"metric": "resolved"}],
+                "improve_all": [{"metric": "seconds"}],
+            }
+        },
+        protected_tasks=["guard"] if protect else [],
+    )
+    stage = ["search-stage", "--study", STUDY]
+    current = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    card, child, _ = build_card(root, trial, current, evidence, "cohort")
+    step = run_card(
+        trial,
+        card,
+        lambda s: (s["task"] == "guard") == (s["role"] == "baseline"),
+        baselines=["original"],
+    )
+    result = cli("decision-summary", "--card", card)
+    best = cli(*stage)["best"]
+    if protect:
+        assert step["status"] == "drop" and step["spent_episodes"] == 2
+        assert result["explanation_class"] == "guard_regression"
+        assert best == current["best"]
+        return
+    assert step["spent_episodes"] == 4
+    assert step["status"] == result["decision"] == "advance"
+    assert step["baseline_acceptance"] == "met"
+    assert search_tree._reward(result, {}) == step["objective_reward"] > 0
+    assert best["config_sha256"] == evaluation.pin(child)["sha256"]
+    frozen = freeze(
+        root, cli, enrollment, protocol, common, best["config_sha256"], [card]
+    )
+    assert frozen["methods"][METHOD]["policy_sha256"] == best["config_sha256"]

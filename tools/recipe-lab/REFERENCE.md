@@ -1274,17 +1274,35 @@ in the rule and in the charge evidence. Bounds use the metric's units unless
 The built-in goals are `preserve_guards_improve_delivery_or_time` and
 `preserve_quality_reduce_strong_usage`.
 
-Registered schedules report paired feedback against the current parent and
-gaps to the frozen baselines. In newly enrolled v3 staged searches, the
-aggregate `baseline_acceptance` also governs positive search reward and eligibility
-for best policy. A locally advancing challenger may supply the next stage's
-parent even while it misses a fixed objective. New enrollments evaluate the
-measured starting policy against the same objectives. Stage and freeze receipts
-report `selection_status: baseline_qualified` for a qualifying starting policy
-or trial. `best.origin` records which supplied it. Trials must improve on a
-qualified incumbent over comparable development cells to replace it. When
-neither the starting policy nor a trial qualifies, the starting policy is
-retained with `selection_status: initial_parent_fallback`.
+New v3 enrollments compare every allocated development task, including all
+repeats, before scoring a candidate. The card's guard and target name the
+first pair of tasks. The remaining tasks follow in sorted order. Budget for
+two policies per task per repeat. Provide complete prefix and control
+evidence for that cohort at every stage. Older enrollments keep their
+original paired decisions.
+
+For a batch objective, declare a guard on `resolved` and require an
+improvement in `seconds` for each baseline. A gain on one task can then
+offset a loss on another. To protect specific development tasks, set
+`protected_tasks` on the v3 protocol. A paired loss on one of those tasks
+stops the trial. The default parent objective still protects every pass.
+`lost_passes` takes an absolute tolerance. Do not use relative scaling with
+a reference count of zero.
+
+Only a policy meeting every declared objective can earn positive credit
+or displace a qualified incumbent. For resource improvements, credit uses
+fractional savings, taking the best alternative and the weakest required
+gain across baselines. An increase in resolved count earns one unit.
+Among qualified policies, required improvements rank first in the order
+resolved, total seconds, amount, strong requests and requests. Ties use
+resolved count then total seconds. Joint-success times use total seconds
+for ranking since the shared subset can change. Timing changes within
+the card's minimum detectable effect are unscored.
+
+A staged trial can still advance locally by improving on the current
+parent without meeting fixed improvement margins. This earns zero credit
+and cannot qualify the policy for freezing. Stage and freeze receipts
+distinguish `baseline_qualified` from `initial_parent_fallback`.
 A fixed development measurement covers its own
 tasks and one repeat; uncovered cells produce `insufficient_evidence`. For a
 ledger comparison supply `loop compare --search-study STUDY` to bind this
@@ -1392,9 +1410,7 @@ its signature's prefix measurement. A structural signature must also use the
 stage's pinned signal packet. Re-running the same transition returns its
 recorded stage. New prefix episodes count toward the same development budget.
 Prefix episodes already paid for in the enrolled trials count once.
-The paired guard, target, controls and repeats stay fixed. Among candidates
-that passed the development gate, the best on that cohort is selected by
-strict successes, then by summed candidate task seconds.
+The development cohort, controls and repeats stay fixed across stages.
 
 `search-stage --study tune` shows the active parent, verified best, open
 slots and remaining budget. To resume from an ancestor, add
@@ -1402,8 +1418,7 @@ slots and remaining budget. To resume from an ancestor, add
 best and all consumed slots and episodes. Freeze the best policy for the
 independent holdout with the same `search-freeze` entry point.
 
-A new staged trial needs four episodes per repeat (both policies on the
-guard and target). If the balance falls below that minimum, `--decide`
+A new staged trial needs two episodes per task per repeat. If the balance falls below that minimum, `--decide`
 returns `budget_exhausted` with the unused balance. With no eligible edit
 or completed improvement, freeze the initial policy for holdout. A study
 with no started trials can do this before opening a stage.

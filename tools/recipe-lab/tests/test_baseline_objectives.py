@@ -295,3 +295,59 @@ def test_invalid_baseline_lists_rejected(declaration):
             set(),
             set(),
         )
+
+
+def test_resource_only_goal_drives_reward_and_order_when_time_is_tied():
+    def rows(models):
+        raw = "\n".join(
+            json.dumps(
+                {
+                    "request_id": str(i),
+                    "response_headers": {"x-vsr-selected-model": model},
+                }
+            )
+            for i, model in enumerate(models)
+        )
+        return [episode(usage=execution_usage.receipt(native=raw.encode()))]
+
+    goal = objectives.objective(
+        "preserve_quality_reduce_strong_usage", objectives.BUILTINS
+    )
+    base = rows(["strong"] * 4)
+    candidate = rows(["strong", "fast"] * 2)
+    feedback = {"reference": objectives.assess(goal, base, candidate, "strong")}
+    status, _, reward = objectives.development_result(feedback, staged=True, local=None)
+    assert status == "advance" and reward == 0.5
+    assert objectives.rank(candidate, feedback) == [-2, 1, -100]
+
+
+def test_cohort_charges_failed_attempts_and_rejects_ambiguous_evidence():
+    goals = {
+        "total": {
+            "guards": [{"metric": "resolved"}],
+            "improve_all": [{"metric": "seconds"}],
+        }
+    }
+    goal = objectives.objective("total", goals)
+    base = [episode(50), episode(150, False, task="second")]
+    for passed, failed, expected in ((60, 20, "advance"), (40, 180, "revise")):
+        child = [episode(passed), episode(failed, False, task="second")]
+        feedback = {"parent": objectives.assess(goal, base, child, "strong")}
+        assert (
+            objectives.development_result(feedback, staged=False, local=None)[0]
+            == expected
+        )
+    assert (
+        objectives.assess(goal, base, child + child, "strong")["status"]
+        == "insufficient_evidence"
+    )
+    with pytest.raises(ValueError, match="no relative reference"):
+        objectives.objective(
+            "bad",
+            {
+                "bad": dict(
+                    goals["total"],
+                    guards=[{"metric": "lost_passes", "scale": "relative"}],
+                )
+            },
+        )

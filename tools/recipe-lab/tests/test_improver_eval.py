@@ -624,7 +624,11 @@ class ImproverEvalTest(unittest.TestCase):
                 self.assertEqual(set(result["baseline_policies"]), expected)
                 while result["status"] == "run":
                     result = trial.poll(trial.fresh_run(result["next"]))
-                self.assertEqual(result["status"], "advance")
+                qualified = variant == "default"
+                self.assertEqual(result["status"], "advance" if qualified else "revise")
+                self.assertEqual(
+                    result["baseline_acceptance"], "met" if qualified else "not_met"
+                )
                 self.assertEqual(set(result["baseline_feedback"]), expected)
                 summary = self.cli("decision-summary", "--card", trial.card)
                 self.assertEqual(
@@ -667,6 +671,12 @@ class ImproverEvalTest(unittest.TestCase):
                 "holdout_repeats": 1,
             },
         )
+        if not qualified:
+            self.invalid("search-freeze", *common, "--selections", choices)
+            chosen["tree_guided"]["policy_sha256"] = self.trial.report[
+                "base_config_sha256"
+            ]
+            fixtures.put(choices, dict(fixtures.get(choices), methods=chosen))
         frozen = self.cli("search-freeze", *common, "--selections", choices)
         self.assertEqual(set(frozen["controls"]), expected)
         self.assertEqual(
@@ -683,7 +693,7 @@ class ImproverEvalTest(unittest.TestCase):
             set(report["acceptance"]["tree_guided"]["by_baseline"]), expected
         )
         if variant in ("single", "three"):
-            repeated = report["acceptance"]["tree_guided"]["by_baseline"]["production"]
+            repeated = summary["baseline_feedback"]["production"]
             self.assertEqual(
                 (repeated["status"], repeated["reason"]), ("not_met", "same_policy")
             )

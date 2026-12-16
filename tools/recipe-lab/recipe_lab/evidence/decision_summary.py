@@ -18,6 +18,7 @@ from recipe_lab.evidence.schedule import (
     parse,
     protocol,
     replay_attempts,
+    trial_tasks,
 )
 
 
@@ -196,6 +197,7 @@ REOPEN = {
     "no observed target predicate change": "Collect a relevant development prefix or test a different action.",
     "insufficient target prefix coverage": "Supply verifiable target request evidence for the unknown predicate values.",
     "episode budget exhausted before complete pairs": "Register more budget for the missing pairs.",
+    "incomplete declared baseline evidence": "Collect comparable evidence for all declared objectives.",
     "the fresh guard baseline did not reproduce": "Reproduce guard baseline success before retesting the edit.",
     "opposite paired quality outcomes at equal pass counts": "Repeat the affected tasks before using latency to advance the candidate.",
     "paired strict regression within repeats": "Repeat the affected task pairs before using an aggregate pass or latency gain.",
@@ -206,6 +208,17 @@ def explanation_class(summary):
     """Map one completed decision to the coarse explanation used by case cards."""
     status, reason = summary.get("decision"), summary.get("reason") or ""
     if status == "drop":
+        task = summary.get("regressed_task")
+        if task:
+            return (
+                "guard_regression"
+                if task == summary.get("guard_task")
+                else (
+                    "target_regression"
+                    if task == summary.get("target_task")
+                    else "task_regression"
+                )
+            )
         if "guard" in reason:
             return "guard_regression"
         if "target" in reason:
@@ -215,6 +228,7 @@ def explanation_class(summary):
             ("no observed target predicate change", "no_observed_change"),
             ("insufficient target prefix coverage", "missing_prefix_evidence"),
             ("episode budget exhausted", "budget_exhausted"),
+            ("the fresh guard baseline", "guard_not_reproduced"),
             ("fresh guard baseline", "guard_not_reproduced"),
             ("opposite paired quality outcomes", "unstable_pairs"),
         ):
@@ -236,7 +250,7 @@ def summarize(ledger, card_path):
         )
     card, card_hash, signature, parent = protocol(ledger, card_path)
     check(card_hash == digest(raw_card), "experiment card changed during readback")
-    tasks = (card["guard_task"], card["target_task"])
+    tasks = trial_tasks(card)
     result = {
         "schema": "recipe-lab-decision-summary-v1",
         "study": study,
@@ -309,8 +323,13 @@ def summarize(ledger, card_path):
             card,
             signature,
             history,
+            feedback=result,
             legacy_prefix_reason="prefix_diagnostics_version" not in state,
         )
+        if "regressed_task" in plan:
+            result["regressed_task"] = plan["regressed_task"]
+        if "objective_reward" in plan:
+            result["objective_reward"] = plan["objective_reward"]
         if "target_prefix_coverage" in plan:
             result["target_prefix_coverage"] = plan["target_prefix_coverage"]
         status = plan["status"]

@@ -63,6 +63,12 @@ def _receipt_class_rows(receipt):
     return rows
 
 
+def trial_tasks(card):
+    if "_cohort" in card:
+        return card["_cohort"]["tasks"]
+    return (card["guard_task"], card["target_task"])
+
+
 def _v3_checks(card):
     """Validate the PR14 additions without changing v2 semantics.
 
@@ -174,7 +180,7 @@ def _v3_checks(card):
                 and target.get("candidate_sha256") == node_sha
                 and set(target.get("cases") or ())
                 == set(measurement["cases"])
-                == {card.get("guard_task"), card.get("target_task")},
+                == set(trial_tasks(card)),
                 "MEASURE card must repeat the requested candidate and paired cases",
             )
     fallback = card.get("fallback")
@@ -218,8 +224,9 @@ def validated_plan(ledger, card, plan, candidate_path):
     check_candidate_matches_node(card, candidate_path)
     sources = verified["prefix_evidence"][step["candidate"]]
     by_task, cases = {}, {}
-    for task in (guard, target):
+    for task in trial_tasks(card):
         rows = [r for r in sources if r["task"] == task]
+        check(rows, "missing planned development task")
         # The planner has verified all repeats for this task used identical controls.
         cases[task] = ledger.measure(rows[0]["measurement"])["cases"][task]
         by_task[task] = {
@@ -297,6 +304,10 @@ def _protocol(ledger, path):
         "unknown experiment card schema",
     )
     component(card["study"])
+    from recipe_lab.search.search_accounting import bind_cohort  # noqa: PLC0415
+
+    if ledger is not None:
+        card = bind_cohort(ledger, card)
     check(
         type(card["budget_episodes"]) is int and card["budget_episodes"] >= 0,
         "budget_episodes must be a nonnegative whole number",
@@ -327,57 +338,26 @@ def _protocol(ledger, path):
     if card["schema"] == "recipe-lab-schedule-v3":
         _v3_checks(card)
         check_candidate_matches_node(card, path.parent / card["candidate"])
-    if report.get("schema") == "recipe-lab-edit-signature-v1":
+    structural = report.get("schema") == "recipe-lab-edit-signature-v1"
+    if structural:
         check(meaningful(card.get("space")), "structural card needs space")
         check(
             meaningful(card.get("signal_evidence")),
             "structural card needs signal_evidence",
         )
-        releases = []
-        for ref in report.get("release_cards", []):
-            release = Path(ref["file"])
-            check(
-                digest(release.read_bytes()) == sha(ref["sha256"]),
-                "development release card changed",
-            )
-            releases.append(release)
-        actual = signature(
-            ledger,
-            SimpleNamespace(
-                base=card["based_on"],
-                prefixes=report["prefixes"],
-                candidate=path.parent / card["candidate"],
-                space=path.parent / card["space"],
-                upper=None,
-                value=str(report["value"]),
-                signal_evidence=path.parent / card["signal_evidence"],
-                fast=report["fast"],
-                schedule_card=releases,
-            ),
-        )
-        check(
-            same_receipt(actual, report),
-            "signature differs from verified development evidence",
-        )
-        parent = ledger.measure(card["based_on"])
-        target, guard = card["target_task"], card["guard_task"]
-        check(
-            target != guard and {target, guard} <= set(report["by_task"]),
-            "need distinct development target and guard",
-        )
-        check(
-            parent["cases"][guard]["correct"] is True,
-            "the guard needs a baseline strict success",
-        )
-        return card, digest(raw), report, parent
     staged_window = (
         card["schema"] == "recipe-lab-schedule-v3"
         and card.get("search_stage_sha256") is not None
         and report.get("schema") == "recipe-lab-window-signature-v1"
     )
-    if not staged_window and card["schema"] in (
-        "recipe-lab-schedule-v2",
-        "recipe-lab-schedule-v3",
+    if (
+        not structural
+        and not staged_window
+        and card["schema"]
+        in (
+            "recipe-lab-schedule-v2",
+            "recipe-lab-schedule-v3",
+        )
     ):
         report, parent = validated_plan(
             ledger, card, report, path.parent / card["candidate"]
@@ -398,7 +378,12 @@ def _protocol(ledger, path):
             prefixes=report["prefixes"],
             candidate=path.parent / card["candidate"],
             space=path.parent / card["space"],
-            upper=report["action"]["after_upper"],
+            upper=None if structural else report["action"]["after_upper"],
+            value=str(report["value"]) if structural else None,
+            signal_evidence=(
+                path.parent / card["signal_evidence"] if structural else None
+            ),
+            fast=report["fast"] if structural else None,
             schedule_card=releases,
         ),
     )
@@ -409,11 +394,16 @@ def _protocol(ledger, path):
     parent = ledger.measure(card["based_on"])
     target, guard = card["target_task"], card["guard_task"]
     check(
-        target != guard and {target, guard} <= set(report["by_task"]),
+        target != guard
+        and set(trial_tasks(card)) <= report["by_task"].keys() & parent["cases"].keys(),
         "need distinct development target and guard",
     )
     check(
-        parent["cases"][guard]["correct"] is True,
+        (
+            "_cohort" in card
+            and report["base_config_sha256"] not in card["_cohort"]["strict_parents"]
+        )
+        or parent["cases"][guard]["correct"] is True,
         "the guard needs a baseline strict success",
     )
     if staged_window:
@@ -752,7 +742,12 @@ def collect(ledger, attempt, parent, report):
     }
 
 
-def decision(card, report, history, *, legacy_prefix_reason=False):
+def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None):
+    from recipe_lab.search import objectives  # noqa: PLC0415
+
+    cohort = card.get("_cohort")
+    tasks = trial_tasks(card)
+    strict = not cohort or report["base_config_sha256"] in cohort["strict_parents"]
     cases = {}
     for item in history:
         if item["valid"]:
@@ -769,6 +764,12 @@ def decision(card, report, history, *, legacy_prefix_reason=False):
         ),
     }
     target_prefix = report["by_task"][target]
+    if cohort:
+        prefixes = [report["by_task"][task] for task in tasks]
+        target_prefix = {
+            key: sum(p.get(key, 0) for p in prefixes)
+            for key in ("changed", "unknown", "observed")
+        }
     if not target_prefix["changed"]:
         if not legacy_prefix_reason and (
             target_prefix.get("unknown", 0) > 0 or target_prefix.get("observed") == 0
@@ -795,11 +796,11 @@ def decision(card, report, history, *, legacy_prefix_reason=False):
             "joint_successes": 0,
             "joint_seconds_saved": 0.0,
         }
-        for task in (guard, target)
+        for task in tasks
     }
     result["paired_by_task"] = stats
     for rep in range(1, card["repeats"] + 1):
-        for task_idx, task in enumerate((guard, target)):
+        for task_idx, task in enumerate(tasks):
             roles = (
                 ("baseline", "candidate")
                 if (rep + task_idx) % 2
@@ -840,41 +841,60 @@ def decision(card, report, history, *, legacy_prefix_reason=False):
                 stat["joint_seconds_saved"] += (
                     baseline["seconds"] - candidate["seconds"]
                 )
-            if rep == card["repeats"] and (
-                stat["candidate_passes"] < stat["baseline_passes"]
+            protected = cohort and task in cohort["protected"]
+            if (protected and stat["paired_regressions"]) or (
+                strict
+                and rep == card["repeats"]
+                and (stat["candidate_passes"] < stat["baseline_passes"])
             ):
                 return {
                     **result,
                     "status": "drop",
                     "reason": f"strict regression on {task}",
+                    "regressed_task": task,
                     "consequence": card["decisions"]["drop"],
                 }
     gains = sum(s["candidate_passes"] - s["baseline_passes"] for s in stats.values())
-    if stats[guard]["baseline_passes"] == 0:
+    if strict and stats[guard]["baseline_passes"] == 0:
         return {
             **result,
             "status": "defer",
             "reason": "the fresh guard baseline did not reproduce",
         }
     regressions = [task for task, stat in stats.items() if stat["paired_regressions"]]
-    if regressions:
+    if strict and regressions:
         return {
             **result,
             "status": "defer",
             "reason": "paired strict regression within repeats",
             "repeat_tasks": regressions,
         }
-    unstable = [
-        task
-        for task, stat in stats.items()
-        if stat["baseline_passes"] == stat["candidate_passes"] > stat["joint_successes"]
-    ]
-    if unstable:
+    if cohort:
+        # A partial replay only needs the next slot. A complete observation
+        # always uses the very same baseline report as decision-summary.
+        if not feedback:
+            return {**result, "status": "defer", "reason": "missing cohort assessment"}
+        status, reason, reward = objectives.development_result(
+            feedback["baseline_feedback"],
+            staged=cohort["staged"],
+            local=feedback.get("local_feedback"),
+            mde_seconds=card.get("mde_seconds"),
+        )
         return {
             **result,
-            "status": "defer",
-            "reason": "opposite paired quality outcomes at equal pass counts",
-            "repeat_tasks": unstable,
+            "status": status,
+            "reason": reason,
+            "objective_reward": reward,
+            **(
+                {"within_noise": True}
+                if reason == "paired difference within MDE"
+                else {}
+            ),
+            **(
+                {"consequence": card["decisions"][status]}
+                if status in card["decisions"]
+                else {}
+            ),
         }
     saved = math.fsum(s["joint_seconds_saved"] for s in stats.values())
     mde = card.get("mde_seconds")
@@ -907,8 +927,8 @@ def decision(card, report, history, *, legacy_prefix_reason=False):
     return result
 
 
-def assigned_plan(card, report, history, enrollment, *, legacy_prefix_reason=False):
-    plan = decision(card, report, history, legacy_prefix_reason=legacy_prefix_reason)
+def assigned_plan(card, report, history, enrollment, **options):
+    plan = decision(card, report, history, **options)
     if plan["status"] == "run":
         slot = plan["next"]
         slot["assignment_id"] = digest(
@@ -967,7 +987,7 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
     physical = {}
     for attempt, old in inputs:
         check(
-            attempt["task"] in (card["target_task"], card["guard_task"]),
+            attempt["task"] in trial_tasks(card),
             "task outside development card",
         )
         item = collect(ledger, attempt, parent, report)
@@ -1007,7 +1027,7 @@ def trial_stage(card, report, parent, *, episode_cap):
         "target_task": target,
         "controls_sha256": {
             task: digest(canonical(parent["cases"][task]["controls"]).encode())
-            for task in (guard, target)
+            for task in trial_tasks(card)
         },
         "repeats": card["repeats"],
         "episode_cap": episode_cap,
@@ -1082,11 +1102,15 @@ def schedule(ledger, args):
                 "search enrollment differs from scheduled study",
             )
         replay = replay_attempts(ledger, card, report, parent, state, args.attempt)
+        context = schedule_context(
+            ledger, card, parent, replay, report["candidate_sha256"]
+        )
         plan = assigned_plan(
             card,
             report,
             replay,
             state["enrollment"],
+            feedback=context,
             legacy_prefix_reason="prefix_diagnostics_version" not in state,
         )
         if enroll or len(replay) != len(history):
@@ -1101,9 +1125,6 @@ def schedule(ledger, args):
                 os.replace(staging, path)
             finally:
                 staging.unlink(missing_ok=True)
-        context = schedule_context(
-            ledger, card, parent, replay, report["candidate_sha256"]
-        )
         after_trial(
             ledger,
             card["study"],
@@ -1112,6 +1133,7 @@ def schedule(ledger, args):
             plan["spent_episodes"],
             history=replay,
             baseline_acceptance=context.get("baseline_acceptance"),
+            feedback=context.get("baseline_feedback"),
         )
         return {
             "study": card["study"],

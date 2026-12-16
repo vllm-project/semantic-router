@@ -261,7 +261,14 @@ def status(folder, enrollment, events):
         "remaining_trials": len(enrollment["methods"]["tree_guided"])
         - len(closed)
         - len(open_slots),
-        "minimum_trial_episodes": minimum_trial_episodes(repeats),
+        "minimum_trial_episodes": minimum_trial_episodes(
+            repeats,
+            (
+                len(enrollment["development_controls"])
+                if enrollment.get("cohort_evaluation")
+                else 2
+            ),
+        ),
         "trial_episodes": spent,
         "prefix_episodes": prefix_cost(events),
         "remaining_episodes": enrollment["budget"]["episodes"]
@@ -623,9 +630,9 @@ def check_signature_scope(stage, report):
             )
 
 
-def minimum_trial_episodes(repeats):
-    """Each repeat measures both policies on the guard and target."""
-    return 4 * repeats
+def minimum_trial_episodes(repeats, tasks=2):
+    """Each repeat measures both policies on every allocated task."""
+    return 2 * tasks * repeats
 
 
 def freeze_method(folder, enrollment, policy):

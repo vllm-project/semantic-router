@@ -6,7 +6,7 @@ from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, component, digest
 from recipe_lab.evidence.schedule import canonical, parse
-from recipe_lab.search import baselines, search_protocol
+from recipe_lab.search import baselines, objectives, search_protocol
 
 
 def io():
@@ -102,6 +102,11 @@ def enroll(ledger, args):
         **(
             {
                 "baselines": report["baselines"],
+                **(
+                    {"protected_tasks": report["protected_tasks"]}
+                    if "protected_tasks" in report
+                    else {}
+                ),
                 "initial_parent_sha256": ledger.measure(report["based_on"])[
                     "config_sha256"
                 ],
@@ -155,7 +160,13 @@ def enroll(ledger, args):
                 {
                     k: v
                     for k, v in existing.items()
-                    if k not in {"enrollment", "stage_selection", "initial_assessment"}
+                    if k
+                    not in {
+                        "enrollment",
+                        "stage_selection",
+                        "initial_assessment",
+                        "cohort_evaluation",
+                    }
                 }
                 == identity,
                 "search already enrolled",
@@ -177,6 +188,8 @@ def enroll(ledger, args):
         folder.mkdir(exist_ok=True)
         result = dict(identity, enrollment=secrets.token_hex(32))
         # Pin selection semantics at first enrollment so old closed trials can replay.
+        if "baselines" in identity:
+            result["cohort_evaluation"] = True
         if "stage_transitions" in identity and "baselines" in identity:
             result["stage_selection"] = "declared_baselines"
             result["initial_assessment"] = _initial_assessment(ledger, result, report)
@@ -192,6 +205,13 @@ def load_enrollment(ledger, report):
         enrollment["preflight_sha256"] == digest(canonical(report).encode()),
         "enrolled search preflight changed",
     )
+    if enrollment.get("cohort_evaluation"):
+        check(
+            enrollment["baselines"] == report["baselines"]
+            and enrollment.get("protected_tasks", [])
+            == report.get("protected_tasks", []),
+            "enrolled baseline objective or protected tasks changed",
+        )
     if "initial_assessment" in enrollment:
         check(
             enrollment["initial_assessment"]
@@ -218,6 +238,38 @@ def lookup_trial(root, study):
             if study in slots:
                 return path.parent, enrollment, method, slots
     return None
+
+
+def bind_cohort(ledger, card):
+    """Only a registered trial may change the legacy two-task scheduling contract."""
+    check("_cohort" not in card, "cohort is derived from enrollment")
+    match = lookup_trial(enrollment_root(ledger), card["study"])
+    if not match or not match[1].get("cohort_evaluation"):
+        return card
+    enrollment = match[1]
+    anchors = (card["guard_task"], card["target_task"])
+    tasks = set(enrollment["development_controls"])
+    check(
+        anchors[0] != anchors[1] and set(anchors) <= tasks,
+        "invalid development anchors",
+    )
+    return dict(
+        card,
+        _cohort={
+            "tasks": [*anchors, *sorted(tasks.difference(anchors))],
+            "protected": enrollment.get("protected_tasks", []),
+            "staged": "stage_transitions" in enrollment,
+            "strict_parents": [
+                item["policy_sha256"]
+                for item in enrollment["baselines"].values()
+                if item["source"]["kind"] != "direct_model"
+                and any(
+                    rule["metric"] == "lost_passes" and not rule["tolerance"]
+                    for rule in item["objective"]["guards"]
+                )
+            ],
+        },
+    )
 
 
 def scoped_budget(card, registration):
@@ -368,12 +420,35 @@ def before_trial(
             )
             remaining -= past["spent_episodes"]
         check(remaining >= 0, "previous trials exceeded the enrolled episode budget")
-        if adaptive:
-            required = stages.minimum_trial_episodes(stage["repeats"])
+        if adaptive or enrollment.get("cohort_evaluation"):
+            controls = stage["controls_sha256"]
+            required = stages.minimum_trial_episodes(stage["repeats"], len(controls))
             check(
                 min(remaining, stage["episode_cap"]) >= required,
-                f"staged trial needs at least {required} episodes for its paired repeats",
+                f"trial needs at least {required} episodes for its paired repeats",
             )
+        if enrollment.get("cohort_evaluation"):
+            parent_sha = (
+                selected["parent"]["config_sha256"]
+                if adaptive
+                else stage["parent_config_sha256"]
+            )
+            check(
+                controls == enrollment["development_controls"],
+                "trial must cover all enrolled development tasks and controls",
+            )
+            for ref in enrollment["baselines"].values():
+                if baselines.uses_fresh_parent(ref, parent_sha):
+                    continue
+                check(
+                    stage["repeats"] == 1,
+                    "fixed development measurements cover only one repeat",
+                )
+                check(
+                    controls.items() <= ref["task_controls_sha256"].items(),
+                    "fixed baseline lacks comparable development tasks",
+                )
+        if adaptive:
             decision = stages.decide(ledger, folder, enrollment, events)
             check(
                 decision.get("receipt") == binding[3],
@@ -399,7 +474,15 @@ def before_trial(
 
 
 def after_trial(
-    ledger, study, card_hash, status, spent, *, history=(), baseline_acceptance=None
+    ledger,
+    study,
+    card_hash,
+    status,
+    spent,
+    *,
+    history=(),
+    baseline_acceptance=None,
+    feedback=None,
 ):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
@@ -420,7 +503,10 @@ def after_trial(
             closed = folder / (study + ".closed.json")
             receipt = dict(start, status=status, spent_episodes=spent)
             ranked = True
-            if enrollment.get("stage_selection") == "declared_baselines":
+            if (
+                enrollment.get("cohort_evaluation")
+                or enrollment.get("stage_selection") == "declared_baselines"
+            ):
                 check(
                     baseline_acceptance in ("met", "not_met", "insufficient_evidence"),
                     "missing development baseline assessment",
@@ -435,10 +521,9 @@ def after_trial(
                     if "baseline_acceptance" in receipt
                     else cases
                 )
-                receipt["rank"] = [
-                    sum(a["strict"] for a in cases),
-                    -sum(a["seconds"] for a in timed),
-                ]
+                receipt["rank"] = objectives.rank(
+                    timed, feedback if enrollment.get("cohort_evaluation") else None
+                )
             if closed.exists():
                 check(parse(closed.read_bytes()) == receipt, "closed trial changed")
             else:
