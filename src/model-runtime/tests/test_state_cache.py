@@ -227,7 +227,7 @@ def test_state_cache_enforces_bytes_and_is_empty_after_reload(tmp_path):
         stats = model.receipt()["state_cache"]
         assert stats == {"entries": 1, "bytes": entry_bytes, "hits": 0, "misses": 3}
         # An oversized snapshot can serve this call without evicting the retained one.
-        large = BranchBatch([tokens + [7]], [[5, 6]], [0])
+        large = BranchBatch([[*tokens, 7]], [[5, 6]], [0])
         model.branch(large)
         model.branch(a)
         assert model.receipt()["state_cache"] == {

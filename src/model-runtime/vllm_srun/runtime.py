@@ -712,9 +712,9 @@ class ServedModel:
                 for key in placement.accelerator.golden_references(placement.device)
             ),
             self.golden_dtype or self.dtype,
-            verify_cache=model.engine_model.verify_state_cache
-            if verify_cache
-            else None,
+            verify_cache=(
+                model.engine_model.verify_state_cache if verify_cache else None
+            ),
         )
         if self.dtype != "auto" and self.health.golden.status == "unverified":
             self.health.golden = replace(
