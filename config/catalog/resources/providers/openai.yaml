@@ -35,6 +35,46 @@ conformance:
 # no write price, a write is priced as input. Long context is over 272K input
 # tokens.
 models:
+- catalog: openai/gpt-6.3-astra
+  relationship: first_party
+  id: gpt-6.3-astra
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  reasoning_modes: [enabled]
+  reasoning_efforts: [low, medium, high, xhigh, max]
+  pricing:
+    currency: USD
+    prompt_per_1m: 8.0
+    cached_input_per_1m: 0.4
+    cache_write_per_1m: 10.0
+    completion_per_1m: 40.0
+  restrictions:
+    tools_protocols:
+    - openai/responses@1
+    long_context_pricing:
+      input_threshold_tokens: 272000
+      prompt_multiplier: 2.0
+      cached_input_multiplier: 2.0
+      cache_write_multiplier: 2.0
+      completion_multiplier: 1.5
+    unsupported_request_fields:
+      openai/chat-completions@1:
+      - temperature
+      - top_p
+      - top_logprobs
+      - logprobs
+      openai/responses@1:
+      - temperature
+      - top_p
+      - top_logprobs
+    unsupported_include_values:
+    - message.output_text.logprobs
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-13
+    source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
 - catalog: openai/gpt-6.2-astra
   relationship: first_party
   id: gpt-6.2-astra

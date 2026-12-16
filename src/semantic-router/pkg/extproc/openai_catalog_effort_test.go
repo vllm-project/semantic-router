@@ -10,9 +10,9 @@ import (
 )
 
 func TestOpenAICatalogEffortBoundaries(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"} {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"} {
 		for _, format := range []string{config.APIFormatChatCompletions, config.APIFormatResponses} {
-			for _, effort := range []string{"none", "minimal", "low", "max"} {
+			for _, effort := range []string{"none", "minimal", "low", "xhigh", "max"} {
 				t.Run(model+"/"+format+"/"+effort, func(t *testing.T) {
 					checkOpenAICatalogEffort(t, model, format, effort)
 				})
