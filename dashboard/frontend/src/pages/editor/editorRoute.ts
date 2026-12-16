@@ -14,9 +14,11 @@ export function astModelToInput(model: ASTModelRef): RouteModelInput {
     reasoning: model.reasoning,
     effort: model.effort,
     mode: model.mode,
+    reasoningDescription: model.reasoningDescription,
     lora: model.lora,
     paramSize: model.paramSize,
     weight: model.weight,
+    rung: model.rung,
     reasoningFamily: model.reasoningFamily,
   }
 }
@@ -56,8 +58,12 @@ export function routeDslPreview(
       const attrs: string[] = []
       if (model.reasoning) attrs.push('reasoning = true')
       if (model.effort) attrs.push(`effort = ${quoteDSLString(model.effort)}`)
+      if (model.reasoningDescription) {
+        attrs.push(`reasoning_description = ${quoteDSLString(model.reasoningDescription)}`)
+      }
       if (model.paramSize) attrs.push(`param_size = ${quoteDSLString(model.paramSize)}`)
       if (model.weight !== undefined) attrs.push(`weight = ${model.weight}`)
+      if (model.rung !== undefined) attrs.push(`rung = ${model.rung}`)
       return `${quoteDSLString(model.model)}${attrs.length ? ` (${attrs.join(', ')})` : ''}`
     })
   if (refs.length) lines.push('', `  MODEL ${refs.join(',\n        ')}`)
