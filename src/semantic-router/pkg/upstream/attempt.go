@@ -126,6 +126,7 @@ func (c *call) respond(r *run, resp *http.Response, head []byte) *Response {
 		StatusCode:   resp.StatusCode,
 		Header:       resp.Header,
 		Body:         body,
+		BodyEmpty:    resp.ContentLength == 0 || resp.Body == http.NoBody,
 		Trailer:      resp.Trailer,
 		Cluster:      c.cluster.spec.Name,
 		DefaultRoute: c.defaultRoute,

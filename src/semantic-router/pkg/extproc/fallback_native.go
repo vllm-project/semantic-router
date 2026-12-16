@@ -67,11 +67,6 @@ func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
 	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
 		return false
 	}
-	// Under the failover, only an empty 5xx failed before any answer byte and
-	// gets a same-model retry; read the body before judging.
-	if _, failover := f.session.router.failoverPolicy(); failover && serverError(status) {
-		return false
-	}
 	ctx := f.session.ctx
 	orch := f.session.router.fallbackOrchestratorForContext(ctx)
 	return nativeFallbackApplies(orch, ctx) && slices.Contains(orch.Policy().RetryableStatusCodes, status)
@@ -91,7 +86,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	}
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
-	if evaluation.CanFallback && failed == nil && !totalTimeoutSpent(orch, ctx, record) &&
+	if evaluation.CanFallback && failed == nil && !outcome.BodySkipped && !totalTimeoutSpent(orch, ctx, record) &&
 		r.sameModelRetry(ctx, orch, record, attemptFailure{status: outcome.Status, local: outcome.Local, failure: outcome.Failure, body: outcome.Body}) &&
 		waitSameModelRetry(callCtx) {
 		if step, _, err := f.prepare(callCtx, orch, ctx.VSRSelectedCandidate); err == nil {
@@ -284,8 +279,8 @@ func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.Attemp
 			format = f.current.dispatch.targetFormat
 		}
 		f.session.router.noteLengthRefusal(f.session.ctx, &attempt, format, body)
-		// A compressed body the Router could not read is not an empty one.
-		noteEscalationFailure(f.session.ctx, &attempt, body, len(body) > 0 || len(outcome.Body) == 0)
+		// A skipped or undecodable body is not an empty one.
+		noteEscalationFailure(f.session.ctx, &attempt, body, !outcome.BodySkipped && (len(body) > 0 || len(outcome.Body) == 0))
 	}
 	if f.current != nil {
 		attempt.ErrorMessage = string(body)

@@ -124,6 +124,7 @@ func failureOutcome(route string, resp *Response, elapsed time.Duration, statusO
 		outcome.Failure = string(resp.Local.Kind)
 	}
 	if statusOnly {
+		outcome.BodySkipped = !resp.BodyEmpty
 		return outcome, resp.Body
 	}
 	outcome.Body = readFailureBody(resp.Body)
