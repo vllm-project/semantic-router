@@ -23,10 +23,12 @@ const hostedToolProvider = "openai"
 // it: an Anthropic one for a Messages backend of an Anthropic provider, and
 // OpenAI's hosted web search for a Responses backend of OpenAI's provider or
 // of a model whose capabilities name server_tools, as a gateway in front of
-// OpenAI's models does. Any other backend would ignore or reject the tool:
-//   - an Anthropic tool is refused by name before the request is sent;
-//   - a hosted web search is left out when the operator accepts
-//     tools.web_search, and refused otherwise.
+// OpenAI's models does. Either vendor's web search reaches a backend that
+// runs the other's as that tool. Any other backend would ignore or reject the
+// tool:
+//   - a web search is left out when the operator accepts tools.web_search;
+//   - any other tool, or a web search without that, is refused by name
+//     before the request is sent.
 //
 // Selection and fallback pass over a backend that refuses, for one that runs
 // the tool. History the tools left in an earlier turn goes only to a backend
@@ -50,29 +52,14 @@ func (r *OpenAIRouter) projectServerToolsForBackend(
 		}
 		return false
 	}
-	var diagnostics llmprotocol.Diagnostics
-	tools := make([]llmprotocol.Tool, 0, len(request.Tools))
-	dropped := false
-	for _, tool := range request.Tools {
-		switch {
-		case tool.Kind != llmprotocol.ToolKindServer || runs(tool.ServerToolFormat()):
-			tools = append(tools, tool)
-		case tool.ServerToolFormat() != llmprotocol.OpenAIResponsesV1:
-			return request, nil, serverToolRefusal(tool, model, provider, target)
-		case slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldWebSearchTool):
-			dropped = true
-		default:
-			return request, nil, hostedToolRefusal(tool, model, provider, target)
+	projected, diagnostics, err := llmprotocol.ProjectServerTools(request, target, r.acceptedLosses(ctx), runs, func(tool llmprotocol.Tool) error {
+		if tool.ServerToolFormat() == llmprotocol.OpenAIResponsesV1 {
+			return hostedToolRefusal(tool, model, provider, target)
 		}
-	}
-	projected := request
-	if dropped {
-		projected.Tools = tools
-		projected.Generation++ // The source envelope still carries the tool.
-		diagnostics = llmprotocol.Diagnostics{{
-			Source: request.Trusted.SourceFormat, Target: target, Field: llmprotocol.LossyFieldWebSearchTool,
-			Action: llmprotocol.DiagnosticDropped, Reason: "the hosted web search tool is left out, so the model answers without searching",
-		}}
+		return serverToolRefusal(tool, model, provider, target)
+	})
+	if err != nil {
+		return request, nil, err
 	}
 	projected, history := llmprotocol.ProjectServerToolHistory(projected, target, func(content llmprotocol.Content) bool {
 		return runs(content.ServerToolFormat())
@@ -108,6 +95,11 @@ func serverToolRefusal(tool llmprotocol.Tool, model, provider string, target llm
 		Type string `json:"type"`
 	}
 	_ = json.Unmarshal(tool.Raw, &definition)
+	if llmprotocol.IsWebSearchTool(tool) {
+		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
+			"Anthropic tool %q (%s) runs only on a backend that runs Anthropic's or OpenAI's web search, and model %q is served by %s over %s%s",
+			tool.Name, definition.Type, model, servedBy(provider), target, llmprotocol.OptInHint(llmprotocol.LossyFieldWebSearchTool)), nil)
+	}
 	return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
 		"Anthropic tool %q (%s) runs only on an Anthropic backend, and model %q is served by %s over %s",
 		tool.Name, definition.Type, model, servedBy(provider), target), nil)
@@ -115,7 +107,7 @@ func serverToolRefusal(tool llmprotocol.Tool, model, provider string, target llm
 
 func hostedToolRefusal(tool llmprotocol.Tool, model, provider string, target llmprotocol.WireFormat) error {
 	return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", fmt.Sprintf(
-		"Responses tool type %q runs only on a Responses backend that runs hosted tools, and model %q is served by %s over %s%s",
+		"Responses tool type %q runs only on a Responses backend that runs hosted tools, or as Anthropic's web search, and model %q is served by %s over %s%s",
 		tool.Name, model, servedBy(provider), target, llmprotocol.OptInHint(llmprotocol.LossyFieldWebSearchTool)), nil)
 }
 

@@ -443,6 +443,7 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 }
 
 func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	response, _ = translateSearches(response, llmprotocol.OpenAIResponsesV1)
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
 		for _, item := range items {
 			if err := requireReasoningRepresentation(llmprotocol.OpenAIResponsesV1, item.Content); err != nil {

@@ -104,8 +104,15 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 		ParallelToolCalls:    request.ParallelToolCalls, Temperature: request.Sampling.Temperature,
 		TopP: request.Sampling.TopP, MaxOutputTokens: request.Sampling.MaxOutputTokens,
 	}
+	var include []string
 	if request.IncludeEncryptedReasoning {
-		wire.Include = json.RawMessage(`["reasoning.encrypted_content"]`)
+		include = append(include, responsesIncludeEncryptedReasoning)
+	}
+	if request.IncludeWebSearchSources {
+		include = append(include, responsesIncludeSearchSources)
+	}
+	if len(include) > 0 {
+		wire.Include, _ = json.Marshal(include)
 	}
 	if request.Stream && request.StreamOptions.IncludeObfuscation != nil {
 		wire.StreamOptions = &responsesStreamOptionsWire{IncludeObfuscation: request.StreamOptions.IncludeObfuscation}

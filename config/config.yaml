@@ -2548,11 +2548,12 @@ global:
     # Messages client sends back to a Chat or Responses backend. store sends a
     # request's store: true without it to a backend that keeps no completions,
     # such as a Messages backend; store: false needs no entry. tools.web_search
-    # sends a Responses request without OpenAI's hosted web search tool, which
-    # Codex declares unless web search is off, to a backend that does not run
-    # it, so the model answers without searching; a Responses backend of the
-    # openai provider, or a model whose capabilities list server_tools, runs
-    # it. Empty keeps every lossy translation failing closed.
+    # sends a request without its web search tool, OpenAI's hosted one that
+    # Codex declares unless web search is off or Anthropic's, to a backend that
+    # runs neither vendor's, so the model answers without searching; a
+    # Responses backend of the openai provider or of a model whose capabilities
+    # list server_tools, and a Messages backend of an Anthropic provider, run
+    # either. Empty keeps every lossy translation failing closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
     # The most tools a request may declare; one that declares more is refused

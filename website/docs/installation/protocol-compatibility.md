@@ -573,9 +573,12 @@ as ordinary `tool_use` blocks:
   counts.
 - **Toward any other backend.** A Chat Completions or Responses backend, or a
   Messages backend with another provider, such as `vllm`, cannot run the
-  tool. A request that declares one is refused before it is sent, with HTTP
-  400 and the code `unsupported_server_tool`, for example `Anthropic tool
-  "web_search" (web_search_20250305) runs only on an Anthropic backend, and
+  tool. The exception is web search, which a Responses backend that runs
+  OpenAI's receives as that tool (see
+  [Web search across vendors](#web-search-across-vendors)). A request that
+  declares any other server tool is refused before it is sent, with HTTP 400
+  and the code `unsupported_server_tool`, for example `Anthropic tool
+  "web_fetch" (web_fetch_20250910) runs only on an Anthropic backend, and
   model "qwen-chat" is served by provider vllm over openai.chat.v1`. Selection
   and fallback pass over such a model when the decision has one that runs the
   tool, and a decision with none returns the refusal. Router Replay records it
@@ -613,21 +616,63 @@ older clients) on every Responses call, unless its `web_search` setting is
   with it. The `web_search_call` items a client sends back in later turns
   reach such a backend too, and a response kept for `previous_response_id`
   keeps them.
+- **Toward a Messages backend of an Anthropic provider.** It receives the
+  tool as Anthropic's web search (see
+  [Web search across vendors](#web-search-across-vendors)).
 - **Toward any other backend.** The request is refused before it is sent,
   with HTTP 400 and the code `unsupported_tool`, which names the setting
   below. Selection and fallback pass over such a backend when the decision
   has one that runs the tool.
 
 Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps a
-client working on a backend that doesn't run the tool:
+client working on a backend that runs neither vendor's web search, such as a
+Gemini model on Chat Completions. The setting covers Anthropic's web search
+too:
 
 - **Without the tool.** The request reaches that backend without the web
-  search tool, and without the `web_search_call` items of earlier turns, so
-  the model answers without searching. Its other tools stay.
+  search tool, and without the searches of earlier turns, so the model
+  answers without searching. Its other tools stay.
 - **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
   `tools.web_search`.
 - **A forced search.** A `tool_choice` that forces web search is still
   refused.
+
+### Web search across vendors
+
+A client's web search reaches a backend that runs the other vendor's as that
+vendor's tool, so Codex and Claude Code both search on GPT and Claude models.
+`x-vsr-warnings` reports an `approximated` diagnostic for `tools.web_search`:
+
+- **Codex on Claude.** A Messages backend whose `provider` is `anthropic` or
+  `anthropic-compatible` receives OpenAI's `web_search` as Anthropic's
+  `web_search_20250305`, keeping `filters.allowed_domains` and
+  `user_location`. Anthropic's tool has no `search_context_size` or
+  `external_web_access`, so they're left out. Claude's `server_tool_use` and
+  `web_search_tool_result` blocks reach the client as one `web_search_call`
+  item, with the query and each result's URL as its `sources`, buffered or
+  with each of OpenAI's events, streamed. Claude's citations become
+  `url_citation` annotations spanning the text they cite.
+- **Claude Code on GPT.** A Responses backend that runs OpenAI's hosted web
+  search receives `web_search_20250305` as OpenAI's `web_search`, keeping
+  `allowed_domains` and `user_location`, and is asked for each search's
+  sources. OpenAI's tool has no `max_uses` or `blocked_domains`, so they're
+  left out. Each `web_search_call` reaches the client as a `server_tool_use`
+  block with its query and a `web_search_tool_result` that lists each
+  source. A buffered reply titles a source by the citation of it; a stream
+  has no citations yet when the result is written, so it titles a source by
+  its URL. The answer's `url_citation` annotations become
+  `web_search_result_location` citations quoting the text they span, with
+  an empty `encrypted_index`: only Anthropic can index its own results.
+- **History.** Each vendor's backend can take only its own searches.
+  OpenAI doesn't know the other's calls, and Anthropic needs results it
+  encrypted. So a later turn sends a backend only the searches it ran. A
+  translated search a client sends back reaches no backend, and a Messages
+  backend gets earlier turns' text without its URL citations.
+  `x-vsr-warnings` reports each as a `dropped` diagnostic.
+
+A failed search fails in the other vendor's form too. Anthropic's other
+server tools, such as `web_fetch`, have no OpenAI counterpart and stay
+refused on a Responses backend.
 
 ### Optional sampling controls
 

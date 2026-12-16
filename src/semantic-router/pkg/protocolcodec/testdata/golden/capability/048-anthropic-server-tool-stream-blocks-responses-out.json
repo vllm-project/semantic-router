@@ -3,10 +3,167 @@
     {
       "name": "content_block:server_tool_use",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_server_tool_content"
+        "status": "ok",
+        "body": {
+          "frames": [
+            {
+              "data": {
+                "response": {
+                  "created_at": 0,
+                  "error": null,
+                  "id": "message_0",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [],
+                  "parallel_tool_calls": true,
+                  "status": "in_progress",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null
+                },
+                "sequence_number": 0,
+                "type": "response.created"
+              },
+              "event": "response.created"
+            },
+            {
+              "data": {
+                "response": {
+                  "created_at": 0,
+                  "error": null,
+                  "id": "message_0",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [],
+                  "parallel_tool_calls": true,
+                  "status": "in_progress",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null
+                },
+                "sequence_number": 1,
+                "type": "response.in_progress"
+              },
+              "event": "response.in_progress"
+            },
+            {
+              "data": {
+                "item": {
+                  "id": "ws_srvtoolu_1",
+                  "status": "in_progress",
+                  "type": "web_search_call"
+                },
+                "output_index": 0,
+                "sequence_number": 2,
+                "type": "response.output_item.added"
+              },
+              "event": "response.output_item.added"
+            },
+            {
+              "data": {
+                "item_id": "ws_srvtoolu_1",
+                "output_index": 0,
+                "sequence_number": 3,
+                "type": "response.web_search_call.in_progress"
+              },
+              "event": "response.web_search_call.in_progress"
+            },
+            {
+              "data": {
+                "item_id": "ws_srvtoolu_1",
+                "output_index": 0,
+                "sequence_number": 4,
+                "type": "response.web_search_call.searching"
+              },
+              "event": "response.web_search_call.searching"
+            },
+            {
+              "data": {
+                "item_id": "ws_srvtoolu_1",
+                "output_index": 0,
+                "sequence_number": 5,
+                "type": "response.web_search_call.completed"
+              },
+              "event": "response.web_search_call.completed"
+            },
+            {
+              "data": {
+                "item": {
+                  "action": {
+                    "queries": [
+                      "go release"
+                    ],
+                    "query": "go release",
+                    "type": "search"
+                  },
+                  "id": "ws_srvtoolu_1",
+                  "status": "completed",
+                  "type": "web_search_call"
+                },
+                "output_index": 0,
+                "sequence_number": 6,
+                "type": "response.output_item.done"
+              },
+              "event": "response.output_item.done"
+            },
+            {
+              "data": {
+                "response": {
+                  "created_at": 0,
+                  "error": null,
+                  "id": "message_0",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [
+                    {
+                      "action": {
+                        "queries": [
+                          "go release"
+                        ],
+                        "query": "go release",
+                        "type": "search"
+                      },
+                      "id": "ws_srvtoolu_1",
+                      "status": "completed",
+                      "type": "web_search_call"
+                    }
+                  ],
+                  "parallel_tool_calls": true,
+                  "status": "completed",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null,
+                  "usage": {
+                    "input_tokens": 1,
+                    "input_tokens_details": {
+                      "cache_write_tokens": 0,
+                      "cached_tokens": 0
+                    },
+                    "output_tokens": 3,
+                    "output_tokens_details": {
+                      "reasoning_tokens": 0
+                    },
+                    "total_tokens": 4
+                  }
+                },
+                "sequence_number": 7,
+                "type": "response.completed"
+              },
+              "event": "response.completed"
+            }
+          ]
         }
       }
     },
@@ -73,10 +230,238 @@
     {
       "name": "content_delta:citations_delta",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_server_tool_content"
+        "status": "ok",
+        "body": {
+          "frames": [
+            {
+              "data": {
+                "response": {
+                  "created_at": 0,
+                  "error": null,
+                  "id": "message_9",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [],
+                  "parallel_tool_calls": true,
+                  "status": "in_progress",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null
+                },
+                "sequence_number": 0,
+                "type": "response.created"
+              },
+              "event": "response.created"
+            },
+            {
+              "data": {
+                "response": {
+                  "created_at": 0,
+                  "error": null,
+                  "id": "message_9",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [],
+                  "parallel_tool_calls": true,
+                  "status": "in_progress",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null
+                },
+                "sequence_number": 1,
+                "type": "response.in_progress"
+              },
+              "event": "response.in_progress"
+            },
+            {
+              "data": {
+                "item": {
+                  "content": [],
+                  "id": "msg_e43ea0f394056cea4ac9a25b",
+                  "role": "assistant",
+                  "status": "in_progress",
+                  "type": "message"
+                },
+                "output_index": 0,
+                "sequence_number": 2,
+                "type": "response.output_item.added"
+              },
+              "event": "response.output_item.added"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "item_id": "msg_e43ea0f394056cea4ac9a25b",
+                "output_index": 0,
+                "part": {
+                  "annotations": [],
+                  "text": "",
+                  "type": "output_text"
+                },
+                "sequence_number": 3,
+                "type": "response.content_part.added"
+              },
+              "event": "response.content_part.added"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "delta": "Example.",
+                "item_id": "msg_e43ea0f394056cea4ac9a25b",
+                "output_index": 0,
+                "sequence_number": 4,
+                "type": "response.output_text.delta"
+              },
+              "event": "response.output_text.delta"
+            },
+            {
+              "data": {
+                "annotation": {
+                  "end_index": 8,
+                  "start_index": 0,
+                  "title": "Example",
+                  "type": "url_citation",
+                  "url": "https://example.com"
+                },
+                "annotation_index": 0,
+                "content_index": 0,
+                "item_id": "msg_e43ea0f394056cea4ac9a25b",
+                "output_index": 0,
+                "sequence_number": 5,
+                "type": "response.output_text.annotation.added"
+              },
+              "event": "response.output_text.annotation.added"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "item_id": "msg_e43ea0f394056cea4ac9a25b",
+                "output_index": 0,
+                "sequence_number": 6,
+                "text": "Example.",
+                "type": "response.output_text.done"
+              },
+              "event": "response.output_text.done"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "item_id": "msg_e43ea0f394056cea4ac9a25b",
+                "output_index": 0,
+                "part": {
+                  "annotations": [
+                    {
+                      "end_index": 8,
+                      "start_index": 0,
+                      "title": "Example",
+                      "type": "url_citation",
+                      "url": "https://example.com"
+                    }
+                  ],
+                  "text": "Example.",
+                  "type": "output_text"
+                },
+                "sequence_number": 7,
+                "type": "response.content_part.done"
+              },
+              "event": "response.content_part.done"
+            },
+            {
+              "data": {
+                "item": {
+                  "content": [
+                    {
+                      "annotations": [
+                        {
+                          "end_index": 8,
+                          "start_index": 0,
+                          "title": "Example",
+                          "type": "url_citation",
+                          "url": "https://example.com"
+                        }
+                      ],
+                      "text": "Example.",
+                      "type": "output_text"
+                    }
+                  ],
+                  "id": "msg_e43ea0f394056cea4ac9a25b",
+                  "role": "assistant",
+                  "status": "completed",
+                  "type": "message"
+                },
+                "output_index": 0,
+                "sequence_number": 8,
+                "type": "response.output_item.done"
+              },
+              "event": "response.output_item.done"
+            },
+            {
+              "data": {
+                "response": {
+                  "created_at": 0,
+                  "error": null,
+                  "id": "message_9",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [
+                    {
+                      "content": [
+                        {
+                          "annotations": [
+                            {
+                              "end_index": 8,
+                              "start_index": 0,
+                              "title": "Example",
+                              "type": "url_citation",
+                              "url": "https://example.com"
+                            }
+                          ],
+                          "text": "Example.",
+                          "type": "output_text"
+                        }
+                      ],
+                      "id": "msg_e43ea0f394056cea4ac9a25b",
+                      "role": "assistant",
+                      "status": "completed",
+                      "type": "message"
+                    }
+                  ],
+                  "parallel_tool_calls": true,
+                  "status": "completed",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null,
+                  "usage": {
+                    "input_tokens": 1,
+                    "input_tokens_details": {
+                      "cache_write_tokens": 0,
+                      "cached_tokens": 0
+                    },
+                    "output_tokens": 3,
+                    "output_tokens_details": {
+                      "reasoning_tokens": 0
+                    },
+                    "total_tokens": 4
+                  }
+                },
+                "sequence_number": 9,
+                "type": "response.completed"
+              },
+              "event": "response.completed"
+            }
+          ]
         }
       }
     }
