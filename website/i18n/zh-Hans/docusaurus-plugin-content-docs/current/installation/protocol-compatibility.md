@@ -300,6 +300,23 @@ global:
 - **会被报告。** `x-vsr-warnings` 为 `content.file` 报告一条 `dropped` 诊断。
 - **有能力的模型不受影响。** 声明了 `file_input` 或没有声明任何能力的模型，仍会收到文件。
 
+### 请求最多可以声明多少个工具 {#how-many-tools-a-request-may-declare}
+
+默认情况下，一个请求最多可以声明 512 个工具。声明更多工具的请求会在路由之前被拒绝，返回 HTTP 400、代码 `tools_limit`，消息中写明工具数量和上限，例如 `tool limit exceeded: the request declares 600 tools, and the Router accepts at most 512`。
+
+- **Router 的上限。** 由 `global.router.max_tools_per_request` 设置，最大为 4096。默认值取主要提供商中接受工具最少的数量：Vertex AI 上的 Gemini 最多接受 512 个函数声明，而 OpenAI 和 Anthropic 的 API 接受得更多。
+- **模型的上限。** `providers.models[].max_tools` 声明该模型的后端最多接受的工具数，例如当 Router 允许更多工具时，为 Gemini 模型设置 `512`。自动路由会为声明更多工具的请求跳过该模型，选择决策中能接受这些工具的候选模型。没有候选模型能接受，或者请求指定了该模型时，客户端会收到同样的 400，消息中写明该模型的上限，例如 `tool limit exceeded: the request declares 600 tools, and model "gemini-flash" accepts at most 512`。
+
+```yaml
+global:
+  router:
+    max_tools_per_request: 1024
+providers:
+  models:
+    - name: gemini-flash
+      max_tools: 512
+```
+
 ### 延迟工具加载 {#deferred-tool-loading}
 
 `tools[].defer_loading` 要求提供方的工具搜索按需加载工具。Messages 格式可以携带它，但 Router 的协议中性请求没有对应字段，因此无论后端是什么格式（包括 Messages），Router 都会在入口处以 `unsupported_tools_defer_loading` 拒绝它。Claude Code 在第一次调用时设置它，失败后不带它重试，然后在每次调用中发送每个工具的定义。

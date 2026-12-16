@@ -272,6 +272,12 @@ providers:
       # developer_role, for a model that drops developer messages as DeepSeek V4
       # does, sends them to it as system messages instead.
       unsupported_capabilities: [sampling_min_p, sampling_logit_bias]
+      # The most tools the backends accept in one request, as Gemini on
+      # Vertex AI takes 512 function declarations. Auto routing passes the
+      # model over for a request that declares more, and a request that
+      # names it is refused. Unset, global.router.max_tools_per_request
+      # bounds it.
+      max_tools: 1024
       backend_refs:
         - name: omni-primary
           provider: vllm
@@ -2548,6 +2554,10 @@ global:
     # translation failing closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
+    # The most tools a request may declare; one that declares more is refused
+    # before routing with the count and the limit. Defaults to 512, the fewest
+    # a major provider takes (Gemini on Vertex AI); at most 4096.
+    max_tools_per_request: 512
     # The user text that routing reads. A user message whose text matches a
     # skip pattern (RE2) is never routing text, each strip block cuts its
     # literal start...end spans from the routing text, and each strip pattern

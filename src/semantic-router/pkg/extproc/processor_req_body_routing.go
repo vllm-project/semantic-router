@@ -161,6 +161,9 @@ func (r *OpenAIRouter) rejectDispatchCapabilityMismatch(
 	}
 	err = r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected))
 	if err == nil {
+		err = r.modelToolLimitMismatch(backendModel, len(projected.Tools))
+	}
+	if err == nil {
 		// Runs after request plugins, so a request_params cap on n still applies.
 		err = protocolcodec.RequireStreamableCandidates(dispatch.targetFormat, projected)
 		// A Looper run whose every hop this refuses answers the client with it.
