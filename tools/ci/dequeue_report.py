@@ -216,10 +216,20 @@ def main(argv: list[str] | None = None) -> int:
         print("already reported for this left_at; nothing written")
         return 0
     verdict = None
+    head = None
     try:
-        head, verdict = stale_base.collect(args.repo, number)
+        head, pull = stale_base.read_pull(args.repo, number)
     except API_ERRORS as error:
         print(f"Stale Base unavailable: {type(error).__name__}", file=sys.stderr)
+    else:
+        # The same pending-at-start status the dispatch run posts.
+        if args.post:
+            stale_base.publish_checking(args.repo, head)
+        try:
+            head, verdict = stale_base.check(args.repo, number, head, pull)
+        except API_ERRORS as error:
+            print(f"Stale Base unavailable: {type(error).__name__}", file=sys.stderr)
+            head = None
     if verdict is not None:
         try:
             stale_base.publish_status(args.repo, head, verdict)

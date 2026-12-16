@@ -22,6 +22,7 @@ from stale_base import FRESH, PENDING, STALE, MainCommit  # noqa: E402
 
 BASE = "c" * 40
 HEAD = "h" * 40
+TARGET = "t" * 40
 PR = 7723
 PULL_REQUEST = {"head": {"sha": HEAD}, "base": {"ref": "main"}}
 
@@ -542,7 +543,11 @@ def listed_file(path: str, patch: str | None = None, **fields) -> dict:
 
 def compared_files(listed: list):
     """fetch_pr_files for BASE...HEAD, whose comparison lists these files."""
-    with mock.patch.object(stale_base, "gh_json", return_value={"files": listed}):
+    with mock.patch.object(
+        stale_base,
+        "gh_json",
+        return_value={"status": "ahead", "files": listed},
+    ):
         return stale_base.fetch_pr_files("o/r", BASE, HEAD)
 
 
@@ -1309,6 +1314,9 @@ class CollectTests(unittest.TestCase):
         blobs=None,
         pr_heads=(HEAD,),
         listings=None,
+        target_ref_error=False,
+        pr_files_error=False,
+        commit_read_errors=(),
     ):
         """Run collect against mocked GitHub reads.
 
@@ -1319,9 +1327,12 @@ class CollectTests(unittest.TestCase):
         raises. pr_heads is the commit the PR points at on each read of it
         or of its own file list, the last one staying, and listings maps
         those other than HEAD to their file lists. load_graph replaces
-        load_router_graph. By default both a graph load and any blob read
-        fail the test, so every case that passes neither also proves nothing
-        was loaded or read.
+        load_router_graph. target_ref_error fails the target branch tip
+        read, pr_files_error fails the PR's file list read, and
+        commit_read_errors are commit shas whose file list cannot be read.
+        By default both a graph load and any blob read fail the test, so
+        every case that passes neither also proves nothing was loaded or
+        read.
         """
         if pr_listing is None:
             pull_files = stale_base.PullFiles(list(pr_files[0]), pr_files[1], {})
@@ -1346,11 +1357,17 @@ class CollectTests(unittest.TestCase):
                     raise sources[sha]
                 return blob(sources[sha])
             if "/compare/" in endpoint:
+                if pr_files_error:
+                    raise pr_files_error or subprocess.CalledProcessError(1, "gh")
                 base, head = endpoint.rsplit("/", 1)[1].split("...")
                 self.assertEqual(base, BASE)
-                return {"files": files_of[head]}
+                return {"status": "ahead", "files": files_of[head]}
             if endpoint == f"repos/o/r/pulls/{PR}":
                 return {**PULL_REQUEST, "head": {"sha": pr_head()}}
+            if endpoint.startswith("repos/o/r/git/ref/heads/"):
+                if target_ref_error:
+                    raise subprocess.CalledProcessError(1, "gh")
+                return {"object": {"sha": TARGET}}
             return {"check_runs": checks}
 
         def gh_pages(endpoint):
@@ -1362,23 +1379,24 @@ class CollectTests(unittest.TestCase):
         read_plan = mock.Mock(return_value=plan)
         compare = mock.Mock(
             side_effect=(
-                subprocess.CalledProcessError(1, "gh") if compare_error else None
+                stale_base.GitReadError
+                if compare_error
+                else None
             ),
             return_value=listed,
         )
+        def fetch_commit(repo, item):
+            if item["sha"] in commit_read_errors:
+                raise stale_base.GitReadError
+            return MainCommit(item["sha"], "subject", tuple(commit_files))
+
         with (
             mock.patch.object(stale_base, "gh_json", side_effect=gh_json),
             mock.patch.object(stale_base, "gh_pages", side_effect=gh_pages),
             mock.patch.object(stale_base, "read_plan", read_plan),
             mock.patch.object(stale_base, "commits_after", compare),
             pr_read,
-            mock.patch.object(
-                stale_base,
-                "fetch_commit",
-                side_effect=lambda repo, item: MainCommit(
-                    item["sha"], "subject", tuple(commit_files)
-                ),
-            ),
+            mock.patch.object(stale_base, "fetch_commit", side_effect=fetch_commit),
             mock.patch.object(
                 stale_base,
                 "load_router_graph",
@@ -1733,13 +1751,89 @@ class CollectTests(unittest.TestCase):
         self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_PLAN))
 
     def test_a_base_that_cannot_be_compared_is_pending(self) -> None:
-        for kwargs in ({"listed": None}, {"compare_error": True}):
-            _, verdict, _, _ = self.collect(
-                [check()], plan={"base_sha": BASE}, **kwargs
-            )
-            self.assertEqual(
-                (verdict.state, verdict.reason), (PENDING, stale_base.NO_BASE), kwargs
-            )
+        _, verdict, _, _ = self.collect(
+            [check()], plan={"base_sha": BASE}, listed=None
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason), (PENDING, stale_base.NO_BASE)
+        )
+        # A failed comparison read is NO_COMPARE, not NO_BASE.
+        _, verdict, _, _ = self.collect(
+            [check()], plan={"base_sha": BASE}, compare_error=True
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason), (PENDING, stale_base.NO_COMPARE)
+        )
+
+    def test_a_failed_target_ref_read_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()], plan={"base_sha": BASE}, target_ref_error=True
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason), (PENDING, stale_base.NO_TARGET)
+        )
+
+    def test_a_failed_pr_files_compare_read_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            pr_files=([], False),
+            pr_listing=[],
+            pr_files_error=True,
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason),
+            (PENDING, stale_base.NO_PR_FILES_READ),
+        )
+
+    def test_a_timed_out_pr_files_compare_read_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            pr_files=([], False),
+            pr_listing=[],
+            pr_files_error=subprocess.TimeoutExpired("gh", 60),
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason),
+            (PENDING, stale_base.NO_PR_FILES_READ),
+        )
+
+    def test_a_pr_files_response_without_file_names_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            pr_listing=[{}],
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason),
+            (PENDING, stale_base.NO_PR_FILES_READ),
+        )
+
+    def test_one_unreadable_commit_and_one_overlapping_is_stale(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}, {"sha": "2" * 40}],
+            commit_files=["a/c.go"],
+            commit_read_errors=("2" * 40,),
+        )
+        self.assertEqual(verdict.state, STALE)
+
+    def test_one_unreadable_commit_with_no_overlap_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}, {"sha": "2" * 40}],
+            commit_read_errors=("1" * 40, "2" * 40),
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason),
+            (PENDING, stale_base.NO_COMMIT_READ),
+        )
 
     def test_pushes_while_the_files_are_read_leave_the_head_checked(self) -> None:
         # Review on #8422: the PR moved from H1 to H2 while its files were
@@ -1780,7 +1874,7 @@ class CollectTests(unittest.TestCase):
             checks, plan={"base_sha": BASE}, listed=[]
         )
         read_plan.assert_called_once_with("o/r", 41)
-        compare.assert_called_once_with("o/r", BASE, "main")
+        compare.assert_called_once_with("o/r", BASE, TARGET)
         self.assertEqual((verdict.state, verdict.base_sha), (FRESH, BASE))
 
     def test_a_main_commit_after_the_base_that_overlaps_is_stale(self) -> None:
@@ -1971,6 +2065,43 @@ class TruncationTests(unittest.TestCase):
 
 
 class FetchTests(unittest.TestCase):
+    def test_a_comparison_without_a_file_list_is_rejected(self) -> None:
+        with self.assertRaises(stale_base.GitReadError):
+            stale_base._checked(
+                lambda: {"status": "ahead"}, stale_base._comparison_files
+            )
+
+    def test_a_comparison_with_a_null_file_list_is_rejected(self) -> None:
+        with self.assertRaises(stale_base.GitReadError):
+            stale_base._checked(
+                lambda: {"status": "ahead", "files": None},
+                stale_base._comparison_files,
+            )
+
+    def test_a_comparison_file_without_a_filename_is_rejected(self) -> None:
+        with self.assertRaises(stale_base.GitReadError):
+            stale_base._checked(
+                lambda: {"status": "ahead", "files": [{"status": "modified"}]},
+                stale_base._comparison_files,
+            )
+
+    def test_a_comparison_without_a_status_is_rejected(self) -> None:
+        with self.assertRaises(stale_base.GitReadError):
+            stale_base._checked(
+                lambda: {"files": []}, stale_base._comparison_files
+            )
+
+    def test_a_compare_page_without_a_status_is_rejected(self) -> None:
+        with self.assertRaises(stale_base.GitReadError):
+            stale_base._checked(lambda: [{}], stale_base._comparison_pages)
+
+    def test_a_compare_page_with_a_non_list_commits_is_rejected(self) -> None:
+        with self.assertRaises(stale_base.GitReadError):
+            stale_base._checked(
+                lambda: [{"status": "ahead", "commits": {}}],
+                stale_base._comparison_pages,
+            )
+
     def test_every_page_of_a_commit_is_read(self) -> None:
         pages = [
             {"files": [{"filename": "a.md"}, {"filename": "b.md"}]},
@@ -2005,7 +2136,10 @@ class FetchTests(unittest.TestCase):
         # Not the pull request's own file list, which is of whatever commit
         # it points at when read; no read of the pull request is needed.
         reads = mock.Mock()
-        reads.gh_json.return_value = {"files": [{"filename": "a.md"}]}
+        reads.gh_json.return_value = {
+            "status": "ahead",
+            "files": [{"filename": "a.md"}],
+        }
         with (
             mock.patch.object(stale_base, "gh_pages", reads.gh_pages),
             mock.patch.object(stale_base, "gh_json", reads.gh_json),
@@ -2260,12 +2394,28 @@ class ReportTests(unittest.TestCase):
         # So is the API's cap on the PR's files.
         for reason in (stale_base.NO_HEAD_TIME, stale_base.NO_PR_FILES):
             self.assertIn("Update the branch", stale_base.pending_step(reason))
+        # Every failed GitHub read has the same next step.
+        for reason in (
+            stale_base.NO_TARGET,
+            stale_base.NO_COMPARE,
+            stale_base.NO_PR_FILES_READ,
+            stale_base.NO_COMMIT_READ,
+        ):
+            self.assertIn(
+                "Run Stale Base again; if it stays PENDING, its run log names "
+                "the failed GitHub read.",
+                stale_base.pending_step(reason),
+            )
 
     def test_a_pending_file_reason_is_named_within_the_limit(self) -> None:
         for reason in (
             stale_base.NO_HEAD_READ,
             stale_base.NO_HEAD_TIME,
             stale_base.NO_PR_FILES,
+            stale_base.NO_TARGET,
+            stale_base.NO_COMPARE,
+            stale_base.NO_PR_FILES_READ,
+            stale_base.NO_COMMIT_READ,
         ):
             with self.subTest(reason=reason):
                 verdict = stale_base.Verdict(PENDING, base_sha=BASE, reason=reason)
@@ -2297,6 +2447,89 @@ class ReportTests(unittest.TestCase):
         self.assertLessEqual(
             len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
         )
+
+
+class MainTests(unittest.TestCase):
+    def test_the_checking_status_is_posted_before_the_check(self) -> None:
+        head = "h" * 40
+        pull = {"head": {"sha": head}, "base": {"ref": "main"}}
+        verdict = stale_base.Verdict(stale_base.FRESH)
+        order: list[str] = []
+
+        def check_side_effect(*args, **kwargs):
+            order.append("check")
+            return head, verdict
+
+        with (
+            mock.patch.object(
+                stale_base, "read_pull", return_value=(head, pull)
+            ),
+            mock.patch.object(
+                stale_base,
+                "publish_checking",
+                side_effect=lambda *args: order.append("checking"),
+            ),
+            mock.patch.object(
+                stale_base, "check", side_effect=check_side_effect
+            ),
+            mock.patch.object(
+                stale_base, "summary_markdown", return_value=""
+            ),
+            mock.patch.object(stale_base, "publish_status") as publish_status,
+        ):
+            code = stale_base.main(
+                ["--repo", "o/r", "--pr", str(PR), "--publish"]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(order, ["checking", "check"])
+        publish_status.assert_called_once()
+
+    def test_an_unexpected_error_posts_stopped_and_reraises(self) -> None:
+        head = "h" * 40
+        pull = {"head": {"sha": head}, "base": {"ref": "main"}}
+        with (
+            mock.patch.object(
+                stale_base, "read_pull", return_value=(head, pull)
+            ),
+            mock.patch.object(
+                stale_base,
+                "publish_checking",
+            ) as publish_checking,
+            mock.patch.object(
+                stale_base, "check", side_effect=RuntimeError("boom")
+            ),
+            mock.patch.object(
+                stale_base, "publish_stopped"
+            ) as publish_stopped,
+        ):
+            with self.assertRaises(RuntimeError):
+                stale_base.main(
+                    ["--repo", "o/r", "--pr", str(PR), "--publish"]
+                )
+        publish_checking.assert_called_once_with("o/r", head)
+        publish_stopped.assert_called_once_with("o/r", head)
+
+    def test_without_publish_nothing_is_posted(self) -> None:
+        head = "h" * 40
+        pull = {"head": {"sha": head}, "base": {"ref": "main"}}
+        with (
+            mock.patch.object(
+                stale_base, "read_pull", return_value=(head, pull)
+            ),
+            mock.patch.object(
+                stale_base, "publish_checking"
+            ) as publish_checking,
+            mock.patch.object(
+                stale_base,
+                "check",
+                return_value=(head, stale_base.Verdict(stale_base.FRESH)),
+            ),
+            mock.patch.object(stale_base, "publish_status") as publish_status,
+        ):
+            code = stale_base.main(["--repo", "o/r", "--pr", str(PR)])
+        self.assertEqual(code, 0)
+        publish_checking.assert_not_called()
+        publish_status.assert_not_called()
 
 
 if __name__ == "__main__":

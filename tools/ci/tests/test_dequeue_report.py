@@ -239,20 +239,36 @@ class CommentTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
     def run_main(
-        self, payload_event: dict, *flags: str, existing=(), collect=None, publish=None
+        self,
+        payload_event: dict,
+        *flags: str,
+        existing=(),
+        read_pull=None,
+        check=None,
+        publish=None,
+        publish_checking=None,
     ) -> tuple[str, list]:
         posted: list = []
-        collect = collect or mock.Mock(
-            return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
-        )
+        if read_pull is None:
+            read_pull = mock.Mock(
+                return_value=("h" * 40, {"base": {"ref": "main"}})
+            )
+        if check is None:
+            check = mock.Mock(
+                return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
+            )
+        publish = publish or mock.Mock()
+        publish_checking = publish_checking or mock.Mock()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "event.json"
             path.write_text(json.dumps(payload_event), encoding="utf-8")
             out = StringIO()
             with (
                 mock.patch.object(stale_base, "gh_pages", return_value=list(existing)),
-                mock.patch.object(stale_base, "collect", collect),
-                mock.patch.object(stale_base, "publish_status", publish or mock.Mock()),
+                mock.patch.object(stale_base, "read_pull", read_pull),
+                mock.patch.object(stale_base, "check", check),
+                mock.patch.object(stale_base, "publish_status", publish),
+                mock.patch.object(stale_base, "publish_checking", publish_checking),
                 mock.patch.object(
                     dequeue_report,
                     "post_comment",
@@ -313,7 +329,7 @@ class MainTests(unittest.TestCase):
     def test_a_failed_stale_base_read_still_posts_the_reason(self) -> None:
         for error in (ValueError("bad json"), KeyError("head")):
             _, posted = self.run_main(
-                event(), "--post", collect=mock.Mock(side_effect=error)
+                event(), "--post", read_pull=mock.Mock(side_effect=error)
             )
             self.assertEqual(len(posted), 1)
             self.assertIn("could not be computed", posted[0][2])
@@ -325,11 +341,37 @@ class MainTests(unittest.TestCase):
         _, posted = self.run_main(
             event(),
             "--post",
-            collect=mock.Mock(return_value=("h" * 40, stale)),
+            check=mock.Mock(return_value=("h" * 40, stale)),
             publish=mock.Mock(side_effect=subprocess.CalledProcessError(1, "gh")),
         )
         self.assertEqual(len(posted), 1)
         self.assertIn("**STALE**", posted[0][2])
+
+    def test_a_compare_read_failure_reports_the_new_pending_step(self) -> None:
+        pending = stale_base.Verdict(
+            stale_base.PENDING, reason=stale_base.NO_COMPARE
+        )
+        _, posted = self.run_main(
+            event(),
+            "--post",
+            check=mock.Mock(return_value=("h" * 40, pending)),
+        )
+        self.assertEqual(len(posted), 1)
+        self.assertIn("failed GitHub read", posted[0][2])
+        self.assertNotIn("once a passing PR Gate exists", posted[0][2])
+
+    def test_a_failed_head_read_posts_no_status(self) -> None:
+        for error in (ValueError("bad json"), KeyError("head")):
+            publish_checking = mock.Mock()
+            _, posted = self.run_main(
+                event(),
+                "--post",
+                read_pull=mock.Mock(side_effect=error),
+                publish_checking=publish_checking,
+            )
+            self.assertEqual(len(posted), 1)
+            self.assertIn("could not be computed", posted[0][2])
+            publish_checking.assert_not_called()
 
     def test_a_forged_event_writes_nothing_even_with_post(self) -> None:
         forged = copy.deepcopy(event())

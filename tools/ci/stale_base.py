@@ -79,6 +79,10 @@ NO_GRAPH = "the Go package graph could not be loaded"
 NO_HEAD_READ = "a changed Router Go file could not be read at the PR head"
 NO_HEAD_TIME = "the changed Router Go files at the PR head were not all read in time"
 NO_PR_FILES = f"the API lists no more than {COMPARE_FILE_CAP} of the PR's files"
+NO_TARGET = "the target branch's tip could not be read"
+NO_COMPARE = "the comparison of the Gate's base with the target could not be read"
+NO_PR_FILES_READ = "the PR's changed files could not be read"
+NO_COMMIT_READ = "a main commit's files could not be read"
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
@@ -99,6 +103,22 @@ PENDING_STEPS = {
     ),
     NO_HEAD_TIME: UPDATE_BRANCH,
     NO_PR_FILES: UPDATE_BRANCH,
+    NO_TARGET: (
+        "Run Stale Base again; if it stays PENDING, its run log names the "
+        "failed GitHub read."
+    ),
+    NO_COMPARE: (
+        "Run Stale Base again; if it stays PENDING, its run log names the "
+        "failed GitHub read."
+    ),
+    NO_PR_FILES_READ: (
+        "Run Stale Base again; if it stays PENDING, its run log names the "
+        "failed GitHub read."
+    ),
+    NO_COMMIT_READ: (
+        "Run Stale Base again; if it stays PENDING, its run log names the "
+        "failed GitHub read."
+    ),
 }
 # A change to either file changes how every package of its module builds.
 GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
@@ -121,6 +141,96 @@ HEAD_READ_WORKERS = 4
 # What a failed read raises: gh missing, failing or timing out, or a reply
 # that is not the blob expected.
 HEAD_READ_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
+# A GitHub read that fails or returns an invalid shape. Reads after the
+# head are wrapped so a failure becomes a PENDING reason, not a red run.
+READ_ERRORS = (
+    subprocess.CalledProcessError,
+    subprocess.TimeoutExpired,
+    ValueError,
+    KeyError,
+    TypeError,
+)
+
+
+class GitReadError(Exception):
+    """A GitHub read failed or returned data of the wrong shape."""
+
+
+def _checked(read, validate):
+    """Run read, then validate its value.
+
+    A failed read or an invalid shape raises GitReadError, so a caller can
+    turn the failure into a PENDING reason instead of a red run.
+    """
+    try:
+        return validate(read())
+    except READ_ERRORS:
+        raise GitReadError from None
+
+
+def _check_comparison(value) -> dict:
+    """Check a compare API object: a dict whose status is a string, whose
+    optional files are a list of dicts with a string filename and whose
+    optional commits are a list of commit dicts."""
+    if not isinstance(value, dict):
+        raise ValueError("comparison is not an object")
+    if not isinstance(value.get("status"), str):
+        raise ValueError("comparison status is not a string")
+    if "files" in value:
+        files = value["files"]
+        if not isinstance(files, list):
+            raise ValueError("comparison files is not a list")
+        for item in files:
+            if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
+                raise ValueError("comparison file is not an object with a filename")
+    if "commits" in value and not isinstance(value["commits"], list):
+        raise ValueError("comparison commits is not a list")
+    return value
+
+
+def _comparison_files(value) -> list[dict]:
+    """Check a compare API object as the PR's file list, and return its files."""
+    _check_comparison(value)
+    files = value.get("files")
+    if not isinstance(files, list):
+        raise ValueError("comparison has no file list")
+    return files
+
+
+def _comparison_pages(value) -> list[dict]:
+    """Check the pages of a compare API read, and return them."""
+    if not isinstance(value, list):
+        raise ValueError("comparison pages is not a list")
+    for page in value:
+        _check_comparison(page)
+    return value
+
+
+def _target_ref(value) -> str:
+    """Check a git ref read and return the object sha it names."""
+    if not isinstance(value, dict):
+        raise ValueError("git ref is not an object")
+    obj = value.get("object")
+    if not isinstance(obj, dict) or not isinstance(obj.get("sha"), str):
+        raise ValueError("git ref has no object sha")
+    return obj["sha"]
+
+
+def _commit_pages(value) -> list[dict]:
+    """Check the pages of a commit's file list read, and return them."""
+    if not isinstance(value, list):
+        raise ValueError("commit pages is not a list")
+    for page in value:
+        if not isinstance(page, dict):
+            raise ValueError("commit page is not an object")
+        if "files" in page:
+            files = page["files"]
+            if not isinstance(files, list):
+                raise ValueError("commit files is not a list")
+            for item in files:
+                if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
+                    raise ValueError("commit file is not an object with a filename")
+    return value
 
 
 class HeadReadTimeoutError(Exception):
@@ -865,16 +975,31 @@ def gate_base(plan: dict | None) -> str | None:
     return base if isinstance(base, str) and SHA.fullmatch(base) else None
 
 
+def read_target_ref(repo: str, ref: str) -> str:
+    """Return the sha of a branch's tip.
+
+    A failed read or an invalid shape raises GitReadError.
+    """
+    return _checked(
+        lambda: gh_json(f"repos/{repo}/git/ref/heads/{ref}"),
+        _target_ref,
+    )
+
+
 def commits_after(repo: str, base_sha: str, target: str) -> list[dict] | None:
     """List the target-branch commits after base_sha, or None if it cannot be done.
 
     Only an ahead or identical comparison means base_sha is an ancestor of the
     target. Any other status says nothing reliable about what is untested.
+    A failed read or an invalid shape raises GitReadError.
     """
-    pages = gh_pages(f"repos/{repo}/compare/{base_sha}...{target}?per_page=100")
+    pages = _checked(
+        lambda: gh_pages(f"repos/{repo}/compare/{base_sha}...{target}?per_page=100"),
+        _comparison_pages,
+    )
     if not pages or pages[0].get("status") not in {"ahead", "identical"}:
         return None
-    return [commit for page in pages for commit in page.get("commits", [])]
+    return [commit for page in pages for commit in (page.get("commits") or [])]
 
 
 def paths_of(listed: list[dict]) -> list[str]:
@@ -888,8 +1013,11 @@ def paths_of(listed: list[dict]) -> list[str]:
 
 
 def fetch_commit(repo: str, item: dict) -> MainCommit:
-    pages = gh_pages(f"repos/{repo}/commits/{item['sha']}")
-    listed = [f for page in pages for f in page.get("files", [])]
+    pages = _checked(
+        lambda: gh_pages(f"repos/{repo}/commits/{item['sha']}"),
+        _commit_pages,
+    )
+    listed = [f for page in pages for f in (page.get("files") or [])]
     return MainCommit(
         item["sha"],
         item["commit"]["message"].split("\n", 1)[0],
@@ -928,7 +1056,10 @@ def fetch_pr_files(repo: str, base: str, head: str) -> PullFiles:
     COMPARE_FILE_CAP files and no total, so a list that long may be missing
     some.
     """
-    listed = gh_json(f"repos/{repo}/compare/{base}...{head}")["files"]
+    listed = _checked(
+        lambda: gh_json(f"repos/{repo}/compare/{base}...{head}"),
+        _comparison_files,
+    )
     return PullFiles(
         paths_of(listed),
         len(listed) >= COMPARE_FILE_CAP,
@@ -1077,9 +1208,14 @@ def load_router_graph() -> GoGraph:
     )
 
 
-def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
+def read_pull(repo: str, pr_number: int) -> tuple[str, dict]:
+    """Read the pull request, and return its head sha and data."""
     pull = gh_json(f"repos/{repo}/pulls/{pr_number}")
-    head = pull["head"]["sha"]
+    return pull["head"]["sha"], pull
+
+
+def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdict]:
+    """Check the head against main, from the head's pull request data."""
     checks = gh_json(
         f"repos/{repo}/commits/{head}/check-runs"
         "?check_name=PR%20Gate&filter=all&per_page=100"
@@ -1091,14 +1227,27 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
     if base is None:
         return head, Verdict(PENDING, reason=NO_PLAN)
     try:
-        listed = commits_after(repo, base, pull["base"]["ref"])
-    except subprocess.CalledProcessError:
-        listed = None
+        target = read_target_ref(repo, pull["base"]["ref"])
+    except GitReadError:
+        return head, Verdict(PENDING, reason=NO_TARGET)
+    try:
+        listed = commits_after(repo, base, target)
+    except GitReadError:
+        return head, Verdict(PENDING, reason=NO_COMPARE)
     if listed is None:
         return head, Verdict(PENDING, reason=NO_BASE)
-    pull_files = fetch_pr_files(repo, base, head)
+    try:
+        pull_files = fetch_pr_files(repo, base, head)
+    except GitReadError:
+        return head, Verdict(PENDING, reason=NO_PR_FILES_READ)
     pr_files, pr_truncated = pull_files.paths, pull_files.truncated
-    commits = [fetch_commit(repo, item) for item in listed]
+    commits: list[MainCommit] = []
+    commit_read_failed = False
+    for item in listed:
+        try:
+            commits.append(fetch_commit(repo, item))
+        except GitReadError:
+            commit_read_failed = True
     graph, pending_reason, pr_imports = None, "", None
     if needs_graph(pr_number, pr_files, commits):
         started = time.monotonic()
@@ -1122,6 +1271,8 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
             pr_imports, pending_reason = head_imports_or_reason(
                 repo, pull_files.go_files
             )
+    if commit_read_failed:
+        pending_reason = pending_reason or NO_COMMIT_READ
     return head, evaluate(
         pr_number,
         pr_files,
@@ -1134,13 +1285,24 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
     )
 
 
-def publish_status(repo: str, head: str, verdict: Verdict) -> None:
+def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
+    head, pull = read_pull(repo, pr_number)
+    return check(repo, pr_number, head, pull)
+
+
+# The pending status posted right after the head is read, and the one posted
+# when the check stops before deciding.
+CHECKING = "Stale Base is checking this head"
+STOPPED = "Stale Base stopped before deciding; see the run log"
+
+
+def _post_status(repo: str, head: str, state: str, description: str) -> None:
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_id = os.environ.get("GITHUB_RUN_ID")
     payload = {
-        "state": STATE_TO_STATUS[verdict.state],
+        "state": state,
         "context": STATUS_CONTEXT,
-        "description": verdict.description(),
+        "description": description,
     }
     if run_id:
         payload["target_url"] = f"{server}/{repo}/actions/runs/{run_id}"
@@ -1162,6 +1324,20 @@ def publish_status(repo: str, head: str, verdict: Verdict) -> None:
     )
 
 
+def publish_status(repo: str, head: str, verdict: Verdict) -> None:
+    _post_status(repo, head, STATE_TO_STATUS[verdict.state], verdict.description())
+
+
+def publish_checking(repo: str, head: str) -> None:
+    """Post the pending status that says the head is being checked."""
+    _post_status(repo, head, STATE_TO_STATUS[PENDING], CHECKING)
+
+
+def publish_stopped(repo: str, head: str) -> None:
+    """Post the pending status for a check that stopped before deciding."""
+    _post_status(repo, head, STATE_TO_STATUS[PENDING], STOPPED)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -1170,7 +1346,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary", type=Path, help="write a Markdown summary here")
     args = parser.parse_args(argv)
 
-    head, verdict = collect(args.repo, args.pr)
+    head, pull = read_pull(args.repo, args.pr)
+    if args.publish:
+        publish_checking(args.repo, head)
+    try:
+        head, verdict = check(args.repo, args.pr, head, pull)
+    except Exception:
+        if args.publish:
+            publish_stopped(args.repo, head)
+        raise
     text = summary_markdown(args.pr, head, verdict)
     print(text, end="")
     if args.summary:
