@@ -14,7 +14,7 @@ from typing import Any
 
 from ..plugins.base import DeviceInfo
 from .gpu import GPUAccelerator, _optional
-from .kernels import Kernel, KernelSet
+from .kernels import INVARIANT, Kernel, KernelSet
 
 FUSED = (
     "add_rmsnorm",
@@ -43,6 +43,11 @@ class ROCmAccelerator(GPUAccelerator):
         if device.arch != "gfx942" or _optional("triton", "__version__") is None:
             return kernels
         from . import triton_gfx942 as fused
+        from .triton_rms_norm import rms_norm
+
+        kernels.register(
+            Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
+        )
 
         names = list(FUSED)
         if (
