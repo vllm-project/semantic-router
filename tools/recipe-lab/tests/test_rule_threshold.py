@@ -52,6 +52,27 @@ def test_group_sites_by_signal_op_value():
     assert len(groups[("difficulty", "gte", 2.5)]) == 4
 
 
+def test_group_sites_separates_distinct_labels():
+    sites = [
+        rule_threshold.ThresholdSite(
+            "d1", "accuracy_mode", "gte", 0.6, False, (), "workstreams"
+        ),
+        rule_threshold.ThresholdSite(
+            "d2", "accuracy_mode", "gte", 0.6, True, (), "workstreams"
+        ),
+        rule_threshold.ThresholdSite(
+            "d2", "accuracy_mode", "gte", 0.6, False, (), "independent_review"
+        ),
+    ]
+    groups = rule_threshold.group_sites(sites)
+    assert list(groups) == [
+        ("accuracy_mode:workstreams", "gte", 0.6),
+        ("accuracy_mode:independent_review", "gte", 0.6),
+    ]
+    assert len(groups[("accuracy_mode:workstreams", "gte", 0.6)]) == 2
+    assert len(groups[("accuracy_mode:independent_review", "gte", 0.6)]) == 1
+
+
 def test_site_paths_round_trip_to_the_predicate():
     base = _load_base()
     for site in rule_threshold.find_threshold_sites(base):

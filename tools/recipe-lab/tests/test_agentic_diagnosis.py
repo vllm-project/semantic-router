@@ -212,6 +212,42 @@ def test_no_agent_marker_with_identities_is_unverifiable():
     assert result["status"] == "unverifiable"
 
 
+@pytest.mark.parametrize(
+    ("specs", "expected"),
+    [
+        ([(None, "mk-shared"), ("sub-1", "mk-shared")], "not_separate"),
+        ([(None, "mk-main"), ("sub-1", "mk-sub")], "separate"),
+        ([("child", "mk-child"), ("grandchild", "mk-grandchild")], "separate"),
+        ([("child", "mk-same"), ("grandchild", "mk-same")], "not_separate"),
+        ([(None, "mk-main"), ("sub-1", None)], "not_separate"),
+        ([(None, None), ("sub-1", None)], "unverifiable"),
+    ],
+)
+def test_go_agent_separation_uses_memory_key_hash_for_main_and_subagents(
+    specs, expected
+):
+    records = [
+        {
+            "request_id": f"r{i}",
+            "conversation_id": "run-1",
+            "session_id": "run-1",
+            "turn_index": 0,
+            "agent": {
+                "harness": "claude_code",
+                **({"id": agent_id} if agent_id else {}),
+            },
+            "session_policy": {
+                "identity": {
+                    "conversation": {"status": "present"},
+                    **({"memory_key_hash": mk} if mk else {}),
+                }
+            },
+        }
+        for i, (agent_id, mk) in enumerate(specs)
+    ]
+    assert agent_separation(records_to_rows(records))["status"] == expected
+
+
 # ---- the client manifest join (Z9) ----
 
 
