@@ -93,7 +93,7 @@ func TestRSIHandler_StatusSaveAndRun(t *testing.T) {
 		t.Fatalf("POST run: got %d body=%s", rec.Code, rec.Body.String())
 	}
 	joinedArgs := strings.Join(recordedArgs, " ")
-	if !strings.Contains(joinedArgs, "recipe_lab.rsi.cli run --intent") {
+	if !strings.Contains(joinedArgs, "recipe_lab.rsi.cli autotune --intent") {
 		t.Fatalf("unexpected CLI args: %q", joinedArgs)
 	}
 	var runResp struct {
@@ -113,7 +113,7 @@ func TestRSIHandler_StatusSaveAndRun(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST rollback: got %d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(strings.Join(recordedArgs, " "), "recipe_lab.rsi.cli rollback --workdir") {
+	if !strings.Contains(strings.Join(recordedArgs, " "), "recipe_lab.rsi.cli rollback --intent") {
 		t.Fatalf("unexpected rollback args: %v", recordedArgs)
 	}
 }

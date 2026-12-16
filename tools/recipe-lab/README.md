@@ -555,9 +555,9 @@ python -m recipe_lab.rsi.cli init \
   --autonomy shadow
 
 # Run one evaluation/proposal round or start the continuous live loop
-python -m recipe_lab.rsi.cli run --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi
-python -m recipe_lab.rsi.cli live --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --every 300
-python -m recipe_lab.rsi.cli rollback --workdir .vllm-sr/rsi
+python -m recipe_lab.rsi.cli autotune --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --rounds 1
+python -m recipe_lab.rsi.cli autotune --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --every 300 --forever
+python -m recipe_lab.rsi.cli rollback --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi
 ```
 
 Supported `--decision-backend` values: `auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`. See `website/docs/tutorials/learning/self-evolution.md` and `examples/rsi-live/README.md` for full details.

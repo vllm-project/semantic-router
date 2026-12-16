@@ -286,9 +286,10 @@ func (h *RSIHandler) RunOnceHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	args := []string{
 		"-m", "recipe_lab.rsi.cli",
-		"run",
+		"autotune",
 		"--intent", h.intentPath(),
 		"--workdir", h.opts.Workdir,
+		"--rounds", "1",
 	}
 	out, err := h.execCLI(ctx, args)
 	trimmed := trimTail(string(out), rsiMaxOutputBytes)
@@ -355,10 +356,11 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	args := []string{
 		"-m", "recipe_lab.rsi.cli",
-		"live",
+		"autotune",
 		"--intent", h.intentPath(),
 		"--workdir", h.opts.Workdir,
 		"--every", fmt.Sprintf("%d", every),
+		"--forever",
 	}
 	cmd := exec.CommandContext(ctx, h.opts.PythonBin, args...)
 	cmd.Env = h.buildEnv()
@@ -440,11 +442,16 @@ func (h *RSIHandler) RollbackHandler(w http.ResponseWriter, r *http.Request) {
 		writeRSIError(w, http.StatusForbidden, "dashboard is in read-only mode")
 		return
 	}
+	if err := h.ensureIntentExists(); err != nil {
+		writeRSIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), rsiRunTimeout)
 	defer cancel()
 	args := []string{
 		"-m", "recipe_lab.rsi.cli",
 		"rollback",
+		"--intent", h.intentPath(),
 		"--workdir", h.opts.Workdir,
 	}
 	out, err := h.execCLI(ctx, args)
@@ -598,9 +605,15 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 		"evidence":         "replay_api",
 		"prune":            true,
 		"internal_llm":     true,
+		"agent_plugins":    0,
 		"live_canary":      intent.LiveCanary,
 		"explore_rate":     intent.ExploreRate,
 		"decision_backend": intent.DecisionBackend,
+	}
+	if replayPath := strings.TrimSpace(os.Getenv("DASHBOARD_RSI_REPLAY_PATH")); replayPath != "" {
+		bindings["evidence"] = "replay_file"
+		bindings["replay_path"] = replayPath
+		bindings["internal_llm"] = false
 	}
 	if h.opts.RouterAPIURL != "" {
 		bindings["router_mgmt_url"] = h.opts.RouterAPIURL
@@ -740,13 +753,19 @@ func (h *RSIHandler) readIntentYAML() (RSIIntentDTO, bool) {
 }
 
 func (h *RSIHandler) readActiveVersion() *RSIActiveVersion {
-	activeFile := filepath.Join(h.opts.Workdir, "versions", "active.json")
-	raw, err := os.ReadFile(activeFile)
+	raw, err := os.ReadFile(filepath.Join(h.opts.Workdir, "versions.json"))
 	if err != nil {
 		return nil
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	var store struct {
+		Active   string                    `json:"active"`
+		Versions map[string]map[string]any `json:"versions"`
+	}
+	if err := json.Unmarshal(raw, &store); err != nil || store.Active == "" {
+		return nil
+	}
+	payload, ok := store.Versions[store.Active]
+	if !ok || payload == nil {
 		return nil
 	}
 	ver := &RSIActiveVersion{
@@ -754,6 +773,9 @@ func (h *RSIHandler) readActiveVersion() *RSIActiveVersion {
 		ParentID:     stringVal(payload["parent_id"]),
 		CandidateID:  stringVal(payload["candidate_id"]),
 		ConfigDigest: stringVal(payload["config_digest"]),
+	}
+	if ver.ID == "" {
+		ver.ID = store.Active
 	}
 	if tr, ok := payload["traffic"].(map[string]any); ok {
 		ver.TrafficMode = stringVal(tr["mode"])
@@ -766,9 +788,6 @@ func (h *RSIHandler) readActiveVersion() *RSIActiveVersion {
 				}
 			}
 		}
-	}
-	if ver.ID == "" {
-		return nil
 	}
 	return ver
 }

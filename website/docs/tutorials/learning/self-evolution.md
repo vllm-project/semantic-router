@@ -62,19 +62,23 @@ python -m recipe_lab.rsi.cli init \
   --decision-backend auto \
   --autonomy shadow
 
-# 2. Run one offline/live evaluation round
-python -m recipe_lab.rsi.cli run \
-  --intent .vllm-sr/rsi/intent.yaml \
-  --workdir .vllm-sr/rsi
-
-# 3. Start the continuous live loop (shadow -> canary -> auto)
-python -m recipe_lab.rsi.cli live \
+# 2. Run one offline/live evaluation round (auto-bootstraps V0)
+python -m recipe_lab.rsi.cli autotune \
   --intent .vllm-sr/rsi/intent.yaml \
   --workdir .vllm-sr/rsi \
-  --every 300
+  --rounds 1
+
+# 3. Start the continuous live loop (shadow -> canary -> auto)
+python -m recipe_lab.rsi.cli autotune \
+  --intent .vllm-sr/rsi/intent.yaml \
+  --workdir .vllm-sr/rsi \
+  --every 300 \
+  --forever
 
 # 4. Roll back to the previous active version at any time
-python -m recipe_lab.rsi.cli rollback --workdir .vllm-sr/rsi
+python -m recipe_lab.rsi.cli rollback \
+  --intent .vllm-sr/rsi/intent.yaml \
+  --workdir .vllm-sr/rsi
 ```
 
 ## Quick Start (Dashboard)
