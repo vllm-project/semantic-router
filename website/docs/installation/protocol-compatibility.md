@@ -948,9 +948,8 @@ A Chat Completions client asks the provider to keep the completion with
 
 Listing `store` in `global.router.allow_lossy_translation` sends such a
 request without `store` and reports a `dropped` diagnostic for `store` in
-`x-vsr-warnings`. Chat Completions backends still receive `store` as the
-client sent it. A Responses backend receives `store: false` unless the client
-set `store: true` itself (see [Responses state](#responses-state-custom-tools-and-verbosity)).
+`x-vsr-warnings`. Chat Completions and Responses backends still receive
+`store` as the client sent it (see [Responses state](#responses-state-custom-tools-and-verbosity)).
 
 ### Chat reasoning budgets
 
@@ -992,13 +991,12 @@ not a requirement:
   current input follows the stored turns, so its developer and system items
   stay in their place there, at its start or later. The earlier request's
   top-level `instructions` are not carried over.
-- **No provider copy.** The Router keeps the conversation itself, in its
-  response store and in the history each call carries, so a Responses
-  backend, as the decision's choice, a fallback candidate or a shadow, is
-  sent `store: false` and keeps no copy of the call. This covers Codex's own
-  `store: false` and a request that leaves `store` unset. Only a client that
-  sets `store: true` itself has it passed through, except to a backend on a
-  person's login (see the security guide).
+- **`store` as sent.** A Responses backend, as the decision's choice or a
+  fallback candidate, gets the client's `store` as the client sent it, and
+  none when the client sent none. The Router keeps the conversation itself,
+  so a backend of another format gets no `store`. A shadow is sent
+  `store: false`, and so is a backend on a person's login, whatever the
+  client sent (see the security guide).
 - **Access to stored Responses.** Use the creation entrypoint's exact alias
   for every continuation, including requests with `store: false`. Two aliases
   that share a recipe or keys still have separate histories. Requests made

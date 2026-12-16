@@ -289,7 +289,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 		return nil, err
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
-	r.requestUnstored(ctx, format, &dispatchRequest)
+	r.requestClientStore(ctx, format, &dispatchRequest)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
