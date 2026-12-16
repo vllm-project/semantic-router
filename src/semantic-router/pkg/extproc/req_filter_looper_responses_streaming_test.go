@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -276,23 +278,46 @@ func TestLooperResponsesStreamingHonorsStoreFalse(t *testing.T) {
 // A synthesis backend that ignores stream:true answers with one JSON object;
 // the Responses client still receives a complete event stream.
 func TestLooperResponsesStreamingBridgesABufferedChatAnswer(t *testing.T) {
-	stream := newLooperResponsesStream(t, true, config.APIFormatChatCompletions)
-	released := stream.relay(t, "application/json",
-		`{"id":"chatcmpl-synth","object":"chat.completion","created":1700000000,"model":"provider/judge-v2","choices":[{"index":0,"message":{"role":"assistant","content":"Raft and Paxos converge."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens":7,"total_tokens":25}}`,
-	)
-	clientBody := strings.Join(released, "")
-	require.Contains(t, clientBody, "response.output_text.delta")
-	require.Contains(t, clientBody, "response.completed")
-	require.NotContains(t, clientBody, "provider/judge-v2")
+	const completion = `{"id":"chatcmpl-synth",%s"created":1700000000,"model":"provider/judge-v2","choices":[{"index":0,"message":{"role":"assistant","content":"Raft and Paxos converge."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens":7,"total_tokens":25}}`
+	for name, object := range map[string]string{"with_object": `"object":"chat.completion",`, "without_object": ""} {
+		t.Run(name, func(t *testing.T) {
+			stream := newLooperResponsesStream(t, true, config.APIFormatChatCompletions)
+			released := stream.relay(t, "application/json", fmt.Sprintf(completion, object))
+			clientBody := strings.Join(released, "")
+			require.Contains(t, clientBody, "response.output_text.delta")
+			require.Contains(t, clientBody, "response.completed")
+			require.NotContains(t, clientBody, "provider/judge-v2")
 
-	publicID := stream.ctx.ResponseObjectState.GeneratedResponseID
-	stored, err := stream.store.GetResponse(context.Background(), publicID)
+			publicID := stream.ctx.ResponseObjectState.GeneratedResponseID
+			stored, err := stream.store.GetResponse(context.Background(), publicID)
+			require.NoError(t, err)
+			require.Equal(t, "Raft and Paxos converge.", stored.OutputText)
+			assertStoredResponseMatchesClientOutput(t, stream.router.ResponseAPIFilter, publicID, []byte(clientBody), true)
+			record, ok := stream.ctx.RouterReplayRecorder.GetRecord(stream.ctx.RouterReplayID)
+			require.True(t, ok)
+			require.Equal(t, 24+18, *record.PromptTokens)
+		})
+	}
+}
+
+// A Chat backend that answers the synthesis with an HTTP 200 error object has
+// not produced a completion, so it is not bridged into a successful stream.
+func TestLooperResponsesStreamingKeepsABufferedChatErrorAFailure(t *testing.T) {
+	stream := newLooperResponsesStream(t, true, config.APIFormatChatCompletions)
+	_, err := stream.router.handleResponseHeaders(&ext_proc.ProcessingRequest_ResponseHeaders{
+		ResponseHeaders: &ext_proc.HttpHeaders{Headers: &core.HeaderMap{Headers: []*core.HeaderValue{
+			{Key: ":status", Value: "200"},
+			{Key: "content-type", Value: "application/json"},
+		}}},
+	}, stream.ctx)
 	require.NoError(t, err)
-	require.Equal(t, "Raft and Paxos converge.", stored.OutputText)
-	assertStoredResponseMatchesClientOutput(t, stream.router.ResponseAPIFilter, publicID, []byte(clientBody), true)
-	record, ok := stream.ctx.RouterReplayRecorder.GetRecord(stream.ctx.RouterReplayID)
-	require.True(t, ok)
-	require.Equal(t, 24+18, *record.PromptTokens)
+	reply, err := stream.router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
+		ResponseBody: &ext_proc.HttpBody{Body: []byte(`{"error":{"message":"synthesis backend overloaded"}}`), EndOfStream: true},
+	}, stream.ctx)
+	require.NoError(t, err)
+	require.Equal(t, typev3.StatusCode_BadGateway, reply.GetImmediateResponse().GetStatus().GetCode())
+	_, err = stream.store.GetResponse(context.Background(), stream.ctx.ResponseObjectState.GeneratedResponseID)
+	require.ErrorIs(t, err, responsestore.ErrNotFound)
 }
 
 // The bridge for a Responses backend that ignores stream:true still serves a

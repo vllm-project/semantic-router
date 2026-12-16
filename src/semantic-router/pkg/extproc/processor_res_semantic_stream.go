@@ -221,10 +221,7 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 		return nil, false
 	}
 	source, _ := responseWireFormats(ctx)
-	var probe struct {
-		Object string `json:"object"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil || probe.Object != bufferedStreamObject(ctx, source) {
+	if !isBufferedStreamResource(ctx, source, body) {
 		return nil, false
 	}
 	engine, err := r.protocolEngineForBackend(ctx)
@@ -251,14 +248,24 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	return frames, true
 }
 
-// bufferedStreamObject is the object a provider that ignored stream: true
-// answers with: a Responses object, or a Chat completion from the Chat backend
-// of a Looper stage streamed to a Responses client.
-func bufferedStreamObject(ctx *RequestContext, source llmprotocol.WireFormat) string {
-	if ctx.LooperStreamingActive && source == llmprotocol.OpenAIChatV1 {
-		return "chat.completion"
+// isBufferedStreamResource reports whether body is the answer a provider that
+// ignored stream: true sends: a Responses object, or a Chat completion from the
+// Chat backend of a Looper stage streamed to a Responses client. A Chat
+// completion may omit its object but always carries choices, which an HTTP 200
+// error object does not.
+func isBufferedStreamResource(ctx *RequestContext, source llmprotocol.WireFormat, body []byte) bool {
+	var probe struct {
+		Object  string          `json:"object"`
+		Choices json.RawMessage `json:"choices"`
 	}
-	return "response"
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return false
+	}
+	if ctx.LooperStreamingActive && source == llmprotocol.OpenAIChatV1 {
+		return (probe.Object == "" || probe.Object == "chat.completion") &&
+			bytes.HasPrefix(bytes.TrimSpace(probe.Choices), []byte("["))
+	}
+	return probe.Object == "response"
 }
 
 // encodeGzip encodes frames under the coding the client's content-encoding
