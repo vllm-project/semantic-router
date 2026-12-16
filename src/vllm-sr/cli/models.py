@@ -1395,14 +1395,6 @@ class ToolsPluginConfig(BaseModel):
         return self
 
 
-class SystemPromptPluginConfig(BaseModel):
-    """Configuration for system_prompt plugin."""
-
-    enabled: Optional[bool] = None
-    system_prompt: Optional[str] = None
-    mode: Optional[Literal["replace", "insert"]] = None
-
-
 class HeaderPair(BaseModel):
     """Header name-value pair."""
 

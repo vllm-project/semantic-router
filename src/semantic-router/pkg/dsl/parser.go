@@ -571,9 +571,27 @@ func rawToModelRef(r *rawModelRef) *ModelRef {
 			if v.Int != nil {
 				m.Rung = *v.Int
 			}
+		case "system_prompt", "system_prompt_mode", "system_prompt_enabled":
+			applyModelSystemPromptOption(m, opt.Key, v)
 		}
 	}
 	return m
+}
+
+// applyModelSystemPromptOption sets one of a model's system_prompt options.
+func applyModelSystemPromptOption(m *ModelRef, key string, v *Val) {
+	if m.SystemPrompt == nil {
+		m.SystemPrompt = &ModelSystemPrompt{}
+	}
+	switch {
+	case key == "system_prompt" && v.Str != nil:
+		m.SystemPrompt.Text = unquote(*v.Str)
+	case key == "system_prompt_mode" && v.Str != nil:
+		m.SystemPrompt.Mode = unquote(*v.Str)
+	case key == "system_prompt_enabled" && v.Bool != nil:
+		enabled := *v.Bool == "true"
+		m.SystemPrompt.Enabled = &enabled
+	}
 }
 
 // ---------- Boolean Expression Conversion ----------

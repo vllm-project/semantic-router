@@ -463,15 +463,15 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		}
 	}
 	if r.shouldAttemptFallback(ctx) {
-		fallbackInput := candidate.fallbackInput
+		fallbackInput, fallbackPrompt := candidate.fallbackInput, candidate.fallbackPrompt
 		if fallbackInput == nil {
-			fallbackInput = ctx.SemanticRequest
+			fallbackInput, fallbackPrompt = ctx.SemanticRequest, ctx.systemPromptApplied
 		}
 		snapshot, err := cloneSemanticRequestForReplay(fallbackInput)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "capture fallback request: %v", err)
 		}
-		ctx.FallbackRequest = snapshot
+		ctx.FallbackRequest, ctx.fallbackSystemPrompt = snapshot, fallbackPrompt
 		ctx.fallbackNeedsCompression = dispatch.compressionPending
 	} else {
 		ctx.maskingScans = nil

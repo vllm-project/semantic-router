@@ -77,7 +77,7 @@ var traceMembers = []TraceMember{
 	{TraceCategory, "classification", "Domain category the classifier chose, such as `math`."},
 	{TraceReasoning, "classification", "Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. With reasoning on, `effort` is the effort the request was sent with and `source` where it came from: `route` for the decision's, `client` for the client's own (see `reasoning_effort_policy`)."},
 	{TraceModality, "routing", "Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none."},
-	{TraceSystemPrompt, "system_prompt", "Present when a `system_prompt` plugin injected text into the request."},
+	{TraceSystemPrompt, "system_prompt", "Present when a `system_prompt` plugin injected text into the request, with `source=model_ref` when the prompt came from the dispatched model's `modelRefs` entry."},
 	{TraceCacheSimilarity, "response_cache", "Similarity score of the response-cache lookup."},
 	{TraceRetention, "retention", "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets."},
 	{TracePromptCache, "prompt_cache", "Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts."},

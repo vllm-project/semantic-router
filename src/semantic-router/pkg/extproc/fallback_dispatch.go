@@ -730,6 +730,8 @@ type fallbackCandidate struct {
 	projectedRequest *llmprotocol.Request
 	body             []byte
 	engine           *protocolcodec.Engine
+	// systemPrompt is the system prompt request carries.
+	systemPrompt *appliedSystemPrompt
 }
 
 // prepareFallbackCandidate resolves a candidate's provider dispatch and
@@ -781,6 +783,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	}
 	r.applyCandidateReasoning(ctx, reqCopy, candidateRef, dispatch, useReasoning)
 
+	var systemPrompt *appliedSystemPrompt
 	if requestAlreadyPrepared {
 		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !r.keepsClientEffort(ctx) && !r.passesReasoningThrough(ctx) {
 			r.applySemanticReasoningMode(
@@ -788,10 +791,18 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 				ctx.decisionForCandidate(dispatch.logicalModel),
 			)
 		}
+		// The prepared request carries the prompt of the candidate it was
+		// prepared for; this candidate's model ref may set another.
+		swapped, promptErr := r.swapCandidateSystemPrompt(ctx, reqCopy, ctx.fallbackSystemPrompt, candidateModel)
+		if promptErr != nil {
+			return nil, fallback.EvaluationResult{CanFallback: true}, promptErr
+		}
+		systemPrompt = swapped
 	} else {
 		if _, decisionErr := r.applyDispatchDecision(reqCopy, dispatch, ctx); decisionErr != nil {
 			return nil, fallback.EvaluationResult{CanFallback: true}, decisionErr
 		}
+		systemPrompt = ctx.systemPromptApplied
 		if _, paramsErr := r.applyDispatchRequestParams(reqCopy, ctx); paramsErr != nil {
 			return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
 		}
@@ -848,7 +859,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
-		engine: engine, projectedRequest: projected,
+		engine: engine, projectedRequest: projected, systemPrompt: systemPrompt,
 	}, fallback.EvaluationResult{CanFallback: true}, nil
 }
 

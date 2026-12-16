@@ -72,18 +72,21 @@ func requestContextByteBound(ctx *RequestContext, decision *config.Decision) int
 
 // promptShape is "" when a decision dispatches the prompt as sent, else the
 // decision's name: its system prompt or tool policy changes what a backend
-// counts, so its count is its own.
+// counts, so its count is its own. A candidate whose model ref sets its own
+// system prompt has a count of its own too.
 func promptShape(decision *config.Decision) string {
 	if decision == nil {
 		return ""
 	}
-	if decision.GetSystemPromptConfig() != nil && decision.IsSystemPromptEnabled() {
-		return decision.Name
+	prompted := decision.GetSystemPromptConfig() != nil && decision.IsSystemPromptEnabled()
+	if !prompted && decision.GetToolsConfig().ActivePolicy().EffectiveMode() != config.ToolsPolicyModeNone {
+		return ""
 	}
-	if decision.GetToolsConfig().ActivePolicy().EffectiveMode() == config.ToolsPolicyModeNone {
-		return decision.Name
+	if len(decision.ModelRefs) == 1 && decision.ModelRefs[0].SystemPrompt != nil {
+		// One candidate's view: its model ref sets its own prompt.
+		return decision.Name + "\x00" + candidateModelIdentity(decision.ModelRefs[0])
 	}
-	return ""
+	return decision.Name
 }
 
 // contextCountKind says which tokenizer counted a model's prompt: the one

@@ -363,7 +363,7 @@ export const TRACE_REASONING = 'reasoning'
 /** Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none. */
 export const TRACE_MODALITY = 'modality'
 
-/** Present when a `system_prompt` plugin injected text into the request. */
+/** Present when a `system_prompt` plugin injected text into the request, with `source=model_ref` when the prompt came from the dispatched model's `modelRefs` entry. */
 export const TRACE_SYSTEM_PROMPT = 'system_prompt'
 
 /** Similarity score of the response-cache lookup. */

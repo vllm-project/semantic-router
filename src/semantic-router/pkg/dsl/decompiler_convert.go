@@ -145,6 +145,9 @@ func (d *decompiler) decisionToRoute(dec *config.Decision) *RouteDecl {
 			Weight:    mr.Weight,
 			Rung:      mr.Rung,
 		}
+		if prompt := mr.SystemPrompt; prompt != nil {
+			ref.SystemPrompt = &ModelSystemPrompt{Text: prompt.SystemPrompt, Mode: prompt.Mode, Enabled: prompt.Enabled}
+		}
 		ref.ParamSize = routeParamSize(d.cfg.ModelConfig, mr.Model)
 		route.Models = append(route.Models, ref)
 	}
@@ -308,6 +311,7 @@ func modelRefOptions(mr *config.ModelRef, modelConfig map[string]config.ModelPar
 	if mr.Rung != 0 {
 		opts = append(opts, fmt.Sprintf("rung = %d", mr.Rung))
 	}
+	opts = append(opts, modelSystemPromptOptions(mr.SystemPrompt)...)
 	if size := routeParamSize(modelConfig, mr.Model); size != "" {
 		opts = append(opts, fmt.Sprintf("param_size = %q", size))
 	}
@@ -336,4 +340,23 @@ func keywordInputValue(input config.KeywordRuleInput) map[string]Value {
 		fields["request"] = BoolValue{V: false}
 	}
 	return fields
+}
+
+// modelSystemPromptOptions are the MODEL options of a model ref's
+// system_prompt.
+func modelSystemPromptOptions(prompt *config.SystemPromptPluginConfig) []string {
+	if prompt == nil {
+		return nil
+	}
+	var opts []string
+	if prompt.SystemPrompt != "" {
+		opts = append(opts, fmt.Sprintf("system_prompt = %q", prompt.SystemPrompt))
+	}
+	if prompt.Mode != "" {
+		opts = append(opts, fmt.Sprintf("system_prompt_mode = %q", prompt.Mode))
+	}
+	if prompt.Enabled != nil {
+		opts = append(opts, fmt.Sprintf("system_prompt_enabled = %t", *prompt.Enabled))
+	}
+	return opts
 }

@@ -618,7 +618,18 @@ type ModelRef struct {
 	Weight    float64
 	// Rung is the model's place on the route's ladder (RETENTION move).
 	Rung int
-	Pos  Position
+	// SystemPrompt is the model's own layer of the route's system_prompt
+	// PLUGIN, nil when the model sets none.
+	SystemPrompt *ModelSystemPrompt
+	Pos          Position
+}
+
+// ModelSystemPrompt is a ROUTE model's system_prompt: the options
+// system_prompt, system_prompt_mode and system_prompt_enabled.
+type ModelSystemPrompt struct {
+	Text    string
+	Mode    string
+	Enabled *bool
 }
 
 // ---------- Algorithm Specification ----------
