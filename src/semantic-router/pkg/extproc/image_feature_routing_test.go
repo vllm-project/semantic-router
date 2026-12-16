@@ -281,6 +281,8 @@ func TestImageFeatureRoutingTellsCheckerboardsFromJPEGBlocks(t *testing.T) {
 	})
 	runImageRoutingCases(t, []imageRoutingCase{
 		{"heavily compressed shading", [][]string{{shading}}, "general-large", "blocky-scan", on},
+		{"compressed shading cropped to 74 rows", [][]string{{imageRoutingCroppedJPEGURL(t, 74)}}, "general-large", "blocky-scan", on},
+		{"compressed shading cropped to 73 rows", [][]string{{imageRoutingCroppedJPEGURL(t, 73)}}, "general-large", "blocky-scan", on},
 		{"16-pixel checkerboard", [][]string{{checkerboard(0)}}, "general-small", "clean-scan", on},
 		{"16-pixel checkerboard one pixel over", [][]string{{checkerboard(1)}}, "general-small", "clean-scan", on},
 	})
@@ -392,6 +394,34 @@ func imageRoutingRuledURL(t *testing.T, side, pitch, row int) string {
 func imageRoutingPageURL(t *testing.T, side int, pixel func(x, y int) uint8) string {
 	t.Helper()
 	return imageRoutingImageURL(t, side, side, pixel)
+}
+
+// imageRoutingCroppedJPEGURL compresses 256×74 shading as a quality 10 JPEG,
+// decodes it and keeps its first rows, saved without further loss.
+func imageRoutingCroppedJPEGURL(t *testing.T, rows int) string {
+	t.Helper()
+	im := image.NewGray(image.Rect(0, 0, 256, 74))
+	for y := range 74 {
+		for x := range 256 {
+			im.SetGray(x, y, color.Gray{Y: uint8(128 + 100*math.Sin(float64(x)/9+float64(y)/14))})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, im, &jpeg.Options{Quality: 10}); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := jpeg.Decode(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cropped := decoded.(interface {
+		SubImage(image.Rectangle) image.Image
+	}).SubImage(image.Rect(0, 0, 256, rows))
+	buf.Reset()
+	if err := png.Encode(&buf, cropped); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 // imageRoutingJPEGURL encodes a square page as a JPEG of the given quality.

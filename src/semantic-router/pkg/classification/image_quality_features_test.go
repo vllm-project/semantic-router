@@ -67,6 +67,25 @@ func fixtureCroppedJPEG(t *testing.T) (whole, cropped string) {
 	return fixturePNG(t, sub.SubImage(image.Rect(0, 0, 256, 256))), fixturePNG(t, sub.SubImage(image.Rect(1, 1, 257, 257)))
 }
 
+// fixtureDecodedJPEG compresses a w×h image as a JPEG of the given quality and
+// decodes it, ready to be cropped.
+func fixtureDecodedJPEG(t *testing.T, w, h, quality int, pixel func(int, int) float64) interface {
+	SubImage(image.Rectangle) image.Image
+} {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, fixtureGray(w, h, pixel), &jpeg.Options{Quality: quality}); err != nil {
+		t.Fatal(err)
+	}
+	im, err := jpeg.Decode(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return im.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+}
+
 func fixtureScores(t *testing.T, url string) imageFeatures {
 	t.Helper()
 	features, ok := extractInlineImageFeatures(t.Context(), url)
@@ -382,6 +401,20 @@ func TestImageQualityFeatureScoresRiseWithTheirProperty(t *testing.T) {
 	// A JPEG grid that no longer starts at the origin still scores.
 	if shifted := fixtureScores(t, fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return fixtureMosaic(x+3, y+5) })); shifted.value[featureBlockArtifacts] != 1 {
 		t.Fatalf("shifted block grid = %v", shifted.value[featureBlockArtifacts])
+	}
+}
+
+// From 64 pixels, the tiles along a side hold lines of both halves of the
+// 16-pixel period, so blocks show however the image is cropped.
+func TestImageQualityBlockArtifactsAtEverySize(t *testing.T) {
+	jpeg := fixtureDecodedJPEG(t, 256, 256, 10, fixtureSmooth)
+	for size := 64; size <= 130; size++ {
+		for _, r := range []image.Rectangle{image.Rect(0, 0, 256, size), image.Rect(0, 0, size, 256)} {
+			got := fixtureScores(t, fixturePNG(t, jpeg.SubImage(r)))
+			if !got.known[featureBlockArtifacts] || got.value[featureBlockArtifacts] < .8 {
+				t.Fatalf("%v: %v (known %v)", r.Size(), got.value[featureBlockArtifacts], got.known[featureBlockArtifacts])
+			}
+		}
 	}
 }
 
@@ -810,6 +843,12 @@ func TestImageQualityFeaturesIgnoreWherePatternsFall(t *testing.T) {
 		{
 			"16-pixel checkerboard seven pixels over", fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return (x/16+y/16)%2 == 0 })),
 			fixtureURL(t, 256, 256, 0, fixtureTones(func(x, y int) bool { return ((x+7)/16+(y+7)/16)%2 == 0 })), all,
+		},
+		// The same decoded JPEG, one row shorter.
+		{
+			"JPEG cropped from 74 to 73 rows", fixturePNG(t, fixtureDecodedJPEG(t, 256, 74, 10, fixtureSmooth).SubImage(image.Rect(0, 0, 256, 74))),
+			fixturePNG(t, fixtureDecodedJPEG(t, 256, 74, 10, fixtureSmooth).SubImage(image.Rect(0, 0, 256, 73))),
+			[]int{featureBlockArtifacts},
 		},
 		// The edge between the halves falls between two tiles, then inside them.
 		{

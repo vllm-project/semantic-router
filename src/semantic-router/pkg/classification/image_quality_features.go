@@ -385,9 +385,14 @@ func measureGlare(grid *featureGrid, gray []float64, w, h int) float64 {
 
 // featureTileSpan keeps a tile within a quarter of the image and on the
 // 8-pixel grid when it is that large, but at least 8 pixels when the image is,
-// so a small image still has whole 8×8 blocks.
+// so a small image still has whole 8×8 blocks. From 64 pixels it is at least
+// 32, so each tile holds lines of both halves of the 16-pixel period that
+// block artifacts compare.
 func featureTileSpan(size int) int {
 	span := max(min(featureTileSide, size/4), min(8, size))
+	if size >= 64 {
+		span = max(span, 32)
+	}
 	if span >= 8 {
 		span &^= 7
 	}
