@@ -54,6 +54,7 @@
     - vision
     recommended_pool:
     - zai/glm-5.3-flash
+    - qwen/qwen3-omni-30b-a3b-instruct
   - name: recovery
     required: true
     minimum_candidates: 1
