@@ -157,6 +157,32 @@ do not replace the session header Router Learning protection requires; under
 `scope: conversation` protection names the chain's conversation by its root,
 as above.
 
+## Model selection by Responses thread
+
+For stateless `/v1/responses` calls, set `identity.headers.agent` to let the
+selector read each thread's previous model and idle time. If a Codex root
+thread uses model A and a child uses B, the root still sees A when it
+resumes. Replay keeps both threads in one run.
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          headers: {session: session-id, agent: thread-id}
+```
+
+This works even with learning or protection disabled and needs no change to
+`session_id_headers`. The example overrides the session and agent defaults
+for all clients. To keep the default session lookup, omit `session`. An
+explicit `session: x-session-id` misses Codex's `session-id`.
+
+The request must carry the whole conversation (`store: false` or omitted,
+no `previous_response_id`). Without a resolved session or a value in the
+explicitly configured agent header, selection uses its usual session history.
+A shared `prompt_cache_key` can still give a new thread cache affinity.
+
 ## Chat and Messages API priority
 
 When the request is not a Responses API request, the first available source in

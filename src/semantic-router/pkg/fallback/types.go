@@ -476,6 +476,33 @@ type ExecutionRecord struct {
 	// Skipped lists the visited candidates dropped before their call, each
 	// with why it could not be prepared.
 	Skipped []SkippedCandidate `json:"skipped,omitempty"`
+
+	// circuitTokens ties a backend admitted by the circuit breaker to the
+	// attempt that must report its outcome. It is not serialized.
+	circuitTokens map[string]uint64
+}
+
+// setCircuitToken records the admission token for a backend selected for an
+// attempt. A zero token means the breaker admitted the attempt while closed and
+// does not need an outcome identity.
+func (e *ExecutionRecord) setCircuitToken(backend string, token uint64) {
+	if e == nil || backend == "" || token == 0 {
+		return
+	}
+	if e.circuitTokens == nil {
+		e.circuitTokens = make(map[string]uint64)
+	}
+	e.circuitTokens[backend] = token
+}
+
+// takeCircuitToken returns and clears the admission token for a backend.
+func (e *ExecutionRecord) takeCircuitToken(backend string) uint64 {
+	if e == nil || backend == "" || e.circuitTokens == nil {
+		return 0
+	}
+	token := e.circuitTokens[backend]
+	delete(e.circuitTokens, backend)
+	return token
 }
 
 // candidateAttempts is how many of the record's attempts max_attempts
