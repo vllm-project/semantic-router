@@ -83,7 +83,38 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 	if result, err = r.admitFinalRequest(result, &projected, ctx); err != nil {
 		return nil, result, err
 	}
+	if limit := result.ReservedOutputTokens; limit != nil && projected.Sampling.MaxOutputTokens != nil && int64(*limit) < *projected.Sampling.MaxOutputTokens {
+		// Keep the semantic request intact: a fallback can have a wider window.
+		for _, field := range upstreamOutputLimitFields {
+			if value := gjson.GetBytes(body, field); value.Type == gjson.Number && value.Int() > int64(*limit) {
+				body, err = sjson.SetBytes(body, field, *limit)
+				if err != nil {
+					return nil, result, err
+				}
+			}
+		}
+	}
 	return body, result, nil
+}
+
+// Leave room for framing differences, but do not turn a context error into
+// a nearly empty answer or invalidate an explicit thinking budget.
+func fittedOutputLimit(window, count, requested int, thinking *int64) int {
+	const margin, minimum = 64, 256
+	remaining := window - count
+	if requested <= remaining || remaining < margin+minimum {
+		return requested
+	}
+	limit := remaining - margin
+	if thinking != nil && *thinking >= int64(limit) {
+		return requested
+	}
+	return limit
+}
+
+func refuseOutputReserve(result dispatchAdmission, reserve int) (dispatchAdmission, error) {
+	result.Source, result.Verdict = "output_reserve", "exceeds"
+	return result, overflowBudgetError(fmt.Sprintf("The final request's %d-token output reserve leaves no input capacity in the %d-token context window", reserve, result.ContextWindow))
 }
 
 // admitFinalRequest checks a request in its target format against
@@ -111,11 +142,11 @@ func (r *OpenAIRouter) admitFinalRequest(result dispatchAdmission, projected *ll
 		return result, contextErr
 	}
 	carriesMedia := requestCarriesMedia(projected)
-	if available < 0 || available == 0 && carriesMedia {
-		result.Source, result.Verdict = "output_reserve", "exceeds"
-		return result, overflowBudgetError(fmt.Sprintf("The final request's %d-token output reserve leaves no input capacity in the %d-token context window", reserve, window))
-	}
-	if carriesMedia || projected.Truncation != "" && projected.Truncation != "disabled" {
+	uncounted := carriesMedia || projected.Truncation != "" && projected.Truncation != "disabled"
+	if uncounted {
+		if available < 0 || available == 0 && carriesMedia {
+			return refuseOutputReserve(result, reserve)
+		}
 		return result, nil
 	}
 	if bound := contextByteBound(projected, nil); bound < available {
@@ -127,11 +158,21 @@ func (r *OpenAIRouter) admitFinalRequest(result dispatchAdmission, projected *ll
 	}
 	tokenizer := r.requestTokenizer(ctx, model)
 	if tokenizer.encoding == nil {
+		if available < 0 {
+			return refuseOutputReserve(result, reserve)
+		}
 		return result, nil
 	}
 	count, err := countPromptTokensContext(selectionRequestContext(ctx), tokenizer.encoding, projected)
 	if err != nil {
 		return result, err
+	}
+	if cfg == nil && reserve > 0 {
+		reserve = fittedOutputLimit(window, count, reserve, projected.ReasoningBudgetTokens)
+		available = window - reserve
+	}
+	if available < 0 {
+		return refuseOutputReserve(result, reserve)
 	}
 	verdict := r.bandVerdict(available, count, tokenizer.kind)
 	result.Source, result.Verdict, result.PromptTokens = string(tokenizer.kind), verdict.String(), count

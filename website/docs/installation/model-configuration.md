@@ -423,6 +423,14 @@ global:
   refusal waits for the check after the decision. When one replaces the
   client's system prompt or drops its tools (a tool policy of `none`), the
   request is refused only if it is still beyond the band without them.
+- **Explicit output limits.** For each text backend, including fallbacks, the
+  Router checks the final prompt against that model's window. When the prompt
+  fits but `max_tokens`, `max_completion_tokens` or `max_output_tokens` would
+  overrun the window, the Router lowers the limit to the remaining space minus
+  64 tokens for framing differences. It never raises a limit. If fewer than
+  256 output tokens would remain, or a thinking budget would no longer fit,
+  the original window checks apply. Automatic output, configured context
+  compression and provider-managed truncation keep their own policies.
 - **What decided.** Each model's check is logged once per request as
   `context_window_checked`, with the kind of count (`exact` or `proxy`), its
   band and the verdict (`fits`, `in_band` or `exceeds`), and counted in
