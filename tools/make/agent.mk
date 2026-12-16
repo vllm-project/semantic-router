@@ -134,8 +134,9 @@ agent-vscode-test: harness-node-bootstrap ## Run the VS Code extension's tests a
 
 # The OpenCode plugin runs its TypeScript sources directly, which needs a Node that strips types; an older host Node
 # gives way to the repo-local one.
-agent-opencode-test: harness-node-bootstrap ## Run the vSR OpenCode plugin's type check, format check and unit tests
+agent-opencode-test: harness-node-bootstrap ## Run the vSR OpenCode plugin's setup script tests, type check, format check and unit tests
 	@$(LOG_TARGET)
+	@"$(AGENT_PYTHON)" -m unittest discover -s src/agent-harness/opencode/skills/vsr-setup/scripts
 	@NODE_PATH="$$PATH"; \
 	if ! node --experimental-strip-types -e '' >/dev/null 2>&1; then \
 		if [ "$$($(AGENT_NODEENV)/bin/node --version 2>/dev/null)" != "v$(AGENT_NODE_VERSION)" ]; then \
@@ -152,7 +153,6 @@ agent-plugins-test: harness-node-bootstrap agent-vscode-test agent-opencode-test
 	@$(LOG_TARGET)
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/agent-harness/claude-code/skills/setup/scripts
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/agent-harness/claude-code/skills/calibrate/scripts
-	@"$(AGENT_PYTHON)" -m unittest discover -s src/agent-harness/opencode/skills/vsr-setup/scripts
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/agent-harness/codex/hooks
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/agent-harness/copilot-cli/hooks
 	@NODE_PATH="$$PATH"; \
