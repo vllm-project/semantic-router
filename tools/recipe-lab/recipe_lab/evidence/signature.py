@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.actions import tool_policy
 from recipe_lab.core.loop_evidence import check, digest, sha
 from recipe_lab.planning.headroom import unique_fields
 
@@ -186,7 +187,7 @@ def prefix_receipts(prefixes):
 
 def _declared_value(space, raw):
     action = space["action"]
-    if action == "decision_priority":
+    if action in ("decision_priority", tool_policy.LIMIT):
         return int(raw)
     if action in ("projection_boundary", "semantic_cutoff"):
         return float(raw)
@@ -199,14 +200,6 @@ def _declared_value(space, raw):
     return raw
 
 
-def _apply_structural(doc, action, raw, value, *, public_model, config_sha256):
-    from recipe_lab.actions import native_action  # noqa: PLC0415
-
-    return native_action.apply(
-        doc, raw, value, public_model=public_model, config_sha256=config_sha256
-    )
-
-
 def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
     """Measure one structural edit on the fixed prefixes of one development arm."""
     from recipe_lab.loop import (  # noqa: PLC0415
@@ -214,6 +207,7 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
         released_assignments,
     )
     from recipe_lab.planning.planner import independent_dev_row  # noqa: PLC0415
+    from recipe_lab.actions import native_action  # noqa: PLC0415
     from recipe_lab.search import exposure  # noqa: PLC0415
 
     check(args.value is not None, "a structural signature requires --value")
@@ -228,9 +222,8 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
     if args.base != args.prefixes:
         independent_dev_row(prefixes, released)
     value = _declared_value(declared, args.value)
-    candidate, action = _apply_structural(
+    candidate, action = native_action.apply(
         baseline_config(base),
-        declared["action"],
         space_bytes,
         value,
         public_model=base["public_model"],
@@ -257,6 +250,15 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
         base_sha=base["config_sha256"],
         scope=scope,
     )
+    if "native_replay" in changed:
+        check(
+            set(scope.values()) == set(prefixes["cases"]),
+            "missing tool-policy request receipts for a development task",
+        )
+        check(
+            changed["native_replay"]["candidate_sha256"] == digest(raw_candidate),
+            "native replay differs from the materialized candidate",
+        )
     exposure.require_scope_evidence(
         scope,
         dispatches=changed["dispatches"],
@@ -279,8 +281,8 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
             "changed": stats.get("changed", 0),
             "before_hits": stats.get("before_hits", 0),
             "after_hits": stats.get("after_hits", 0),
-            "added": stats.get("changed", 0),
-            "removed": 0,
+            "added": stats.get("added", stats.get("changed", 0)),
+            "removed": stats.get("removed", 0),
             "exposure_seconds": stats.get("exposure_seconds", 0.0),
             "changed_calls": [
                 row
@@ -327,7 +329,16 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
         ),
         "by_task": by_task,
         "total": totals,
-        "observed_behavior": "structural_edit_on_fixed_development_requests",
+        "observed_behavior": (
+            "native_tool_policy_on_fixed_development_requests"
+            if "native_replay" in changed
+            else "structural_edit_on_fixed_development_requests"
+        ),
+        **(
+            {"native_replay": changed["native_replay"]}
+            if "native_replay" in changed
+            else {}
+        ),
         "candidate_route_evidence": {
             "status": "unobserved",
             "requires": [

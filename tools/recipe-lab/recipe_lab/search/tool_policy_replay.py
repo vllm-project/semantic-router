@@ -11,8 +11,8 @@ import yaml
 
 from recipe_lab.actions import native_action, tool_policy
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
-from recipe_lab.evidence.signal_evidence import request_key, tool_window
-from recipe_lab.search import exposure, parameter_space
+from recipe_lab.evidence.signal_evidence import load_packet, request_key, tool_window
+from recipe_lab.search import parameter_space
 
 SCHEMA = "recipe-lab-tool-policy-replay-v1"
 
@@ -200,7 +200,7 @@ def replay(config, signal_evidence, prefixes, replay_bin, public, strong, fast):
     base = digest(data)
     doc = yaml.safe_load(data)
     recipe = require_isolated(doc, public)
-    raw, rows = exposure.load(signal_evidence, expected_config=base)
+    raw, rows = load_packet(signal_evidence, expected_config=base)
     packet = json.loads(raw)
     check(
         packet.get("split", "dev") == "dev"

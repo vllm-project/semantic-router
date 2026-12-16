@@ -217,6 +217,8 @@ class PolicyTest(unittest.TestCase):
             "strong": "large",
             "fast": "small",
             "routes": routes,
+            "prefixes_sha256": "f" * 64,
+            "helper_sha256": "e" * 64,
             "requests_sha256": replay.fingerprint(rows),
         }
         p.update(
@@ -260,6 +262,35 @@ class PolicyTest(unittest.TestCase):
                 ledger, "base", fast="small", signal_evidence=self.packet
             )
             search_tree.require_sufficient_evidence(tree)
+            pinned = self.root / "allowed.json"
+            option = next(
+                c["proposal"]["space"]
+                for c in self.candidates.values()
+                if c["proposal"]["space"].get("field") == "gte"
+            )
+            pinned.write_text(json.dumps(option), encoding="utf-8")
+            limited = search_tree.build(
+                ledger,
+                "base",
+                fast="small",
+                signal_evidence=self.packet,
+                edit_spaces=[pinned],
+            )
+            classes = [
+                node
+                for family in limited["root"]["families"]
+                for node in family["classes"]
+            ]
+            self.assertEqual([node["proposal"]["space"] for node in classes], [option])
+            pinned.write_text(json.dumps({**option, "before": 999}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "outside the parent"):
+                search_tree.build(
+                    ledger,
+                    "base",
+                    fast="small",
+                    signal_evidence=self.packet,
+                    edit_spaces=[pinned],
+                )
             state = search_state.build(tree)
             mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
             receipt = allocator.select(tree, state, mode)
@@ -295,6 +326,73 @@ class PolicyTest(unittest.TestCase):
                 search_tree.build(
                     ledger, "base", fast="small", signal_evidence=self.packet
                 )
+
+    def test_every_native_edit_can_be_planned_and_signed_against_its_own_vector(self):
+        from recipe_lab.evidence.signature import _declared_value
+        from recipe_lab.planning.planning_space import native_edits
+
+        packet = self.fixture()
+        scope = {r["request_id"]: str(i % 2) for i, r in enumerate(packet["requests"])}
+
+        def changed(proposal, scope):
+            space = proposal["space"]
+            value = _declared_value(space, str(proposal["value"]))
+            return exposure.changed_requests(
+                self.doc,
+                space["action"],
+                json.dumps(space).encode(),
+                value,
+                self.packet,
+                public="chat",
+                strong="large",
+                fast="small",
+                base_sha=self.base,
+                scope=scope,
+            )
+
+        for key, c in self.candidates.items():
+            proposal = c["proposal"]
+            edits = native_edits(
+                self.doc,
+                json.dumps(proposal["space"]).encode(),
+                public_model="chat",
+                base_sha=self.base,
+                strong="large",
+                fast="small",
+            )
+            self.assertIn(key, {native_action.config_hash(doc) for _, doc in edits})
+            result = changed(proposal, scope)
+            self.assertEqual(result["native_replay"]["candidate_sha256"], key)
+            self.assertEqual(result["observed"], len(scope))
+            self.assertEqual(result["unknown"], 0)
+            self.assertEqual(
+                result["changed_requests"],
+                packet["tool_policy_replay"]["routes"][key]["strong_calls"],
+            )
+            self.assertEqual(
+                sum(row["changed"] for row in result["by_task"].values()),
+                result["changed_requests"],
+            )
+        with self.assertRaisesRegex(ValueError, "development scope"):
+            changed(proposal, dict(scope, missing="unseen"))
+        packet["tool_policy_replay"]["routes"][key]["strong_mask"] = "0"
+        self.packet.write_text(json.dumps(packet), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            changed(proposal, scope)
+        packet.pop("tool_policy_replay")
+        self.packet.write_text(json.dumps(packet), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "native tool-policy replay required"):
+            changed(proposal, scope)
+
+    def test_recovery_extension_of_simple_tool_triggers_remains_editable(self):
+        from recipe_lab.actions.tool_recovery import recovery_recipe
+
+        lane = self.doc["recipes"][0]["decisions"][0]
+        del lane["tool_turn_hold"]
+        extended = recovery_recipe(
+            self.doc, strong_decision=lane["name"], repeat_limit=2, hold_steps=1
+        )
+        tool_policy.validate(extended["recipes"][0], "large", "small")
 
     def test_stale_changes_to_packet_or_routes_are_rejected(self):
         for field in ("requests", "routes"):

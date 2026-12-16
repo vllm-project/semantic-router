@@ -1,6 +1,8 @@
 """Exercise the public staged-search loop on deterministic graded development packets."""
 
 import copy
+import json
+import os
 import shutil
 
 import pytest
@@ -52,12 +54,17 @@ def install_recipe(trial):
     put(parent, config)
 
 
-def observed_prefixes(trial, arm):
+def observed_prefixes(trial, arm, mask=None):
     """Emit the evaluator's per-request observations for this deployed OR rule."""
     root = trial.root / arm
     config = root / "config.yaml"
     decisions = yaml.safe_load(config.read_bytes())["recipes"][0]["decisions"]
-    active = {c["name"] for c in decisions[0]["rules"]["conditions"]}
+    active = (
+        {c["name"] for c in decisions[0]["rules"]["conditions"]}
+        if mask is None
+        else set()
+    )
+    seconds = (4 + 2 * len(active)) if mask is None else (12 if arm == "fixed" else 8)
     rows = []
     for task in ("guard", "task"):
         binding = root / "dsh/bindings" / task / f"{arm}.json"
@@ -68,13 +75,13 @@ def observed_prefixes(trial, arm):
         result = folder / "result.json"
         put(
             result,
-            {**get(result), "model_requests": 12, "agent_seconds": 4 + 2 * len(active)},
+            {**get(result), "model_requests": 12, "agent_seconds": seconds},
         )
         log = prefixes.receipts([1] * 12)
         native = []
         for index, reply in enumerate(log[1::2]):
             hit = SIGNALS[index % len(SIGNALS)]
-            strong = hit in active
+            strong = hit in active if mask is None else mask[len(rows)] == "1"
             model = "A" if strong else "B"
             decision = "strong" if strong else "fast"
             rid = f"{arm}-{task}-{index}"
@@ -109,6 +116,13 @@ def observed_prefixes(trial, arm):
                     },
                 }
             )
+            if mask is not None:
+                rows[-1] = dict(
+                    request_id=rid,
+                    decision=decision,
+                    selected_model=model,
+                    duration_ms=100,
+                )
         (folder / "requests.jsonl").write_bytes(prefixes.encode_rows(log))
         (root / task).mkdir(exist_ok=True)
         (root / task / "requests.jsonl").write_bytes(prefixes.encode_rows(native))
@@ -197,7 +211,9 @@ def build_card(root, trial, current, evidence, name):
     receipt = decision["receipt"]
     selected = receipt["selected"] or receipt["measurement"]["target"]
     candidate_sha = selected.get("config_sha256") or selected["candidate_sha256"]
-    assert selected["proposal"]["space"]["action"] == "remove_rule_branch"
+    native = get(evidence).get("tool_policy_replay")
+    if native is None:
+        assert selected["proposal"]["space"]["action"] == "remove_rule_branch"
     saved = root / f"{name}-decision.json"
     put(saved, decision)
     candidate = root / f"{name}-candidate.yaml"
@@ -210,7 +226,11 @@ def build_card(root, trial, current, evidence, name):
         == evaluation.pin(candidate)["sha256"]
     )
     shutil.copyfile(candidate, trial.candidate)
-    next_packet = observed_prefixes(trial, "draft")
+    next_packet = observed_prefixes(
+        trial,
+        "draft",
+        native["routes"][candidate_sha]["strong_mask"] if native else None,
+    )
     space = root / f"{name}-space.json"
     put(space, selected["proposal"]["space"])
     signature = root / f"{name}-signature.json"
@@ -227,7 +247,7 @@ def build_card(root, trial, current, evidence, name):
             "--space",
             space,
             "--value",
-            selected["proposal"]["value"],
+            str(selected["proposal"]["value"]),
             "--signal-evidence",
             evidence,
             "--fast",
@@ -916,3 +936,96 @@ def test_development_cohort_can_trade_a_pass_unless_explicitly_protected(
         root, cli, enrollment, protocol, common, best["config_sha256"], [card]
     )
     assert frozen["methods"][METHOD]["policy_sha256"] == best["config_sha256"]
+
+
+@pytest.mark.skipif(
+    not os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"),
+    reason="requires native replay binary",
+)
+def test_native_policy_receipt_survives_schedule_feedback_and_freeze(trial):
+    from recipe_lab.search import tool_policy_replay
+    from tests.test_tool_policy_search import document as tool_document
+
+    root, cli = trial.root, trial.run.cli
+    config = root / "fixed/config.yaml"
+    doc = document()
+    doc["providers"] = get(config)["providers"]
+    recipe = tool_document()["recipes"][0]
+    recipe["name"] = "main"
+    for lane, name, model in zip(
+        recipe["decisions"], ("strong", "fast"), ("A", "B"), strict=True
+    ):
+        lane["name"] = name
+        lane["modelRefs"] = [{"model": model}]
+    del recipe["decisions"][0]["tool_turn_hold"]
+    doc["recipes"] = [recipe]
+    put(config, doc)
+    signals = observed_prefixes(trial, "fixed", "0011" * 6)
+    trial.base = trial.run.record("fixed")
+    requests = root / "prefixes.jsonl"
+    with requests.open("w", encoding="utf-8") as stream:
+        for index, row in enumerate(get(signals)["requests"]):
+            messages = [{"role": "user", "content": "inspect"}]
+            for j in range(index % 4):
+                call = {
+                    "id": f"call-{j}",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": '{"path":"a"}'},
+                }
+                messages.extend(
+                    [
+                        {"role": "assistant", "tool_calls": [call]},
+                        {
+                            "role": "tool",
+                            "tool_call_id": call["id"],
+                            "content": "unchanged",
+                        },
+                    ]
+                )
+            stream.write(
+                json.dumps(
+                    {
+                        "session": str(index // 12),
+                        "sequence": index % 12 + 1,
+                        "request_id": row["request_id"],
+                        "request": {"model": "public", "messages": messages},
+                    }
+                )
+                + "\n"
+            )
+    packet = tool_policy_replay.replay(
+        config,
+        signals,
+        requests,
+        os.environ["RECIPE_LAB_TOOL_REPLAY_BIN"],
+        "public",
+        "A",
+        "B",
+    )
+    evidence = root / "tool-packet.json"
+    put(evidence, packet)
+    protocol, common, enrollment = enroll(trial)
+    stage = ["search-stage", "--study", STUDY]
+    current = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    card, child, _ = build_card(root, trial, current, evidence, "stage-one")
+    signature = get(root / get(card)["signature"])
+    assert (
+        signature["native_replay"]["candidate_sha256"]
+        == evaluation.pin(child)["sha256"]
+    )
+    assert signature["total"]["observed"] == 24
+    assert signature["total"]["changed"] > 0 and not signature["total"]["unknown"]
+    assert run_card(trial, card)["status"] == "advance"
+    assert cli("decision-summary", "--card", card)["objective_reward"] > 0
+    # The closed card must be readable when the next allocation rebuilds the tree.
+    assert cli(*stage, "--decide")["receipt"]
+    frozen = freeze(
+        root, cli, enrollment, protocol, common, evaluation.pin(child)["sha256"], [card]
+    )
+    manifest = evaluation.ImproverEvalTest.write_holdout_matrix(root, frozen)
+    assert (
+        cli("improver-eval", "--study", STUDY, "--manifest", manifest)["conclusion"]
+        == "met"
+    )

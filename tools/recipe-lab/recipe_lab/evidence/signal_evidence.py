@@ -18,6 +18,8 @@ from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 
+from recipe_lab.core.loop_evidence import check
+
 SCHEMA = "recipe-lab-signal-evidence-v1"
 
 SIGNAL_LISTS = (
@@ -389,6 +391,37 @@ def request_key(row):
     """Join normalized packets to harness logs by replay ID when available."""
     replay_id = row.get("replay_id")
     return replay_id if isinstance(replay_id, str) and replay_id else row["request_id"]
+
+
+def load_packet(path, *, expected_config=None):
+    """Read one signal-evidence packet and its per-request rows."""
+    raw = Path(path).read_bytes()
+    packet = json.loads(raw)
+    check(
+        packet.get("schema") == SCHEMA,
+        "expected a signal-evidence packet",
+    )
+    if expected_config is not None:
+        check(
+            packet.get("router_config_sha256", expected_config) == expected_config,
+            "signal evidence belongs to another parent config",
+        )
+    rows = packet.get("requests")
+    check(isinstance(rows, list), "signal-evidence packet lacks requests")
+    seen = set()
+    for row in rows:
+        check(
+            isinstance(row, dict)
+            and isinstance(row.get("request_id"), str)
+            and row["request_id"]
+            and isinstance(row.get("decision"), str)
+            and row["decision"],
+            "signal-evidence rows need a request_id and a recorded decision",
+        )
+        key = request_key(row)
+        check(key not in seen, f"duplicate signal-evidence request identity: {key}")
+        seen.add(key)
+    return raw, rows
 
 
 def choice_profile(recipe, rows):

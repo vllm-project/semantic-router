@@ -1334,11 +1334,12 @@ def build(
     edit_spaces = [raw for _, raw in files]
     scores = None
     native_tools = tool_policy_search.present(signal_evidence)
+    allowed_tools = None
     if native_tools:
-        check(
-            not edit_spaces and not declared["pinned"] and not legacy,
-            "native tool replay cannot be mixed with external spaces or legacy comparisons",
-        )
+        check(not legacy, "native tool replay cannot be mixed with legacy comparisons")
+        if edit_spaces or declared["pinned"]:
+            allowed_tools = [space_mapping(raw) for raw in edit_spaces]
+            edit_spaces = []
     if signal_evidence is not None:
         parent_scope = exposure.request_scope(parent)
         scope = exposure.request_scope_many(scoped_measurements[1:])
@@ -1367,6 +1368,7 @@ def build(
             make_class=_class,
             scope=scope,
             parent_scope=parent_scope,
+            allowed_spaces=allowed_tools,
         )
         excluded = []
     elif signal_evidence is not None:
@@ -1608,7 +1610,7 @@ def build(
                 else "ambiguous"
             )
             proposals[class_id] = (fingerprint, joint["proposal"])
-    if declared["pinned"]:
+    if declared["pinned"] and not native_tools:
         for node in list(classes):
             if node["class_id"] not in proposals and not node["parent"]:
                 node.update(editable=False, reason="outside frozen edit space")

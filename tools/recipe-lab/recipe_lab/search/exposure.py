@@ -22,6 +22,7 @@ from recipe_lab.actions import (
     condition_action,
     native_action,
     rule_branch_action,
+    tool_policy,
 )
 from recipe_lab.actions.projection_action import edit_space as projection_space
 from recipe_lab.actions.projection_action import targets as projection_targets
@@ -40,6 +41,7 @@ from recipe_lab.search import (
     prefix_prior,
     projection_candidates,
     rule_replay,
+    tool_policy_search,
     window_replay,
 )
 from recipe_lab.search.projection_candidates import (
@@ -47,38 +49,8 @@ from recipe_lab.search.projection_candidates import (
 )
 
 SCHEMA = "recipe-lab-exposure-v1"
-PACKET_SCHEMA = "recipe-lab-signal-evidence-v1"
-
-
-def load(path, *, expected_config=None):
-    """Read one signal-evidence packet and its per-request rows."""
-    raw = Path(path).read_bytes()
-    packet = json.loads(raw)
-    check(
-        packet.get("schema") == PACKET_SCHEMA,
-        "expected a signal-evidence packet",
-    )
-    if expected_config is not None:
-        check(
-            packet.get("router_config_sha256", expected_config) == expected_config,
-            "signal evidence belongs to another parent config",
-        )
-    rows = packet.get("requests")
-    check(isinstance(rows, list), "signal-evidence packet lacks requests")
-    seen = set()
-    for row in rows:
-        check(
-            isinstance(row, dict)
-            and isinstance(row.get("request_id"), str)
-            and row["request_id"]
-            and isinstance(row.get("decision"), str)
-            and row["decision"],
-            "signal-evidence rows need a request_id and a recorded decision",
-        )
-        key = _row_key(row)
-        check(key not in seen, f"duplicate signal-evidence request identity: {key}")
-        seen.add(key)
-    return raw, rows
+PACKET_SCHEMA = signal_evidence.SCHEMA
+load = signal_evidence.load_packet
 
 
 def _harness_ids(path, task):
@@ -961,10 +933,29 @@ def changed_requests(
     """
     check(strong != fast, "distinct planning models are required")
     raw_packet, rows = load(path, expected_config=base_sha)
+    declaration = (
+        space_mapping(raw_space) if isinstance(raw_space, (str, bytes)) else raw_space
+    )
+    if tool_policy.is_tool_edit(declaration):
+        check(
+            action == declaration["action"], "edit action differs from its declaration"
+        )
+        return tool_policy_search.changed_requests(
+            doc,
+            declaration,
+            value,
+            raw_packet,
+            rows,
+            scope=scope,
+            base=base_sha,
+            public=public,
+            strong=strong,
+            fast=fast,
+        )
     if action == "joint_edit":
         from recipe_lab.search import interactions  # noqa: PLC0415
 
-        plan = space_mapping(raw_space)
+        plan = declaration
         check(scope, "a joint signature needs scoped development request receipts")
         _, _, result = interactions.replay(
             doc,
@@ -986,9 +977,7 @@ def changed_requests(
             "request scope must map request IDs to task names",
         )
         rows = [row for row in rows if _row_key(row) in scope]
-    space = (
-        space_mapping(raw_space) if isinstance(raw_space, (bytes, str)) else raw_space
-    )
+    space = declaration
     decision_name = space.get("decision")
     parent = route_target(doc, public)
     unknown = {}

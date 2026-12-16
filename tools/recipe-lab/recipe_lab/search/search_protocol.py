@@ -178,6 +178,8 @@ def confirm_task_manifest(row, declared, prompt_map, identity_binding):
 
 
 def _space_fast(space, strong):
+    if space.get("schema") == "recipe-lab-tool-space-v1":
+        return space["fast"]
     models = space.get("allowed_models")
     if isinstance(models, list):
         remaining = [model for model in models if model != strong]

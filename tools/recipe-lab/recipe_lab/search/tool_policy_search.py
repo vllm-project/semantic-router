@@ -5,11 +5,15 @@ from collections import Counter
 from pathlib import Path
 
 from recipe_lab.actions import tool_policy
-from recipe_lab.core.loop_evidence import check, digest, require_isolated
-from recipe_lab.evidence.signal_evidence import request_key
+from recipe_lab.core.loop_evidence import (
+    check,
+    digest,
+    require_isolated,
+    sha as checked_sha,
+)
+from recipe_lab.evidence.signal_evidence import load_packet, request_key
 from recipe_lab.search import (
     control_map,
-    exposure,
     parameter_space,
     prefix_prior,
     tool_policy_replay,
@@ -24,6 +28,10 @@ def present(path):
 
 
 def _verify(packet, candidates, rows, base, public, strong, fast):
+    check(
+        isinstance(packet.get("tool_policy_replay"), dict),
+        "native tool-policy replay required",
+    )
     proof = dict(packet["tool_policy_replay"])
     sha = proof.pop("sha256", None)
     check(
@@ -35,6 +43,12 @@ def _verify(packet, candidates, rows, base, public, strong, fast):
         and proof["requests_sha256"] == tool_policy_replay.fingerprint(rows)
         and set(proof["routes"]) == {base, *candidates},
         "invalid or stale tool-policy replay",
+    )
+    checked_sha(proof.get("helper_sha256"))
+    checked_sha(proof.get("prefixes_sha256"))
+    check(
+        not (packet.get("coverage") or {}).get("excluded"),
+        "tool-policy replay needs unfiltered development requests",
     )
     routes = proof["routes"]
     for state in routes.values():
@@ -58,20 +72,92 @@ def _summary(state):
     return {k: v for k, v in state.items() if k != "strong_mask"}
 
 
+def _verified(doc, raw, rows, base, public, strong, fast, scope):
+    if scope is not None:
+        check(
+            {request_key(row) for row in rows} == set(scope),
+            "tool-policy replay must cover exactly the measured development scope",
+        )
+    candidates = tool_policy_replay.inventory(doc, public, strong, fast, base)
+    packet = json.loads(raw)
+    routes = _verify(packet, candidates, rows, base, public, strong, fast)
+    return candidates, routes, packet["tool_policy_replay"]
+
+
+def _deliveries(rows, mask, strong, fast):
+    for bit, row in zip(mask, rows, strict=True):
+        yield row, row["selected_model"], strong if bit == "1" else fast
+
+
+def changed_requests(
+    doc, space, value, raw, rows, *, scope, base, public, strong, fast
+):
+    """Recheck the same native delivery vectors used by the allocator."""
+    check(scope, "tool-policy signature needs measured development requests")
+    candidates, routes, proof = _verified(
+        doc, raw, rows, base, public, strong, fast, scope
+    )
+    proposal = {"space": space, "value": value}
+    selected = next(
+        (key for key, c in candidates.items() if c["proposal"] == proposal), None
+    )
+    check(selected in candidates, "edit outside verified tool-policy inventory")
+    mask = routes[selected]["strong_mask"]
+    by_task = {}
+    changes = []
+    for row, before, after in _deliveries(rows, mask, strong, fast):
+        key = request_key(row)
+        task = scope[key]
+        stats = by_task.setdefault(task, Counter(added=0, removed=0))
+        stats["dispatches"] += 1
+        stats["observed"] += 1
+        stats["before_hits"] += int(before == strong)
+        stats["after_hits"] += int(after == strong)
+        if before == after:
+            continue
+        stats["changed"] += 1
+        stats["added" if after == strong else "removed"] += 1
+        stats["exposure_seconds"] += (row.get("duration_ms") or 0) / 1000
+        changes.append(
+            {
+                "request_id": key,
+                "task": task,
+                "before_model": before,
+                "after_model": after,
+                "duration_ms": row.get("duration_ms"),
+            }
+        )
+    return {
+        "signal_evidence_sha256": digest(raw),
+        "native_replay": {
+            "candidate_sha256": selected,
+            **{
+                key: proof[key]
+                for key in ("helper_sha256", "prefixes_sha256", "sha256")
+            },
+        },
+        "dispatches": len(rows),
+        "observed": len(rows),
+        "unknown": 0,
+        "parent_mismatches": 0,
+        "changed_requests": len(changes),
+        "by_task": by_task,
+        "changed_rows": changes,
+    }
+
+
 def _node(candidate, sha, routes, rows, limits, base, strong, fast):
     mask = routes[sha]["strong_mask"]
     changes = []
     suppressed = Counter()
     counts = {"toward_fast": 0, "toward_strong": 0, "other": 0}
-    for bit, row in zip(mask, rows, strict=True):
-        after = strong if bit == "1" else fast
-        before = row["selected_model"]
+    for row, before, after in _deliveries(rows, mask, strong, fast):
         if before != after:
             if after == strong:
                 suppressed.update(
                     set((row.get("tool_window") or {}).get("suppressed", {}).values())
                 )
-            counts["toward_strong" if bit == "1" else "toward_fast"] += 1
+            counts["toward_strong" if after == strong else "toward_fast"] += 1
             changes.append((row, (row["decision"], before), (None, after)))
     directions = [k for k, v in counts.items() if v]
     seconds = round(sum(row.get("duration_ms") or 0 for row, _, _ in changes) / 1000, 3)
@@ -118,17 +204,27 @@ def project(
     controls,
     make_class,
     scope=None,
-    parent_scope=None
+    parent_scope=None,
+    allowed_spaces=None,
 ):
-    raw, rows = exposure.load(path, expected_config=base)
-    keys = {request_key(row) for row in rows}
+    raw, rows = load_packet(path, expected_config=base)
+    candidates, routes, _ = _verified(doc, raw, rows, base, public, strong, fast, scope)
     if scope is not None:
         check(
-            keys == set(scope) and parent_scope and set(parent_scope) <= keys,
-            "tool-policy replay must cover exactly the measured development scope",
+            parent_scope and set(parent_scope) <= set(scope),
+            "tool-policy replay is missing the parent scope",
         )
-    candidates = tool_policy_replay.inventory(doc, public, strong, fast, base)
-    routes = _verify(json.loads(raw), candidates, rows, base, public, strong, fast)
+    if allowed_spaces is not None:
+        allowed = {tool_policy_replay.fingerprint(space) for space in allowed_spaces}
+        spaces = {
+            key: tool_policy_replay.fingerprint(c["proposal"]["space"])
+            for key, c in candidates.items()
+        }
+        check(
+            allowed and allowed <= set(spaces.values()),
+            "declaration outside the parent tool-policy inventory",
+        )
+        candidates = {key: c for key, c in candidates.items() if spaces[key] in allowed}
     limits = prefix_prior.model_limits(doc)
     classes, families = [], []
     for name in (tool_policy.LIMIT, tool_policy.POLICY, "joint"):

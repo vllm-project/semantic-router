@@ -4,7 +4,12 @@ import re
 
 import yaml
 
-from recipe_lab.actions import condition_action, rule_branch_action, semantic_space
+from recipe_lab.actions import (
+    condition_action,
+    rule_branch_action,
+    semantic_space,
+    tool_policy,
+)
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
@@ -1077,6 +1082,21 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             )
             candidate["predicate_scope"] = "conversation_condition"
             candidates.append((state, changed, edit, candidate))
+    elif space.get("action") in (tool_policy.LIMIT, tool_policy.POLICY):
+        for proposal in tool_policy.proposals(
+            doc, public_model, strong, fast, base_sha
+        ):
+            if proposal["space"] != space:
+                continue
+            value = proposal["value"]
+            changed, edit = tool_policy.apply(doc, space, value, **args)
+            candidate = _descriptor(
+                "requires_probe",
+                "verify candidate deliveries with a complete native tool replay",
+            )
+            candidate["predicate_scope"] = "tool_policy"
+            candidates.append((value, changed, edit, candidate))
+        check(candidates, "invalid or stale parent-bound tool edit")
     elif space.get("action") == "joint_edit":
         from recipe_lab.actions import native_action  # noqa: PLC0415
 

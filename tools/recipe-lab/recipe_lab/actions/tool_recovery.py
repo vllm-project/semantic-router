@@ -62,7 +62,15 @@ def recovery_recipe(
         strong["tool_turn_hold"] = {"steps": hold_steps, "exit": hold_exit}
     signals = recipe.setdefault("signals", {})
     conversation = signals.setdefault("conversation", [])
-    branches = [original]
+    # Keep a simple disjunction flat when extending a conversation policy.
+    # Grouped guards and their unknown policies must retain their semantics.
+    branches = (
+        list(original["conditions"])
+        if set(original) == {"operator", "conditions"}
+        and original["operator"] == "OR"
+        and all(c.get("type") == "conversation" for c in original["conditions"])
+        else [original]
+    )
     for source_type, minimum in (
         ("repeated_tool_result", repeat_limit),
         ("tool_repair_failure", 1),

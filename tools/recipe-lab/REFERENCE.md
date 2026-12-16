@@ -774,8 +774,20 @@ has no holds, include an opaque `session` and integer `sequence` on each
 line. Use development data only. Keep separate packets for distinct
 parents. The tree requires exact coverage of its measured scope, including
 any additional baseline prefixes. Supply a fresh packet when the scope
-changes. External edit spaces and legacy comparisons cannot be mixed into
-this search. Ordinary signal packets retain the stateless checks.
+changes. A declaration or pinned manifest may restrict this search to a subset of
+the native inventory on that parent. Unrelated edits and legacy comparisons
+are rejected. Ordinary signal packets retain the stateless checks.
+
+For an enrolled stage, pass the same packet to `search-stage` and
+`signature --signal-evidence`. Save the allocator's selected
+`proposal.space` as the space file. Supply its `proposal.value` to
+`signature --value`, including `apply` for a joint edit. The structural
+signature checks the typed edit, candidate bytes and complete request
+scope against the pinned native replay. Its per-task hit counts refer to
+strong-model deliveries. Added and removed count the two switch directions.
+Use the resulting signature, space and signal packet on the v3 card.
+The scheduler rechecks the signature before assignment. Only measured
+task outcomes contribute to reward.
 
 The helper commits a separate history per candidate and session. It checks
 the parent decision, model and window diagnostics before releasing evidence.

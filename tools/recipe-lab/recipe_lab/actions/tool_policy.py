@@ -24,6 +24,15 @@ TRIGGERS = (
 )
 
 
+def is_tool_edit(space):
+    if space.get("action") != "joint_edit":
+        return space.get("action") in (LIMIT, POLICY)
+    return any(
+        step.get("space", {}).get("action") in (LIMIT, POLICY)
+        for step in space["steps"]
+    )
+
+
 def class_id(edit):
     return ":".join(quote(str(edit[field]), safe="") for field in CLASS_FIELDS)
 
