@@ -159,9 +159,7 @@ the locked chart dependencies.
 | config.recipes[0].signals.domains[0].labels[0] | string | `"other"` |  |
 | config.recipes[0].signals.domains[0].name | string | `"general"` |  |
 | config.version | string | `"v0.5"` |  |
-| dependencies.observability.grafana.adminPassword | string | `"admin"` |  |
-| dependencies.observability.grafana.adminUser | string | `"admin"` |  |
-| dependencies.observability.grafana.enabled | bool | `false` |  |
+| dependencies.observability.grafana.enabled | bool | `false` | Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`. |
 | dependencies.observability.jaeger.enabled | bool | `false` |  |
 | dependencies.observability.jaeger.otlpGrpcPort | int | `4317` |  |
 | dependencies.observability.jaeger.serviceName | string | `""` |  |

@@ -788,9 +788,8 @@ dependencies:
     prometheus:
       enabled: false
     grafana:
+      # -- Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`.
       enabled: false
-      adminUser: "admin"
-      adminPassword: "admin"
 semantic-cache-redis:
   architecture: standalone
   auth:

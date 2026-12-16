@@ -62,6 +62,47 @@ def dashboard_expressions(panels: list[dict]) -> list[str]:
 
 
 class HelmGrafanaLiveTests(unittest.TestCase):
+    def render_values(self, values: dict) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "values.yaml"
+            path.write_text(yaml.safe_dump(values))
+            return subprocess.run(
+                ["helm", "template", "live-test", "deploy/helm/semantic-router"]
+                + ["-f", str(path)],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+    def test_grafana_login_comes_from_the_subchart_values(self):
+        result = self.render_values(
+            {
+                "dependencies": {"observability": {"grafana": {"enabled": True}}},
+                "grafana": {"adminUser": "ops", "adminPassword": "S3cretPW"},
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        secret = next(
+            doc
+            for doc in yaml.safe_load_all(result.stdout)
+            if isinstance(doc, dict)
+            and doc.get("kind") == "Secret"
+            and doc["metadata"]["name"] == "live-test-grafana"
+        )
+        self.assertEqual(secret["data"]["admin-user"], "b3Bz")
+        self.assertEqual(secret["data"]["admin-password"], "UzNjcmV0UFc=")
+
+    def test_unwired_grafana_login_keys_fail_the_render(self):
+        for key in ("adminUser", "adminPassword"):
+            with self.subTest(key=key):
+                grafana = {"enabled": True, key: "x"}
+                result = self.render_values(
+                    {"dependencies": {"observability": {"grafana": grafana}}}
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(key, result.stderr)
+
     def test_rendered_grafana_config(self):
         for origins in (None, ORIGINS):
             with self.subTest(origins=origins), tempfile.TemporaryDirectory() as tmp:

@@ -26,6 +26,28 @@
         }
       }
     },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "observability": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "grafana": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Deploy the bundled Grafana. Set its login under the top-level grafana values."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "replicaCount": {
       "type": "integer",
       "minimum": 0,
