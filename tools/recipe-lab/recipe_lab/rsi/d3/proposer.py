@@ -19,7 +19,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Sequence
 
-from recipe_lab.rsi.d3.client import D3Error
+from recipe_lab.rsi.d3.client import D3Error, NullClient
 from recipe_lab.rsi.d3.trust import TrustBook
 from recipe_lab.rsi.d3.policy import (
     DEFAULT,
@@ -32,7 +32,6 @@ from recipe_lab.rsi.d3.policy import (
 from recipe_lab.rsi.evolve.candidates import build_candidate
 from recipe_lab.rsi.evolve.objective import make_objective, summarize
 from recipe_lab.rsi.evolve.space_proposers import build_context
-from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
 from recipe_lab.rsi.models import (
     Candidate,
     Finding,
@@ -814,29 +813,29 @@ class D3ItemProposer:
         out = uniq[: self.top_k]
         remaining = self.budget - (self._now() - start_evals)
         if self.refine and remaining >= 8:
-            # d3 chose structure; unified SAE tunes knobs + topology on leftover budget.
+            # d3 chose structure; STAGE-BO refines continuous thresholds on leftover budget.
             cur_doc = (uniq[0][2] if isinstance(uniq[0][2], dict) else doc_of(uniq[0][2])) if uniq else version.document
             cur_s = uniq[0][0] if uniq else base
 
             def seeded() -> Version:
                 return dataclasses.replace(version, document=cur_doc)
 
-            sae = SpaceSAEProposer(
+            from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
+
+            refiner = D3StageBOProposer(
                 self.backend,
                 self.space,
                 self.evidence,
+                client=NullClient(),
                 domain_labels=self.domain_labels,
                 rng=random.Random(self.rng.random()),
-                pool_size=max(16, self.policy.ga_pop),
-                true_evals=max(4, min(remaining, self.policy.ga_offspring)),
-                generations=max(2, remaining // 8),
                 top_k=2,
                 max_evaluations=remaining,
             )
-            for c in sae.propose(findings, seeded(), goal, inventory, intent):
+            for c in refiner.propose(findings, seeded(), goal, inventory, intent):
                 s = objective(summarize(self.backend.run(c.document, "calib")))
                 if s > cur_s + 1e-9:
-                    out.append((s, "sae", c.document))
+                    out.append((s, "stage_bo", c.document))
                     cur_doc, cur_s = c.document, s
             out = sorted(out, key=lambda t: -t[0])[: self.top_k]
         return out

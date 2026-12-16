@@ -1,6 +1,6 @@
 """Bayesian-bootstrap utilities for paired replay comparisons.
 
-The old ``BayesianLadderProposer`` search entry was merged into ``space_sae``
+The old ``BayesianLadderProposer`` search entry was replaced by ``d3_stage_bo``
 (model-set neighbourhood is now a mutate operator). This module keeps the
 posterior helper used by tests and diagnostics.
 """

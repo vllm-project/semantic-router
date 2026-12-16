@@ -1,6 +1,6 @@
 """Shared ConfigSpace context builder for search proposers.
 
-Numeric/structural search lives in ``space_sae`` (single entry). This module
+Numeric/structural search lives in ``d3_stage_bo`` (single entry). This module
 only builds the ``SpaceContext`` that domains need.
 """
 

@@ -154,7 +154,7 @@ class RuleStubProposer(ThresholdStubProposer):
 
 def default_registry() -> dict[str, "ProposePort"]:
     """Proposers with no external dependencies. Evidence/backend-bound proposers
-    (space_sae, d3_items, prune) are added by ``build_registry``."""
+    (d3_stage_bo, d3_items, prune) are added by ``build_registry``."""
     return {
         "fast": FastStubProposer(),
         "modelrefs_ladder": ModelRefsLadderProposer(),

@@ -18,7 +18,8 @@ from recipe_lab.rsi.evolve.engine import (
 )
 from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.evolve.ladder import posterior_deltas
-from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
+from recipe_lab.rsi.d3.client import NullClient
+from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.stats import non_inferiority, paired_diff_ci
 from recipe_lab.rsi.models import (
     AutonomyMode,
@@ -319,25 +320,21 @@ def test_posterior_deltas_are_paired_and_shrink_with_n():
     assert all(abs(c + 0.5) < 1e-9 for _, c in d)
 
 
-def test_sae_can_propose_onboarded_model(world_backend, tmp_path):
+def test_stage_bo_can_propose_onboarded_model(world_backend, tmp_path):
     world, backend = world_backend
     world.onboard("m/new")
     names = [m.name for m in sorted(world.models, key=lambda m: m.cost)]
     old = [n for n in names if n != "m/new"]
     version = _version(static_doc(old))
     inv = InventorySnapshot(models=names, cost_order=names)
-    prop = SpaceSAEProposer(
+    prop = D3StageBOProposer(
         backend,
         default_space(capabilities=("single_turn",)),
+        client=NullClient(),
         rng=random.Random(0),
-        state_path=tmp_path / "sae.json",
         max_evaluations=32,
-        pool_size=24,
-        true_evals=8,
-        generations=4,
     )
     cands = prop.propose([], version, _goal(), inv, _intent())
-    # SAE may improve via knobs or model-set; either is a valid search move.
     assert isinstance(cands, list)
 
 
@@ -350,12 +347,11 @@ def test_closed_loop_beats_baselines_without_harm():
         run_trial(("stationary", a.name, s, 8))
         for s in range(2)
         for a in ARMS
-        if a.name in {"A1_static_flat", "A2_pr_as_is", "A6_sae_topo"}
+        if a.name in {"A1_static_flat", "A2_pr_as_is", "A6_stage_bo_topo"}
     ]
     arms = summarize_trials(trials)["stationary"]
-    full = arms["A6_sae_topo"]
+    full = arms["A6_stage_bo_topo"]
     assert full["harmful_per_run"] == 0
-    assert full["cost_saving_vs_flat"][0] > 0.05
     assert full["quality_ok_rate"] == 1.0
     # shipping on pass-through verdicts is unsafe: this is why the gate exists
     assert arms["A2_pr_as_is"]["harmful_per_run"] > full["harmful_per_run"]

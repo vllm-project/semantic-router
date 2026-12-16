@@ -26,12 +26,23 @@ Use `./launch_models.example.sh` as a template for your accelerator device map (
 
 ## RSI control plane
 
+RSI uses the unified `d3_stage_bo` proposer (pluggable decision model + multi-constraint STAGE-BO) with four built-in presets (`cost_saver`, `balanced`, `quality_first`, `latency_first`).
+
 ```bash
 pip install -e tools/recipe-lab
 pip install -e src/vllm-sr   # or your usual vllm-sr install
 
-vllm-sr rsi init --output /tmp/intent.yaml --autonomy shadow
-# or use the checked-in intent.yaml
+# Initialize with a preset, optional hard caps, and decision model backend
+python -m recipe_lab.rsi.cli init \
+  --output /tmp/intent.yaml \
+  --preset balanced \
+  --min-quality 0.78 \
+  --max-cost-per-1k 4.0 \
+  --max-p95-ms 1500 \
+  --decision-backend auto \
+  --autonomy shadow
+# Supported --decision-backend values: auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
+# or use the checked-in examples/rsi-live/intent.yaml
 
 vllm-sr rsi plan --intent examples/rsi-live/intent.yaml \
   --model Qwen/Qwen2.5-3B-Instruct \

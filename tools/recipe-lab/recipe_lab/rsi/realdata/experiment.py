@@ -31,8 +31,8 @@ from recipe_lab.rsi.d3 import (
 )
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
+from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.objective import summarize
-from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
 from recipe_lab.rsi.meta.policy import ImproverPolicy
 from recipe_lab.rsi.models import IntentSpec, Version, _stable_digest
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
@@ -100,25 +100,25 @@ ARMS: tuple[Arm, ...] = (
         "passthrough",
         note="PR defaults",
     ),
-    Arm("R1_sae", "rsi", ("space_sae",), note="unified SAE + stat gate"),
+    Arm("R1_stage_bo", "rsi", ("d3_stage_bo",), note="d3 + STAGE-BO + stat gate"),
     Arm(
         "D1_modelsets",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         domains=("modelsets",),
         note="config domain: model sets",
     ),
     Arm(
         "D2_+algorithm",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         domains=("modelsets", "algorithm"),
         note="+ selection algorithm",
     ),
     Arm(
         "D3_+rules",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         topology=True,
         domains=("modelsets", "algorithm", "rules"),
         note="+ decision rules (topology)",
@@ -126,7 +126,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "D4_all",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         topology=True,
         domains=ALL_DOMAIN_NAMES,
         note="+ thresholds, model_scores",
@@ -134,7 +134,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "D4x_no_gate",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         gate="point",
         topology=True,
         domains=ALL_DOMAIN_NAMES,
@@ -146,13 +146,9 @@ ARMS: tuple[Arm, ...] = (
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="random ConfigSpace edits",
     ),
     Arm(
-        "X1_sae", "rsi", ("space_sae",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="unified SAE, capped evals",
-    ),
-    Arm(
         "X1_d3_stage_bo", "rsi", ("d3_stage_bo",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET,
-        note="remote vllm-sr/d3-flash semantic structurer + local STAGE-BO",
+        note="semantic decision model + local STAGE-BO",
     ),
     Arm(
         "X2_random_items", "rsi", ("d3_items",), topology=True,
@@ -317,33 +313,11 @@ def _build(
     budget = (opts.get("budget") or arm.budget) if arm.budget else 0
     evolve_cap = budget or 1200
     extra: dict[str, Any] = {
-        "space_sae": SpaceSAEProposer(
+        "d3_stage_bo": D3StageBOProposer(
             cb,
             space,
             evidence,
-            domain_labels=labels,
-            rng=random.Random(seed + 3),
-            state_path=workdir / f"sae_state{tag}.json",
-            max_evaluations=evolve_cap,
-            pool_size=int(opts.get("pool_size", 24 if budget else 48)),
-            true_evals=int(opts.get("true_evals", 8 if budget else 12)),
-        ),
-        "random_space": RandomSpaceProposer(
-            cb,
-            space,
-            evidence,
-            domain_labels=labels,
-            budget=budget or BUDGET,
-            rng=random.Random(seed + 4),
-        ),
-    }
-    if "d3_stage_bo" in arm.proposers:
-        from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
-
-        extra["d3_stage_bo"] = D3StageBOProposer(
-            cb,
-            space,
-            evidence,
+            decision_backend=str(opts.get("decision_backend", "hosted_d3")),
             domain_labels=labels,
             rng=random.Random(seed + 3),
             max_evaluations=evolve_cap,
@@ -355,7 +329,16 @@ def _build(
             nsga_gen=int(opts.get("nsga_gen", 12)),
             max_hist=int(opts.get("max_hist", 40)),
             refit_every=int(opts.get("refit_every", 4)),
-        )
+        ),
+        "random_space": RandomSpaceProposer(
+            cb,
+            space,
+            evidence,
+            domain_labels=labels,
+            budget=budget or BUDGET,
+            rng=random.Random(seed + 4),
+        ),
+    }
     if arm.d3:
         def _judge_client():
             from recipe_lab.rsi.d3.learn import LocalClient, LocalJudge, TeacherStudentClient

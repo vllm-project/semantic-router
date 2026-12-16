@@ -224,7 +224,7 @@ class RSIOrchestrator:
         for f in findings:
             self.ledger.append("finding", f.to_dict())
 
-        # Ungated search proposers (e.g. space_sae) must still run when stats
+        # Ungated search proposers (e.g. d3_stage_bo) must still run when stats
         # find nothing: empty diagnose must not freeze long-loop evolution.
         if not findings:
             ungated = [

@@ -120,7 +120,7 @@ class ShortLoopConfig:
 class LongLoopConfig:
     enabled: bool = True
     proposers: list[str] = field(
-        default_factory=lambda: ["space_sae"]
+        default_factory=lambda: ["d3_stage_bo"]
     )
     max_candidates_per_round: int = 32
     topology_enabled: bool = True
@@ -131,7 +131,7 @@ class LongLoopConfig:
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None) -> "LongLoopConfig":
         data = data or {}
-        proposers = list(data.get("proposers") or ["space_sae"])
+        proposers = list(data.get("proposers") or ["d3_stage_bo"])
         return cls(
             enabled=bool(data.get("enabled", True)),
             proposers=proposers,

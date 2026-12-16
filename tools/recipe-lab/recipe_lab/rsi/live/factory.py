@@ -29,9 +29,10 @@ from typing import Any, Callable
 
 from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3 import CountingBackend
+from recipe_lab.rsi.d3.client import build_decision_client
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
-from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
+from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.live.actuator import FileActuator
 from recipe_lab.rsi.live.backend import LiveReplayBackend
 from recipe_lab.rsi.live.outcomes import join_outcomes
@@ -44,19 +45,21 @@ from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
 
 _COST_RANK = {"low": 0, "mid_low": 1, "mid": 2, "mid_high": 3, "high": 4}
 PROPOSER_ALIASES = {
-    "d3": "space_sae",
-    "d3_items": "space_sae",
-    "bo": "space_sae",
-    "evolve": "space_sae",
-    "space_bo": "space_sae",
-    "space_evolve": "space_sae",
-    "bayes_ladder": "space_sae",
-    "prune": "space_sae",
-    "sae": "space_sae",
+    "d3": "d3_stage_bo",
+    "d3_items": "d3_stage_bo",
+    "bo": "d3_stage_bo",
+    "stage_bo": "d3_stage_bo",
+    "evolve": "d3_stage_bo",
+    "space_bo": "d3_stage_bo",
+    "space_evolve": "d3_stage_bo",
+    "bayes_ladder": "d3_stage_bo",
+    "prune": "d3_stage_bo",
+    "sae": "d3_stage_bo",
+    "space_sae": "d3_stage_bo",
 }
-# Strict live RSI proposers: SAE (default) plus remote d3 + STAGE-BO.
-LIVE_PROPOSERS = ("space_sae",)
-ALLOWED_LIVE_PROPOSERS = ("space_sae", "d3_stage_bo")
+# Strict live RSI uses a single search algorithm: pluggable decision model + STAGE-BO.
+LIVE_PROPOSERS = ("d3_stage_bo",)
+ALLOWED_LIVE_PROPOSERS = ("d3_stage_bo",)
 
 
 @dataclass
@@ -283,7 +286,7 @@ def _proposer_names(intent: IntentSpec) -> list[str]:
         n = PROPOSER_ALIASES.get(n, n)
         if n in ALLOWED_LIVE_PROPOSERS and n not in collapsed:
             collapsed.append(n)
-    return collapsed or ["space_sae"]
+    return collapsed or ["d3_stage_bo"]
 
 
 def build_orchestrator(
@@ -354,38 +357,24 @@ def build_orchestrator(
         enabled=s.domains,
         capabilities=tuple(backend.capabilities) or ("single_turn",),
     )
-    from recipe_lab.rsi.meta import ImproverPolicy
-
-    policy = ImproverPolicy.load(workdir / "improver_policy.json")
-    extra: dict[str, Any] = {
-        "space_sae": SpaceSAEProposer(
-            counted,
-            space,
-            evidence,
-            rng=random.Random(s.seed + 3),
-            state_path=workdir / "sae_state.json",
-            max_evaluations=s.budget or None,
-            pool_size=max(24, policy.ga_pop * 2),
-            true_evals=max(8, policy.ga_offspring),
-            prune=s.prune,
-            prune_every=s.prune_every,
-            prune_alpha=s.prune_alpha,
-            prune_cost_tol=s.prune_cost_tol,
-            prune_protected=_prune_protection(s) if s.prune else None,
-        ),
-    }
-    if "d3_stage_bo" in intent.long_loop.proposers:
-        from recipe_lab.rsi.d3.client import build_decision_client
-        from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
-
-        dec_client = client if client is not None else build_decision_client(
+    dec_client = (
+        client
+        if client is not None
+        else build_decision_client(
             s.decision_backend,
-            model=s.decision_model or (s.d3_model if s.decision_backend in ("auto", "hosted_d3", "d3") else None),
+            model=s.decision_model
+            or (
+                s.d3_model
+                if s.decision_backend in ("auto", "hosted_d3", "d3")
+                else None
+            ),
             url=s.decision_url or s.d3_url,
             local_url=s.d3_local_url,
             router_url=s.router_url,
         )
-        extra["d3_stage_bo"] = D3StageBOProposer(
+    )
+    extra: dict[str, Any] = {
+        "d3_stage_bo": D3StageBOProposer(
             counted,
             space,
             evidence,
@@ -393,7 +382,8 @@ def build_orchestrator(
             domain_labels=list(s.domains or ()),
             rng=random.Random(s.seed + 3),
             max_evaluations=s.budget or 64,
-        )
+        ),
+    }
     orch = RSIOrchestrator(
         intent=intent,
         workdir=workdir,
@@ -407,7 +397,11 @@ def build_orchestrator(
         registry=build_registry(extra),
         validator=CandidateValidator((real_schema_errors,)),
     )
-    orch.telemetry = {"backend": counted, "d3_enabled": False, "search": "space_sae"}  # type: ignore[attr-defined]
+    orch.telemetry = {
+        "backend": counted,
+        "d3_enabled": bool(dec_client.available()),
+        "search": "d3_stage_bo",
+    }  # type: ignore[attr-defined]
     _adopt_existing_config(orch, s.domains, s)
     _attach_plugins(orch, extra, counted, space, workdir, s)
     if s.live_canary:

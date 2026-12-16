@@ -21,10 +21,13 @@ Humans provide IntentSpec (providers, redlines, autonomy). RSI writes versioned 
 - A new benchmark product (use `vllm-sr benchmark`)
 - Ungated full-traffic promotion
 
-## Code
+## Code & Docs
 
-- Orchestrator: `tools/recipe-lab/recipe_lab/rsi/`
-- CLI facade: `vllm-sr rsi …`
+- Orchestrator & unified `d3_stage_bo` search: `tools/recipe-lab/recipe_lab/rsi/`
+- Pluggable decision backends (`hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`): `tools/recipe-lab/recipe_lab/rsi/d3/client.py`
+- CLI facade: `vllm-sr rsi …` / `python -m recipe_lab.rsi.cli …`
+- Dashboard control plane: `/self-evolution` (`dashboard/backend/handlers/rsi.go`, `dashboard/frontend/src/pages/SelfEvolutionPage.tsx`)
+- User guide: [Configuration Self-Evolution (RSI)](../tutorials/learning/self-evolution.md)
 - Live harness: `tools/recipe-lab/examples/rsi-live/`
 
-See issue #8428 for the full design essay, architecture, and experiment protocol.
+See issue [#8428](https://github.com/vllm-project/semantic-router/issues/8428) for the full design essay, architecture, and experiment protocol.

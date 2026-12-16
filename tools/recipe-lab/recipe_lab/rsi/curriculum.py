@@ -57,7 +57,7 @@ def advise_stage(
                 "D",
                 [
                     "topology",
-                    "space_sae",
+                    "d3_stage_bo",
                     "rule",
                     "fast",
                 ],
@@ -68,7 +68,7 @@ def advise_stage(
             "C",
             [
                 "threshold",
-                "space_sae",
+                "d3_stage_bo",
                 "rule",
                 "fast",
                 "modelrefs_ladder",
@@ -80,7 +80,7 @@ def advise_stage(
             "B",
             [
                 "modelrefs_ladder",
-                "space_sae",
+                "d3_stage_bo",
                 "fast",
             ],
             "cost/capability ladder refinement",
@@ -88,7 +88,7 @@ def advise_stage(
     if "optimize" in classes:
         return StageAdvice(
             "A",
-            ["space_sae", "fast", "modelrefs_ladder"],
+            ["d3_stage_bo", "fast", "modelrefs_ladder"],
             "no statistical findings; continuous SAE search",
         )
     return StageAdvice(
@@ -96,7 +96,7 @@ def advise_stage(
         [
             "fast",
             "modelrefs_ladder",
-            "space_sae",
+            "d3_stage_bo",
         ],
         "flat bootstrap / low evidence",
     )
@@ -114,7 +114,7 @@ FINDING_PROPOSER_TABLE = {
     "session.tool_loop_interrupted": "session_policy",
     "policy_gap": "topology",
     "promotion.regressed": "none",
-    "optimize": "space_sae",
+    "optimize": "d3_stage_bo",
 }
 
 

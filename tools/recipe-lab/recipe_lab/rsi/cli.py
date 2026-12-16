@@ -191,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="balanced",
         help="Strategy preset: cost_saver | balanced | quality_first | latency_first (or Chinese alias)",
     )
-    sp.add_argument("--proposer", default="d3_stage_bo", choices=("d3_stage_bo", "space_sae"))
+    sp.add_argument("--proposer", default="d3_stage_bo", choices=("d3_stage_bo",))
     sp.add_argument(
         "--decision-backend",
         default="auto",

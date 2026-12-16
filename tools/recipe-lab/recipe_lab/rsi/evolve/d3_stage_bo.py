@@ -30,7 +30,6 @@ from typing import Any, Sequence
 
 from recipe_lab.rsi.configspace import ConfigSpace, SpaceContext
 from recipe_lab.rsi.d3.client import DecisionClient, build_decision_client
-from recipe_lab.rsi.d3.proposer import _usd
 from recipe_lab.rsi.evolve import recipe as R
 from recipe_lab.rsi.evolve.candidates import build_candidate
 from recipe_lab.rsi.evolve.objective import in_recovery, summarize
@@ -129,6 +128,10 @@ class _ProblemAdapter:
 def _default_cache_dir() -> Path | None:
     env = os.environ.get("D3_STAGE_BO_CACHE_DIR", "").strip()
     return Path(env) if env else None
+
+
+def _usd(c: float) -> str:
+    return f"${c * 1000:.3g}/1k"
 
 
 def _parse_choice(ans: dict[str, Any] | None) -> tuple[str | None, str | None, float]:

@@ -10,7 +10,8 @@ np = pytest.importorskip("numpy")
 
 from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.evolve.objective import summarize
-from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
+from recipe_lab.rsi.d3.client import NullClient
+from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.models import (
     AutonomyMode,
     InventorySnapshot,
@@ -196,7 +197,7 @@ def test_oracle_dominates_every_static_recipe(backend):
         assert o["quality"] >= backend.truth(static_document(m))["quality"] - 1e-9
 
 
-def test_space_sae_can_search_multi_factor_weights(backend, tmp_path):
+def test_stage_bo_can_search_multi_factor_weights(backend, tmp_path):
     goal = ResolvedGoal(
         intent_name="t",
         profile="quality_then_cost",
@@ -222,15 +223,12 @@ def test_space_sae_can_search_multi_factor_weights(backend, tmp_path):
         document=doc,
     )
     inv = InventorySnapshot(models=MODELS, cost_order=MODELS)
-    prop = SpaceSAEProposer(
+    prop = D3StageBOProposer(
         backend,
         default_space(enabled=["algorithm"]),
+        client=NullClient(),
         rng=random.Random(0),
-        state_path=tmp_path / "sae.json",
         max_evaluations=24,
-        pool_size=16,
-        true_evals=6,
-        generations=3,
     )
     cands = prop.propose([], version, goal, inv, IntentSpec.from_mapping({"spec": {}}))
     assert isinstance(cands, list)

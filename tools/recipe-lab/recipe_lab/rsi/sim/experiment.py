@@ -20,7 +20,8 @@ from recipe_lab.rsi.adapters_builtin import HeuristicDiagnoser, PassThroughEvalu
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
 from recipe_lab.rsi.configspace import default_space
-from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
+from recipe_lab.rsi.d3.client import NullClient
+from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.models import IntentSpec
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.registry import build_registry
@@ -65,21 +66,21 @@ ARMS: tuple[Arm, ...] = (
         note="heuristic ladder + real replay, point-estimate gate",
     ),
     Arm(
-        "A4_sae",
+        "A4_stage_bo",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         "stats",
         "stat",
-        note="unified SAE + non-inferiority gate",
+        note="STAGE-BO + non-inferiority gate",
     ),
     Arm(
-        "A6_sae_topo",
+        "A6_stage_bo_topo",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         "stats",
         "stat",
         True,
-        "SAE with topology domains unlocked",
+        "STAGE-BO with topology domains unlocked",
     ),
     Arm(
         "A8_ceiling",
@@ -89,11 +90,11 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "A6x_no_gate",
         "rsi",
-        ("space_sae",),
+        ("d3_stage_bo",),
         "stats",
         "point",
         True,
-        "ablation: SAE with point-estimate gate",
+        "ablation: STAGE-BO with point-estimate gate",
     ),
 )
 
@@ -190,16 +191,13 @@ def _build_orchestrator(
     )
     space = default_space(capabilities=("single_turn",))
     extra: dict[str, Any] = {
-        "space_sae": SpaceSAEProposer(
+        "d3_stage_bo": D3StageBOProposer(
             backend,
             space,
             evidence,
+            client=NullClient(),
             rng=random.Random(seed + 3),
-            state_path=workdir / "sae_state.json",
             max_evaluations=64,
-            pool_size=24,
-            true_evals=8,
-            generations=4,
         ),
     }
     orch = RSIOrchestrator(
