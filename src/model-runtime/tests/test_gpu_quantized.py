@@ -69,14 +69,19 @@ def test_the_layer_replays_in_a_graph(device):
     assert torch.equal(out, eager)
 
 
+@pytest.mark.parametrize(
+    "fixture", ["d3_text_package", "d3_turbo_package"], ids=["d3", "turbo"]
+)
 @pytest.mark.parametrize("symmetric", [True, False])
 def test_an_int4_package_answers_as_its_dequantized_weights_do(
-    device, tmp_path, d3_text_package, symmetric
+    device, tmp_path, request, fixture, symmetric
 ):
     from vllm_srun.config import ModelConfig, ServeConfig
     from vllm_srun.runtime import Runtime
 
     from tests.test_quantized import QUESTIONS, STATES
+
+    source = request.getfixturevalue(fixture)
 
     def answers(package):
         name = "rocm:0" if torch.version.hip else "cuda:0"
@@ -94,11 +99,9 @@ def test_an_int4_package_answers_as_its_dequantized_weights_do(
         finally:
             runtime.stop()
 
-    packed = write_quantized_fixture(
-        d3_text_package, tmp_path / "int4", symmetric=symmetric
-    )
+    packed = write_quantized_fixture(source, tmp_path / "int4", symmetric=symmetric)
     plain = write_quantized_fixture(
-        d3_text_package, tmp_path / "plain", symmetric=symmetric, dequantized=True
+        source, tmp_path / "plain", symmetric=symmetric, dequantized=True
     )
     got, want = answers(packed), answers(plain)
     assert all(status == 200 for status, _ in got + want)
@@ -140,16 +143,20 @@ def numbers(bodies):
     return torch.tensor(out)
 
 
+@pytest.mark.parametrize(
+    "fixture", ["d3_text_package", "d3_turbo_package"], ids=["d3", "turbo"]
+)
 def test_an_fp8_package_answers_close_to_its_weights_in_bf16(
-    device, tmp_path, d3_text_package
+    device, tmp_path, request, fixture
 ):
     from vllm_srun.engines.native.quantized import float8_format
 
     if float8_format(device) is None:
         pytest.skip("needs FP8 matrix units")
-    packed = write_quantized_fixture(d3_text_package, tmp_path / "fp8", scheme="float8")
+    source = request.getfixturevalue(fixture)
+    packed = write_quantized_fixture(source, tmp_path / "fp8", scheme="float8")
     plain = write_quantized_fixture(
-        d3_text_package, tmp_path / "plain", scheme="float8", dequantized=True
+        source, tmp_path / "plain", scheme="float8", dequantized=True
     )
     got, parameters, size = gpu_answers(packed)
     want, plain_parameters, plain_size = gpu_answers(plain)
@@ -881,3 +888,263 @@ def test_an_nvfp4_package_answers_as_an_fp32_emulation_of_its_fp4_products(
     want = gpu_answers(packed)[0]
     # the same FP4 values multiplied in FP32: only the products' BF16 rounding separates them
     assert (numbers(got) - numbers(want)).abs().max() < 0.02
+
+
+def test_an_nvfp4_turbo_package_answers_on_state_once(
+    blackwell, tmp_path, d3_turbo_package, monkeypatch
+):
+    from vllm_srun.accel import nvfp4
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.engines.native import fast, quantized
+    from vllm_srun.engines.native.quantized import NVFP4Linear
+    from vllm_srun.runtime import Runtime
+
+    from tests.test_quantized import QUESTIONS, STATES
+
+    packed = write_quantized_fixture(
+        d3_turbo_package, tmp_path / "nvfp4", scheme="nvfp4", share_sibling_scales=True
+    )
+    plain = write_quantized_fixture(
+        d3_turbo_package,
+        tmp_path / "plain",
+        scheme="nvfp4",
+        dequantized=True,
+        share_sibling_scales=True,
+    )
+    runtime = Runtime(
+        ServeConfig(models=(ModelConfig(model=str(packed), device="cuda:0"),))
+    )
+    runtime.start(background=False)
+    try:
+        first = [
+            asyncio.run(runtime.call("decisions", {"state": s, "questions": QUESTIONS}))
+            for s in STATES
+        ]
+        second = [
+            asyncio.run(runtime.call("decisions", {"state": s, "questions": QUESTIONS}))
+            for s in STATES
+        ]
+        engine = runtime.lookup(None).model.engine_model
+        receipt = engine.receipt()
+        merged = {
+            id(layer.merged)
+            for layer in engine._quantized()
+            if isinstance(layer, NVFP4Linear) and layer.merged is not None
+        }
+        parameters, size, static = (
+            engine.parameter_count(),
+            engine.memory_bytes(),
+            engine.static_branches(),
+        )
+    finally:
+        runtime.stop()
+    assert numbers(second).equal(numbers(first))
+    if static:
+        assert receipt["branch_graphs"]["captures"] >= 1
+        assert receipt["branch_graphs"]["replays"] >= 1
+        assert receipt["branch_graphs"]["failed"] == 0
+    assert len(merged) == 8
+    _, plain_parameters, plain_size = gpu_answers(plain)
+    assert parameters == plain_parameters and size < plain_size
+
+    prepare, merge = NVFP4Linear.prepare, quantized._merge
+
+    def keep_weight(self):
+        self.reference = nvfp4.dequantize(
+            self.weight_packed, self.weight_scale, self.weight_global_scale
+        )
+        prepare(self)
+        self.quantize = lambda rows, global_scale: (rows, None)
+
+    def keep_merged(parts):
+        merge(parts)
+        layer = parts[0].merged.layer
+        layer.reference = torch.cat([p.reference for p in parts])
+        layer.quantize = lambda rows, global_scale: (rows, None)
+        for part in parts:
+            part.quantize = layer.quantize
+
+    def emulated(self, rows, _):
+        q, scales = nvfp4.quantize(rows, self.input_global_scale)
+        return (
+            nvfp4.dequantize(q, scales, self.input_global_scale) @ self.reference.T
+        ).to(torch.bfloat16)
+
+    monkeypatch.setattr(NVFP4Linear, "prepare", keep_weight)
+    monkeypatch.setattr(quantized, "_merge", keep_merged)
+    monkeypatch.setattr(NVFP4Linear, "_product", emulated)
+    monkeypatch.setattr(fast.Graphs, "run", lambda self, _k, x, fn, _t: fn(*x))
+    want = gpu_answers(packed)[0]
+    for (_, got_body), (_, want_body) in zip(first, want, strict=True):
+        for name, got_ans in got_body["answers"].items():
+            want_ans = want_body["answers"][name]
+            if "choice" in got_ans:
+                assert got_ans["choice"] == want_ans["choice"]
+            elif "noul" in got_ans:
+                assert (got_ans["noul"] >= 0.5) == (want_ans["noul"] >= 0.5)
+    assert (numbers(first) - numbers(want)).abs().max() < 0.15
+
+
+@pytest.mark.parametrize("fused", [False, True], ids=["eager", "fused"])
+def test_nvfp4_merged_siblings_in_branched_forwards_and_graphs(blackwell, fused):
+    """Merged q/k/v and gate/up NVFP4 layers match separate products across Branches, StaticBranches and graphs."""
+    from vllm_srun.accel import nvfp4
+    from vllm_srun.accel.cuda import CUDAAccelerator
+    from vllm_srun.engines.native import fast, models, quantized
+    from vllm_srun.engines.native.models.branch import (
+        PREFIX_BIDIR,
+        Branches,
+        StaticBranches,
+        pack_layout,
+        static_layout,
+    )
+    from vllm_srun.engines.native.weights import cast_parameters
+    from vllm_srun.quantization import NVFP4, QuantizedWeights
+    from vllm_srun.testing.decision3 import INT4_TARGETS, NVFP4_INPUT_GLOBAL
+
+    acc = CUDAAccelerator()
+    kernels = acc.kernels(acc.devices()[0])
+    kernels.consent(True, False)
+    cfg = {
+        "model_type": "qwen3_5_text",
+        "vocab_size": 4096,
+        "hidden_size": 256,
+        "intermediate_size": 256,
+        "num_hidden_layers": 4,
+        "num_attention_heads": 2,
+        "num_key_value_heads": 1,
+        "head_dim": 256,
+        "linear_num_key_heads": 2,
+        "linear_num_value_heads": 2,
+        "linear_key_head_dim": 128,
+        "linear_value_head_dim": 128,
+        "linear_conv_kernel_dim": 4,
+        "layer_types": ["linear_attention"] * 3 + ["full_attention"],
+        "rms_norm_eps": 1e-6,
+        "hidden_act": "silu",
+        "attention_bias": False,
+        "rope_parameters": {
+            "partial_rotary_factor": 0.25,
+            "rope_theta": 10000000,
+            "rope_type": "default",
+            "mrope_section": [11, 11, 10],
+            "mrope_interleaved": True,
+        },
+        "attention_mode": PREFIX_BIDIR,
+    }
+    torch.manual_seed(17)
+    base = models.build("qwen3_5_text", cfg)
+    raw = {k: v.detach().clone() for k, v in base.state_dict().items()}
+
+    def build(merge: bool):
+        m = models.build("qwen3_5_text", cfg)
+        m.load_state_dict(raw, strict=True)
+        quantized.install(
+            m, QuantizedWeights(NVFP4, targets=INT4_TARGETS, ignore=(), group_size=16)
+        )
+        shared = {}
+        for owner_name, owner in m.named_modules():
+            for names in quantized.SIBLINGS:
+                parts = [getattr(owner, n, None) for n in names]
+                if all(isinstance(p, quantized.NVFP4Linear) for p in parts):
+                    keys = [f"{owner_name}.{n}.weight" for n in names]
+                    g = nvfp4.global_scale(torch.cat([raw[k] for k in keys]))
+                    for k in keys:
+                        shared[k] = g
+        with torch.no_grad():
+            for name, layer in m.named_modules():
+                if isinstance(layer, quantized.NVFP4Linear):
+                    g = shared.get(f"{name}.weight")
+                    if g is None:
+                        g = nvfp4.global_scale(raw[f"{name}.weight"])
+                    p, s = nvfp4.quantize(raw[f"{name}.weight"], g)
+                    layer.weight_packed.copy_(p)
+                    layer.weight_scale.copy_(s)
+                    layer.weight_global_scale.copy_(g)
+                    layer.input_global_scale.fill_(NVFP4_INPUT_GLOBAL)
+        cast_parameters(m, torch.bfloat16)
+        m = m.to(blackwell).eval()
+        for layer in quantized.layers(m):
+            layer.prepare()
+        if merge:
+            # 1 full-attention q/k/v + 4 MLP gate/up = 5 merged groups.
+            assert quantized.merge_siblings(m) == 5
+        m.kernels = kernels
+        if fused:
+            assert fast.install_fused(m) == 4
+        return m
+
+    separate, merged = build(False), build(True)
+    gen = torch.Generator().manual_seed(29)
+    states = [
+        torch.randint(10, 4000, (128,), generator=gen).tolist(),
+        torch.randint(10, 4000, (64,), generator=gen).tolist(),
+    ]
+    blocks = [
+        torch.randint(10, 4000, (32,), generator=gen).tolist(),
+        torch.randint(10, 4000, (48,), generator=gen).tolist(),
+        torch.randint(10, 4000, (40,), generator=gen).tolist(),
+    ]
+    owners = [0, 0, 1]
+
+    # 1. Branches
+    ids = torch.tensor([t for seq in (*states, *blocks) for t in seq], device=blackwell)
+    pos = (
+        torch.cat(
+            [torch.arange(len(s)) for s in states]
+            + [
+                len(states[o]) + torch.arange(len(b))
+                for o, b in zip(owners, blocks, strict=True)
+            ]
+        )[None]
+        .expand(3, -1)
+        .to(blackwell)
+    )
+    layout = Branches(
+        [len(s) for s in states],
+        [len(b) for b in blocks],
+        owners,
+        PREFIX_BIDIR,
+        blackwell,
+    )
+    with torch.inference_mode():
+        out_sep = separate.forward_branches(separate.embed(ids[None]), pos, layout)[
+            0, layout.last
+        ]
+        out_mrg = merged.forward_branches(merged.embed(ids[None]), pos, layout)[
+            0, layout.last
+        ]
+    assert out_mrg.equal(out_sep)
+
+    # 2. StaticBranches + CUDA Graph capture/replay
+    segmented = (
+        fused and getattr(kernels.select("gdn_prep").fn, "segments", None) is not None
+    )
+    shape, values = static_layout(
+        states, blocks, owners, window=4, gaps=not segmented, merged=True
+    )
+    inputs = tuple(t.to(blackwell) for t in pack_layout(shape, values))
+
+    def static_fn(m):
+        def fn(f32, f64):
+            view = StaticBranches(shape, PREFIX_BIDIR, f32, f64, values)
+            return m.forward_branches(
+                m.embed(view.ids[None]), view.positions.expand(3, -1), view, view.last
+            )[0]
+
+        return fn
+
+    graphs = fast.Graphs(merged, None, first_capture_tokens=4096)
+    with torch.inference_mode():
+        eager_sep = static_fn(separate)(*inputs)[: len(blocks)].clone()
+        eager_mrg = static_fn(merged)(*inputs)[: len(blocks)].clone()
+        assert eager_mrg.equal(eager_sep)
+        captured = graphs.run(("branch", shape), inputs, static_fn(merged), shape.rows)[
+            : len(blocks)
+        ].clone()
+        replayed = graphs.run(("branch", shape), inputs, static_fn(merged), shape.rows)[
+            : len(blocks)
+        ].clone()
+    assert graphs.stats["captures"] == 1 and graphs.stats["replays"] == 2
+    assert graphs.stats["failed"] == 0
+    assert captured.equal(eager_mrg) and replayed.equal(eager_mrg)
