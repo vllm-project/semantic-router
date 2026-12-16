@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -431,10 +432,43 @@ func decodeResponsesTool(
 	if toolType == "namespace" {
 		return decodeResponsesNamespaceTool(body, request, policy, diagnostics)
 	}
+	if isResponsesWebSearchTool(toolType) {
+		return omitResponsesWebSearchTool(toolType, request, policy, diagnostics)
+	}
 	if toolType != "function" {
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "Responses tool type "+strconv.Quote(toolType)+" is unsupported; only function, custom and image_generation tools enter the model protocol", nil)
 	}
 	return decodeResponsesFunctionTool(body, request, policy, diagnostics)
+}
+
+// isResponsesWebSearchTool names OpenAI's hosted web search tool, by each name
+// it has had.
+func isResponsesWebSearchTool(toolType string) bool {
+	switch toolType {
+	case "web_search", "web_search_2025_08_26", "web_search_preview", "web_search_preview_2025_03_11":
+		return true
+	}
+	return false
+}
+
+// omitResponsesWebSearchTool leaves a hosted web search tool out of the
+// request, once reported, when the operator accepts that loss; it refuses the
+// request otherwise, naming the setting that accepts it.
+func omitResponsesWebSearchTool(toolType string, request *llmprotocol.Request, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) error {
+	if !slices.Contains(policy.AllowedLossyFields, llmprotocol.LossyFieldWebSearchTool) {
+		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "Responses tool type "+strconv.Quote(toolType)+
+			" is unsupported: the Router runs hosted web search on no backend"+llmprotocol.OptInHint(llmprotocol.LossyFieldWebSearchTool), nil)
+	}
+	// Retire the source envelope so it cannot resurrect the omitted tool.
+	request.Generation++
+	for _, diagnostic := range *diagnostics {
+		if diagnostic.Field == llmprotocol.LossyFieldWebSearchTool {
+			return nil
+		}
+	}
+	appendProviderFieldOmission(diagnostics, policy, llmprotocol.OpenAIResponsesV1, llmprotocol.LossyFieldWebSearchTool,
+		"the hosted web search tool is left out, so the model answers without searching")
+	return nil
 }
 
 func decodeResponsesCustomTool(

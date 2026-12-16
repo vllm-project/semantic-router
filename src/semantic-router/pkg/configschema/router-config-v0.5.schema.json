@@ -628,7 +628,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"
@@ -1188,7 +1189,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"

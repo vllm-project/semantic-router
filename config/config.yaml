@@ -2541,8 +2541,11 @@ global:
     # thinking, which Chat and Responses clients cannot carry, and the one a
     # Messages client sends back to a Chat or Responses backend. store sends a
     # request's store: true without it to a backend that keeps no completions,
-    # such as a Messages backend; store: false needs no entry. Empty keeps every
-    # lossy translation failing closed.
+    # such as a Messages backend; store: false needs no entry. tools.web_search
+    # sends a Responses request without OpenAI's hosted web search tool, which
+    # Codex declares unless web search is off and the Router runs on no
+    # backend, so the model answers without searching. Empty keeps every lossy
+    # translation failing closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
     # The user text that routing reads. A user message whose text matches a
