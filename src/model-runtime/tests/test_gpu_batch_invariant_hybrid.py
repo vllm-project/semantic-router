@@ -1,9 +1,9 @@
-"""GPU: the Qwen3.5 hybrid layers' gated-delta and convolution slots answer each row the same alone or in any batch.
+"""GPU: the Qwen3.5 hybrid layers' gated-delta and convolution slots answer each right-padded or packed row the same alone or in any batch.
 
-Under a pinned model's kernel choices, FLA's chunked gated delta rule and the exact causal convolution give
-each row of a padded batch (whatever its padding holds) and of a packed one (``cu_seqlens``, the convolution's
-zero gaps) the bits that row gets alone in the same layout, so a batch-invariant model (#8551) needs no
-variant of either.
+Under Decision-2.0-Eos-0.8B's pinned kernel choices, FLA's chunked gated delta rule and the exact causal
+convolution give each row of a right-padded batch (the Decision 2.0 layout, whatever its padding holds) and
+of a packed one (``cu_seqlens``, the convolution's zero gaps) the bits that row gets alone in the same layout.
+Left-padded batches (Decision 3.0 and vela3_d3) and other models' kernel choices are not covered (#8556).
 """
 
 from __future__ import annotations
