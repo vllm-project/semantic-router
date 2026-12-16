@@ -7497,6 +7497,14 @@
         "tool_failure_review": {
           "type": "boolean"
         },
+        "tool_failure_probe": {
+          "type": "string",
+          "enum": [
+            "initial",
+            "retry",
+            "follow_up"
+          ]
+        },
         "max_state_bytes": {
           "type": "integer"
         },

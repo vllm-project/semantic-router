@@ -214,6 +214,9 @@ func systemOneInputValue(input config.SystemOneInput) map[string]interface{} {
 			value[key] = true
 		}
 	}
+	if input.ToolFailureProbe != "" {
+		value["tool_failure_probe"] = input.ToolFailureProbe
+	}
 	if input.RecentToolCalls > 0 {
 		value["recent_tool_calls"] = input.RecentToolCalls
 	}

@@ -306,6 +306,8 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 		add("task_tool_calls", evidence.taskContext(input.TaskToolCalls))
 		if input.ToolFailureReview {
 			add("tool_failure_review", renderToolObservations(evidence.review))
+		} else if input.ToolFailureProbe != "" {
+			add("tool_failure_probe", renderToolObservations(evidence.reviewInput(input)))
 		}
 		if input.ActiveToolFailures {
 			add("active_tool_failures", evidence.failures())

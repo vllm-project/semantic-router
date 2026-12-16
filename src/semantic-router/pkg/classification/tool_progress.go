@@ -137,17 +137,14 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			continue
 		}
 		if item.batch == latest {
+			e.projectFailureProbe(previous, item)
 			e.outcomes.feedback = true
 			e.outcomes.success = item.view.Outcome == "verified" || item.view.Outcome == "succeeded"
 		}
 		if previous != nil && previous.resultKey == item.resultKey {
 			p.RepeatedToolResults++
 			if item.batch == latest && item.review {
-				view := item.view
-				view.Kind = "unclassified_result"
-				text, _ := visibleToolResult(item.result)
-				view.Result = reviewExcerpt(text)
-				e.review = []toolObservation{view}
+				e.review = []toolObservation{probeObservation(item)}
 			}
 		} else {
 			p.RepeatedToolResults = 0
@@ -156,6 +153,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 	}
 	if p.BatchKey == "" || p.Incomplete {
 		p.BatchKey = ""
+		e.probe = nil
 		p.RepeatedToolResults, p.RepairFailures, p.RecoveredFailures = 0, 0, 0
 	}
 	if !p.Incomplete {

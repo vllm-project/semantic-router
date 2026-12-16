@@ -348,3 +348,21 @@ ROUTE "credential-route" {
 		t.Fatal("a bm25 rule that reads the tool results compiled; want the contract error")
 	}
 }
+
+func TestToolFailureProbeRoundTrip(t *testing.T) {
+	for _, mode := range []string{"initial", "retry", "follow_up"} {
+		input := `SIGNAL systemone "local" {
+  input: { request: false, tool_failure_probe: "` + mode + `" }
+  question: { type: "noul", instructions: "Reported failure?" }
+}
+ROUTE recovery { PRIORITY 10 WHEN systemone("local") MODEL "model-a" }`
+		source, err := Decompile(mustCompilePolicyDSL(t, input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := mustCompilePolicyDSL(t, source).SystemOneRules[0].Input
+		if got.ReadsRequest() || got.ToolFailureProbe != mode {
+			t.Fatalf("lost probe input: %+v", got)
+		}
+	}
+}

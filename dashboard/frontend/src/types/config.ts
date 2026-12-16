@@ -108,6 +108,9 @@ export interface SystemOneInput {
   history_turns?: number
   previous_turns?: number
   recent_tool_calls?: number
+  task_tool_calls?: number
+  tool_failure_review?: boolean
+  tool_failure_probe?: 'initial' | 'retry' | 'follow_up'
   active_tool_failures?: boolean
   answer?: boolean
   context?: boolean

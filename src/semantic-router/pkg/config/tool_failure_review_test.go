@@ -24,3 +24,26 @@ func TestLocalFailureReviewRequiresExclusiveRequestStageInput(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalFailureProbeInputsAreExclusive(t *testing.T) {
+	no := false
+	for _, mode := range []string{ToolFailureProbeInitial, ToolFailureProbeRetry, ToolFailureProbeFollowUp} {
+		rule := SystemOneRule{Name: "probe", Question: SystemOneQuestion{Type: "noul", Instructions: "Actual failure?"}, Input: SystemOneInput{Request: &no, ToolFailureProbe: mode}}
+		if err := ValidateSystemOneRuleContract(rule); err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range []SystemOneInput{
+			{ToolFailureProbe: mode},
+			{Request: &no, ToolFailureProbe: mode, ToolFailureReview: true},
+			{Request: &no, ToolFailureProbe: mode, RecentToolCalls: 1},
+			{Request: &no, ToolFailureProbe: mode, History: true},
+			{Request: &no, ToolFailureProbe: "always"},
+		} {
+			invalid := rule
+			invalid.Input = input
+			if err := ValidateSystemOneRuleContract(invalid); err == nil {
+				t.Fatalf("accepted %+v", input)
+			}
+		}
+	}
+}

@@ -188,7 +188,7 @@ func consumedToolSignals(ctx *RequestContext, batch string) map[string]bool {
 	// eligible, even when a conversation rule has the same name.
 	if same || repeats > 0 {
 		for _, rule := range signals.SystemOneRules {
-			if rule.Input.ToolFailureReview {
+			if rule.Input.ToolFailureReview || rule.Input.ToolFailureProbe != "" {
 				stale[config.SignalTypeSystemOne+":"+rule.Name] = true
 			}
 		}

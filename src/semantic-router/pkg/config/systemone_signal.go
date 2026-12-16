@@ -136,6 +136,9 @@ type SystemOneInput struct {
 	// repair escalation. No eligible event means no model call. This input
 	// is exclusive and requires request: false to keep its read bounded.
 	ToolFailureReview bool `yaml:"tool_failure_review,omitempty"`
+	// ToolFailureProbe selects a tentative observation, a retry result
+	// or a pair of observations from different operations.
+	ToolFailureProbe string `yaml:"tool_failure_probe,omitempty" jsonschema:"enum=initial,enum=retry,enum=follow_up"`
 	// MaxStateBytes caps each conversation-sized part the rule reads, so the
 	// state stays within the answering deployment's question budget: tool
 	// results and previous turns keep their tail, and the current turn its
@@ -194,9 +197,15 @@ func (i SystemOneInput) ReadsHistory() bool {
 	return i.History || i.HistoryTurns > 0
 }
 
+const (
+	ToolFailureProbeInitial  = "initial"
+	ToolFailureProbeRetry    = "retry"
+	ToolFailureProbeFollowUp = "follow_up"
+)
+
 // ReadsToolEvidence reports whether the rule reads ID-paired tool calls.
 func (i SystemOneInput) ReadsToolEvidence() bool {
-	return i.RecentToolCalls > 0 || i.TaskToolCalls > 0 || i.ActiveToolFailures || i.ToolFailureReview
+	return i.RecentToolCalls > 0 || i.TaskToolCalls > 0 || i.ActiveToolFailures || i.ToolFailureReview || i.ToolFailureProbe != ""
 }
 
 // RendersText reports whether a rule's multi-part state goes as one text.

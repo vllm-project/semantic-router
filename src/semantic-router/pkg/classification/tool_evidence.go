@@ -22,6 +22,8 @@ type ToolEvidence struct {
 	unpaired     bool
 	progress     ToolProgress
 	review       []toolObservation
+	probe        []toolObservation
+	probeRetry   bool
 }
 
 // RequestToolEvidence defers the extra walk and argument decoding until a configured
@@ -201,7 +203,7 @@ func renderToolObservations(observations []toolObservation) string {
 func (e *ToolEvidence) recent(n int) string { return renderToolObservations(e.last(n)) }
 func (e *ToolEvidence) failures() string    { return renderToolObservations(e.active) }
 func (e *ToolEvidence) has(input config.SystemOneInput) bool {
-	return (input.RecentToolCalls > 0 && len(e.calls) > 0) || (input.ActiveToolFailures && len(e.active) > 0) || (input.TaskToolCalls > 0 && len(e.task) > 0) || (input.ToolFailureReview && len(e.review) > 0)
+	return (input.RecentToolCalls > 0 && len(e.calls) > 0) || (input.ActiveToolFailures && len(e.active) > 0) || (input.TaskToolCalls > 0 && len(e.task) > 0) || len(e.reviewInput(input)) > 0
 }
 
 func (e *ToolEvidence) incomplete(input config.SystemOneInput) bool {
@@ -225,11 +227,9 @@ func (e *ToolEvidence) incomplete(input config.SystemOneInput) bool {
 			}
 		}
 	}
-	if input.ToolFailureReview {
-		for _, o := range e.review {
-			if o.incomplete {
-				return true
-			}
+	for _, o := range e.reviewInput(input) {
+		if o.incomplete {
+			return true
 		}
 	}
 	return false
