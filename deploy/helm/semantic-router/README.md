@@ -581,6 +581,12 @@ kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
 helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
 ```
 
+`--reuse-values` also carries forward the previous chart defaults, including
+`dependencies.observability.grafana.adminUser` and `adminPassword` (`admin`).
+The chart accepts those defaults. Any other value fails the render because
+those keys were never used: set `grafana.adminUser` and `grafana.adminPassword`,
+or `grafana.admin.existingSecret`, instead.
+
 After the upgrade, check that the Router Deployment is available, its selector
 includes the component label, and the HPA targets that Deployment. Rolling
 back across the selector change also requires replacing the Router Deployment.

@@ -41,6 +41,14 @@
                 "enabled": {
                   "type": "boolean",
                   "description": "Deploy the bundled Grafana. Set its login under the top-level grafana values."
+                },
+                "adminUser": {
+                  "type": "string",
+                  "description": "Removed and never used. Only the old default (admin) is accepted, so --reuse-values upgrades keep working. Use grafana.adminUser."
+                },
+                "adminPassword": {
+                  "type": "string",
+                  "description": "Removed and never used. Only the old default (admin) is accepted, so --reuse-values upgrades keep working. Use grafana.adminPassword."
                 }
               }
             }

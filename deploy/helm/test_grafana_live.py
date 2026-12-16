@@ -109,6 +109,20 @@ class HelmGrafanaLiveTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(key, result.stderr)
 
+    def test_previous_chart_defaults_still_render(self):
+        # --reuse-values carries the old chart defaults into the upgrade.
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                grafana = {
+                    "enabled": enabled,
+                    "adminUser": "admin",
+                    "adminPassword": "admin",
+                }
+                result = self.render_values(
+                    {"dependencies": {"observability": {"grafana": grafana}}}
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_rendered_grafana_config(self):
         for origins in (None, ORIGINS):
             with self.subTest(origins=origins), tempfile.TemporaryDirectory() as tmp:
