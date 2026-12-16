@@ -71,7 +71,7 @@
       "sensitivity": "none",
       "owner": "response_contract",
       "version": "v0.5",
-      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `search_unavailable` member with its `reason` when no model runs the web search the request is made for, a `fallback` member for each model that failed before the fallback candidate that answered, or, when none answered, for each model that failed, with its `model` and HTTP `status`, and one for each candidate the chain passed over, with its `model` and the reason it was `skipped`, such as `circuit_open`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
+      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `search_unavailable` member with its `reason` when no model runs the web search the request is made for, a `signal_failed` member when one or more routing signals failed or timed out at runtime during classification (per-signal details stay in `x-vsr-trace` and replay), a `fallback` member for each model that failed before the fallback candidate that answered, or, when none answered, for each model that failed, with its `model` and HTTP `status`, and one for each candidate the chain passed over, with its `model` and the reason it was `skipped`, such as `circuit_open`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
     },
     {
       "name": "x-vsr-selected-recipe",
@@ -1356,6 +1356,10 @@
     {
       "code": "hosted_tool_executor",
       "doc": "No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`."
+    },
+    {
+      "code": "signal_failed",
+      "doc": "One or more routing signals failed or timed out at runtime during request classification; per-signal details stay in `x-vsr-trace` and the replay record."
     },
     {
       "code": "fallback",
