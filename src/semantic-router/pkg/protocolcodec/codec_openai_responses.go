@@ -142,6 +142,13 @@ type responsesItemWire struct {
 	EncryptedContent json.RawMessage `json:"encrypted_content,omitempty"`
 	Result           *string         `json:"result,omitempty"`
 	Action           json.RawMessage `json:"action,omitempty"`
+	// The settings an image generation item reports beside its result. A
+	// history item reaches the backend without them, as the API takes it.
+	Background    json.RawMessage `json:"background,omitempty"`
+	OutputFormat  json.RawMessage `json:"output_format,omitempty"`
+	Quality       json.RawMessage `json:"quality,omitempty"`
+	RevisedPrompt json.RawMessage `json:"revised_prompt,omitempty"`
+	Size          json.RawMessage `json:"size,omitempty"`
 	// raw is a hosted tool's item as written, which it encodes as.
 	raw json.RawMessage
 }
