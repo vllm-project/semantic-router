@@ -945,6 +945,10 @@
           },
           "type": "array"
         },
+        "max_tools": {
+          "type": "integer",
+          "minimum": 0
+        },
         "tokenizer": {
           "type": "string"
         },
@@ -1200,6 +1204,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "max_tools_per_request": {
+          "type": "integer",
+          "maximum": 4096,
+          "minimum": 0
         },
         "routing_input": {
           "$ref": "#/$defs/RoutingInputConfig"

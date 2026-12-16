@@ -119,6 +119,7 @@ func (r *OpenAIRouter) protocolEngineForReply(ctx *RequestContext, vendor llmpro
 		registry = protocolcodec.NewBuiltinRegistry()
 	}
 	policy := llmprotocol.DefaultPolicy()
+	policy.Limits.Tools = r.Config.EffectiveMaxToolsPerRequest()
 	policy.ResponseVendor = vendor
 	if request != nil && request.Sampling.MaxOutputTokens != nil && *request.Sampling.MaxOutputTokens > 0 {
 		policy.RequestOutputLimit = *request.Sampling.MaxOutputTokens

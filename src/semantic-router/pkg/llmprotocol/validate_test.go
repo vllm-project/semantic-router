@@ -409,7 +409,7 @@ func TestValidateRequestNamesTheToolCountAndLimit(t *testing.T) {
 	err := ValidateRequest(request, limits)
 	var protocolError *ProtocolError
 	if !errors.As(err, &protocolError) || protocolError.Code != "tools_limit" ||
-		protocolError.Message != "tool limit exceeded: the request declares 257 tools, and the Router accepts at most 256" {
+		protocolError.Message != fmt.Sprintf("tool limit exceeded: the request declares %d tools, and the Router accepts at most %d", MaxRequestTools+1, MaxRequestTools) {
 		t.Fatalf("refusal = %v", err)
 	}
 	request.Tools = request.Tools[:limits.Tools]

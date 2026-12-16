@@ -27,6 +27,7 @@ var (
 		validateLossyTranslationContracts,
 		validateRoutingInputContracts,
 		validateContextWindowContracts,
+		validateMaxToolsPerRequest,
 		validateRouterHeadersContracts,
 		validateDrainTimeoutContract,
 		validateBudgetsContract,

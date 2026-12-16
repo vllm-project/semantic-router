@@ -491,6 +491,35 @@ that:
 - **Capable models are unaffected.** A model that declares `file_input`, or
   declares no capabilities, still receives the file.
 
+### How many tools a request may declare
+
+A request may declare up to 512 tools by default. One that declares more is
+refused before routing with HTTP 400, code `tools_limit`, and a message that
+names the count and the limit, such as `tool limit exceeded: the request
+declares 600 tools, and the Router accepts at most 512`.
+
+- **The Router's limit.** `global.router.max_tools_per_request` sets it, up to
+  4096. The default is the fewest tools a major provider takes: Gemini on
+  Vertex AI takes at most 512 function declarations, while OpenAI's and
+  Anthropic's APIs take more.
+- **A model's limit.** `providers.models[].max_tools` declares the most tools
+  that model's backends accept, such as `512` for a Gemini model when the
+  Router admits more. Auto routing passes the model over for a request that
+  declares more and picks a decision candidate that takes them. When no
+  candidate does, or the request names the model, the client gets the same
+  400 with the model's limit, such as `tool limit exceeded: the request
+  declares 600 tools, and model "gemini-flash" accepts at most 512`.
+
+```yaml
+global:
+  router:
+    max_tools_per_request: 1024
+providers:
+  models:
+    - name: gemini-flash
+      max_tools: 512
+```
+
 ### Deferred tool loading
 
 `tools[].defer_loading` asks the provider's tool search to load a tool on
