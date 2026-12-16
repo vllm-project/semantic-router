@@ -127,6 +127,16 @@ func tailCap(s string, limit int) string {
 	return marker + s[len(s)-limit:]
 }
 
+// currentTurnCap keeps the current turn within limit bytes as its head and
+// its tail, as a routing view does: a long turn's instruction often opens it
+// and its question closes it. A limit of 0 keeps it whole.
+func currentTurnCap(s string, limit int) string {
+	if limit <= 0 {
+		return s
+	}
+	return routingView(s, limit, config.DefaultRoutingViewHeadShare)
+}
+
 type systemOneReading struct {
 	request               string
 	requestIncomplete     bool
@@ -232,8 +242,8 @@ func (r systemOneReading) textSections(input config.SystemOneInput) []textSectio
 			add(textLabelPreviousInstruction, turn.Text)
 		}
 	}
-	if input.ReadsRequest() {
-		add(textLabelCurrentInstruction, r.request)
+	if input.ReadsRequest() && strings.TrimSpace(r.request) != "" {
+		sections = append(sections, textSection{label: textLabelCurrentInstruction, text: currentTurnCap(r.request, input.MaxStateBytes)})
 	}
 	return sections
 }
@@ -301,9 +311,11 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 	if input.Answer {
 		add("answer", r.answer)
 	}
-	request := modelservice.Request{State: tailCap(r.request, input.MaxStateBytes)}
+	request := modelservice.Request{State: currentTurnCap(r.request, input.MaxStateBytes)}
 	if len(parts) > 0 {
-		add("request", r.request)
+		if strings.TrimSpace(r.request) != "" {
+			parts["request"] = request.State
+		}
 		request = modelservice.Request{Parts: parts}
 	}
 	return r.withMedia(input, request)
@@ -486,10 +498,12 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 				continue
 			}
 		case len(chain) == 0 && !asked.rule.FullCoverage():
-			budget, headShare := c.routingViewBudget(deployment)
 			if asked.rule.Input.RendersText() {
-				state.State = boundedTextState(reading.textSections(asked.rule.Input), budget, headShare)
+				sections := reading.textSections(asked.rule.Input)
+				budget, headShare := c.routingViewBudget(deployment, sectionTexts(sections)...)
+				state.State = boundedTextState(sections, budget, headShare)
 			} else {
+				budget, headShare := c.routingViewBudget(deployment, stateTexts(state)...)
 				state = boundedState(state, budget, headShare)
 			}
 		}

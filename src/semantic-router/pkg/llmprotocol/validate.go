@@ -126,7 +126,10 @@ func validateRequestCardinality(request Request, limits Limits) error {
 		return NewError(ErrorInvalidRequest, "instructions_limit", "instruction limit exceeded", nil)
 	}
 	if limits.Tools > 0 && len(request.Tools) > limits.Tools {
-		return NewError(ErrorInvalidRequest, "tools_limit", "tool limit exceeded", nil)
+		return NewError(ErrorInvalidRequest, "tools_limit", fmt.Sprintf(
+			"tool limit exceeded: the request declares %d tools, and the Router accepts at most %d",
+			len(request.Tools), limits.Tools,
+		), nil)
 	}
 	return nil
 }

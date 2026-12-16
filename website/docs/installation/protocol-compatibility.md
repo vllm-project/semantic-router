@@ -300,6 +300,20 @@ reply with no output under any other stop, such as a tool call that names no
 call, and a stream without its stop reason or its `message_stop`, are still
 invalid upstream answers.
 
+A Chat Completions backend can also end a stream with
+`finish_reason: content_filter` before any answer, while it answers the same
+request in full when it isn't streamed, as one gateway does for a whole model
+family, some of whose models stream their reasoning first. The Router holds
+what such a stream would send its client, its reasoning included, until the
+model's first answer: text, a tool call or an image. While it holds a stream,
+the client gets an SSE comment (`: keep-alive`) every 15 seconds, so a client
+or proxy that gives up a silent response keeps it while the model reasons. A
+stream that ends filtered before any answer is sent to the same model again,
+unstreamed, and the client, whatever its API, receives that answer as its
+stream, with both calls' usage and none of the held reasoning. A stream whose
+answer already reached the client is never sent again, so it ends
+`content_filter` as the backend ended it.
+
 ### Chat request fields the Router refuses
 
 The Router fails closed on a Chat Completions field it can't carry to every
@@ -477,6 +491,35 @@ that:
 - **Capable models are unaffected.** A model that declares `file_input`, or
   declares no capabilities, still receives the file.
 
+### How many tools a request may declare
+
+A request may declare up to 512 tools by default. One that declares more is
+refused before routing with HTTP 400, code `tools_limit`, and a message that
+names the count and the limit, such as `tool limit exceeded: the request
+declares 600 tools, and the Router accepts at most 512`.
+
+- **The Router's limit.** `global.router.max_tools_per_request` sets it, up to
+  4096. The default is the fewest tools a major provider takes: Gemini on
+  Vertex AI takes at most 512 function declarations, while OpenAI's and
+  Anthropic's APIs take more.
+- **A model's limit.** `providers.models[].max_tools` declares the most tools
+  that model's backends accept, such as `512` for a Gemini model when the
+  Router admits more. Auto routing passes the model over for a request that
+  declares more and picks a decision candidate that takes them. When no
+  candidate does, or the request names the model, the client gets the same
+  400 with the model's limit, such as `tool limit exceeded: the request
+  declares 600 tools, and model "gemini-flash" accepts at most 512`.
+
+```yaml
+global:
+  router:
+    max_tools_per_request: 1024
+providers:
+  models:
+    - name: gemini-flash
+      max_tools: 512
+```
+
 ### Deferred tool loading
 
 `tools[].defer_loading` asks the provider's tool search to load a tool on
@@ -552,6 +595,25 @@ as ordinary `tool_use` blocks:
 
 The request field `container`, which picks up a code execution container
 again, stays unsupported, so each request starts in a new one.
+
+### OpenAI hosted web search
+
+Codex declares OpenAI's hosted `web_search` tool (`web_search_preview` in
+older clients) on every Responses call, unless its `web_search` setting is
+`disabled`. The tool runs on OpenAI's side, and the Router runs it on no
+backend, so it refuses a request that declares it, with HTTP 400 and the code
+`unsupported_tool`, whatever the backend.
+
+Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps
+such a client working instead:
+
+- **Without the tool.** The request reaches the backend without the web
+  search tool, on every backend format, so the model answers without
+  searching. Its other tools stay.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `tools.web_search`.
+- **A forced search.** A `tool_choice` that forces web search is still
+  refused, since no backend would honor it.
 
 ### Optional sampling controls
 
@@ -1063,8 +1125,10 @@ tools or error translation.
   for deferred tool loading, all described above,
   `reasoning.signature` for signed thinking in a response or in a Messages
   request's history (see signed reasoning above), `store` (see stored
-  completions above), and `reasoning_budget_tokens` (see Chat reasoning budgets
-  above). Every other lossy translation still fails closed.
+  completions above), `reasoning_budget_tokens` (see Chat reasoning budgets
+  above), and `tools.web_search` for OpenAI's hosted web search tool (see
+  OpenAI hosted web search above). Every other lossy translation still fails
+  closed.
   An entrypoint's own `allow_lossy_translation` replaces the global list for
   the requests that name it, and `[]` accepts no loss; see
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).

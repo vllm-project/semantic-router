@@ -199,6 +199,8 @@ Messages 没有图像详细程度，也没有文档文件名。发往 `anthropic
 
 模型可以在无话可说时结束轮次，Anthropic 对此回复 `end_turn` 且没有内容块。Router 会把它作为空补全传递，无论非流式还是流式：Messages 客户端收到带 `end_turn` 的 `content: []`，Chat Completions 客户端收到 `content: ""` 且 `finish_reason: stop` 的助手消息，Responses 客户端收到一个没有输出的 `completed` 响应。Router Replay 把它记录为 `completed`，包含其用量和成本。在其他任何停止原因下没有输出的回复（例如没有指明任何调用的工具调用），以及缺少停止原因或 `message_stop` 的流，仍然是无效的上游回答。
 
+Chat Completions 后端也可能在任何回答之前就以 `finish_reason: content_filter` 结束流，而同一请求不走流式时却能完整回答，某个网关目前对整个模型系列都是这样，其中一些模型会先流式输出推理内容。Router 会先扣住这种流要发给客户端的内容（包括推理内容），直到模型给出第一段回答：文本、工具调用或图像。扣住期间，客户端每 15 秒收到一条 SSE 注释（`: keep-alive`），这样会放弃无响应连接的客户端或代理在模型推理时也会保持连接。在任何回答之前就被过滤结束的流，会以非流式方式再次发给同一模型，客户端（无论使用哪种 API）把这个回答作为自己的流收到，用量包含两次调用，且不含被扣住的推理内容。回答已经到达客户端的流永远不会再次发送，因此会像后端那样以 `content_filter` 结束。
+
 ### Router 拒绝的 Chat 请求字段 {#chat-request-fields-the-router-refuses}
 
 对于无法带到每种后端的 Chat Completions 字段，Router 会失败关闭：请求收到 `400` 和下表中的错误码，不会到达任何后端。如果某个值所要求的，后端在没有该字段时也会照做，则该值会被接受。后端收到不含该字段的请求，`x-vsr-warnings` 为它报告一条 `dropped` 诊断。`null` 值视为没有该字段，`logprobs: false` 要求的是默认行为，因此两者都不会被报告。
@@ -298,6 +300,23 @@ global:
 - **会被报告。** `x-vsr-warnings` 为 `content.file` 报告一条 `dropped` 诊断。
 - **有能力的模型不受影响。** 声明了 `file_input` 或没有声明任何能力的模型，仍会收到文件。
 
+### 请求最多可以声明多少个工具 {#how-many-tools-a-request-may-declare}
+
+默认情况下，一个请求最多可以声明 512 个工具。声明更多工具的请求会在路由之前被拒绝，返回 HTTP 400、代码 `tools_limit`，消息中写明工具数量和上限，例如 `tool limit exceeded: the request declares 600 tools, and the Router accepts at most 512`。
+
+- **Router 的上限。** 由 `global.router.max_tools_per_request` 设置，最大为 4096。默认值取主要提供商中接受工具最少的数量：Vertex AI 上的 Gemini 最多接受 512 个函数声明，而 OpenAI 和 Anthropic 的 API 接受得更多。
+- **模型的上限。** `providers.models[].max_tools` 声明该模型的后端最多接受的工具数，例如当 Router 允许更多工具时，为 Gemini 模型设置 `512`。自动路由会为声明更多工具的请求跳过该模型，选择决策中能接受这些工具的候选模型。没有候选模型能接受，或者请求指定了该模型时，客户端会收到同样的 400，消息中写明该模型的上限，例如 `tool limit exceeded: the request declares 600 tools, and model "gemini-flash" accepts at most 512`。
+
+```yaml
+global:
+  router:
+    max_tools_per_request: 1024
+providers:
+  models:
+    - name: gemini-flash
+      max_tools: 512
+```
+
 ### 延迟工具加载 {#deferred-tool-loading}
 
 `tools[].defer_loading` 要求提供方的工具搜索按需加载工具。Messages 格式可以携带它，但 Router 的协议中性请求没有对应字段，因此无论后端是什么格式（包括 Messages），Router 都会在入口处以 `unsupported_tools_defer_loading` 拒绝它。Claude Code 在第一次调用时设置它，失败后不带它重试，然后在每次调用中发送每个工具的定义。
@@ -325,6 +344,16 @@ global:
 - **成本。** Router 为 Anthropic 报告的 token 计价，其中包括一个轮次读取的搜索结果。它不为 Anthropic 按次收取的搜索费用（2026-11-17 时 Claude API 上每 1,000 次网页搜索 $10）或代码执行时间计价：`pricing` 没有按请求计的费率，因此两者都不会进入 Router Replay 中调用的成本或支出预算。
 
 用于再次取用代码执行容器的请求字段 `container` 仍不受支持，因此每个请求都在一个新容器中开始。
+
+### OpenAI 托管网页搜索 {#openai-hosted-web-search}
+
+除非 Codex 的 `web_search` 设置为 `disabled`，它会在每个 Responses 调用中声明 OpenAI 的托管工具 `web_search`（较旧的客户端为 `web_search_preview`）。这个工具在 OpenAI 一侧运行，而 Router 不在任何后端上运行它，因此无论后端是什么，声明它的请求都会被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`。
+
+在 `global.router.allow_lossy_translation` 中列出 `tools.web_search` 可以让这类客户端继续工作：
+
+- **不带该工具。** 请求在每种后端格式上都会不带网页搜索工具发送到后端，因此模型不经搜索直接回答。请求的其他工具保持不变。
+- **会报告。** `x-vsr-warnings` 会为 `tools.web_search` 报告一条 `dropped` 诊断。
+- **强制搜索。** 强制使用网页搜索的 `tool_choice` 仍会被拒绝，因为没有后端能满足它。
 
 ### 可选的采样控制 {#optional-sampling-controls}
 
@@ -555,7 +584,7 @@ providers:
       allow_lossy_translation: [tool_result.is_error]
   ```
 
-  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）和 `reasoning_budget_tokens`（见上文的 Chat 推理预算）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
+  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）、`reasoning_budget_tokens`（见上文的 Chat 推理预算）和 `tools.web_search`（OpenAI 的托管网页搜索工具，见上文的 OpenAI 托管网页搜索）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
 - 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。不是可读错误的提供方错误体（例如空响应体）会带着提供方的 HTTP 状态码到达客户端，消息写明该状态码以及收到的内容；错误体的文本不会被转发，因为提供方可能在其中回显提示词，开启响应捕获时 Router Replay 会保留它。
 - 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会被解释为 null，并附带一条有界的兼容性诊断。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。显式的 null 不需要诊断；`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
 - 当 OpenAI 兼容的 Chat 提供方在 `choices[].stop_reason` 中给出匹配到的停止字符串时（vLLM 就是这样），Anthropic Messages 客户端会收到带有该序列的 `stop_sequence` 停止原因。Chat 和 Responses 客户端不受影响。

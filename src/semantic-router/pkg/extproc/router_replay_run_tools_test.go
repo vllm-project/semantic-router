@@ -241,7 +241,7 @@ func TestReplayRunCountsEachToolResultOnce(t *testing.T) {
 		ids["ask"]: {0, 0}, ids["sent"]: {2, 1}, ids["title"]: {0, 0}, ids["hop"]: {0, 0}, ids["next"]: {0, 0}, ids["compaction"]: {0, 0},
 	}, counted)
 	var runs routerreplay.RunListResponse
-	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/runs", &runs))
+	require.Equal(t, 200, replayAPIJSON(t, router, replayRunsEver, &runs))
 	require.Len(t, runs.Data, 1)
 	require.Equal(t, map[string]int{routerreplay.RunMarkerToolLoop: 1, routerreplay.RunMarkerToolFailure: 1}, runs.Data[0].Events)
 }
