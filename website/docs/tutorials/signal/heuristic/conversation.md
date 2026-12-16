@@ -89,6 +89,7 @@ recipes:
 | `completed_tool_call` | — | Unambiguous completed calls in this user turn. |
 | `tool_failure_event` | — | Failures reported by the latest assistant tool batch. |
 | `tool_repair_failure` | — | Latest failed calls issued after an earlier failure of the same operation. |
+| `tool_failure_recurred` | — | First new foreground failure of the same operation after a confirmed recovery in this instruction. |
 | `tool_timeout` | — | Latest completed results ending in a recognized deadline report, such as `[timed out after 500ms]`. A configured limit does not count. |
 | `tool_failure_recovered` | — | Positive retries of the same failed operation in the latest batch. Test failures require a matching passing summary. |
 | `unresolved_test_failure` | — | Outstanding failed test summaries for distinct operations in this user turn. |

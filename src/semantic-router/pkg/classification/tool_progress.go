@@ -17,6 +17,7 @@ type ToolProgress struct {
 	RecentErrors        int  `json:"recent_errors"`
 	Incomplete          bool `json:"incomplete"`
 	RepairFailures      int  `json:"repair_failures"`
+	RecurredFailures    int  `json:"recurred_failures,omitempty"`
 	RecoveredFailures   int  `json:"recovered_failures"`
 	FailureReview       int  `json:"failure_review"`
 	ToolTimeouts        int  `json:"tool_timeouts"`
@@ -36,7 +37,7 @@ func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
 func readsToolProgress(source string) bool {
 	switch source {
 	case "repeated_tool_result", "repeated_assistant_reply", "tool_failure_event", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
-		"completed_tool_call", "tool_repair_failure", "tool_failure_recovered",
+		"completed_tool_call", "tool_repair_failure", "tool_failure_recurred", "tool_failure_recovered",
 		"tool_failure_review", "tool_timeout":
 		return true
 	}
@@ -80,6 +81,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		}
 	}
 	var previous *completedCall
+	var recoveredAt map[[sha256.Size]byte]int
 	var lastCompletion int
 	// Hash each completed prefix, including the visible instruction. A
 	// compressed, replaced or truncated prefix cannot continue a hold.
@@ -136,7 +138,18 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			p.RepeatedToolResults = 0
 			continue
 		}
+		// A confirmed recovery closes the retry chain. A later failure is
+		// a new event, even if the intervening calls were unrelated.
+		if item.recovered {
+			if recoveredAt == nil {
+				recoveredAt = make(map[[sha256.Size]byte]int)
+			}
+			recoveredAt[item.operation] = item.completed
+		}
 		if item.batch == latest {
+			if at := recoveredAt[item.operation]; item.failed && !item.repeated && at > 0 && at < item.issued {
+				p.RecurredFailures++
+			}
 			e.projectFailureProbe(previous, item)
 			e.outcomes.feedback = true
 			e.outcomes.success = item.view.Outcome == "verified" || item.view.Outcome == "succeeded"
@@ -153,6 +166,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 	}
 	if p.BatchKey == "" || p.Incomplete {
 		p.BatchKey = ""
+		p.RecurredFailures = 0
 		e.probe = nil
 		p.RepeatedToolResults, p.RepairFailures, p.RecoveredFailures = 0, 0, 0
 	}

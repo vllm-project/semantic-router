@@ -288,6 +288,8 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.CompletedToolCalls
 	case "tool_repair_failure":
 		return facts.RepairFailures
+	case "tool_failure_recurred":
+		return facts.RecurredFailures
 	case "tool_failure_recovered":
 		return facts.RecoveredFailures
 	case "tool_failure_review":
