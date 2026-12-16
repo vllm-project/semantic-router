@@ -192,6 +192,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Strategy preset: cost_saver | balanced | quality_first | latency_first (or Chinese alias)",
     )
     sp.add_argument("--proposer", default="d3_stage_bo", choices=("d3_stage_bo", "space_sae"))
+    sp.add_argument(
+        "--decision-backend",
+        default="auto",
+        choices=("auto", "hosted_d3", "local_d3", "router_llm", "openai_chat", "none"),
+        help="Decision model backend for d3_stage_bo semantic layer",
+    )
+    sp.add_argument("--decision-model", default=None, help="Model name/alias for the decision backend")
     sp.add_argument("--min-quality", type=float, default=None)
     sp.add_argument("--max-cost-per-1k", type=float, default=None)
     sp.add_argument("--max-p95-ms", type=float, default=None)
@@ -224,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
                 "agent_plugins": 1,
                 "live_canary": True,
                 "explore_rate": 0.3,
+                "decision_backend": args.decision_backend,
+                **({"decision_model": args.decision_model} if args.decision_model else {}),
             },
         )
         doc = intent.to_dict()

@@ -72,8 +72,11 @@ class LiveSettings:
     domains: list[str] | None = None  # the router's domain labels; default: the standard set
     evidence: str = "replay_file"
     actuator: str = "file"
+    decision_backend: str = "auto"  # auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
+    decision_model: str | None = None
+    decision_url: str | None = None
     d3_model: str = "vllm-sr/d3-flash"
-    d3_url: str | None = None  # optional OpenAI-compatible endpoint for remote d3
+    d3_url: str | None = None  # optional endpoint for remote d3
     d3_local_url: str | None = None  # the real d3 served on this machine (no hosted key needed)
     d3_retrain: bool = False  # off: config search no longer uses d3 proposals
     d3_dir: str = "/mnt/scratch/ben"  # weights, checkpoints and training items
@@ -372,17 +375,24 @@ def build_orchestrator(
         ),
     }
     if "d3_stage_bo" in intent.long_loop.proposers:
+        from recipe_lab.rsi.d3.client import build_decision_client
         from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 
+        dec_client = client if client is not None else build_decision_client(
+            s.decision_backend,
+            model=s.decision_model or (s.d3_model if s.decision_backend in ("auto", "hosted_d3", "d3") else None),
+            url=s.decision_url or s.d3_url,
+            local_url=s.d3_local_url,
+            router_url=s.router_url,
+        )
         extra["d3_stage_bo"] = D3StageBOProposer(
             counted,
             space,
             evidence,
+            client=dec_client,
             domain_labels=list(s.domains or ()),
             rng=random.Random(s.seed + 3),
             max_evaluations=s.budget or 64,
-            d3_model=s.d3_model or "vllm-sr/d3-flash",
-            d3_url=s.d3_url or s.d3_local_url or None,
         )
     orch = RSIOrchestrator(
         intent=intent,

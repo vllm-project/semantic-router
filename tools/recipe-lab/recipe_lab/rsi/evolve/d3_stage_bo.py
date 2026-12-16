@@ -1,7 +1,7 @@
-"""Remote vllm-sr.ai Decision Model (d3-flash) + local subspace STAGE-BO proposer.
+"""Semantic Decision Model (hosted d3, local d3, or chat LLM) + local subspace STAGE-BO proposer.
 
 Two-layer architecture for rich vllm-sr routing configs:
-  1. Structural semantic layer (remote System One `vllm-sr/d3-flash`):
+  1. Structural semantic layer (pluggable ``DecisionClient``, default ``vllm-sr/d3-flash``):
      Reads observed per-domain quality/cost/traffic summaries and decides
      structural actions per domain:
        - drop_to_default  (prune redundant decision)
@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from recipe_lab.rsi.configspace import ConfigSpace, SpaceContext
-from recipe_lab.rsi.d3.client import D3Client
+from recipe_lab.rsi.d3.client import DecisionClient, build_decision_client
+from recipe_lab.rsi.d3.proposer import _usd
 from recipe_lab.rsi.evolve import recipe as R
 from recipe_lab.rsi.evolve.candidates import build_candidate
 from recipe_lab.rsi.evolve.objective import in_recovery, summarize
@@ -128,25 +129,6 @@ class _ProblemAdapter:
 def _default_cache_dir() -> Path | None:
     env = os.environ.get("D3_STAGE_BO_CACHE_DIR", "").strip()
     return Path(env) if env else None
-
-
-def _load_api_key() -> str:
-    env = os.environ.get("VLLM_SR_API_KEY", "").strip()
-    if env:
-        return env
-    key_file_env = os.environ.get("VLLM_SR_API_KEY_FILE", "").strip()
-    if key_file_env:
-        key_file = Path(key_file_env)
-        if key_file.exists():
-            try:
-                return key_file.read_text(encoding="utf-8").strip()
-            except Exception:
-                return ""
-    return ""
-
-
-def _usd(c: float) -> str:
-    return f"${c * 1000:.3g}/1k"
 
 
 def _parse_choice(ans: dict[str, Any] | None) -> tuple[str | None, str | None, float]:
@@ -352,7 +334,7 @@ class _SubspaceHandle:
 
 
 class D3StageBOProposer:
-    """Remote vllm-sr/d3-flash semantic structurer + local subspace STAGE-BO refiner."""
+    """Pluggable semantic decision model (d3 or chat LLM) + local subspace STAGE-BO refiner."""
 
     name = "d3_stage_bo"
     ungated = True
@@ -363,6 +345,8 @@ class D3StageBOProposer:
         space: ConfigSpace,
         evidence: EvidencePort | None = None,
         *,
+        client: DecisionClient | None = None,
+        decision_backend: str = "hosted_d3",
         domain_labels: Sequence[str] = (),
         rng: random.Random | None = None,
         max_evaluations: int = 64,
@@ -394,16 +378,19 @@ class D3StageBOProposer:
         self.max_hist = max(20, int(max_hist))
         self.refit_every = max(1, int(refit_every))
 
-        key = d3_api_key if d3_api_key is not None else _load_api_key()
-        cache_dir = d3_cache_dir if d3_cache_dir is not None else _default_cache_dir()
-        self.client = D3Client(
-            model=d3_model,
-            url=d3_url,
-            api_key=key,
-            cache_dir=cache_dir,
-            timeout=25.0,
-            retries=3,
-        )
+        if client is not None:
+            self.client: DecisionClient = client
+        else:
+            cache_dir = d3_cache_dir if d3_cache_dir is not None else _default_cache_dir()
+            self.client = build_decision_client(
+                decision_backend,
+                model=d3_model,
+                url=d3_url,
+                api_key=d3_api_key,
+                cache_dir=cache_dir,
+                timeout=25.0,
+                retries=3,
+            )
 
         self._round = 0
         self._iter = 0
@@ -941,7 +928,7 @@ class D3StageBOProposer:
                     seed_doc = nxt
             cands.append((seed_doc, "profile:bal_seed"))
 
-        if not self.client.available():
+        if self.client is None or not self.client.available() or getattr(self.client, "model", None) == "none":
             return cands
 
         judgments: list[dict[str, Any]] = []
