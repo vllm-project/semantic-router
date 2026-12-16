@@ -909,7 +909,29 @@ The same setting lets these requests through:
   decision's choice or as a fallback candidate, still receives the signature.
 
 A thinking block whose signature is empty, `"signature": ""`, carries none, so
-it reaches every backend without the setting.
+it reaches Chat Completions and Responses backends without the setting.
+
+### Unsigned reasoning toward Messages backends
+
+Anthropic takes back only the thinking its own model signed, and a gateway in
+front of it can answer a thinking block without a signature with an empty
+`500`. Reasoning in the history that carries no signature would fail the call
+and every fallback to a Messages backend. That reasoning includes the summary
+of an OpenAI model's reasoning that a Responses client sends back, a Chat
+client's `reasoning_content`, and thinking a Messages client got from another
+model. So the Router leaves it out:
+
+- **Left out.** A Messages backend, as the decision's choice or as a fallback
+  candidate, receives the history without that reasoning. An assistant turn
+  that held nothing else goes too.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `reasoning`.
+- **Signed thinking is kept**, and so is redacted thinking. Typed continuity
+  blocks follow their own rules: a Responses item's encrypted reasoning is
+  dropped, and other `reasoning_details` still fail closed.
+
+No setting turns this on or off, since such a backend accepts that reasoning
+in no form.
 
 ### Stored completions
 
