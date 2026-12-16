@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -60,6 +60,11 @@ class UnitOfTests(unittest.TestCase):
 
     def test_go_file_at_the_root_keeps_its_path(self) -> None:
         self.assertEqual(stale_base.unit_of("main.go"), "main.go")
+
+    def test_a_go_file_go_ignores_keeps_its_path(self) -> None:
+        # It is in no package, so it overlaps by path like any other file.
+        for path in ("pkg/p/_scratch.go", "pkg/p/.x.go", "pkg/p/testdata/x.go"):
+            self.assertEqual(stale_base.unit_of(path), path)
 
 
 REPO = Path("/repo")
@@ -117,16 +122,18 @@ class GoGraphRecordTests(unittest.TestCase):
         built = graph(record("pkg/a", XTestImports=imports("pkg/a")))
         self.assertEqual(built.test_importers, {})
 
-    def test_embedded_files_are_repo_relative_and_test_embeds_are_left_out(
+    def test_embedded_files_are_repo_relative_and_test_embeds_are_kept_apart(
         self,
     ) -> None:
+        # go list -json without -test names a test's patterns but never its
+        # files (TestEmbedFiles), so tests are matched by their patterns.
         built = graph(
             record(
                 "pkg/config",
                 EmbedPatterns=["catalog.json", "schemas"],
                 EmbedFiles=["catalog.json", "schemas/a.json"],
-                TestEmbedPatterns=["testdata"],
-                TestEmbedFiles=["testdata/golden.json"],
+                TestEmbedPatterns=["golden"],
+                XTestEmbedPatterns=["fixtures/*.json"],
             )
         )
         self.assertEqual(
@@ -138,6 +145,14 @@ class GoGraphRecordTests(unittest.TestCase):
         )
         self.assertEqual(list(built.embed_patterns), [unit("pkg/config")])
         self.assertEqual(len(built.embed_patterns[unit("pkg/config")]), 2)
+        self.assertEqual(list(built.test_embed_patterns), [unit("pkg/config")])
+        self.assertEqual(len(built.test_embed_patterns[unit("pkg/config")]), 2)
+        for path in (
+            router("pkg/config/golden/a.txt"),
+            router("pkg/config/fixtures/b.json"),
+        ):
+            self.assertEqual(built.test_embedders(path), {unit("pkg/config")}, path)
+            self.assertEqual(built.embedders(path), set(), path)
 
     def test_imports_of_files_go_list_left_out_join_the_graph(self) -> None:
         # Review on #8422: go list builds without the tags CI sets
@@ -204,64 +219,116 @@ class GoGraphRecordTests(unittest.TestCase):
             graph(record("pkg/a"), other)
 
 
+def inputs(build=(), test=()) -> stale_base.Inputs:
+    return stale_base.Inputs(frozenset(build), frozenset(test))
+
+
 class GoGraphOwnershipTests(unittest.TestCase):
+    """A file is an input of the packages that compile it, embed it, or whose
+    tests read it, and of nothing else."""
+
     built = graph(
         record("pkg/config", EmbedFiles=["catalog.json"]),
         record("pkg/embedding/vecmath"),
+        record("pkg/extproc"),
+        record("pkg/protocolcodec"),
     )
 
-    def test_a_go_file_belongs_to_its_own_package(self) -> None:
-        for path in (
-            "src/semantic-router/pkg/config/a.go",
-            "src/semantic-router/pkg/config/a_test.go",
-        ):
-            self.assertEqual(self.built.package_of(path), unit("pkg/config"), path)
-
-    def test_a_go_file_outside_any_package_belongs_to_none(self) -> None:
-        # A deleted package's file is not pinned on the package above it.
-        self.assertIsNone(
-            self.built.package_of("src/semantic-router/pkg/config/gone/a.go")
+    def test_a_go_file_is_an_input_of_its_own_package(self) -> None:
+        self.assertEqual(
+            self.built.inputs_of(router("pkg/config/a.go")),
+            inputs(build=[unit("pkg/config")]),
+        )
+        # Only the package's own tests read a test file: no importer.
+        self.assertEqual(
+            self.built.inputs_of(router("pkg/config/a_test.go")),
+            inputs(test=[unit("pkg/config")]),
         )
 
-    def test_other_files_and_testdata_belong_to_the_package_above_them(
+    def test_a_go_file_outside_any_package_is_an_input_of_nothing(self) -> None:
+        # A deleted package's file is not pinned on the package above it.
+        self.assertEqual(self.built.inputs_of(router("pkg/config/gone/a.go")), inputs())
+
+    def test_compiled_and_embedded_files_are_build_inputs(self) -> None:
+        for path, package in (
+            (router("pkg/config/catalog.json"), "pkg/config"),
+            # Built only on arm64; go list on amd64 does not list it.
+            (router("pkg/embedding/vecmath/vecmath_arm64.s"), "pkg/embedding/vecmath"),
+            (router("pkg/embedding/vecmath/helper.c"), "pkg/embedding/vecmath"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    self.built.inputs_of(path), inputs(build=[unit(package)])
+                )
+
+    def test_testdata_at_any_depth_is_a_test_input_of_the_package_above(
         self,
     ) -> None:
-        for path in (
-            "src/semantic-router/pkg/config/catalog.json",
-            "src/semantic-router/pkg/config/testdata/x.yaml",
-            "src/semantic-router/pkg/config/testdata/deep/fixture.go",
-            "src/semantic-router/pkg/embedding/vecmath/vecmath_arm64.s",
-        ):
-            self.assertIsNotNone(self.built.package_of(path), path)
+        vecmath = unit("pkg/embedding/vecmath")
+        for name in ("x.yaml", "deep/fixture.go", "stub.s", "deep/testdata/y.json"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.built.inputs_of(f"{vecmath}testdata/{name}"),
+                    inputs(test=[vecmath]),
+                )
+        # A directory with no package of its own belongs to the one above.
         self.assertEqual(
-            self.built.package_of("src/semantic-router/pkg/config/testdata/x.yaml"),
-            unit("pkg/config"),
+            self.built.inputs_of(f"{vecmath}fixtures/testdata/z.json"),
+            inputs(test=[vecmath]),
         )
 
-    def test_a_file_outside_every_package_belongs_to_none(self) -> None:
-        for path in ("website/docs/a.md", "src/semantic-router/go.mod", "README.md"):
-            self.assertIsNone(self.built.package_of(path), path)
+    def test_testdata_another_package_reads_is_a_test_input_of_it_too(
+        self,
+    ) -> None:
+        # core_test_selection.INPUTS: pkg/extproc's tests read it by path.
+        self.assertEqual(
+            self.built.inputs_of(router("pkg/protocolcodec/testdata/x.json")),
+            inputs(test=[unit("pkg/protocolcodec"), unit("pkg/extproc")]),
+        )
 
-    def test_files_built_into_the_package_spread(self) -> None:
-        for path in (
-            "src/semantic-router/pkg/config/a.go",
-            "src/semantic-router/pkg/config/catalog.json",
-            # Built only on arm64; go list on amd64 does not list it.
-            "src/semantic-router/pkg/embedding/vecmath/vecmath_arm64.s",
-            "src/semantic-router/pkg/embedding/vecmath/helper.c",
-        ):
-            self.assertTrue(self.built.builds_into(path), path)
+    def test_a_file_only_tests_embed_is_a_test_input(self) -> None:
+        built = graph(
+            record(
+                "pkg/p",
+                TestEmbedPatterns=["child/fixture.json"],
+                XTestEmbedPatterns=["golden"],
+            ),
+            record("pkg/p/child"),
+        )
+        for name in ("child/fixture.json", "golden/a.txt"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    built.inputs_of(router(f"pkg/p/{name}")),
+                    inputs(test=[unit("pkg/p")]),
+                )
+        self.assertEqual(built.inputs_of(router("pkg/p/child/other.json")), inputs())
 
-    def test_files_only_tests_or_nothing_build_do_not_spread(self) -> None:
+    def test_a_file_a_package_builds_from_and_tests_is_a_build_input(self) -> None:
+        built = graph(record("pkg/p", EmbedPatterns=["testdata/x.json"]))
+        self.assertEqual(
+            built.inputs_of(router("pkg/p/testdata/x.json")),
+            inputs(build=[unit("pkg/p")]),
+        )
+
+    def test_files_no_build_or_test_reads_are_inputs_of_nothing(self) -> None:
+        # Review on #8422: a README beside a Go file used to belong to the
+        # package there, so main editing it made a PR in that package STALE.
         for path in (
-            "src/semantic-router/pkg/config/a_test.go",
-            "src/semantic-router/pkg/config/testdata/x.yaml",
-            "src/semantic-router/pkg/config/testdata/stub.s",
-            "src/semantic-router/pkg/config/README.md",
-            "src/semantic-router/pkg/config/gone/a.go",
+            router("pkg/config/README.md"),
+            router("pkg/config/AGENTS.md"),
+            router("pkg/config/docs/notes.md"),
+            router("pkg/config/sub/LICENSE"),
+            router("pkg/config/oapi-codegen.yaml"),
+            # Go compiles assembly only from a package directory.
+            router("pkg/config/asm/x.s"),
+            router("go.mod"),
             "website/docs/a.go",
+            "README.md",
+            # INPUTS entries outside the module wait for a backtest.
+            "config/config.yaml",
         ):
-            self.assertFalse(self.built.builds_into(path), path)
+            with self.subTest(path=path):
+                self.assertEqual(self.built.inputs_of(path), inputs())
 
 
 class GoGraphDependentsTests(unittest.TestCase):
@@ -379,17 +446,25 @@ class GoIgnoresTests(unittest.TestCase):
         ):
             self.assertFalse(stale_base._go_ignores(path), path)
 
-    def test_an_ignored_go_file_does_not_spread_but_belongs_to_its_package(
-        self,
-    ) -> None:
+    def test_an_ignored_go_file_is_an_input_of_nothing(self) -> None:
+        # Review on #8422: such a file used to belong to the package beside
+        # it, so a main change to a scratch file made a PR there STALE. Go
+        # neither builds nor tests it, so it overlaps only by its own path.
         for path in (
             router("pkg/config/_x.go"),
             router("pkg/config/.x.go"),
             router("pkg/config/_examples/x.go"),
         ):
             with self.subTest(path=path):
-                self.assertFalse(ROUTER.builds_into(path))
-                self.assertEqual(ROUTER.package_of(path), unit("pkg/config"))
+                self.assertEqual(ROUTER.inputs_of(path), inputs())
+                self.assertEqual(stale_base.unit_of(path), path)
+                scratch = [commit("1", "scratch", path)]
+                beside = stale_base.evaluate(
+                    PR, [router("pkg/config/a.go")], BASE, scratch, graph=ROUTER
+                )
+                self.assertEqual(beside.state, FRESH)
+                same = stale_base.evaluate(PR, [path], BASE, scratch, graph=ROUTER)
+                self.assertEqual(same.state, STALE)
 
     def test_an_embedded_file_spreads_even_when_go_would_ignore_it(self) -> None:
         # go:embed can name such files outright, or match them with all:.
@@ -400,8 +475,11 @@ class GoIgnoresTests(unittest.TestCase):
         )
         for name in names:
             with self.subTest(name=name):
-                self.assertTrue(built.builds_into(router(f"pkg/config/{name}")))
-                self.assertFalse(ROUTER.builds_into(router(f"pkg/config/{name}")))
+                self.assertEqual(
+                    built.inputs_of(router(f"pkg/config/{name}")).build,
+                    {unit("pkg/config")},
+                )
+                self.assertFalse(ROUTER.inputs_of(router(f"pkg/config/{name}")).build)
         verdict = stale_base.evaluate(
             PR,
             [router("pkg/extproc/a.go")],
@@ -423,7 +501,7 @@ class GoIgnoresTests(unittest.TestCase):
             "e2e/pkg/x.go",
             router("go.mod"),
         ):
-            self.assertFalse(ROUTER.builds_into(path), path)
+            self.assertEqual(ROUTER.inputs_of(path), inputs(), path)
 
 
 class EmbedPatternTests(unittest.TestCase):
@@ -496,13 +574,13 @@ class EmbeddersTests(unittest.TestCase):
     def test_a_file_go_list_no_longer_names_still_matches_its_pattern(self) -> None:
         deleted = router("pkg/config/data/b.json")
         self.assertNotIn(deleted, self.built.embedded)
-        self.assertEqual(self.built.builds_into(deleted), {unit("pkg/config")})
+        self.assertEqual(self.built.inputs_of(deleted).build, {unit("pkg/config")})
         for path in (
             router("pkg/config/data/b.txt"),
             router("pkg/config/data/sub/b.json"),
             router("pkg/config/b.json"),
         ):
-            self.assertEqual(self.built.builds_into(path), set(), path)
+            self.assertEqual(self.built.inputs_of(path).build, set(), path)
 
     def test_a_file_under_another_package_builds_into_the_one_embedding_it(
         self,
@@ -510,11 +588,251 @@ class EmbeddersTests(unittest.TestCase):
         # The nearest package is static/inner, which does not embed it.
         for name in ("t.txt", "deleted.txt"):
             path = router(f"pkg/config/static/inner/{name}")
-            self.assertEqual(self.built.builds_into(path), {unit("pkg/config")})
+            self.assertEqual(self.built.inputs_of(path).build, {unit("pkg/config")})
         self.assertEqual(
-            self.built.builds_into(router("pkg/config/static/inner/q.go")),
+            self.built.inputs_of(router("pkg/config/static/inner/q.go")).build,
             {unit("pkg/config"), unit("pkg/config/static/inner")},
         )
+
+
+class InputOwnershipTests(unittest.TestCase):
+    """Review on #8422: a non-Go file belongs to a package only if its build
+    or its tests read it, on both sides of the comparison."""
+
+    built = graph(
+        record(
+            "pkg/p",
+            EmbedFiles=["data.json"],
+            EmbedPatterns=["data.json"],
+            TestEmbedPatterns=["child/fixture.json"],
+        ),
+        record("pkg/p/child"),
+        record("pkg/d"),
+        record("pkg/q", Imports=imports("pkg/p")),
+        record("pkg/extproc", Imports=imports("pkg/d")),
+        record("pkg/protocolcodec"),
+        record("pkg/routing"),
+        record("cmd", Imports=imports("pkg/extproc")),
+    )
+
+    def verdict(self, pr_file: str, main_file: str, built=None):
+        return stale_base.evaluate(
+            PR,
+            [router(pr_file)],
+            BASE,
+            [commit("1", "main", router(main_file))],
+            graph=built or self.built,
+        )
+
+    def test_a_file_no_build_or_test_reads_beside_the_prs_go_file_is_fresh(
+        self,
+    ) -> None:
+        for main_file in (
+            "pkg/p/README.md",
+            "pkg/p/AGENTS.md",
+            "pkg/p/docs/notes.md",
+            "pkg/p/sub/LICENSE",
+            "pkg/p/_scratch.go",
+        ):
+            with self.subTest(main_file=main_file):
+                self.assertEqual(self.verdict("pkg/p/a.go", main_file).state, FRESH)
+
+    def test_a_real_input_beside_the_prs_go_file_is_stale(self) -> None:
+        for main_file in (
+            "pkg/p/data.json",  # embedded
+            "pkg/p/vecmath_amd64.s",  # compiled
+            "pkg/p/testdata/x.json",
+            "pkg/p/testdata/x.go",
+            "pkg/p/child/fixture.json",  # embedded by pkg/p's tests
+        ):
+            with self.subTest(main_file=main_file):
+                verdict = self.verdict("pkg/p/a.go", main_file)
+                self.assertEqual(verdict.state, STALE)
+                self.assertEqual(verdict.overlaps[0].units, (unit("pkg/p"),))
+
+    def test_an_embedded_readme_is_an_input(self) -> None:
+        built = graph(record("pkg/p", EmbedPatterns=["README.md"]))
+        verdict = self.verdict("pkg/p/a.go", "pkg/p/README.md", built)
+        self.assertEqual(verdict.state, STALE)
+
+    def test_the_same_file_on_both_sides_still_overlaps(self) -> None:
+        verdict = self.verdict("pkg/p/README.md", "pkg/p/README.md")
+        self.assertEqual(verdict.overlaps[0].units, (router("pkg/p/README.md"),))
+
+    def test_testdata_another_package_reads_reaches_only_that_package(
+        self,
+    ) -> None:
+        # core_test_selection.INPUTS: pkg/extproc's tests read
+        # pkg/protocolcodec's testdata by path, which no import shows.
+        fixture = "pkg/protocolcodec/testdata/x.json"
+        verdict = self.verdict("pkg/extproc/a.go", fixture)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} (tests read {router(fixture)})",),
+        )
+        # Other packages, importers of the reader included, do not read it.
+        for pr_file in ("pkg/routing/a.go", "cmd/main.go"):
+            with self.subTest(pr_file=pr_file):
+                self.assertEqual(self.verdict(pr_file, fixture).state, FRESH)
+        # The PR side alike: a PR changing the fixture overlaps main's change
+        # to the reader, or to a package the reader's tests run on.
+        for main_file in ("pkg/extproc/b.go", "pkg/d/d.go"):
+            with self.subTest(main_file=main_file):
+                self.assertEqual(self.verdict(fixture, main_file).state, STALE)
+
+    def test_a_test_input_reaches_no_importer(self) -> None:
+        # pkg/q imports pkg/p, whose tests alone embed the fixture.
+        verdict = self.verdict("pkg/q/a.go", "pkg/p/child/fixture.json")
+        self.assertEqual(verdict.state, FRESH)
+
+    def test_a_pr_file_belongs_to_the_package_embedding_it(self) -> None:
+        # The PR side goes through the same ownership as main's: an edit to
+        # a file pkg/p embeds overlaps main's change to pkg/p or to what it
+        # imports, but not to a package that imports pkg/p.
+        built = graph(
+            record(
+                "pkg/p",
+                Imports=imports("pkg/d"),
+                EmbedFiles=["child/r.json"],
+                EmbedPatterns=["child/r.json"],
+            ),
+            record("pkg/p/child"),
+            record("pkg/d"),
+            record("pkg/q", Imports=imports("pkg/p")),
+        )
+        for main_file, state in (
+            ("pkg/p/b.go", STALE),
+            ("pkg/d/d.go", STALE),
+            ("pkg/q/a.go", FRESH),
+        ):
+            with self.subTest(main_file=main_file):
+                verdict = self.verdict("pkg/p/child/r.json", main_file, built)
+                self.assertEqual(verdict.state, state)
+
+
+# Router files that no Go build or test reads: documentation, by name
+# anywhere in the module, and contracts or generated references that other
+# tools read, by path below the module.
+DOC_NAMES = frozenset({"AGENTS.md", "README.md", "LICENSE", "OWNER", "OWNERS"})
+DOC_PATHS = frozenset(
+    {
+        "pkg/headers/reference.generated.json",
+        "pkg/modelservice/api/oapi-codegen.yaml",
+        "pkg/trainingcontract/training-v2.openapi.yaml",
+        "pkg/trainingcontract/training-v2.schema.json",
+    }
+)
+# A directive may be indented, as inside a var ( ... ) block.
+EMBED_DIRECTIVE = re.compile(r"^[ \t]*//go:embed[ \t]+(.+)$", re.M)
+EMBED_ARGUMENT = re.compile(r'"(?:[^"\\]|\\.)*"|`[^`]*`|\S+')
+
+
+def tree_graph(root: Path, tracked: list[str]) -> stale_base.GoGraph:
+    """A graph of the Router's packages and their go:embed patterns, read
+    from the tracked files: each directory with a Go file Go builds is a
+    package, and each //go:embed line adds patterns to its code or tests."""
+    module = root / stale_base.MODULE_PATH
+    module_path = re.search(
+        r"^module\s+(\S+)", (module / "go.mod").read_text(encoding="utf-8"), re.M
+    )[1]
+    records: dict[str, dict] = {}
+    for path in tracked:
+        if not path.endswith(".go") or stale_base._go_ignores(path):
+            continue
+        directory = (root / path).parent
+        relative = directory.relative_to(module).as_posix()
+        entry = records.setdefault(
+            relative,
+            {
+                "ImportPath": (
+                    module_path if relative == "." else f"{module_path}/{relative}"
+                ),
+                "Dir": str(directory),
+                "Module": {"Path": module_path, "Dir": str(module)},
+                "EmbedPatterns": [],
+                "TestEmbedPatterns": [],
+            },
+        )
+        field = "TestEmbedPatterns" if path.endswith("_test.go") else "EmbedPatterns"
+        source = (root / path).read_text(encoding="utf-8", errors="replace")
+        for line in EMBED_DIRECTIVE.findall(source):
+            entry[field] += [a.strip('"`') for a in EMBED_ARGUMENT.findall(line)]
+    return stale_base.GoGraph.from_records(root, records.values())
+
+
+def unclassified_router_files(root: Path, tracked: list[str]) -> list[str]:
+    """Tracked Router files outside testdata, other than Go files, go.mod and
+    go.sum, that are an input of no package and not documentation."""
+    built = tree_graph(root, tracked)
+    prefix = f"{stale_base.MODULE_PATH}/"
+    found = []
+    for path in tracked:
+        name = PurePosixPath(path).name
+        if (
+            path.endswith(".go")
+            or "testdata" in PurePosixPath(path).parts[:-1]
+            or name in stale_base.GO_MODULE_FILES
+            or name in DOC_NAMES
+            or path.removeprefix(prefix) in DOC_PATHS
+        ):
+            continue
+        found_inputs = built.inputs_of(path)
+        if not (found_inputs.build or found_inputs.test):
+            found.append(path)
+    return found
+
+
+class RouterAssetGuardTests(unittest.TestCase):
+    """Narrowing a non-Go file to the packages that read it is the one change
+    that removes hits on purpose. A new file some package reads, in a way the
+    graph cannot see, would leave scope silently, so it fails here instead."""
+
+    def test_every_router_file_is_an_input_or_documentation(self) -> None:
+        tracked = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--", stale_base.MODULE_PATH],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split("\0")
+        tracked = [path for path in tracked if path]
+        self.assertIn(f"{stale_base.MODULE_PATH}/go.mod", tracked)
+        self.assertEqual(
+            unclassified_router_files(ROOT, tracked),
+            [],
+            "Each of these must be compiled, embedded, read by tests from "
+            "testdata or through core_test_selection.INPUTS, or listed as "
+            "documentation in DOC_NAMES or DOC_PATHS.",
+        )
+        for path in sorted(DOC_PATHS):
+            self.assertIn(f"{stale_base.MODULE_PATH}/{path}", tracked, path)
+
+    def test_the_guard_catches_an_unclassified_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "go.mod": "module example/router\n",
+                "pkg/p/p.go": (
+                    "package p\n\n//go:embed data.json\nvar data string\n\n"
+                    'var (\n\t//go:embed "table.bin.gz"\n\ttable []byte\n)\n'
+                ),
+                "pkg/p/p_test.go": "package p\n\n//go:embed `golden`\nvar g string\n",
+                "pkg/p/data.json": "{}",
+                "pkg/p/table.bin.gz": "",
+                "pkg/p/golden/a.txt": "",
+                "pkg/p/testdata/x.json": "{}",
+                "pkg/p/README.md": "",
+                "pkg/p/rules.yaml": "",
+            }
+            tracked = []
+            for name, text in files.items():
+                path = Path(tmp, stale_base.MODULE_PATH, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+                tracked.append(f"{stale_base.MODULE_PATH}/{name}")
+            self.assertEqual(
+                unclassified_router_files(root, tracked),
+                [f"{stale_base.MODULE_PATH}/pkg/p/rules.yaml"],
+            )
 
 
 def diff(*lines: str) -> str:
@@ -783,9 +1101,12 @@ class WithImportsTests(unittest.TestCase):
         self.assertIn(unit("pkg/old"), added.packages)
         self.assertEqual(added.importers[unit("pkg/old")], {unit("pkg/api")})
         # Deleting the package's files changes what pkg/api builds against.
-        self.assertTrue(added.builds_into(router("pkg/old/a.go")))
-        self.assertFalse(added.builds_into(router("pkg/old/a_test.go")))
-        self.assertEqual(added.package_of(router("pkg/old/a.go")), unit("pkg/old"))
+        self.assertEqual(
+            added.inputs_of(router("pkg/old/a.go")), inputs(build=[unit("pkg/old")])
+        )
+        self.assertEqual(
+            added.inputs_of(router("pkg/old/a_test.go")), inputs(test=[unit("pkg/old")])
+        )
         self.assertIn(unit("pkg/api"), added.dependents([unit("pkg/old")]))
         self.assertNotIn(unit("pkg/old"), ROUTER.packages)
 

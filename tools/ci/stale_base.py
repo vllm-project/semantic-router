@@ -15,6 +15,11 @@ changes since its merge base with the Gate's base, compared commit to commit,
 so a push while they are read cannot swap in another commit's files.
 
 A Go file overlaps by package (its directory); any other file overlaps by path.
+In the Router, a file also overlaps by each package it is an input of, on
+both sides alike: one that compiles it, embeds it through go:embed, or whose
+tests read it from testdata or by a path core_test_selection.INPUTS lists. A
+README or any other file no Router build or test reads overlaps only a change
+to the same path.
 A main commit also overlaps when it changes a Router package that the PR's
 packages import, read from go list on the trusted main checkout, or the go.mod
 or go.sum of a module with a PR file that Go compiles, a package embeds, or
@@ -59,7 +64,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from core_test_selection import COMPILED_SUFFIXES, MODULE_PATH, load_graph
+from core_test_selection import COMPILED_SUFFIXES, INPUTS, MODULE_PATH, load_graph
 
 GATE_CHECK = "PR Gate"
 # The Gate check's external_id is semantic-router-ci:<pr>:<run id>:<attempt>.
@@ -130,6 +135,16 @@ PENDING_STEPS = {
 }
 # A change to either file changes how every package of its module builds.
 GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
+# The Router entries of core_test_selection.INPUTS: testdata that one
+# package's tests read from another package by path, which no import shows.
+# Each prefix maps to the units of the packages whose tests read it. Entries
+# outside the module are left for a follow-up: they would make many docs
+# commits STALE, and need a backtest first.
+TEST_READERS = {
+    prefix: frozenset(f"{MODULE_PATH}/{reader}/" for reader in readers)
+    for prefix, readers in INPUTS.items()
+    if prefix.startswith(f"{MODULE_PATH}/")
+}
 # The checkout of trusted main whose Router package graph is read.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # go list may download the module's dependencies on a cold cache: a few seconds
@@ -374,8 +389,13 @@ def pending_step(reason: str) -> str:
 
 
 def unit_of(path: str) -> str:
-    """Return the overlap unit of a changed file."""
-    if path.endswith(".go") and "/" in path:
+    """Return the overlap unit of a changed file.
+
+    A Go file Go builds overlaps by package, its directory. Any other file,
+    a Go file Go ignores included (under testdata, or named with a leading
+    "_" or "."), overlaps by its path.
+    """
+    if path.endswith(".go") and "/" in path and not _go_ignores(path):
         return path.rsplit("/", 1)[0] + "/"
     return path
 
@@ -591,6 +611,31 @@ class EmbedPattern:
         return False
 
 
+def _pattern_embedders(
+    path: str, patterns: Mapping[str, tuple[EmbedPattern, ...]]
+) -> set[str]:
+    """Return each package above this file with a pattern that matches it."""
+    found = set()
+    directory = PurePosixPath(path).parent
+    while directory.as_posix() != ".":
+        unit = f"{directory.as_posix()}/"
+        relative = path.removeprefix(unit)
+        if any(p.matches(relative) for p in patterns.get(unit, ())):
+            found.add(unit)
+        directory = directory.parent
+    return found
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """The packages a changed file is an input of (see GoGraph.inputs_of)."""
+
+    # packages whose non-test build reads it: a change reaches their importers
+    build: frozenset[str] = frozenset()
+    # packages whose tests alone read it: a change reaches no importer
+    test: frozenset[str] = frozenset()
+
+
 @dataclass(frozen=True)
 class GoGraph:
     """Router packages and the packages that import them, from go list on main.
@@ -610,6 +655,8 @@ class GoGraph:
     embedded: Mapping[str, frozenset[str]]
     # package -> the go:embed patterns of its non-test code
     embed_patterns: Mapping[str, tuple[EmbedPattern, ...]]
+    # package -> the go:embed patterns of its tests, internal and external
+    test_embed_patterns: Mapping[str, tuple[EmbedPattern, ...]]
     # import path -> package, for every package in the module
     import_units: Mapping[str, str]
     # the module's import path, and the unit of its root directory
@@ -655,6 +702,7 @@ class GoGraph:
         test_importers: dict[str, set[str]] = {}
         embedded: dict[str, set[str]] = {}
         embed_patterns: dict[str, tuple[EmbedPattern, ...]] = {}
+        test_embed_patterns: dict[str, tuple[EmbedPattern, ...]] = {}
 
         def link(
             edges: dict[str, set[str]], unit: str, dependencies: Iterable[str]
@@ -679,12 +727,23 @@ class GoGraph:
                 embed_patterns[unit] = tuple(
                     EmbedPattern.parse(pattern) for pattern in record["EmbedPatterns"]
                 )
+            # go list without -test names a test's patterns but not the files
+            # they match (TestEmbedFiles), so tests are matched by pattern.
+            test_patterns = [
+                *(record.get("TestEmbedPatterns") or ()),
+                *(record.get("XTestEmbedPatterns") or ()),
+            ]
+            if test_patterns:
+                test_embed_patterns[unit] = tuple(
+                    EmbedPattern.parse(pattern) for pattern in test_patterns
+                )
         return cls(
             packages=frozenset(units.values()),
             importers=_frozen(importers),
             test_importers=_frozen(test_importers),
             embedded=_frozen(embedded),
             embed_patterns=embed_patterns,
+            test_embed_patterns=test_embed_patterns,
             import_units=units,
             module_path=module_path,
             module_unit=module_unit,
@@ -739,25 +798,6 @@ class GoGraph:
             test_importers=_frozen(test_importers),
         )
 
-    def package_of(self, path: str) -> str | None:
-        """Return the package a changed file belongs to, or None.
-
-        A Go file belongs only to its own directory, so a file of a deleted
-        package is not pinned on a parent package. Any other file, and a Go
-        file the toolchain ignores (under testdata, or named with a leading
-        "_" or "."), belongs to the nearest package directory above it.
-        """
-        if path.endswith(".go") and not _go_ignores(path):
-            unit = _directory_unit(path)
-            return unit if unit in self.packages else None
-        directory = PurePosixPath(path).parent
-        while directory.as_posix() != ".":
-            unit = f"{directory.as_posix()}/"
-            if unit in self.packages:
-                return unit
-            directory = directory.parent
-        return None
-
     def embedders(self, path: str) -> frozenset[str]:
         """Return the packages whose non-test code embeds this file.
 
@@ -767,38 +807,69 @@ class GoGraph:
         against the patterns of every package above it. A package can embed
         files under a subdirectory that is another package.
         """
-        found = set(self.embedded.get(path, ()))
-        directory = PurePosixPath(path).parent
+        return frozenset(
+            self.embedded.get(path, set())
+            | _pattern_embedders(path, self.embed_patterns)
+        )
+
+    def test_embedders(self, path: str) -> frozenset[str]:
+        """Return the packages whose tests embed this file, by their patterns."""
+        return frozenset(_pattern_embedders(path, self.test_embed_patterns))
+
+    def _nearest_package(self, directory: PurePosixPath) -> str | None:
+        """Return the package at this directory or the nearest one above it."""
         while directory.as_posix() != ".":
             unit = f"{directory.as_posix()}/"
-            relative = path.removeprefix(unit)
-            if any(p.matches(relative) for p in self.embed_patterns.get(unit, ())):
-                found.add(unit)
+            if unit in self.packages:
+                return unit
             directory = directory.parent
-        return frozenset(found)
+        return None
 
-    def builds_into(self, path: str) -> frozenset[str]:
-        """Return the non-test packages built from this file, whose importers
-        a change to it reaches.
+    def inputs_of(self, path: str) -> Inputs:
+        """Return the packages this file is an input of.
 
-        Those are the packages that embed it (see embedders), and for a
-        non-test Go, assembly, C or syso file directly in a package
-        directory, that package. Matching by suffix rather than go list's
-        per-platform file lists keeps a file built only for another platform,
-        such as *_arm64.s, in scope. A *_test.go file, a test-only embed and
-        a file Go ignores reach no importers, unless a package embeds it:
-        go:embed can name such a file, as _defaults.json or testdata/x.txt.
+        Both sides of the comparison go through this one function, so a main
+        change and a PR change to the same file are owned alike. A file is
+        an input of:
+
+        - the build of each package whose non-test code embeds it (see
+          embedders), even a file Go would otherwise ignore, since go:embed
+          can name _defaults.json or testdata/x.txt;
+        - the build of its own package, for a Go, assembly, C or syso file
+          directly in a package directory, other than a *_test.go file.
+          Matching by suffix rather than go list's per-platform file lists
+          keeps a file built only for another platform, as *_arm64.s, in;
+        - the tests of that package, for a *_test.go file there;
+        - the tests of each package whose tests embed it (see test_embedders);
+        - the tests of the nearest package above a testdata directory, for
+          any file at any depth below it, Go or not;
+        - the tests of the packages TEST_READERS lists for it.
+
+        Any other file, as a README, an AGENTS.md or a Go file Go ignores,
+        is an input of nothing: a change to it overlaps only a change to the
+        same path. A package that builds from a file and also tests it has
+        it as a build input, which reaches further.
         """
-        packages = self.embedders(path)
+        build = set(self.embedders(path))
+        test = set(self.test_embedders(path))
         unit = _directory_unit(path)
         if (
             path.endswith(COMPILED_SUFFIXES)
-            and not path.endswith("_test.go")
             and not _go_ignores(path)
             and unit in self.packages
         ):
-            packages |= {unit}
-        return packages
+            (test if path.endswith("_test.go") else build).add(unit)
+        parts = PurePosixPath(path).parts
+        if "testdata" in parts[:-1]:
+            owner = self._nearest_package(
+                PurePosixPath(*parts[: parts.index("testdata")])
+            )
+            if owner is not None:
+                test.add(owner)
+        for prefix, readers in TEST_READERS.items():
+            if path.startswith(prefix) if prefix.endswith("/") else path == prefix:
+                test |= readers
+        return Inputs(frozenset(build), frozenset(test - build))
 
     def dependents(self, seeds: Iterable[str]) -> dict[str, str]:
         """Map every package a change to seeds can affect to the seed reaching it.
@@ -834,12 +905,26 @@ def _is_own_commit(commit: MainCommit, pr_number: int) -> bool:
 
 
 def _units(path: str, graph: GoGraph | None) -> set[str]:
-    """The units a changed file overlaps by: its own, plus its Go package."""
+    """The units a changed file overlaps by: its own, plus each package it is
+    an input of (see GoGraph.inputs_of)."""
     units = {unit_of(path)}
-    package = graph.package_of(path) if graph else None
-    if package:
-        units.add(package)
+    if graph:
+        inputs = graph.inputs_of(path)
+        units |= inputs.build | inputs.test
     return units
+
+
+def _input_hit(unit: str, path: str, inputs: Inputs) -> str:
+    """Name a PR unit a main file is an input of.
+
+    A file inside the unit's own directory needs no reason. One outside it,
+    as another package's testdata that this package's tests read, says why.
+    """
+    if path.startswith(unit):
+        return unit
+    if unit in inputs.build:
+        return f"{unit} (embeds {path})"
+    return f"{unit} (tests read {path})"
 
 
 def _hits(
@@ -850,16 +935,19 @@ def _hits(
 ) -> tuple[str, ...]:
     """Name each PR unit a main commit's files reach, once, by the closest link.
 
-    A shared unit beats a dependency, which beats a module file change.
+    A shared unit (a file's own, or a package it is an input of) beats a
+    dependency, which beats a module file change. Only a build input
+    reaches importers; a test input stops at the package whose tests read it.
     """
     hits: dict[str, str] = {}
-    shared = set().union(*(_units(path, graph) for path in files)) & pr_units
-    for unit in shared:
+    for unit in {unit_of(path) for path in files} & pr_units:
         hits[unit] = unit
     if graph:
-        reached = graph.dependents(
-            set().union(*(graph.builds_into(path) for path in files))
-        )
+        inputs = {path: graph.inputs_of(path) for path in files}
+        for path in sorted(inputs):
+            for unit in sorted((inputs[path].build | inputs[path].test) & pr_units):
+                hits.setdefault(unit, _input_hit(unit, path, inputs[path]))
+        reached = graph.dependents(set().union(*(i.build for i in inputs.values())))
         for unit in pr_units & reached.keys():
             hits.setdefault(unit, f"{unit} (depends on {reached[unit]})")
     for module_file in sorted(
