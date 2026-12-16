@@ -27,9 +27,15 @@ through the API, and join that graph; files Go ignores add none. An import of
 a Router package main no longer has, as when main deleted or moved it after
 the Gate's base, joins at that package's directory, so main's change there
 still overlaps.
-When the graph is needed but cannot be loaded, or the PR head's Go files
-cannot all be read in time, an overlap found anyway is still STALE and no
-overlap is PENDING, never FRESH.
+The target branch is read once, as a commit, and main commits are compared up
+to it. The graph is used only when its checkout is the Gate's base or one of
+those commits; a checkout outside that range can lack an import edge that no
+compared commit touches.
+When the graph is needed but cannot be loaded or its checkout is outside that
+range, the PR head's Go files cannot all be read in time, or a main commit's
+files cannot be read, an overlap found anyway is still STALE and no overlap
+is PENDING, never FRESH. Any other GitHub read that fails after the head is
+known gives PENDING, after a short retry for a server error.
 
 When the API lists fewer files than a main commit changed, that commit counts
 as an overlap instead of being skipped. When it may not list all the PR's
@@ -79,10 +85,15 @@ NO_GRAPH = "the Go package graph could not be loaded"
 NO_HEAD_READ = "a changed Router Go file could not be read at the PR head"
 NO_HEAD_TIME = "the changed Router Go files at the PR head were not all read in time"
 NO_PR_FILES = f"the API lists no more than {COMPARE_FILE_CAP} of the PR's files"
+NO_CHECKS_READ = "the head commit's PR Gate checks could not be read"
 NO_TARGET = "the target branch's tip could not be read"
 NO_COMPARE = "the comparison of the Gate's base with the target could not be read"
 NO_PR_FILES_READ = "the PR's changed files could not be read"
 NO_COMMIT_READ = "a main commit's files could not be read"
+NO_GRAPH_REV = (
+    "the main checkout the Go graph is read from is not between the "
+    "Gate's base and the target"
+)
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
@@ -91,6 +102,11 @@ RETRY_AFTER_GATE = (
 UPDATE_BRANCH = (
     "Update the branch so PR Gate reruns on current main, or post Local "
     "evidence for the PR merged onto current main."
+)
+# For a GitHub read that failed or came back in the wrong shape.
+RETRY_READ = (
+    "Run Stale Base again; if it stays PENDING, its run log names the "
+    "failed GitHub read."
 )
 PENDING_STEPS = {
     NO_GRAPH: (
@@ -103,21 +119,13 @@ PENDING_STEPS = {
     ),
     NO_HEAD_TIME: UPDATE_BRANCH,
     NO_PR_FILES: UPDATE_BRANCH,
-    NO_TARGET: (
-        "Run Stale Base again; if it stays PENDING, its run log names the "
-        "failed GitHub read."
-    ),
-    NO_COMPARE: (
-        "Run Stale Base again; if it stays PENDING, its run log names the "
-        "failed GitHub read."
-    ),
-    NO_PR_FILES_READ: (
-        "Run Stale Base again; if it stays PENDING, its run log names the "
-        "failed GitHub read."
-    ),
-    NO_COMMIT_READ: (
-        "Run Stale Base again; if it stays PENDING, its run log names the "
-        "failed GitHub read."
+    NO_CHECKS_READ: RETRY_READ,
+    NO_TARGET: RETRY_READ,
+    NO_COMPARE: RETRY_READ,
+    NO_PR_FILES_READ: RETRY_READ,
+    NO_COMMIT_READ: RETRY_READ,
+    NO_GRAPH_REV: (
+        "Run Stale Base again as a new run; a new run checks out current " "main."
     ),
 }
 # A change to either file changes how every package of its module builds.
@@ -150,28 +158,80 @@ READ_ERRORS = (
     KeyError,
     TypeError,
 )
+# A read GitHub answers with a server error (HTTP 5xx) is tried again after
+# each of these pauses. A 5xx comes back fast; a read that timed out is not
+# tried again, since it already used its whole timeout.
+RETRY_PAUSES_SECONDS = (2, 5)
+# Retries left for the whole run, so an API that keeps failing adds at most
+# this many pauses, about 20s, however many reads fail. That fits in the time
+# the graph and head read bounds leave for the other reads.
+RETRY_BUDGET = 4
+_SERVER_ERROR = re.compile(r"\(HTTP 5\d\d\)")
+# How long git may take to name the checkout's commit.
+GIT_TIMEOUT_SECONDS = 30
 
 
 class GitReadError(Exception):
     """A GitHub read failed or returned data of the wrong shape."""
 
 
-def _checked(read, validate):
+class RetryBudget:
+    """The retries left for the rest of this run, shared by every read."""
+
+    def __init__(self, retries: int) -> None:
+        self.left = retries
+
+    def take(self) -> bool:
+        """Use one retry, or return False when none is left."""
+        if self.left <= 0:
+            return False
+        self.left -= 1
+        return True
+
+
+RETRIES = RetryBudget(RETRY_BUDGET)
+
+
+def _server_error(error: BaseException) -> bool:
+    """Whether gh failed because GitHub answered with a 5xx."""
+    return isinstance(error, subprocess.CalledProcessError) and bool(
+        _SERVER_ERROR.search(error.stderr or "")
+    )
+
+
+def _checked(read, validate, what: str = "an endpoint"):
     """Run read, then validate its value.
 
-    A failed read or an invalid shape raises GitReadError, so a caller can
-    turn the failure into a PENDING reason instead of a red run.
+    A read GitHub answers with a 5xx is tried again after each of
+    RETRY_PAUSES_SECONDS while RETRIES has any left. Any other failed read,
+    or an invalid shape, is logged with what was read and raises
+    GitReadError, so a caller can turn the failure into a PENDING reason
+    instead of a red run.
     """
-    try:
-        return validate(read())
-    except READ_ERRORS:
-        raise GitReadError from None
+    pauses = iter(RETRY_PAUSES_SECONDS)
+    while True:
+        try:
+            return validate(read())
+        except READ_ERRORS as error:
+            pause = next(pauses, None)
+            if pause is None or not _server_error(error) or not RETRIES.take():
+                print(
+                    f"GitHub read of {what} failed: {_error_text(error)}",
+                    file=sys.stderr,
+                )
+                raise GitReadError(what) from None
+            print(
+                f"GitHub read of {what} failed; trying again in {pause}s: "
+                + _error_text(error),
+                file=sys.stderr,
+            )
+            time.sleep(pause)
 
 
 def _check_comparison(value) -> dict:
     """Check a compare API object: a dict whose status is a string, whose
     optional files are a list of dicts with a string filename and whose
-    optional commits are a list of commit dicts."""
+    optional commits are a list of dicts with a string sha."""
     if not isinstance(value, dict):
         raise ValueError("comparison is not an object")
     if not isinstance(value.get("status"), str):
@@ -183,8 +243,13 @@ def _check_comparison(value) -> dict:
         for item in files:
             if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
                 raise ValueError("comparison file is not an object with a filename")
-    if "commits" in value and not isinstance(value["commits"], list):
-        raise ValueError("comparison commits is not a list")
+    if "commits" in value:
+        commits = value["commits"]
+        if not isinstance(commits, list):
+            raise ValueError("comparison commits is not a list")
+        for item in commits:
+            if not isinstance(item, dict) or not isinstance(item.get("sha"), str):
+                raise ValueError("comparison commit is not an object with a sha")
     return value
 
 
@@ -204,6 +269,15 @@ def _comparison_pages(value) -> list[dict]:
     for page in value:
         _check_comparison(page)
     return value
+
+
+def _check_runs(value) -> list[dict]:
+    """Check a check-runs read and return its runs."""
+    if not isinstance(value, dict) or not isinstance(value.get("check_runs"), list):
+        raise ValueError("check runs is not an object with a check_runs list")
+    if not all(isinstance(run, dict) for run in value["check_runs"]):
+        raise ValueError("a check run is not an object")
+    return value["check_runs"]
 
 
 def _target_ref(value) -> str:
@@ -228,7 +302,9 @@ def _commit_pages(value) -> list[dict]:
             if not isinstance(files, list):
                 raise ValueError("commit files is not a list")
             for item in files:
-                if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
+                if not isinstance(item, dict) or not isinstance(
+                    item.get("filename"), str
+                ):
                     raise ValueError("commit file is not an object with a filename")
     return value
 
@@ -266,6 +342,8 @@ class Verdict:
     overlaps: tuple[Overlap, ...] = ()
     base_sha: str | None = None
     reason: str = ""  # why a PENDING result could not be decided
+    target_sha: str | None = None  # the comparison target the base was compared to
+    graph_revision: str | None = None  # the revision the Go graph was read from
 
     def description(self) -> str:
         if self.state == FRESH:
@@ -866,6 +944,10 @@ def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
         lines.append(
             f"PR Gate tested the PR merged onto main at `{verdict.base_sha[:9]}`."
         )
+    if verdict.target_sha:
+        lines.append(f"Comparison target `{verdict.target_sha[:9]}`.")
+    if verdict.graph_revision:
+        lines.append(f"Go graph checkout `{verdict.graph_revision[:9]}`.")
     if verdict.state == STALE:
         lines += [
             "",
@@ -975,6 +1057,21 @@ def gate_base(plan: dict | None) -> str | None:
     return base if isinstance(base, str) and SHA.fullmatch(base) else None
 
 
+def read_check_runs(repo: str, head: str) -> list[dict]:
+    """Return the head commit's PR Gate check runs.
+
+    A failed read or an invalid shape raises GitReadError.
+    """
+    return _checked(
+        lambda: gh_json(
+            f"repos/{repo}/commits/{head}/check-runs"
+            "?check_name=PR%20Gate&filter=all&per_page=100"
+        ),
+        _check_runs,
+        f"the PR Gate checks of {head}",
+    )
+
+
 def read_target_ref(repo: str, ref: str) -> str:
     """Return the sha of a branch's tip.
 
@@ -983,7 +1080,39 @@ def read_target_ref(repo: str, ref: str) -> str:
     return _checked(
         lambda: gh_json(f"repos/{repo}/git/ref/heads/{ref}"),
         _target_ref,
+        f"the tip of {ref}",
     )
+
+
+def read_graph_revision() -> str | None:
+    """Return the commit of the checkout the Go graph is read from.
+
+    The graph is read from REPO_ROOT, so this is its HEAD. Returns None, and
+    logs why, when git is missing, fails, times out or names no commit sha:
+    a checkout that cannot be placed on the target branch.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        print(
+            f"The Go graph's checkout commit could not be read: {_error_text(error)}",
+            file=sys.stderr,
+        )
+        return None
+    revision = result.stdout.strip()
+    if not SHA.fullmatch(revision):
+        print(
+            f"The Go graph's checkout is at {revision!r}, not a commit sha",
+            file=sys.stderr,
+        )
+        return None
+    return revision
 
 
 def commits_after(repo: str, base_sha: str, target: str) -> list[dict] | None:
@@ -996,6 +1125,7 @@ def commits_after(repo: str, base_sha: str, target: str) -> list[dict] | None:
     pages = _checked(
         lambda: gh_pages(f"repos/{repo}/compare/{base_sha}...{target}?per_page=100"),
         _comparison_pages,
+        f"compare/{base_sha}...{target}",
     )
     if not pages or pages[0].get("status") not in {"ahead", "identical"}:
         return None
@@ -1013,14 +1143,22 @@ def paths_of(listed: list[dict]) -> list[str]:
 
 
 def fetch_commit(repo: str, item: dict) -> MainCommit:
+    """Read the files of one commit commits_after listed.
+
+    A failed read or an invalid shape raises GitReadError. A listing without
+    the commit's message gives an empty subject, which can only make the
+    commit count, never pass as the PR's own squash commit.
+    """
     pages = _checked(
         lambda: gh_pages(f"repos/{repo}/commits/{item['sha']}"),
         _commit_pages,
+        f"commit {item['sha']}",
     )
     listed = [f for page in pages for f in (page.get("files") or [])]
+    message = (item.get("commit") or {}).get("message")
     return MainCommit(
         item["sha"],
-        item["commit"]["message"].split("\n", 1)[0],
+        message.split("\n", 1)[0] if isinstance(message, str) else "",
         tuple(paths_of(listed)),
         truncated=len(listed) >= API_FILE_CAP,
     )
@@ -1059,6 +1197,7 @@ def fetch_pr_files(repo: str, base: str, head: str) -> PullFiles:
     listed = _checked(
         lambda: gh_json(f"repos/{repo}/compare/{base}...{head}"),
         _comparison_files,
+        f"compare/{base}...{head}",
     )
     return PullFiles(
         paths_of(listed),
@@ -1208,6 +1347,51 @@ def load_router_graph() -> GoGraph:
     )
 
 
+def graph_aligned(revision: str | None, base: str, listed: list[dict]) -> bool:
+    """Whether the Go graph's checkout lies from the Gate's base up to the target.
+
+    listed is what commits_after returned: the commits after base up to the
+    target. A checkout in that range is sound. An import edge it has or
+    lacks that the base or the target differ in was added or removed by a
+    compared commit, which edits the importing package and so overlaps. A
+    checkout outside it, or one git cannot name, can lack an edge no compared
+    commit touches.
+    """
+    return revision is not None and (
+        revision == base or any(item["sha"] == revision for item in listed)
+    )
+
+
+def graph_and_head_imports(
+    repo: str, go_files: Mapping[str, str]
+) -> tuple[GoGraph | None, dict[str, frozenset[str]] | None, str]:
+    """Load the Router graph, then read the PR head's imports, and log both.
+
+    Returns the graph, the imports and "", or what could be had and why a
+    result without the rest cannot be FRESH (NO_GRAPH, or see
+    head_imports_or_reason).
+    """
+    started = time.monotonic()
+    try:
+        graph = load_router_graph()
+    except GRAPH_ERRORS as error:
+        print(
+            f"Go package graph unavailable after "
+            f"{time.monotonic() - started:.1f}s of {GRAPH_TIMEOUT_SECONDS}s: "
+            + _error_text(error),
+            file=sys.stderr,
+        )
+        return None, None, NO_GRAPH
+    print(
+        f"Go package graph loaded in {time.monotonic() - started:.1f}s "
+        f"of {GRAPH_TIMEOUT_SECONDS}s",
+        file=sys.stderr,
+    )
+    # Only a loaded graph can use the imports, so they are read now.
+    pr_imports, reason = head_imports_or_reason(repo, go_files)
+    return graph, pr_imports, reason
+
+
 def read_pull(repo: str, pr_number: int) -> tuple[str, dict]:
     """Read the pull request, and return its head sha and data."""
     pull = gh_json(f"repos/{repo}/pulls/{pr_number}")
@@ -1216,10 +1400,10 @@ def read_pull(repo: str, pr_number: int) -> tuple[str, dict]:
 
 def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdict]:
     """Check the head against main, from the head's pull request data."""
-    checks = gh_json(
-        f"repos/{repo}/commits/{head}/check-runs"
-        "?check_name=PR%20Gate&filter=all&per_page=100"
-    )["check_runs"]
+    try:
+        checks = read_check_runs(repo, head)
+    except GitReadError:
+        return head, Verdict(PENDING, reason=NO_CHECKS_READ)
     run_id = passing_gate_run(checks, pr_number)
     if run_id is None:
         return head, Verdict(PENDING, reason=NO_GATE)
@@ -1248,32 +1432,24 @@ def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdic
             commits.append(fetch_commit(repo, item))
         except GitReadError:
             commit_read_failed = True
-    graph, pending_reason, pr_imports = None, "", None
+    graph, graph_revision, pending_reason, pr_imports = None, None, "", None
     if needs_graph(pr_number, pr_files, commits):
-        started = time.monotonic()
-        try:
-            graph = load_router_graph()
-        except GRAPH_ERRORS as error:
-            print(
-                f"Go package graph unavailable after "
-                f"{time.monotonic() - started:.1f}s of {GRAPH_TIMEOUT_SECONDS}s: "
-                + _error_text(error),
-                file=sys.stderr,
-            )
-            pending_reason = NO_GRAPH
-        else:
-            print(
-                f"Go package graph loaded in {time.monotonic() - started:.1f}s "
-                f"of {GRAPH_TIMEOUT_SECONDS}s",
-                file=sys.stderr,
-            )
-            # Only a loaded graph can use the imports, so they are read now.
-            pr_imports, pending_reason = head_imports_or_reason(
+        graph_revision = read_graph_revision()
+        if graph_aligned(graph_revision, base, listed):
+            graph, pr_imports, pending_reason = graph_and_head_imports(
                 repo, pull_files.go_files
             )
+        else:
+            print(
+                f"The Go graph's checkout {graph_revision or '(unknown)'} is not "
+                f"the Gate's base {base} or a commit after it up to the target "
+                f"{target}; the graph is left out",
+                file=sys.stderr,
+            )
+            pending_reason = NO_GRAPH_REV
     if commit_read_failed:
         pending_reason = pending_reason or NO_COMMIT_READ
-    return head, evaluate(
+    verdict = evaluate(
         pr_number,
         pr_files,
         base,
@@ -1283,6 +1459,7 @@ def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdic
         pending_reason=pending_reason,
         pr_imports=pr_imports,
     )
+    return head, replace(verdict, target_sha=target, graph_revision=graph_revision)
 
 
 def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:

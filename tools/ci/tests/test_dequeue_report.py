@@ -190,6 +190,12 @@ class CommentTests(unittest.TestCase):
             stale_base.NO_HEAD_READ,
             stale_base.NO_HEAD_TIME,
             stale_base.NO_PR_FILES,
+            stale_base.NO_CHECKS_READ,
+            stale_base.NO_TARGET,
+            stale_base.NO_COMPARE,
+            stale_base.NO_PR_FILES_READ,
+            stale_base.NO_COMMIT_READ,
+            stale_base.NO_GRAPH_REV,
         ):
             with self.subTest(reason=reason):
                 verdict = stale_base.Verdict(stale_base.PENDING, reason=reason)
@@ -250,9 +256,7 @@ class MainTests(unittest.TestCase):
     ) -> tuple[str, list]:
         posted: list = []
         if read_pull is None:
-            read_pull = mock.Mock(
-                return_value=("h" * 40, {"base": {"ref": "main"}})
-            )
+            read_pull = mock.Mock(return_value=("h" * 40, {"base": {"ref": "main"}}))
         if check is None:
             check = mock.Mock(
                 return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
@@ -348,9 +352,7 @@ class MainTests(unittest.TestCase):
         self.assertIn("**STALE**", posted[0][2])
 
     def test_a_compare_read_failure_reports_the_new_pending_step(self) -> None:
-        pending = stale_base.Verdict(
-            stale_base.PENDING, reason=stale_base.NO_COMPARE
-        )
+        pending = stale_base.Verdict(stale_base.PENDING, reason=stale_base.NO_COMPARE)
         _, posted = self.run_main(
             event(),
             "--post",

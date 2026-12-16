@@ -1317,6 +1317,8 @@ class CollectTests(unittest.TestCase):
         target_ref_error=False,
         pr_files_error=False,
         commit_read_errors=(),
+        graph_revision=BASE,
+        check_runs_error=None,
     ):
         """Run collect against mocked GitHub reads.
 
@@ -1326,10 +1328,15 @@ class CollectTests(unittest.TestCase):
         source of that file at the PR head, or to the error reading it
         raises. pr_heads is the commit the PR points at on each read of it
         or of its own file list, the last one staying, and listings maps
-        those other than HEAD to their file lists. load_graph replaces
-        load_router_graph. target_ref_error fails the target branch tip
-        read, pr_files_error fails the PR's file list read, and
-        commit_read_errors are commit shas whose file list cannot be read.
+        those other than HEAD to their file lists. commit_files is every
+        main commit's files, or a map from a commit's sha to its files.
+        load_graph replaces load_router_graph. target_ref_error fails the
+        target branch tip read, pr_files_error fails the PR's file list
+        read, commit_read_errors are commit shas whose file list cannot be
+        read, and check_runs_error is an error the check-runs read raises,
+        or a reply it gives instead. graph_revision is the commit the graph
+        checkout is at (None when git cannot name it), or a mock to stand
+        in for read_graph_revision.
         By default both a graph load and any blob read fail the test, so
         every case that passes neither also proves nothing was loaded or
         read.
@@ -1357,8 +1364,10 @@ class CollectTests(unittest.TestCase):
                     raise sources[sha]
                 return blob(sources[sha])
             if "/compare/" in endpoint:
+                if isinstance(pr_files_error, BaseException):
+                    raise pr_files_error
                 if pr_files_error:
-                    raise pr_files_error or subprocess.CalledProcessError(1, "gh")
+                    raise server_error(503)
                 base, head = endpoint.rsplit("/", 1)[1].split("...")
                 self.assertEqual(base, BASE)
                 return {"status": "ahead", "files": files_of[head]}
@@ -1368,6 +1377,11 @@ class CollectTests(unittest.TestCase):
                 if target_ref_error:
                     raise subprocess.CalledProcessError(1, "gh")
                 return {"object": {"sha": TARGET}}
+            self.assertIn(f"repos/o/r/commits/{HEAD}/check-runs", endpoint)
+            if isinstance(check_runs_error, BaseException):
+                raise check_runs_error
+            if check_runs_error is not None:
+                return check_runs_error
             return {"check_runs": checks}
 
         def gh_pages(endpoint):
@@ -1378,18 +1392,29 @@ class CollectTests(unittest.TestCase):
 
         read_plan = mock.Mock(return_value=plan)
         compare = mock.Mock(
-            side_effect=(
-                stale_base.GitReadError
-                if compare_error
-                else None
-            ),
+            side_effect=(stale_base.GitReadError if compare_error else None),
             return_value=listed,
         )
+
         def fetch_commit(repo, item):
             if item["sha"] in commit_read_errors:
                 raise stale_base.GitReadError
-            return MainCommit(item["sha"], "subject", tuple(commit_files))
+            files = (
+                commit_files.get(item["sha"], ())
+                if isinstance(commit_files, dict)
+                else commit_files
+            )
+            return MainCommit(item["sha"], "subject", tuple(files))
 
+        revision_patch = mock.patch.object(
+            stale_base,
+            "read_graph_revision",
+            (
+                graph_revision
+                if isinstance(graph_revision, mock.Mock)
+                else mock.Mock(return_value=graph_revision)
+            ),
+        )
         with (
             mock.patch.object(stale_base, "gh_json", side_effect=gh_json),
             mock.patch.object(stale_base, "gh_pages", side_effect=gh_pages),
@@ -1402,6 +1427,12 @@ class CollectTests(unittest.TestCase):
                 "load_router_graph",
                 load_graph or mock.Mock(side_effect=AssertionError("graph loaded")),
             ),
+            revision_patch,
+            # A server error is retried; each run gets its own budget.
+            mock.patch.object(
+                stale_base, "RETRIES", stale_base.RetryBudget(stale_base.RETRY_BUDGET)
+            ),
+            mock.patch.object(stale_base.time, "sleep"),
         ):
             head, verdict = stale_base.collect("o/r", PR)
         return head, verdict, read_plan, compare
@@ -1751,12 +1782,8 @@ class CollectTests(unittest.TestCase):
         self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_PLAN))
 
     def test_a_base_that_cannot_be_compared_is_pending(self) -> None:
-        _, verdict, _, _ = self.collect(
-            [check()], plan={"base_sha": BASE}, listed=None
-        )
-        self.assertEqual(
-            (verdict.state, verdict.reason), (PENDING, stale_base.NO_BASE)
-        )
+        _, verdict, _, _ = self.collect([check()], plan={"base_sha": BASE}, listed=None)
+        self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_BASE))
         # A failed comparison read is NO_COMPARE, not NO_BASE.
         _, verdict, _, _ = self.collect(
             [check()], plan={"base_sha": BASE}, compare_error=True
@@ -1834,6 +1861,160 @@ class CollectTests(unittest.TestCase):
             (verdict.state, verdict.reason),
             (PENDING, stale_base.NO_COMMIT_READ),
         )
+
+    def test_a_graph_read_from_before_the_base_is_pending(self) -> None:
+        # Review on #8422: the checkout predates the Gate's base, whose new
+        # import of pkg/d the graph lacks, and T1 then changed pkg/d. That
+        # graph said FRESH; it is left out (the default load_graph fails the
+        # test if called), and the summary names all four commits.
+        old = "0" * 40
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=[router("pkg/d/x.go")],
+            pr_files=([router("pkg/p/a.go")], False),
+            graph_revision=old,
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason), (PENDING, stale_base.NO_GRAPH_REV)
+        )
+        self.assertEqual(
+            (verdict.base_sha, verdict.target_sha, verdict.graph_revision),
+            (BASE, TARGET, old),
+        )
+        text = stale_base.summary_markdown(PR, HEAD, verdict)
+        for sha in (HEAD, BASE, TARGET, old):
+            self.assertIn(f"`{sha[:9]}`", text)
+
+    def test_a_graph_checkout_outside_the_range_is_still_stale_by_path(self) -> None:
+        # Leaving the graph out only loses dependency hits; a commit that
+        # changes the PR's own package still overlaps.
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=[router("pkg/p/b.go")],
+            pr_files=([router("pkg/p/a.go")], False),
+            graph_revision="0" * 40,
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.overlaps[0].units, (unit("pkg/p"),))
+
+    def test_a_graph_checkout_git_cannot_name_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=[router("pkg/d/x.go")],
+            pr_files=([router("pkg/p/a.go")], False),
+            graph_revision=None,
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason), (PENDING, stale_base.NO_GRAPH_REV)
+        )
+        self.assertIsNone(verdict.graph_revision)
+
+    def test_an_edge_added_after_the_checkout_is_found_through_its_commit(
+        self,
+    ) -> None:
+        # The checkout X is inside the range but before X2, which adds
+        # pkg/p's import of pkg/d by editing pkg/p/b.go; T1 then changes
+        # pkg/d. The graph from X lacks the edge, so T1 alone is no overlap,
+        # but X2 changes the PR's own package: an edge the graph is missing
+        # is always added by a compared commit, which overlaps.
+        x, x2, t1 = "1" * 40, "2" * 40, "3" * 40
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": x}, {"sha": x2}, {"sha": t1}],
+            commit_files={
+                x: ["docs/x.md"],
+                x2: [router("pkg/p/b.go")],
+                t1: [router("pkg/d/d.go")],
+            },
+            pr_files=([router("pkg/p/a.go")], False),
+            load_graph=mock.Mock(return_value=graph(record("pkg/p"), record("pkg/d"))),
+            graph_revision=x,
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual([o.sha for o in verdict.overlaps], [x2])
+        self.assertEqual(verdict.graph_revision, x)
+
+    def test_a_pr_outside_the_router_never_reads_the_checkout(self) -> None:
+        # No graph is needed, so an old checkout changes nothing.
+        revision = mock.Mock(return_value="0" * 40)
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=[router("pkg/d/x.go")],
+            pr_files=(["website/a.md"], False),
+            graph_revision=revision,
+        )
+        self.assertEqual((verdict.state, verdict.reason), (FRESH, ""))
+        self.assertIsNone(verdict.graph_revision)
+        revision.assert_not_called()
+
+    def test_a_failed_check_runs_read_is_pending(self) -> None:
+        # Review on #8422: a failed read after the head must not leave an
+        # old status in place; this one is the first read after it.
+        failures = (
+            subprocess.CalledProcessError(1, "gh", stderr="gh: Not Found (HTTP 404)"),
+            subprocess.TimeoutExpired("gh", 60),
+            {"message": "Server Error"},
+            {"check_runs": None},
+            {"check_runs": ["not a run"]},
+        )
+        for failure in failures:
+            with self.subTest(failure=failure):
+                _, verdict, read_plan, _ = self.collect(
+                    [check()], plan={"base_sha": BASE}, check_runs_error=failure
+                )
+                self.assertEqual(
+                    (verdict.state, verdict.reason),
+                    (PENDING, stale_base.NO_CHECKS_READ),
+                )
+                read_plan.assert_not_called()
+
+    def test_a_graph_read_from_a_commit_sha_is_accepted(self) -> None:
+        sha = "1" * 40
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": sha}],
+            commit_files=[router("pkg/d/x.go")],
+            pr_files=([router("pkg/p/a.go")], False),
+            load_graph=mock.Mock(
+                return_value=graph(
+                    record("pkg/p", Imports=imports("pkg/d")),
+                    record("pkg/d"),
+                )
+            ),
+            graph_revision=sha,
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.target_sha, TARGET)
+        self.assertEqual(verdict.graph_revision, sha)
+
+    def test_a_graph_read_from_the_base_is_accepted(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=[router("pkg/d/x.go")],
+            pr_files=([router("pkg/p/a.go")], False),
+            load_graph=mock.Mock(
+                return_value=graph(
+                    record("pkg/p", Imports=imports("pkg/d")),
+                    record("pkg/d"),
+                )
+            ),
+            graph_revision=BASE,
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.target_sha, TARGET)
+        self.assertEqual(verdict.graph_revision, BASE)
 
     def test_pushes_while_the_files_are_read_leave_the_head_checked(self) -> None:
         # Review on #8422: the PR moved from H1 to H2 while its files were
@@ -2087,9 +2268,7 @@ class FetchTests(unittest.TestCase):
 
     def test_a_comparison_without_a_status_is_rejected(self) -> None:
         with self.assertRaises(stale_base.GitReadError):
-            stale_base._checked(
-                lambda: {"files": []}, stale_base._comparison_files
-            )
+            stale_base._checked(lambda: {"files": []}, stale_base._comparison_files)
 
     def test_a_compare_page_without_a_status_is_rejected(self) -> None:
         with self.assertRaises(stale_base.GitReadError):
@@ -2101,6 +2280,24 @@ class FetchTests(unittest.TestCase):
                 lambda: [{"status": "ahead", "commits": {}}],
                 stale_base._comparison_pages,
             )
+
+    def test_a_compare_commit_without_a_sha_is_rejected(self) -> None:
+        for commits in ([{"commit": {}}], [{"sha": None}], ["1" * 40]):
+            with self.subTest(commits=commits):
+                with self.assertRaises(stale_base.GitReadError):
+                    stale_base._checked(
+                        lambda c=commits: [{"status": "ahead", "commits": c}],
+                        stale_base._comparison_pages,
+                    )
+
+    def test_a_listed_commit_without_a_message_still_counts(self) -> None:
+        # An empty subject cannot pass as the PR's own squash commit.
+        pages = [{"files": [{"filename": "a.md"}]}]
+        with mock.patch.object(stale_base, "gh_pages", return_value=pages):
+            fetched = stale_base.fetch_commit("o/r", {"sha": "s1"})
+        self.assertEqual((fetched.subject, fetched.files), ("", ("a.md",)))
+        verdict = stale_base.evaluate(PR, ["a.md"], BASE, [fetched])
+        self.assertEqual(verdict.state, STALE)
 
     def test_every_page_of_a_commit_is_read(self) -> None:
         pages = [
@@ -2360,6 +2557,16 @@ class ReportTests(unittest.TestCase):
         self.assertIn("`pkg/extproc/`", text)
         self.assertIn("Local evidence", text)
 
+    def test_the_summary_names_the_target_and_the_graph_checkout(self) -> None:
+        verdict = stale_base.Verdict(
+            stale_base.FRESH,
+            target_sha=TARGET,
+            graph_revision=BASE,
+        )
+        text = stale_base.summary_markdown(PR, "f" * 40, verdict)
+        self.assertIn(f"Comparison target `{TARGET[:9]}`", text)
+        self.assertIn(f"Go graph checkout `{BASE[:9]}`", text)
+
     def test_fresh_summary_has_no_commit_list(self) -> None:
         verdict = stale_base.evaluate(PR, ["a/b.go"], BASE, [])
         text = stale_base.summary_markdown(PR, "f" * 40, verdict)
@@ -2396,6 +2603,7 @@ class ReportTests(unittest.TestCase):
             self.assertIn("Update the branch", stale_base.pending_step(reason))
         # Every failed GitHub read has the same next step.
         for reason in (
+            stale_base.NO_CHECKS_READ,
             stale_base.NO_TARGET,
             stale_base.NO_COMPARE,
             stale_base.NO_PR_FILES_READ,
@@ -2406,16 +2614,23 @@ class ReportTests(unittest.TestCase):
                 "the failed GitHub read.",
                 stale_base.pending_step(reason),
             )
+        # A graph read from an unaligned checkout needs a new run.
+        self.assertIn(
+            "Run Stale Base again as a new run",
+            stale_base.pending_step(stale_base.NO_GRAPH_REV),
+        )
 
     def test_a_pending_file_reason_is_named_within_the_limit(self) -> None:
         for reason in (
             stale_base.NO_HEAD_READ,
             stale_base.NO_HEAD_TIME,
             stale_base.NO_PR_FILES,
+            stale_base.NO_CHECKS_READ,
             stale_base.NO_TARGET,
             stale_base.NO_COMPARE,
             stale_base.NO_PR_FILES_READ,
             stale_base.NO_COMMIT_READ,
+            stale_base.NO_GRAPH_REV,
         ):
             with self.subTest(reason=reason):
                 verdict = stale_base.Verdict(PENDING, base_sha=BASE, reason=reason)
@@ -2449,6 +2664,140 @@ class ReportTests(unittest.TestCase):
         )
 
 
+def server_error(code: int = 503) -> subprocess.CalledProcessError:
+    """What gh raises when GitHub answers with this HTTP status."""
+    return subprocess.CalledProcessError(
+        1, ["gh", "api", "x"], stderr=f"gh: Server Error (HTTP {code})\n"
+    )
+
+
+class ReadRetryTests(unittest.TestCase):
+    """A GitHub read after the head fails into a PENDING reason, retrying
+    only a server error, and the run log names the read."""
+
+    def read(self, replies, budget=stale_base.RETRY_BUDGET):
+        """Run _checked over replies, each an error to raise or a value to
+        return. Returns the result (or the GitReadError), how many reads were
+        made, the pauses slept and what was logged."""
+        calls = []
+
+        def read():
+            reply = replies[len(calls)]
+            calls.append(reply)
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+
+        log = io.StringIO()
+        with (
+            mock.patch.object(stale_base, "RETRIES", stale_base.RetryBudget(budget)),
+            mock.patch.object(stale_base.time, "sleep") as sleep,
+            contextlib.redirect_stderr(log),
+        ):
+            try:
+                result = stale_base._checked(
+                    read, stale_base._target_ref, "the tip of main"
+                )
+            except stale_base.GitReadError as error:
+                result = error
+        pauses = [c.args[0] for c in sleep.call_args_list]
+        return result, len(calls), pauses, log.getvalue()
+
+    def test_a_server_error_is_read_again(self) -> None:
+        result, reads, pauses, log = self.read(
+            [server_error(503), {"object": {"sha": TARGET}}]
+        )
+        self.assertEqual((result, reads, pauses), (TARGET, 2, [2]))
+        self.assertIn("GitHub read of the tip of main failed; trying again", log)
+
+    def test_a_server_error_that_stays_is_pending_after_two_retries(self) -> None:
+        result, reads, pauses, log = self.read([server_error(502)] * 3)
+        self.assertIsInstance(result, stale_base.GitReadError)
+        self.assertEqual((reads, pauses), (3, list(stale_base.RETRY_PAUSES_SECONDS)))
+        self.assertIn("GitHub read of the tip of main failed: CalledProcessError", log)
+        self.assertIn("(HTTP 502)", log)
+
+    def test_other_failures_are_not_read_again(self) -> None:
+        # A client error stays; a timeout already used its whole timeout; a
+        # wrong shape is no transient failure.
+        for reply in (
+            server_error(404),
+            subprocess.CalledProcessError(1, "gh"),
+            subprocess.TimeoutExpired("gh", 60),
+            {"object": None},
+        ):
+            with self.subTest(reply=reply):
+                result, reads, pauses, log = self.read([reply])
+                self.assertIsInstance(result, stale_base.GitReadError)
+                self.assertEqual((reads, pauses), (1, []))
+                self.assertIn("GitHub read of the tip of main failed:", log)
+
+    def test_the_retries_of_a_run_are_capped(self) -> None:
+        # Once the run's budget is spent, a server error fails at once, so a
+        # failing API cannot push the run past the job's time limit.
+        result, reads, pauses, _ = self.read([server_error()] * 3, budget=1)
+        self.assertIsInstance(result, stale_base.GitReadError)
+        self.assertEqual((reads, pauses), (2, [2]))
+        result, reads, pauses, _ = self.read([server_error()], budget=0)
+        self.assertEqual((reads, pauses), (1, []))
+
+    def test_the_retry_pauses_fit_the_runs_spare_time(self) -> None:
+        # The graph and head read bounds leave about 90s of the 10 minutes.
+        self.assertLessEqual(
+            stale_base.RETRY_BUDGET * max(stale_base.RETRY_PAUSES_SECONDS), 30
+        )
+
+
+class GraphRevisionTests(unittest.TestCase):
+    def run_git(self, outcome):
+        """read_graph_revision with git returning outcome's stdout, or
+        raising it."""
+        effect = (
+            {"side_effect": outcome}
+            if isinstance(outcome, BaseException)
+            else {"return_value": subprocess.CompletedProcess([], 0, stdout=outcome)}
+        )
+        with (
+            mock.patch.object(stale_base.subprocess, "run", **effect) as run,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            return stale_base.read_graph_revision(), run
+
+    def test_the_checkout_commit_is_read_within_a_timeout(self) -> None:
+        revision, run = self.run_git(f"{BASE}\n")
+        self.assertEqual(revision, BASE)
+        self.assertEqual(run.call_args.args[0][-2:], ["rev-parse", "HEAD"])
+        self.assertEqual(
+            run.call_args.kwargs["timeout"], stale_base.GIT_TIMEOUT_SECONDS
+        )
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_a_checkout_git_cannot_name_is_none(self) -> None:
+        for outcome in (
+            FileNotFoundError("git"),
+            subprocess.TimeoutExpired("git", stale_base.GIT_TIMEOUT_SECONDS),
+            subprocess.CalledProcessError(128, "git", stderr="not a git repository"),
+            "",
+            "HEAD\n",
+        ):
+            with self.subTest(outcome=outcome):
+                self.assertIsNone(self.run_git(outcome)[0])
+
+    def test_the_graph_is_used_only_from_the_base_up_to_the_target(self) -> None:
+        listed = [{"sha": "1" * 40}, {"sha": "2" * 40}]
+        for revision, aligned in (
+            (BASE, True),
+            ("1" * 40, True),
+            ("2" * 40, True),
+            ("0" * 40, False),
+            (None, False),
+        ):
+            with self.subTest(revision=revision):
+                self.assertEqual(
+                    stale_base.graph_aligned(revision, BASE, listed), aligned
+                )
+
+
 class MainTests(unittest.TestCase):
     def test_the_checking_status_is_posted_before_the_check(self) -> None:
         head = "h" * 40
@@ -2461,25 +2810,17 @@ class MainTests(unittest.TestCase):
             return head, verdict
 
         with (
-            mock.patch.object(
-                stale_base, "read_pull", return_value=(head, pull)
-            ),
+            mock.patch.object(stale_base, "read_pull", return_value=(head, pull)),
             mock.patch.object(
                 stale_base,
                 "publish_checking",
                 side_effect=lambda *args: order.append("checking"),
             ),
-            mock.patch.object(
-                stale_base, "check", side_effect=check_side_effect
-            ),
-            mock.patch.object(
-                stale_base, "summary_markdown", return_value=""
-            ),
+            mock.patch.object(stale_base, "check", side_effect=check_side_effect),
+            mock.patch.object(stale_base, "summary_markdown", return_value=""),
             mock.patch.object(stale_base, "publish_status") as publish_status,
         ):
-            code = stale_base.main(
-                ["--repo", "o/r", "--pr", str(PR), "--publish"]
-            )
+            code = stale_base.main(["--repo", "o/r", "--pr", str(PR), "--publish"])
         self.assertEqual(code, 0)
         self.assertEqual(order, ["checking", "check"])
         publish_status.assert_called_once()
@@ -2488,24 +2829,16 @@ class MainTests(unittest.TestCase):
         head = "h" * 40
         pull = {"head": {"sha": head}, "base": {"ref": "main"}}
         with (
-            mock.patch.object(
-                stale_base, "read_pull", return_value=(head, pull)
-            ),
+            mock.patch.object(stale_base, "read_pull", return_value=(head, pull)),
             mock.patch.object(
                 stale_base,
                 "publish_checking",
             ) as publish_checking,
-            mock.patch.object(
-                stale_base, "check", side_effect=RuntimeError("boom")
-            ),
-            mock.patch.object(
-                stale_base, "publish_stopped"
-            ) as publish_stopped,
+            mock.patch.object(stale_base, "check", side_effect=RuntimeError("boom")),
+            mock.patch.object(stale_base, "publish_stopped") as publish_stopped,
         ):
             with self.assertRaises(RuntimeError):
-                stale_base.main(
-                    ["--repo", "o/r", "--pr", str(PR), "--publish"]
-                )
+                stale_base.main(["--repo", "o/r", "--pr", str(PR), "--publish"])
         publish_checking.assert_called_once_with("o/r", head)
         publish_stopped.assert_called_once_with("o/r", head)
 
@@ -2513,12 +2846,8 @@ class MainTests(unittest.TestCase):
         head = "h" * 40
         pull = {"head": {"sha": head}, "base": {"ref": "main"}}
         with (
-            mock.patch.object(
-                stale_base, "read_pull", return_value=(head, pull)
-            ),
-            mock.patch.object(
-                stale_base, "publish_checking"
-            ) as publish_checking,
+            mock.patch.object(stale_base, "read_pull", return_value=(head, pull)),
+            mock.patch.object(stale_base, "publish_checking") as publish_checking,
             mock.patch.object(
                 stale_base,
                 "check",
