@@ -31,6 +31,7 @@ from recipe_lab.rsi.d3 import (
 )
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
+from recipe_lab.rsi.evolve.objective import summarize
 from recipe_lab.rsi.evolve.space_sae import SpaceSAEProposer
 from recipe_lab.rsi.meta.policy import ImproverPolicy
 from recipe_lab.rsi.models import IntentSpec, Version, _stable_digest
@@ -64,6 +65,8 @@ ALL_DOMAIN_NAMES = (
     "algorithm",
     "modelsets",
     "rules",
+    "plugins",
+    "generic_knobs",
 )
 
 
@@ -145,6 +148,11 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "X1_sae", "rsi", ("space_sae",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="unified SAE, capped evals",
+    ),
+    Arm(
+        "X1_d3_stage_bo", "rsi", ("d3_stage_bo",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET,
+        note="remote vllm-sr/d3-flash semantic structurer + local STAGE-BO",
     ),
     Arm(
         "X2_random_items", "rsi", ("d3_items",), topology=True,
@@ -234,25 +242,35 @@ def apply_drift(b: RouterBenchBackend, scenario: str, w: World) -> None:
         b.set_world(degraded=dict(w.degrade))
 
 
-def _intent(arm: Arm, w: World) -> IntentSpec:
+def _intent(arm: Arm, w: World, opts: dict[str, Any] | None = None) -> IntentSpec:
+    opts = opts or {}
+    # Search uses true q↑/c↓ Pareto; profile mainly steers recovery scalarization.
+    profile = str(opts.get("profile", "pareto_qc"))
     return IntentSpec.from_mapping(
         {
             "metadata": {"name": f"rb-{arm.name}"},
             "spec": {
-                "profile": "quality_then_cost",
+                "profile": profile,
                 "inventory": {
                     "providers": [{"name": "rb", "base_url": "http://rb/v1"}]
                 },
                 "autonomy": {
                     "mode": "auto",
-                    "schedule": {"max_promotions_per_day": 4},
+                    "schedule": {
+                        "max_promotions_per_day": int(opts.get("max_promotions_per_day", 8))
+                    },
                     "graduation": {
                         "require_shadow_days": 0,
                         "require_canary_successes": 0,
                         "max_rollback_rate_7d": 1.0,
                     },
                 },
-                "constraints": {"quality": {"min_quality": w.min_quality}},
+                "constraints": {
+                    "quality": {
+                        "min_quality": w.min_quality,
+                        "non_inferior_delta": float(opts.get("non_inferior_delta", 0.005)),
+                    }
+                },
                 "long_loop": {
                     "proposers": list(arm.proposers),
                     "topology_enabled": arm.topology,
@@ -280,10 +298,12 @@ def _build(
         return v.document if v else None
 
     evidence = RouterBenchEvidence(backend, active_doc)
-    alpha = {"stat": 0.05, "point": 0.5}.get(arm.gate, 0.05)
+    # Long-horizon default: constraints live in NSGA; orch gate stays thin.
+    gate_name = str(opts.get("gate", arm.gate))
+    alpha = {"stat": 0.05, "point": 0.5, "passthrough": 1.0}.get(gate_name, 0.05)
     evaluator: Any = (
         PassThroughEvaluator()
-        if arm.gate == "passthrough"
+        if gate_name == "passthrough"
         else StatisticalReplayEvaluator(
             backend, alpha=alpha, min_n=1 if alpha >= 0.5 else 30, seed=seed
         )
@@ -305,8 +325,8 @@ def _build(
             rng=random.Random(seed + 3),
             state_path=workdir / f"sae_state{tag}.json",
             max_evaluations=evolve_cap,
-            pool_size=24 if budget else 48,
-            true_evals=8 if budget else 12,
+            pool_size=int(opts.get("pool_size", 24 if budget else 48)),
+            true_evals=int(opts.get("true_evals", 8 if budget else 12)),
         ),
         "random_space": RandomSpaceProposer(
             cb,
@@ -317,6 +337,25 @@ def _build(
             rng=random.Random(seed + 4),
         ),
     }
+    if "d3_stage_bo" in arm.proposers:
+        from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
+
+        extra["d3_stage_bo"] = D3StageBOProposer(
+            cb,
+            space,
+            evidence,
+            domain_labels=labels,
+            rng=random.Random(seed + 3),
+            max_evaluations=evolve_cap,
+            min_bank=int(opts.get("min_bank", 512)),
+            d3_model=str(opts.get("d3_model", "vllm-sr/d3-flash")),
+            d3_url=opts.get("d3_url"),
+            d3_every=int(opts.get("d3_every", 5)),
+            max_d3_domains=int(opts.get("max_d3_domains", 10)),
+            nsga_gen=int(opts.get("nsga_gen", 12)),
+            max_hist=int(opts.get("max_hist", 40)),
+            refit_every=int(opts.get("refit_every", 4)),
+        )
     if arm.d3:
         def _judge_client():
             from recipe_lab.rsi.d3.learn import LocalClient, LocalJudge, TeacherStudentClient
@@ -359,7 +398,7 @@ def _build(
             rng=random.Random(seed + 6),
         )
     orch = RSIOrchestrator(
-        intent=_intent(arm, w),
+        intent=_intent(arm, w, opts),
         workdir=workdir,
         inventory=RouterBenchInventory(backend),
         evidence=evidence,
@@ -439,6 +478,95 @@ def domain_document(backend: RouterBenchBackend, slack: float = 0.1) -> dict[str
     }
 
 
+
+def rich_bootstrap_document(backend: RouterBenchBackend) -> dict[str, Any]:
+    """Dense seed; inventory stays dataset model names."""
+    import copy
+
+    doc = copy.deepcopy(domain_document(backend))
+    uni, avail = backend.uni, backend.available
+    names = [m for m in uni.models if m in avail]
+    strong = getattr(backend, "strongest", None)
+    # Prefer strongest at head when present in world helpers via priors.
+    if "gpt-4-1106-preview" in names:
+        names = ["gpt-4-1106-preview"] + [m for m in names if m != "gpt-4-1106-preview"]
+    score_models = names[: min(6, len(names))]
+    rec = doc["recipes"][0]
+    for sig in rec.get("signals", {}).get("domains") or []:
+        pred = sig.setdefault("predicate", {})
+        pred.setdefault("gte", 0.55)
+        sig["model_scores"] = [{"model": m, "score": 0.5} for m in score_models]
+    for d in rec.get("decisions") or []:
+        d.setdefault("selection", {"margin": 0.05})
+        d.setdefault(
+            "plugins",
+            [{"type": "latency_tracker", "configuration": {"sample_rate": 0.2, "timeout_ms": 200}}],
+        )
+        if d.get("name") == "default" or not d.get("algorithm"):
+            d["algorithm"] = {
+                "type": "multi_factor",
+                "multi_factor": {"weights": {"quality": 0.5, "cost": 0.5}},
+            }
+            d["modelRefs"] = [{"model": m} for m in names]
+    return doc
+
+
+def _param_snapshot(space, doc: dict[str, Any], ctx) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for p in space.params(doc, ctx):
+        try:
+            out[p.path] = p.read(doc)
+        except Exception:
+            continue
+    return out
+
+
+def _struct_fingerprint(doc: dict[str, Any]) -> dict[str, int]:
+    rec = (doc.get("recipes") or [{}])[0]
+    decs = rec.get("decisions") or []
+    n_refs = sum(len(d.get("modelRefs") or []) for d in decs if isinstance(d, dict))
+    n_rules = sum(1 for d in decs if isinstance(d, dict) and d.get("rules"))
+    n_algo = sum(1 for d in decs if isinstance(d, dict) and ((d.get("algorithm") or {}).get("type")))
+    return {"decisions": len(decs), "model_refs": n_refs, "rules": n_rules, "algorithms": n_algo}
+
+
+def _coverage_report(space, start_doc: dict[str, Any], end_doc: dict[str, Any], ctx) -> dict[str, Any]:
+    start = _param_snapshot(space, start_doc, ctx)
+    end = _param_snapshot(space, end_doc, ctx)
+    paths = sorted(set(start) | set(end))
+    changed = {p for p in paths if start.get(p) != end.get(p)}
+    by_dom: dict[str, int] = {}
+    changed_dom: dict[str, int] = {}
+    for p in space.params(end_doc, ctx):
+        by_dom[p.domain] = by_dom.get(p.domain, 0) + 1
+        if p.path in changed:
+            changed_dom[p.domain] = changed_dom.get(p.domain, 0) + 1
+    movers = [d.name for d in space.domains if hasattr(d, "mutate")]
+    s0, s1 = _struct_fingerprint(start_doc), _struct_fingerprint(end_doc)
+    struct_hit = set()
+    if s0["model_refs"] != s1["model_refs"]:
+        struct_hit.add("modelsets")
+    if s0["rules"] != s1["rules"] or s0["decisions"] != s1["decisions"]:
+        struct_hit.add("rules")
+    if s0["algorithms"] != s1["algorithms"]:
+        struct_hit.add("algorithm")
+    covered = set(by_dom) | (struct_hit & set(movers))
+    enabled = [d.name for d in space.domains]
+    return {
+        "n_params_start": len(start),
+        "n_params_end": len(end),
+        "n_params_changed": len(changed),
+        "param_change_rate": (len(changed) / len(paths)) if paths else 0.0,
+        "domains_enabled": enabled,
+        "domains_covered": sorted(covered),
+        "params_by_domain": by_dom,
+        "changed_by_domain": changed_dom,
+        "struct_fingerprint_start": s0,
+        "struct_fingerprint_end": s1,
+        "domain_coverage": (len(covered) / max(1, len(enabled))),
+    }
+
+
 def _d3_client(opts: dict[str, Any]):
     """Hosted d3 by default; the real d3 served here when ``d3_url`` is given."""
     if opts.get("d3_url"):
@@ -456,18 +584,146 @@ def run_trial(args: tuple) -> dict[str, Any]:
     arm = next(a for a in ARMS if a.name == arm_name)
     uni = universe(seed, dataset)
     w = world_of(dataset, uni)
+    dynamic = bool(opts.get("dynamic_window", False))
+    win_min = int(opts.get("win_min", 64 if dynamic else 64))
+    win_start = int(opts.get("win_start", 128 if dynamic else 1500))
+    # Merge folds 0-3 into one without-replacement ops pool; fold 4 = holdout.
+    ops_folds = opts.get("ops_folds", (0, 1, 2, 3) if dynamic else None)
+    ops_split = opts.get("ops_split", (0.30, 0.20, 0.50) if dynamic else None)
+    if ops_folds is not None:
+        ops_folds = tuple(int(x) for x in ops_folds)
+    if ops_split is not None:
+        ops_split = (float(ops_split[0]), float(ops_split[1]), float(ops_split[2]))
     backend = RouterBenchBackend(
         uni,
         seed=seed,
+        n_calib=int(opts.get("n_calib", win_start)),
+        n_dev=int(opts.get("n_dev", win_start if dynamic else 3000)),
+        n_live=int(opts.get("n_live", win_start if dynamic else 2000)),
         visibility=opts.get("visibility", "full"),
         explore=float(opts.get("explore", 0.1)),
         history=int(opts.get("history", 3)),
+        ops_folds=ops_folds,
+        ops_split=ops_split,
+        bank_cap=int(opts.get("bank_cap", 12000)),
+        bank_absorb=tuple(opts.get("bank_absorb", ("calib", "dev"))),
     )
     init_world(backend, scenario, w)
-    drift_at = rounds // 2
-    traj: list[dict[str, float]] = []
-    promotions = harmful = 0
+    from recipe_lab.rsi.realdata.windowing import AdaptiveWindowController
+
+    ctl = (
+        AdaptiveWindowController(
+            min_size=win_min,
+            max_size=int(opts.get("win_max", 512)),
+            start_size=win_start,
+            grow=float(opts.get("win_grow", 1.25)),
+            shrink=float(opts.get("win_shrink", 0.5)),
+            stable_needed=int(opts.get("win_stable_needed", 3)),
+            calib_ratio=float(opts.get("win_calib_ratio", 0.5)),
+            dev_ratio=float(opts.get("win_dev_ratio", 0.35)),
+            ph_delta=float(opts.get("ph_delta", 0.005)),
+            ph_lambda=float(opts.get("ph_lambda", 50.0)),
+        )
+        if dynamic
+        else None
+    )
+    live_total = backend.remaining("live")
+    drift_mark = live_total // 2
+    drifted = False
+    win_state: dict[str, Any] = {
+        "next": ctl.peek(remaining_live=backend.remaining("live")) if ctl else None
+    }
+    traj: list[dict[str, Any]] = []
+    promotions = harmful = holdout_rejects = 0
+    # soft: NSGA already gated; holdout only vetoes clear quality regressions.
+    # strict: old dual gate (q+cost). off: trust orchestrator fully.
+    holdout_gate = str(opts.get("holdout_gate", "soft"))
+    soft_delta = float(opts.get("holdout_soft_delta", opts.get("non_inferior_delta", 0.01)))
     doc: dict[str, Any]
+
+    def maybe_drift() -> None:
+        nonlocal drifted
+        if drifted:
+            return
+        if backend.remaining("live") <= drift_mark:
+            apply_drift(backend, scenario, w)
+            drifted = True
+
+    def consume_window() -> dict[str, int]:
+        nxt = win_state["next"]
+        if ctl is not None and nxt is not None:
+            return backend.set_window_sizes(live=nxt.live, calib=nxt.calib, dev=nxt.dev)
+        return backend.set_window_sizes(
+            live=backend.n["live"], calib=backend.n["calib"], dev=backend.n["dev"]
+        )
+
+    def after_round(quality: float, cost: float, promoted: bool) -> str | None:
+        if ctl is None:
+            return None
+        decision = ctl.observe(
+            quality=float(quality),
+            cost=float(cost),
+            promoted=bool(promoted),
+            recovering=float(quality) < w.min_quality,
+            remaining_live=backend.remaining("live"),
+        )
+        win_state["next"] = decision
+        return decision.reason
+
+    def score_live(document: dict[str, Any]) -> dict[str, float]:
+        """Consume this round's live window and return stream metrics."""
+        return summarize(backend.run(document, "live"))
+
+    def stop_streams(sizes: dict[str, int]) -> bool:
+        # Long-horizon scoring needs live requests; stop when live is exhausted.
+        if backend.remaining("live") <= 0 and sizes.get("live", 0) <= 0:
+            return True
+        if sizes.get("live", 0) <= 0:
+            return True
+        return False
+
+    def gate_holdout_promote(
+        orch: RSIOrchestrator,
+        *,
+        before: dict[str, float],
+        after: dict[str, float],
+        promoted: bool,
+        orch_status: str,
+    ) -> tuple[bool, str]:
+        """Thin outer confirm. Real feasibility/profile selection is inside NSGA."""
+        nonlocal holdout_rejects, harmful
+        if not promoted:
+            return False, orch_status or "hold"
+        if holdout_gate == "off":
+            return True, "promoted"
+        # Soft veto: only block clear holdout quality regressions / SLO breaks.
+        if holdout_gate == "soft":
+            # Mirror Pareto: non-worse quality, non-worse cost (small tolerance).
+            regressed = after["quality"] + 1e-12 < before["quality"] - soft_delta
+            costlier = after["cost"] > before["cost"] * (1.0 + max(soft_delta, 0.02))
+            broke_slo = (
+                after["quality"] + 1e-12 < w.min_quality
+                and before["quality"] + 1e-12 >= w.min_quality
+            )
+            if not regressed and not costlier and not broke_slo:
+                return True, "promoted"
+            orch.rollback()
+            holdout_rejects += 1
+            if regressed or broke_slo:
+                if after["quality"] < min(before["quality"], w.min_quality) - 0.01:
+                    harmful += 1
+            return False, "holdout_reject"
+        # Strict legacy: require non-worse quality and non-worse cost on holdout.
+        q_ok = after["quality"] + 1e-12 >= before["quality"]
+        c_ok = after["cost"] <= before["cost"] + 1e-12
+        floor_ok = after["quality"] + 1e-12 >= w.min_quality
+        if q_ok and c_ok and floor_ok:
+            return True, "promoted"
+        orch.rollback()
+        holdout_rejects += 1
+        if after["quality"] < min(before["quality"], w.min_quality) - 0.01:
+            harmful += 1
+        return False, "holdout_reject"
 
     if arm.kind != "rsi":
         if arm.kind == "static_strongest":
@@ -477,33 +733,127 @@ def run_trial(args: tuple) -> dict[str, Any]:
         else:
             doc = v0_document(backend)
         for r in range(rounds):
-            if r == drift_at:
-                apply_drift(backend, scenario, w)
+            maybe_drift()
+            sizes = consume_window()
+            if stop_streams(sizes):
+                break
             backend.advance_window()
-            traj.append(backend.truth(doc))
-        return _pack(scenario, arm, seed, traj, 0, 0, doc, backend, w, dataset)
+            live_m = score_live(doc)
+            if live_m["n"] <= 0:
+                break
+            hold = backend.truth(doc)
+            reason = after_round(live_m["quality"], live_m["cost"], False)
+            traj.append(
+                {
+                    "round": r + 1,
+                    "quality": live_m["quality"],
+                    "cost": live_m["cost"],
+                    "holdout_quality": hold["quality"],
+                    "holdout_cost": hold["cost"],
+                    "status": "static",
+                    "promoted": 0,
+                    "consumed_live": int(live_m["n"]),
+                    "window_live": sizes.get("live", 0),
+                    "window_calib": sizes.get("calib", 0),
+                    "window_dev": sizes.get("dev", 0),
+                    "remaining_live": backend.remaining("live"),
+                    "win_reason": reason,
+                }
+            )
+        out = _pack(scenario, arm, seed, traj, 0, 0, doc, backend, w, dataset)
+        out["trajectory"] = traj
+        out["dynamic_window"] = dynamic
+        out["pool_sizes"] = getattr(backend, "pool_sizes", {})
+        out["consumed_live_total"] = int(sum(x.get("consumed_live", 0) for x in traj))
+        out["stream_remaining"] = {
+            "live": backend.remaining("live"),
+            "calib": backend.remaining("calib"),
+            "dev": backend.remaining("dev"),
+        }
+        if ctl is not None:
+            out["window_history"] = list(ctl.history)
+        return out
 
     tag = f"{dataset}-{arm.name}-{scenario}-{seed}"
     with tempfile.TemporaryDirectory() as tmp:
         orch = _build(arm, backend, Path(tmp), seed, w, opts, tag)
-        _seed_v0(orch, v0_document(backend))
+        seed_doc = (
+            rich_bootstrap_document(backend)
+            if opts.get("rich_seed", True)
+            else v0_document(backend)
+        )
+        _seed_v0(orch, seed_doc)
+        start_doc = seed_doc
+        doc = seed_doc
         for r in range(rounds):
-            if r == drift_at:
-                apply_drift(backend, scenario, w)
+            maybe_drift()
+            sizes = consume_window()
+            if stop_streams(sizes):
+                break
             backend.advance_window()
             before = backend.truth(orch.versions.get_active().document)
             res = orch.run_once()
             orch.promotions_today = 0
             doc = orch.versions.get_active().document
             after = backend.truth(doc)
-            if res.status == "promoted":
+            promoted, status = gate_holdout_promote(
+                orch,
+                before=before,
+                after=after,
+                promoted=res.status == "promoted",
+                orch_status=str(res.status),
+            )
+            doc = orch.versions.get_active().document
+            after = backend.truth(doc)
+            if promoted:
                 promotions += 1
-                if after["quality"] < min(before["quality"], w.min_quality) - 0.01:
-                    harmful += 1
-            traj.append(after)
+            live_m = score_live(doc)
+            if live_m["n"] <= 0:
+                break
+            reason = after_round(live_m["quality"], live_m["cost"], promoted)
+            traj.append(
+                {
+                    "round": r + 1,
+                    "quality": live_m["quality"],
+                    "cost": live_m["cost"],
+                    "holdout_quality": after["quality"],
+                    "holdout_cost": after["cost"],
+                    "status": status if res.status == "promoted" else res.status,
+                    "promoted": int(promoted),
+                    "consumed_live": int(live_m["n"]),
+                    "window_live": sizes.get("live", 0),
+                    "window_calib": sizes.get("calib", 0),
+                    "window_dev": sizes.get("dev", 0),
+                    "remaining_live": backend.remaining("live"),
+                    "win_reason": reason,
+                }
+            )
         out = _pack(scenario, arm, seed, traj, promotions, harmful, doc, backend, w, dataset)
+        out["trajectory"] = traj
+        out["dynamic_window"] = dynamic
+        out["holdout_rejects"] = holdout_rejects
+        out["pool_sizes"] = getattr(backend, "pool_sizes", {})
+        out["consumed_live_total"] = int(sum(x.get("consumed_live", 0) for x in traj))
+        out["stream_remaining"] = {
+            "live": backend.remaining("live"),
+            "calib": backend.remaining("calib"),
+            "dev": backend.remaining("dev"),
+        }
+        if ctl is not None:
+            out["window_history"] = list(ctl.history)
         tel = orch.telemetry  # type: ignore[attr-defined]
         out["proposer_evals"] = tel["cb"].count
+        space = default_space(
+            enabled=arm.domains or None,
+            capabilities=getattr(backend, "capabilities", ("single_turn",)),
+        )
+        inv = RouterBenchInventory(backend).snapshot(orch.intent)
+        from recipe_lab.rsi.evolve.space_proposers import build_context
+        from recipe_lab.rsi.resolve import resolve_goal
+
+        goal = resolve_goal(orch.intent, inv)
+        ctx = build_context(inv, orch.intent, orch.evidence, goal)
+        out["coverage"] = _coverage_report(space, start_doc, doc, ctx)
         d3p = tel["proposers"].get("d3_items") if arm.d3 else None
         if d3p is not None:
             out["d3_calls"] = d3p.d3_calls
@@ -530,6 +880,24 @@ def run_trial(args: tuple) -> dict[str, Any]:
 def _pack(
     scenario, arm, seed, traj, promotions, harmful, doc, backend, w, dataset
 ) -> dict[str, Any]:
+    if not traj:
+        return {
+            "dataset": dataset,
+            "min_quality": w.min_quality,
+            "scenario": scenario,
+            "arm": arm.name,
+            "seed": seed,
+            "quality": 0.0,
+            "cost": 0.0,
+            "slo_met": 0.0,
+            "promotions": promotions,
+            "harmful": harmful,
+            "n_decisions": 0,
+            "algos": [],
+            "final_doc": doc,
+            "oracle_quality": backend.truth_oracle()["quality"],
+            "oracle_cost": backend.truth_oracle()["cost"],
+        }
     tail = traj[-3:]
     q = sum(t["quality"] for t in tail) / len(tail)
     c = sum(t["cost"] for t in tail) / len(tail)
@@ -579,6 +947,24 @@ def summarize_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
             sav0 = [
                 1 - t["cost"] / s0[t["seed"]]["cost"] for t in ts if t["seed"] in s0
             ]
+            covs = [t.get("coverage") or {} for t in ts]
+
+            def _window(ts_list, lo, hi):
+                qs, cs = [], []
+                for t in ts_list:
+                    traj = t.get("trajectory") or []
+                    chunk = [x for x in traj if lo <= int(x.get("round", 0)) <= hi]
+                    if not chunk:
+                        continue
+                    qs.append(sum(x["quality"] for x in chunk) / len(chunk))
+                    cs.append(sum(x["cost"] for x in chunk) / len(chunk) * 1000)
+                return {
+                    "quality": _mean_ci(qs) if qs else None,
+                    "cost_per_1k": _mean_ci(cs) if cs else None,
+                }
+
+            n_rounds = max((max((x.get("round", 0) for x in (t.get("trajectory") or [])), default=0) for t in ts), default=0)
+            third = max(1, n_rounds // 3)
             arms[name] = {
                 "n": len(ts),
                 "quality": _mean_ci([t["quality"] for t in ts]),
@@ -589,6 +975,12 @@ def summarize_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
                 "harmful_per_run": sum(t["harmful"] for t in ts) / len(ts),
                 "decisions": sum(t["n_decisions"] for t in ts) / len(ts),
                 "evals": sum(t.get("proposer_evals", 0) for t in ts) / len(ts),
+                "n_params_end": _mean_ci([float(c.get("n_params_end", 0)) for c in covs]),
+                "param_change_rate": _mean_ci([float(c.get("param_change_rate", 0)) for c in covs]),
+                "domain_coverage": _mean_ci([float(c.get("domain_coverage", 0)) for c in covs]),
+                "early": _window(ts, 1, third),
+                "mid": _window(ts, third + 1, 2 * third),
+                "late": _window(ts, 2 * third + 1, n_rounds),
             }
         arms["oracle(ref)"] = {
             "quality": _mean_ci(

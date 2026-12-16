@@ -31,6 +31,7 @@ class Universe:
     p_success: np.ndarray  # [N, M] answer-check proxy
     fold: np.ndarray  # [N] 0 train, 1 calib pool, 2 dev pool, 3 live pool, 4 frozen
     domains: tuple[str, ...] = DOMAINS
+    latency_ms: np.ndarray | None = None  # optional [N, M] latency in ms
 
     @property
     def n(self) -> int:

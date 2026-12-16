@@ -54,8 +54,9 @@ PROPOSER_ALIASES = {
     "prune": "space_sae",
     "sae": "space_sae",
 }
-# Strict live RSI: single config-search entry (SAE owns mutate + prune).
+# Strict live RSI proposers: SAE (default) plus remote d3 + STAGE-BO.
 LIVE_PROPOSERS = ("space_sae",)
+ALLOWED_LIVE_PROPOSERS = ("space_sae", "d3_stage_bo")
 
 
 @dataclass
@@ -72,6 +73,7 @@ class LiveSettings:
     evidence: str = "replay_file"
     actuator: str = "file"
     d3_model: str = "vllm-sr/d3-flash"
+    d3_url: str | None = None  # optional OpenAI-compatible endpoint for remote d3
     d3_local_url: str | None = None  # the real d3 served on this machine (no hosted key needed)
     d3_retrain: bool = False  # off: config search no longer uses d3 proposals
     d3_dir: str = "/mnt/scratch/ben"  # weights, checkpoints and training items
@@ -271,15 +273,12 @@ class ReplayInventory:
 
 def _proposer_names(intent: IntentSpec) -> list[str]:
     spec = (intent.raw.get("spec") if "spec" in intent.raw else intent.raw) or {}
-    given = (spec.get("long_loop") or {}).get("proposers")
+    given = (spec.get("long_loop") or {}).get("proposers") or list(intent.long_loop.proposers or ())
     names = [PROPOSER_ALIASES.get(n, n) for n in (given or list(LIVE_PROPOSERS))]
-    for n in LIVE_PROPOSERS:
-        if n not in names:
-            names.append(n)
     collapsed: list[str] = []
     for n in names:
         n = PROPOSER_ALIASES.get(n, n)
-        if n == "space_sae" and n not in collapsed:
+        if n in ALLOWED_LIVE_PROPOSERS and n not in collapsed:
             collapsed.append(n)
     return collapsed or ["space_sae"]
 
@@ -372,6 +371,19 @@ def build_orchestrator(
             prune_protected=_prune_protection(s) if s.prune else None,
         ),
     }
+    if "d3_stage_bo" in intent.long_loop.proposers:
+        from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
+
+        extra["d3_stage_bo"] = D3StageBOProposer(
+            counted,
+            space,
+            evidence,
+            domain_labels=list(s.domains or ()),
+            rng=random.Random(s.seed + 3),
+            max_evaluations=s.budget or 64,
+            d3_model=s.d3_model or "vllm-sr/d3-flash",
+            d3_url=s.d3_url or s.d3_local_url or None,
+        )
     orch = RSIOrchestrator(
         intent=intent,
         workdir=workdir,

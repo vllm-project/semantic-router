@@ -119,10 +119,21 @@ class Router:
         self, rows: np.ndarray, cost_mat: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return (served model, total spend, decision index) per row."""
+        served, spend, dec, _ = self.route_full(rows, cost_mat, None)
+        return served, spend, dec
+
+    def route_full(
+        self,
+        rows: np.ndarray,
+        cost_mat: np.ndarray,
+        lat_mat: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Return (served model, total spend, decision index, total latency_ms) per row."""
         n = len(rows)
         served = np.full(n, -1, dtype=int)
         dec = np.full(n, -1, dtype=int)
         spend = np.zeros(n)
+        lat = np.zeros(n)
         left = np.ones(n, dtype=bool)
         fallback = min(
             (self.idx[m] for m in self.avail), key=lambda j: self._prior(None, j)[1]
@@ -132,16 +143,18 @@ class Router:
             if not hit.any():
                 continue
             sel = np.flatnonzero(hit)
-            self._serve(d, rows[sel], sel, served, spend, cost_mat, fallback)
+            self._serve(d, rows[sel], sel, served, spend, lat, cost_mat, lat_mat, fallback)
             left[sel] = False
             dec[sel] = di
         if left.any():
             sel = np.flatnonzero(left)
             served[sel] = fallback
             spend[sel] = cost_mat[rows[sel], fallback]
-        return served, spend, dec
+            if lat_mat is not None:
+                lat[sel] = lat_mat[rows[sel], fallback]
+        return served, spend, dec, lat
 
-    def _serve(self, d, rows, sel, served, spend, cost_mat, fallback) -> None:
+    def _serve(self, d, rows, sel, served, spend, lat, cost_mat, lat_mat, fallback) -> None:
         cands = self._candidates(d) or [fallback]
         algo = d.get("algorithm") or {}
         kind = str(algo.get("type") or "static")
@@ -155,7 +168,9 @@ class Router:
                 sel,
                 served,
                 spend,
+                lat,
                 cost_mat,
+                lat_mat,
             )
             return
         if kind == "multi_factor":
@@ -176,16 +191,23 @@ class Router:
             j = cands[int(np.argmax(sc))]
         served[sel] = j
         spend[sel] = cost_mat[rows, j]
+        if lat_mat is not None:
+            lat[sel] = lat_mat[rows, j]
 
-    def _escalate(self, cfg, cands, dom, rows, sel, served, spend, cost_mat) -> None:
+    def _escalate(self, cfg, cands, dom, rows, sel, served, spend, lat, cost_mat, lat_mat) -> None:
         if str(cfg.get("order", "cost")) == "cost":
             cands = sorted(cands, key=lambda j: self._prior(dom, j)[1])
-        gte = float(((cfg.get("accept") or {}).get("systemone") or {}).get("gte", 0.7))
+        acc = cfg.get("accept") or {}
+        gte = float(
+            (acc.get("systemone") or acc.get("confidence") or {}).get("gte", 0.7)
+        )
         n = len(rows)
         open_ = np.ones(n, dtype=bool)
         for k, j in enumerate(cands):
             last = k == len(cands) - 1
             spend[sel[open_]] += cost_mat[rows[open_], j]
+            if lat_mat is not None:
+                lat[sel[open_]] += lat_mat[rows[open_], j]
             ok = self.uni.p_success[rows, j] >= gte
             done = open_ & (ok | last)
             served[sel[done]] = j

@@ -72,12 +72,56 @@ def internal_recipe(models: list[str], *, explore: float = 0.3) -> dict[str, Any
     }
 
 
+def _sanitize_live_recipe(recipe: dict[str, Any]) -> dict[str, Any]:
+    """Normalize RSI recipe fields to strict live Go router schema before apply."""
+    rec = copy.deepcopy(recipe)
+    for d in rec.get("decisions") or []:
+        if not isinstance(d, dict):
+            continue
+        algo = d.get("algorithm")
+        if not isinstance(algo, dict):
+            continue
+        kind = str(algo.get("type") or "")
+        if kind == "escalate":
+            esc = algo.setdefault("escalate", {})
+            if esc.get("order") not in ("size", "cost"):
+                esc["order"] = "size"
+            acc = esc.setdefault("accept", {})
+            if isinstance(acc, dict) and "systemone" in acc:
+                s1 = acc.pop("systemone") or {}
+                gte = float(s1.get("gte", 0.72)) if isinstance(s1, dict) else 0.72
+                acc.setdefault("confidence", {"method": "hybrid", "gte": gte})
+                if isinstance(acc.get("confidence"), dict):
+                    acc["confidence"].setdefault("method", "hybrid")
+                    acc["confidence"]["gte"] = gte
+            # Ensure escalate has at least 2 candidates if minimum_candidates is set.
+            if len(d.get("modelRefs") or []) < 2:
+                algo["type"] = "static"
+                algo.pop("escalate", None)
+                algo.pop("minimum_candidates", None)
+        if kind == "systemone":
+            s1 = algo.get("systemone")
+            if isinstance(s1, dict):
+                s1.pop("accept", None)
+            if not isinstance(s1, dict) or not s1.get("instructions"):
+                algo["type"] = "static"
+                algo.pop("systemone", None)
+        if kind in ("static", "multi_factor"):
+            d.pop("output_contract_spec", None)
+            d.pop("output_contract", None)
+            d.pop("candidateIterations", None)
+        d.pop("selection", None)
+    return rec
+
+
 def render_router_config(
     base: dict[str, Any], document: dict[str, Any], internal_models: Any = None, *, explore: float = 0.3
 ) -> dict[str, Any]:
     cfg = copy.deepcopy(base)
     src = (document.get("recipes") or [{}])[0]
-    recipe = {k: v for k, v in src.items() if k not in ("name", "public_models")}
+    recipe = _sanitize_live_recipe(
+        {k: v for k, v in src.items() if k not in ("name", "public_models")}
+    )
     recipe["name"] = RECIPE_NAME
     recipes = [r for r in cfg.get("recipes", []) if r.get("name") != RECIPE_NAME]
     cfg["recipes"] = recipes + [recipe]

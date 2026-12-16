@@ -61,6 +61,28 @@ def make_objective(
     if goal.profile in {"quality_first", "agent_stable"}:
         return lambda m: float(m["quality"]) - 0.05 * float(m["cost"]) / c_ref
 
+    if goal.profile == "latency_first":
+        l_ref = float(reference.get("p95_ms", 0.0)) or 1000.0
+
+        def latency_scalar(m: Metrics) -> float:
+            q = float(m["quality"])
+            lat = float(m.get("p95_ms", 0.0)) / l_ref
+            thr = q_ref - delta if target is None else max(q_ref - delta, target)
+            shortfall = max(0.0, thr - q)
+            return -lat - 0.05 * float(m["cost"]) / c_ref - penalty * shortfall
+
+        return latency_scalar
+
+    if goal.profile in {"pareto_qc", "balanced"}:
+        # Balanced scalar for archives/cold-start; NSGA still optimizes (q, -c).
+        def pareto_scalar(m: Metrics) -> float:
+            q = float(m["quality"])
+            c = float(m["cost"]) / c_ref
+            shortfall = max(0.0, (q_ref - delta) - q)
+            return q - 0.25 * c - penalty * shortfall
+
+        return pareto_scalar
+
     def cost_first(m: Metrics) -> float:
         thr = q_ref - delta if target is None else max(q_ref - delta, target)
         shortfall = max(0.0, thr - float(m["quality"]))

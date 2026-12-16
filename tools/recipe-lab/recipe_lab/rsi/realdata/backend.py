@@ -50,6 +50,11 @@ class RouterBenchBackend:
         visibility: str = "full",
         explore: float = 0.1,
         history: int = 3,
+        ops_folds: Iterable[int] | None = None,
+        ops_split: tuple[float, float, float] | None = None,
+        bank_cap: int = 12000,
+        bank_absorb: tuple[str, ...] = ("calib", "dev"),
+        stream: bool = False,
     ) -> None:
         # visibility "full": evidence holds every model's result for each case
         # (matrix replay). "served": like production, only the answering model
@@ -58,7 +63,11 @@ class RouterBenchBackend:
         self.visibility, self.explore, self.history = visibility, explore, history
         self.cache_size = cache_size
         self.uni, self.seed = uni, seed
-        self.n = {"calib": n_calib, "dev": n_dev, "live": n_live}
+        self.n = {"calib": int(n_calib), "dev": int(n_dev), "live": int(n_live)}
+        # Merge train/calib/dev/live folds into one ops pool (frozen fold 4 stays
+        # out). Split once into non-overlapping calib/dev/live streams.
+        self.ops_folds = tuple(int(x) for x in ops_folds) if ops_folds is not None else None
+        self.ops_split = ops_split  # (calib, dev, live) fractions; None => legacy
         self.priors = uni.priors()
         self.window = 0
         self.mix = np.ones(len(uni.domains))
@@ -69,6 +78,15 @@ class RouterBenchBackend:
         self._u = np.random.default_rng(seed + 12345).random(uni.correct.shape)
         self._rows: dict[tuple, np.ndarray] = {}
         self._cache: OrderedDict[tuple, list[CaseResult]] = OrderedDict()
+        # Without-replacement streams (enabled when ops_folds or stream=True).
+        self.stream = bool(stream or self.ops_folds is not None)
+        self._cursor = {"calib": 0, "dev": 0, "live": 0}
+        self._order: dict[str, np.ndarray] = {}
+        # Growing evidence bank: past stream rows stay available for re-eval.
+        self.bank_cap = int(max(0, bank_cap))
+        self.bank_absorb = tuple(bank_absorb)
+        self._bank_chunks: list[np.ndarray] = []
+        self._init_streams()
         self._rebuild()
 
     # ---- world --------------------------------------------------------
@@ -109,15 +127,152 @@ class RouterBenchBackend:
     def advance_window(self) -> None:
         self.window += 1
 
+    def _shuffle_pool(self, pool: np.ndarray, *, salt: int) -> np.ndarray:
+        """Domain-weighted permutation via exponential-clocks (Efraimidis)."""
+        if len(pool) == 0:
+            return np.asarray([], dtype=int)
+        rng = np.random.default_rng([self.seed, int(salt), 17])
+        w = self.mix[self.uni.domain[pool]]
+        w = np.maximum(w, 1e-12)
+        keys = rng.random(len(pool)) ** (1.0 / w)
+        return pool[np.argsort(-keys)]
+
+    def _init_streams(self) -> None:
+        """Shuffle each split pool once; later windows consume without replacement."""
+        self._order = {}
+        self._cursor = {"calib": 0, "dev": 0, "live": 0}
+        if self.ops_folds is not None:
+            parts = [self.uni.rows(f) for f in self.ops_folds]
+            merged = np.concatenate(parts) if parts else np.asarray([], dtype=int)
+            order = self._shuffle_pool(merged, salt=101)
+            frac = self.ops_split or (0.25, 0.25, 0.50)
+            c_frac, d_frac, _ = frac
+            n = len(order)
+            n_c = int(round(n * float(c_frac)))
+            n_d = int(round(n * float(d_frac)))
+            # Keep at least one row in live when possible.
+            if n >= 3:
+                n_c = min(max(1, n_c), n - 2)
+                n_d = min(max(1, n_d), n - n_c - 1)
+            n_l = n - n_c - n_d
+            self._order["calib"] = order[:n_c]
+            self._order["dev"] = order[n_c : n_c + n_d]
+            self._order["live"] = order[n_c + n_d : n_c + n_d + n_l]
+            self.pool_sizes = {
+                "ops_total": int(n),
+                "calib": int(n_c),
+                "dev": int(n_d),
+                "live": int(n_l),
+                "holdout": int(len(self.uni.rows(4))),
+            }
+            return
+        for split, fold in _POOL.items():
+            self._order[split] = self._shuffle_pool(self.uni.rows(fold), salt=fold)
+        self.pool_sizes = {
+            "ops_total": int(sum(len(self._order[s]) for s in _POOL)),
+            "calib": int(len(self._order["calib"])),
+            "dev": int(len(self._order["dev"])),
+            "live": int(len(self._order["live"])),
+            "holdout": int(len(self.uni.rows(4))),
+        }
+
+    def remaining(self, split: str) -> int:
+        order = self._order.get(split)
+        if order is None:
+            return 0
+        return int(max(0, len(order) - self._cursor[split]))
+
+    def set_window_sizes(
+        self,
+        *,
+        live: int | None = None,
+        calib: int | None = None,
+        dev: int | None = None,
+    ) -> dict[str, int]:
+        """Set next-window sizes; clipped to remaining stream capacity."""
+        if live is not None:
+            self.n["live"] = int(max(0, min(int(live), self.remaining("live"))))
+        if calib is not None:
+            self.n["calib"] = int(max(0, min(int(calib), self.remaining("calib"))))
+        if dev is not None:
+            self.n["dev"] = int(max(0, min(int(dev), self.remaining("dev"))))
+        # Invalidate cached row draws for this window sizing.
+        self._rows.clear()
+        return dict(self.n)
+
     # ---- sampling -----------------------------------------------------
     def _sample(self, split: str, tag: int) -> np.ndarray:
+        """Without-replacement slice for this window tag."""
         k = (split, tag)
-        if k not in self._rows:
+        if k in self._rows:
+            return self._rows[k]
+        if not self.stream:
             pool = self.uni.rows(_POOL[split])
             w = self.mix[self.uni.domain[pool]]
             rng = np.random.default_rng([self.seed, _POOL[split], tag])
-            self._rows[k] = rng.choice(pool, size=self.n[split], p=w / w.sum())
-        return self._rows[k]
+            n = min(self.n[split], len(pool))
+            self._rows[k] = rng.choice(pool, size=n, replace=False, p=w / w.sum())
+            return self._rows[k]
+        order = self._order[split]
+        n = int(self.n[split])
+        start = self._cursor[split]
+        if n <= 0 or start >= len(order):
+            self._rows[k] = np.asarray([], dtype=int)
+            return self._rows[k]
+        end = min(len(order), start + n)
+        rows = order[start:end]
+        self._cursor[split] = end
+        self._rows[k] = rows
+        if split in self.bank_absorb:
+            self._absorb_rows(rows)
+        return rows
+
+    def _absorb_rows(self, rows: np.ndarray) -> None:
+        """Append window rows into the reusable evidence bank (capped)."""
+        if self.bank_cap <= 0 or rows is None or len(rows) == 0:
+            return
+        self._bank_chunks.append(np.asarray(rows, dtype=int).copy())
+        total = int(sum(len(c) for c in self._bank_chunks))
+        while total > self.bank_cap and len(self._bank_chunks) > 1:
+            total -= len(self._bank_chunks.pop(0))
+
+    def bank_size(self) -> int:
+        return int(sum(len(c) for c in self._bank_chunks))
+
+    def bank_rows(self) -> np.ndarray:
+        if not self._bank_chunks:
+            return np.asarray([], dtype=int)
+        # Preserve chronological order; drop exact duplicate row ids.
+        cat = np.concatenate(self._bank_chunks)
+        _, idx = np.unique(cat, return_index=True)
+        return cat[np.sort(idx)]
+
+    def run_on_rows(self, document: dict[str, Any], rows: np.ndarray) -> list[CaseResult]:
+        rows = np.asarray(rows, dtype=int)
+        if len(rows) == 0:
+            return []
+        served, spend, corr, lat = self._eval_rows_full(document, rows)
+        dom = self.uni.domain[rows]
+        names = self.uni.models
+        doms = self.uni.domains
+        return [
+            CaseResult(
+                f"bank-{k}-{int(r)}",
+                float(c),
+                float(s),
+                float(lt),
+                names[int(j)],
+                doms[int(d)],
+            )
+            for k, (r, j, s, c, d, lt) in enumerate(zip(rows, served, spend, corr, dom, lat))
+        ]
+
+    def run_bank(self, document: dict[str, Any]) -> list[CaseResult]:
+        """Evaluate ``document`` on the accumulated evidence bank."""
+        rows = self.bank_rows()
+        if len(rows) == 0:
+            return self.run(document, "calib")
+        return self.run_on_rows(document, rows)
 
     def _router(self, doc: dict[str, Any]) -> Router:
         return Router(
@@ -128,24 +283,35 @@ class RouterBenchBackend:
             priors=self.priors,
         )
 
-    def _eval_rows(self, doc: dict[str, Any], rows: np.ndarray):
+    def _eval_rows_full(self, doc: dict[str, Any], rows: np.ndarray):
         router = self._router(doc)
-        served, spend, dec = router.route(rows, self.cost_mat)
+        served, spend, dec, lat = router.route_full(
+            rows, self.cost_mat, getattr(self.uni, "latency_ms", None)
+        )
         self._last_names = [d.get("name", "?") for d in router.decisions]
         self._last_dec = dec
-        return served, spend, self.eff[rows, served]
+        return served, spend, self.eff[rows, served], lat
+
+    def _eval_rows(self, doc: dict[str, Any], rows: np.ndarray):
+        served, spend, corr, _ = self._eval_rows_full(doc, rows)
+        return served, spend, corr
 
     # ---- ReplayBackendPort -------------------------------------------
     def run(
         self, document: dict[str, Any], split: str, *, epoch: int = 0
     ) -> list[CaseResult]:
-        tag = epoch if split == "live" else self.window
+        # Stream mode: one without-replacement slice per window for every split.
+        # (Fresh live epochs would otherwise re-consume the stream.)
+        tag = self.window if self.stream else (epoch if split == "live" else self.window)
         ck = (self._version, split, tag, _doc_key(document))
         if ck in self._cache:
             self._cache.move_to_end(ck)
         else:
             rows = self._sample(split, tag)
-            served, spend, corr = self._eval_rows(document, rows)
+            if len(rows) == 0:
+                self._cache[ck] = []
+                return self._cache[ck]
+            served, spend, corr, lat = self._eval_rows_full(document, rows)
             dom = self.uni.domain[rows]
             names = self.uni.models
             doms = self.uni.domains
@@ -154,11 +320,11 @@ class RouterBenchBackend:
                     f"{split}{tag}-{k}-{int(r)}",
                     float(c),
                     float(s),
-                    0.0,
+                    float(lt),
                     names[int(j)],
                     doms[int(d)],
                 )
-                for k, (r, j, s, c, d) in enumerate(zip(rows, served, spend, corr, dom))
+                for k, (r, j, s, c, d, lt) in enumerate(zip(rows, served, spend, corr, dom, lat))
             ]
             while len(self._cache) > self.cache_size:
                 self._cache.popitem(last=False)
@@ -166,14 +332,16 @@ class RouterBenchBackend:
 
     # ---- harness only -------------------------------------------------
     def truth(self, document: dict[str, Any]) -> dict[str, float]:
+        # Fixed frozen holdout (fold 4): evaluation benchmark, not a resampled train stream.
         rows = self.uni.rows(4)
         w = self.mix[self.uni.domain[rows]]
-        served, spend, corr = self._eval_rows(document, rows)
+        served, spend, corr, lat = self._eval_rows_full(document, rows)
         w = w / w.sum()
+        p95 = float(np.percentile(lat, 95)) if len(lat) else 0.0
         return {
             "quality": float((w * corr).sum()),
             "cost": float((w * spend).sum()),
-            "p95_ms": 0.0,
+            "p95_ms": p95,
             "error_rate": 0.0,
             "n": float(len(rows)),
         }

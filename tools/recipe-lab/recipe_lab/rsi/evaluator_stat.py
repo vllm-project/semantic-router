@@ -152,22 +152,32 @@ class StatisticalReplayEvaluator:
             rng=self.rng,
         )
         cost_ci = paired_diff_ci(c_gain, alpha=self.alpha, rng=self.rng)
-        base_q = summarize(base)["quality"]
-        cost_first = goal.profile not in {
-            "quality_first",
-            "agent_stable",
-        } and not in_recovery(goal, base_q)
-        base_cost = summarize(base)["cost"]
-        pen = self.complexity_penalty * max(dsize, 0)
-        gain_ok = (cost_ci.lo > pen * base_cost) if cost_first else (q_ci.lo > pen)
-        if dsize < 0 and cost_ci.lo > -self.simplify_cost_tol * base_cost:
-            gain_ok = True  # fewer components at no meaningful cost is an improvement
-        metrics = summarize(cand)
         base_sum = summarize(base)
+        base_q = base_sum["quality"]
+        base_cost = base_sum["cost"]
+        pen = self.complexity_penalty * max(dsize, 0)
+        if goal.profile == "latency_first" and not in_recovery(goal, base_q):
+            lat_gain = [b.latency_ms - c.latency_ms for b, c in pairs]
+            lat_ci = paired_diff_ci(lat_gain, alpha=self.alpha, rng=self.rng)
+            base_lat = max(float(base_sum.get("p95_ms", 0.0)), 1.0)
+            gain_ok = lat_ci.lo > pen * base_lat or (
+                float(summarize(cand).get("p95_ms", 0.0)) + 1e-6 < float(base_sum.get("p95_ms", 0.0))
+                and q_ci.lo >= -goal.non_inferior_delta
+            )
+        else:
+            cost_first = goal.profile not in {
+                "quality_first",
+                "agent_stable",
+            } and not in_recovery(goal, base_q)
+            gain_ok = (cost_ci.lo > pen * base_cost) if cost_first else (q_ci.lo > pen)
+            if dsize < 0 and cost_ci.lo > -self.simplify_cost_tol * base_cost:
+                gain_ok = True  # fewer components at no meaningful cost is an improvement
+        metrics = summarize(cand)
         metrics.update(
             {
                 "base_quality": base_sum["quality"],
                 "base_cost": base_sum["cost"],
+                "base_p95_ms": base_sum.get("p95_ms", 0.0),
                 "dq": q_ci.mean,
                 "dq_lo": q_ci.lo,
                 "cost_gain": cost_ci.mean,
@@ -176,6 +186,29 @@ class StatisticalReplayEvaluator:
             }
         )
         detail = f"non_inferiority={res} dq={q_ci.mean:+.4f}[{q_ci.lo:+.4f}] cost_gain={cost_ci.mean:+.5f}[{cost_ci.lo:+.5f}]"
+        # Optional absolute cost / latency caps from intent.
+        c_cfg = (goal.constraints or {}).get("cost") or {}
+        max_c = c_cfg.get("max_cost")
+        if max_c is None and c_cfg.get("max_cost_per_1k") is not None:
+            max_c = float(c_cfg["max_cost_per_1k"]) / 1000.0
+        if max_c is not None:
+            mc = float(max_c)
+            if float(base_sum["cost"]) <= mc + 1e-12 and float(metrics["cost"]) > mc + 1e-12:
+                return (
+                    VerdictResult.FAIL,
+                    metrics,
+                    detail + f" above_max_cost={mc:.6f}",
+                )
+        l_cfg = (goal.constraints or {}).get("latency") or {}
+        max_lat = l_cfg.get("max_p95_ms")
+        if max_lat is not None and float(metrics.get("p95_ms", 0.0)) > 0.0:
+            ml = float(max_lat)
+            if float(base_sum.get("p95_ms", 0.0)) <= ml + 1e-6 and float(metrics["p95_ms"]) > ml + 1e-6:
+                return (
+                    VerdictResult.FAIL,
+                    metrics,
+                    detail + f" above_max_p95_ms={ml:.1f}",
+                )
         # Absolute SLO from intent (same metric space as this evaluator).
         if goal.min_quality is not None:
             mq = float(goal.min_quality)

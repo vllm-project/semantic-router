@@ -207,6 +207,78 @@ class IntentSpec:
             raw=dict(data),
         )
 
+    @classmethod
+    def from_preset(
+        cls,
+        preset: str = "balanced",
+        *,
+        name: str | None = None,
+        models: list[dict[str, Any]] | list[str] | None = None,
+        min_quality: float | None = None,
+        max_cost_per_1k: float | None = None,
+        max_p95_ms: float | None = None,
+        max_error_rate: float | None = None,
+        non_inferior_delta: float | None = None,
+        proposers: list[str] | None = None,
+        autonomy_mode: str = "auto",
+        runtime_bindings: Mapping[str, Any] | None = None,
+    ) -> "IntentSpec":
+        """Minimal preset builder: pick one profile and optional hard caps."""
+        alias = {
+            "省钱优先": "cost_saver",
+            "均衡": "balanced",
+            "质量优先": "quality_first",
+            "低延迟优先": "latency_first",
+        }
+        profile = alias.get(str(preset), str(preset))
+        inv_models: list[dict[str, Any]] = []
+        for m in models or []:
+            inv_models.append({"name": m} if isinstance(m, str) else dict(m))
+        constraints: dict[str, Any] = {}
+        q_blk: dict[str, Any] = {}
+        if min_quality is not None:
+            q_blk["min_quality"] = float(min_quality)
+        if non_inferior_delta is not None:
+            q_blk["non_inferior_delta"] = float(non_inferior_delta)
+        if q_blk:
+            constraints["quality"] = q_blk
+        if max_cost_per_1k is not None:
+            constraints["cost"] = {
+                "max_cost_per_1k": float(max_cost_per_1k),
+                "max_cost": float(max_cost_per_1k) / 1000.0,
+            }
+        if max_p95_ms is not None:
+            constraints["latency"] = {"max_p95_ms": float(max_p95_ms)}
+        if max_error_rate is not None:
+            constraints["reliability"] = {"max_error_rate": float(max_error_rate)}
+        return cls.from_mapping(
+            {
+                "apiVersion": API_VERSION,
+                "kind": "IntentSpec",
+                "metadata": {"name": name or f"rsi-{profile}"},
+                "spec": {
+                    "profile": profile,
+                    "inventory": {"models": inv_models},
+                    "autonomy": {
+                        "mode": autonomy_mode,
+                        "graduation": {
+                            "require_shadow_days": 0,
+                            "require_canary_successes": 0,
+                            "max_rollback_rate_7d": 1.0,
+                        },
+                        "schedule": {"max_promotions_per_day": 99},
+                    },
+                    "long_loop": {
+                        "enabled": True,
+                        "proposers": list(proposers or ["d3_stage_bo"]),
+                        "topology_enabled": True,
+                    },
+                    "constraints": constraints,
+                    "runtime_bindings": dict(runtime_bindings or {}),
+                },
+            }
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "apiVersion": API_VERSION,

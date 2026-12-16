@@ -37,6 +37,30 @@ PROFILES: dict[str, dict[str, Any]] = {
         "canary_soak_minutes": 120,
         "rank": ["stability", "quality", "cost", "latency"],
     },
+    "pareto_qc": {
+        "description": "Bi-objective Pareto: improve quality and/or cost without regressing either",
+        "non_inferior_delta": 0.005,
+        "max_error_rate": 0.02,
+        "canary_traffic_percent": 5.0,
+        "canary_soak_minutes": 60,
+        "rank": ["quality", "cost", "latency", "stability"],
+    },
+    "balanced": {
+        "description": "Balanced quality/cost Pareto under latency and reliability caps",
+        "non_inferior_delta": 0.005,
+        "max_error_rate": 0.02,
+        "canary_traffic_percent": 5.0,
+        "canary_soak_minutes": 60,
+        "rank": ["quality", "cost", "latency", "stability"],
+    },
+    "latency_first": {
+        "description": "Minimize P95 latency subject to quality floor and cost cap",
+        "non_inferior_delta": 0.01,
+        "max_error_rate": 0.02,
+        "canary_traffic_percent": 5.0,
+        "canary_soak_minutes": 60,
+        "rank": ["latency", "quality", "cost", "stability"],
+    },
 }
 
 

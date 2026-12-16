@@ -186,6 +186,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("init")
     sp.add_argument("--output", required=True)
     sp.add_argument("--name", default="default")
+    sp.add_argument(
+        "--preset",
+        default="balanced",
+        help="Strategy preset: cost_saver | balanced | quality_first | latency_first (or Chinese alias)",
+    )
+    sp.add_argument("--proposer", default="d3_stage_bo", choices=("d3_stage_bo", "space_sae"))
+    sp.add_argument("--min-quality", type=float, default=None)
+    sp.add_argument("--max-cost-per-1k", type=float, default=None)
+    sp.add_argument("--max-p95-ms", type=float, default=None)
+    sp.add_argument("--max-error-rate", type=float, default=None)
     sp.add_argument("--provider-name", default="local")
     sp.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     sp.add_argument("--autonomy", default="shadow")
@@ -197,43 +207,39 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "init":
-        intent = IntentSpec.from_mapping(
-            {
-                "apiVersion": "rsi/v1alpha1",
-                "kind": "IntentSpec",
-                "metadata": {"name": args.name},
-                "spec": {
-                    "profile": "quality_then_cost",
-                    "inventory": {
-                        "providers": [
-                            {
-                                "name": args.provider_name,
-                                "base_url": args.base_url,
-                                "discovery": "openai_models",
-                            }
-                        ]
-                    },
-                    "autonomy": {"mode": args.autonomy},
-                    "redlines": {"never_route": []},
-                    # defaults that make the router improve itself with almost no config
-                    "runtime_bindings": {
-                        "evidence": "replay_api",
-                        "router_mgmt_url": "http://127.0.0.1:8080",
-                        "prune": True,
-                        "internal_llm": True,
-                        "agent_plugins": 1,
-                        "live_canary": True,
-                        "explore_rate": 0.3,
-                    },
-                },
-            }
+        intent = IntentSpec.from_preset(
+            args.preset,
+            name=args.name,
+            min_quality=args.min_quality,
+            max_cost_per_1k=args.max_cost_per_1k,
+            max_p95_ms=args.max_p95_ms,
+            max_error_rate=args.max_error_rate,
+            proposers=[args.proposer],
+            autonomy_mode=args.autonomy,
+            runtime_bindings={
+                "evidence": "replay_api",
+                "router_mgmt_url": "http://127.0.0.1:8080",
+                "prune": True,
+                "internal_llm": True,
+                "agent_plugins": 1,
+                "live_canary": True,
+                "explore_rate": 0.3,
+            },
         )
+        doc = intent.to_dict()
+        doc["spec"]["inventory"]["providers"] = [
+            {
+                "name": args.provider_name,
+                "base_url": args.base_url,
+                "discovery": "openai_models",
+            }
+        ]
         out = Path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(
-            yaml.safe_dump(intent.to_dict(), sort_keys=False), encoding="utf-8"
+            yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8"
         )
-        _print({"status": "ok", "path": str(out)})
+        _print({"status": "ok", "path": str(out), "profile": intent.profile, "proposer": args.proposer})
         return 0
 
     if args.cmd == "feedback":
