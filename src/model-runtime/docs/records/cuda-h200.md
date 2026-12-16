@@ -38,7 +38,7 @@ RunPod image, not the published CUDA image.
 | d3.1-nano goldens | [`cuda-d3.1-nano.md`](cuda-d3.1-nano.md) | `cuda:sm_90` goldens and FLA pins; 5/5 matched on a second load; fused layers off, branch graphs on |
 | Vela 1.0 legacy path | [`cuda-vela1-parity.md`](cuda-vela1-parity.md) | 11/11 jobs pass, agreement 1.0 |
 | Vela 3.1 pico parity | [`cuda-vela31-pico-parity.md`](cuda-vela31-pico-parity.md) | `cuda:sm_90` goldens 41/41 per model; every decision identical, max \|dp\| 0.0151; 11 span sets keep a separator at one edge on the package side only, by design |
-| Fused slots + FLA pins | [`cuda-fused-kernels.md`](cuda-fused-kernels.md) | slots stay off exact; D1/D2/Vela2 `cuda:sm_90` FLA pins recorded; D3 CUDA pins not merged |
+| Fused slots + FLA pins | [`cuda-fused-kernels.md`](cuda-fused-kernels.md) | slots stay off exact; D1/D2/Vela2 `cuda:sm_90` FLA pins recorded; of Decision 3.0, only d3.1-nano has `cuda:sm_90` pins ([`cuda-d3.1-nano.md`](cuda-d3.1-nano.md)) |
 | Decision 1.0 performance | [`cuda-decision1-performance.md`](cuda-decision1-performance.md) | all end-to-end `call` intervals Level or Better |
 | Decision 2.0 vs released | [`cuda-decision2-performance.md`](cuda-decision2-performance.md) | all six models Better, including Vega |
 | Vela 2.0 performance | [`cuda-vela2-performance.md`](cuda-vela2-performance.md) | H200 follow-up 0.8B@512 and 4B@2048 pass; H200 0.3B@32 p50 **known regression**; Tesla T4 five-round 0.3B@32 p50 Level on that card; earlier 4×4 kept separate |
