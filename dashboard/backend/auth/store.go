@@ -200,9 +200,15 @@ func (s *Store) updateUserRoleOrStatus(ctx context.Context, actor *AuthContext, 
 		if writeErr != nil {
 			return writeErr
 		}
-		affected, _ := res.RowsAffected()
+		affected, affectedErr := res.RowsAffected()
+		if affectedErr != nil {
+			return affectedErr
+		}
 		if affected == 0 {
 			return sql.ErrNoRows
+		}
+		if status != "" && status != defaultUserStatusActive {
+			return revokeUserSessionsTx(ctx, tx, userID, updatedAt)
 		}
 		return nil
 	})
