@@ -234,7 +234,7 @@ func TestUpdateStatusReportsProgressDeadlineWithoutAllReplicasReady(t *testing.T
 		wantAvailable metav1.ConditionStatus
 	}{
 		{name: "no_replica_ready", replicas: 1, ready: 0, wantPhase: "Pending", wantAvailable: metav1.ConditionFalse},
-		{name: "some_replicas_ready", replicas: 2, ready: 1, wantPhase: "Progressing"},
+		{name: "some_replicas_ready", replicas: 2, ready: 1, wantPhase: "Progressing", wantAvailable: metav1.ConditionFalse},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -255,11 +255,9 @@ func TestUpdateStatusReportsProgressDeadlineWithoutAllReplicasReady(t *testing.T
 				progressing.Reason != "ProgressDeadlineExceeded" || progressing.Message != deadline.Message {
 				t.Errorf("Progressing=%+v, want False/ProgressDeadlineExceeded", progressing)
 			}
-			if tt.wantAvailable != "" {
-				available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
-				if available == nil || available.Status != tt.wantAvailable {
-					t.Errorf("Available=%+v, want %s", available, tt.wantAvailable)
-				}
+			available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
+			if available == nil || available.Status != tt.wantAvailable {
+				t.Errorf("Available=%+v, want %s", available, tt.wantAvailable)
 			}
 		})
 	}
