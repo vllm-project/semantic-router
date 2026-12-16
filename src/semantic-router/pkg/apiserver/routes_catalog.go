@@ -209,10 +209,13 @@ func apiInventoryRoutes() []apiRoute {
 func apiOpenAIDataRoutes() []apiRoute {
 	return []apiRoute{
 		managedRoute(
-			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "OpenAI-compatible public model and Entrypoint listing"},
+			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "List OpenAI-compatible models visible to the caller"},
 			routePolicy{Permission: PermConfigRead, Sensitivity: SensitivityConfig},
 			(*ClassificationAPIServer).handleOpenAIModels,
-			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Successful response"),
+			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Model listing, with an empty data array if no model is visible"),
+			responseHeaders(http.StatusOK, map[string]OpenAPIHeader{
+				"Cache-Control": {Description: "The listing is specific to the caller.", Schema: OpenAPISchema{Type: "string", Enum: []string{"no-store"}}},
+			}),
 		),
 	}
 }
@@ -648,7 +651,7 @@ func apiVectorStoreRoutes() []apiRoute {
 			routePolicy{Permission: PermDataWrite, Sensitivity: SensitivityMutation, AuditAction: AuditActionDataWrite},
 			(*ClassificationAPIServer).handleAttachFile,
 			jsonResponse[vectorstore.VectorStoreFile](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 409, 503),
+			errorResponses(400, 404, 409, 429, 500, 503),
 			jsonBodyWithLimitFor[AttachFileRequest](maxVectorStoreJSONBodySize),
 		),
 		managedRoute(
@@ -657,14 +660,14 @@ func apiVectorStoreRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleListVectorStoreFiles,
 			pluginOperationFor(config.DecisionPluginContext, "read"),
 			jsonResponse[objectListResponse[*vectorstore.VectorStoreFile]](http.StatusOK, "Successful response"),
-			errorResponses(400, 503),
+			errorResponses(400, 404, 503),
 		),
 		managedRoute(
 			EndpointMetadata{Path: apiStorageVectorStoresPath + "/{id}/files/{file_id}", Method: "DELETE", Description: "Detach a file from a vector store"},
 			routePolicy{Permission: PermDataWrite, Sensitivity: SensitivityMutation, AuditAction: AuditActionDataWrite},
 			(*ClassificationAPIServer).handleDetachFile,
 			jsonResponse[objectDeletedResponse](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 503),
+			errorResponses(400, 404, 500, 503),
 		),
 	}
 }

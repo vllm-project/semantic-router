@@ -368,6 +368,9 @@ type EntrypointDecl struct {
 	// AllowLossyTranslation is nil when the entrypoint takes the global
 	// accepted losses.
 	AllowLossyTranslation *[]string
+	// ReasoningEffortPolicy is empty when the entrypoint takes the global
+	// policy.
+	ReasoningEffortPolicy string
 }
 
 // RecipeDecl is an isolated routing scope. Program contains only recipe-local
@@ -606,13 +609,14 @@ func (s *SignalRefExpr) GetPos() Position { return s.Pos }
 
 // ModelRef represents a model reference in a ROUTE.
 type ModelRef struct {
-	Model     string
-	Reasoning *bool
-	Mode      string
-	Effort    string
-	LoRA      string
-	ParamSize string
-	Weight    float64
+	Model                string
+	Reasoning            *bool
+	Mode                 string
+	Effort               string
+	ReasoningDescription string
+	LoRA                 string
+	ParamSize            string
+	Weight               float64
 	// Rung is the model's place on the route's ladder (RETENTION move).
 	Rung int
 	Pos  Position

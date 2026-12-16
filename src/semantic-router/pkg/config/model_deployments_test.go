@@ -66,6 +66,26 @@ func TestModelBindingsRejectInvalidPreparation(t *testing.T) {
 			d.Device = "CUDA 0"
 			cfg.ModelDeployments["shared-encoder"] = d
 		}, "device must be"},
+		{"device list of two accelerators", func(cfg *RouterConfig) {
+			d := cfg.ModelDeployments["shared-encoder"]
+			d.Device = "cuda:0,rocm:1"
+			cfg.ModelDeployments["shared-encoder"] = d
+		}, "device must be"},
+		{"device list naming one GPU twice", func(cfg *RouterConfig) {
+			d := cfg.ModelDeployments["shared-encoder"]
+			d.Device = "cuda:1,cuda:01"
+			cfg.ModelDeployments["shared-encoder"] = d
+		}, "device must be"},
+		{"device list without indices", func(cfg *RouterConfig) {
+			d := cfg.ModelDeployments["shared-encoder"]
+			d.Device = "cuda,cuda:1"
+			cfg.ModelDeployments["shared-encoder"] = d
+		}, "device must be"},
+		{"device list with an empty entry", func(cfg *RouterConfig) {
+			d := cfg.ModelDeployments["shared-encoder"]
+			d.Device = "cuda:0,"
+			cfg.ModelDeployments["shared-encoder"] = d
+		}, "device must be"},
 		{"no rows per forward", func(cfg *RouterConfig) {
 			d := cfg.ModelDeployments["shared-encoder"]
 			d.MaxNumSeqs = intPtr(0)
@@ -118,6 +138,21 @@ func TestPluginAcceleratorNamesAreTheRuntimes(t *testing.T) {
 	cfg.ModelDeployments["shared-encoder"] = d
 	if err := ValidateModelBindings(cfg); err != nil {
 		t.Fatalf("a well-formed plugin accelerator compiles; the runtime decides whether it has it: %v", err)
+	}
+}
+
+func TestADeviceListSplitsOneWorkerAcrossGPUs(t *testing.T) {
+	cfg := testDeploymentConfig()
+	d := cfg.ModelDeployments["other-encoder"]
+	d.Device = "cuda:0,cuda:1"
+	cfg.ModelDeployments["other-encoder"] = d
+	if err := ValidateModelBindings(cfg); err != nil {
+		t.Fatalf("a list of one accelerator's devices compiles; the runtime decides whether the model splits: %v", err)
+	}
+	d.Device, d.Replicas = "", []ModelReplica{{Device: "cuda:0,cuda:1"}, {Device: "cuda:2,cuda:3"}}
+	cfg.ModelDeployments["other-encoder"] = d
+	if err := ValidateModelBindings(cfg); err != nil {
+		t.Fatalf("each replica may split across its own GPUs: %v", err)
 	}
 }
 

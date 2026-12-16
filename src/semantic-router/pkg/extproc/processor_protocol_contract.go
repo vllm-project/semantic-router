@@ -24,6 +24,16 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if ctx == nil {
 		return nil, "", nil, fmt.Errorf("request context is unavailable")
 	}
+	return r.encodeSyntheticResponse(ctx, syntheticTextResponse(ctx, text), streaming)
+}
+
+// encodeSyntheticResponse encodes an answer of the Router's own for the
+// client, buffered or streamed.
+func (r *OpenAIRouter) encodeSyntheticResponse(
+	ctx *RequestContext,
+	response *llmprotocol.Response,
+	streaming bool,
+) ([]byte, string, *llmprotocol.Response, error) {
 	// A synthetic response terminates at the Router and is never sent to the
 	// selected backend. Its wire contract therefore belongs exclusively to the
 	// client-facing ingress protocol; TargetFormat must not leak into it.
@@ -31,7 +41,6 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if format == "" {
 		format = llmprotocol.OpenAIChatV1
 	}
-	response := syntheticTextResponse(ctx, text)
 	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, "", nil, err
@@ -119,6 +128,7 @@ func (r *OpenAIRouter) protocolEngineForReply(ctx *RequestContext, vendor llmpro
 		registry = protocolcodec.NewBuiltinRegistry()
 	}
 	policy := llmprotocol.DefaultPolicy()
+	policy.Limits.Tools = r.Config.EffectiveMaxToolsPerRequest()
 	policy.ResponseVendor = vendor
 	if request != nil && request.Sampling.MaxOutputTokens != nil && *request.Sampling.MaxOutputTokens > 0 {
 		policy.RequestOutputLimit = *request.Sampling.MaxOutputTokens
@@ -182,12 +192,13 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	request.Trusted.CorrelationID = ctx.RequestID
 	ctx.IngressBodyBytes = len(body)
 	attachSemanticRequest(ctx, &request)
-	observeAgentTurn(ctx, body)
+	observeAgentTurn(ctx, body, r.Config != nil && r.Config.RouterLearning.Protection.Identity.IgnoresBody())
 	r.observeApprovalReview(ctx, body, &request)
 	observeSessionTitleRequest(ctx, &request)
 	ctx.RequestAutoStore = cloneBoolPtr(request.AutoStore)
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
+	ctx.clientReasoningEffort = clientReasoningEffort(request)
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
@@ -278,7 +289,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 		return nil, err
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
-	r.requestUnstoredOnCallerLogin(format, &dispatchRequest)
+	r.requestClientStore(ctx, format, &dispatchRequest)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
@@ -444,6 +455,12 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 	if ctx != nil {
 		ctx.SemanticResponse = &encoded.Response
 		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
+		// Encoding replayed the envelope's upstream bytes rather than
+		// rendering them fresh from the neutral response when the body
+		// matches what went in: a pristine forward, or an in-place patch such
+		// as the answer separator trim, either of which can still carry
+		// members the wire contract does not declare.
+		ctx.ResponseClientBodyReplayed = replay && len(envelope.Response) > 0 && bytes.Equal(encoded.Body, envelope.Response)
 	}
 	return encoded.Body, nil
 }

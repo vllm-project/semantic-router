@@ -1,0 +1,85 @@
+{
+  "status": "ok",
+  "body": {
+    "created_at": 100,
+    "error": null,
+    "id": "resp_search_1",
+    "incomplete_details": null,
+    "instructions": null,
+    "metadata": {},
+    "model": "routed-model",
+    "object": "response",
+    "output": [
+      {
+        "action": {
+          "queries": [
+            "latest stable Linux kernel"
+          ],
+          "query": "latest stable Linux kernel",
+          "type": "search"
+        },
+        "id": "ws_search_1",
+        "status": "completed",
+        "type": "web_search_call"
+      },
+      {
+        "content": [
+          {
+            "annotations": [
+              {
+                "end_index": 9,
+                "start_index": 0,
+                "title": "The Linux Kernel Archives",
+                "type": "url_citation",
+                "url": "https://www.kernel.org/"
+              }
+            ],
+            "text": "Linux 7.2 is the latest stable kernel.",
+            "type": "output_text"
+          }
+        ],
+        "id": "msg_search_1",
+        "role": "assistant",
+        "status": "completed",
+        "type": "message"
+      }
+    ],
+    "output_text": "Linux 7.2 is the latest stable kernel.",
+    "parallel_tool_calls": true,
+    "status": "completed",
+    "temperature": null,
+    "tool_choice": "auto",
+    "tools": [],
+    "top_p": null,
+    "usage": {
+      "input_tokens": 7,
+      "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "output_tokens": 11,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 18
+    }
+  },
+  "diagnostics": [
+    {
+      "field": "parallel_tool_calls",
+      "action": "dropped"
+    },
+    {
+      "field": "tool_choice",
+      "action": "dropped"
+    },
+    {
+      "field": "tools",
+      "action": "dropped"
+    },
+    {
+      "field": "output.status",
+      "action": "dropped"
+    }
+  ]
+}

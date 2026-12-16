@@ -1,3 +1,5 @@
+import type { RouterConfigWarning } from '../utils/configSaveWarnings';
+
 export interface SetupState {
   setupMode: boolean;
   listenerPort: number;
@@ -21,6 +23,10 @@ export interface SetupActivateResponse {
   status: string;
   setupMode: boolean;
   message?: string;
+  /** The document a live-reload activation saved, while the Router syncs it. */
+  generated_runtime_hash?: string;
+  /** Keys the save moved into the key Secret or kept as written. */
+  warnings?: RouterConfigWarning[];
 }
 
 export interface SetupImportRemoteResponse {

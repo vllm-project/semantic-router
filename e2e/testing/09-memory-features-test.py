@@ -64,6 +64,7 @@ from memory_tests import (
 from memory_tests.base import HTTP_OK
 from memory_tests.reporting import InventoryResult, summarize_result, test_ids
 from memory_tests.test_milvus_fault_proxy import MilvusFaultProxyTest
+from memory_tests.test_milvus_verifier import MilvusVerifierTest
 from memory_tests.test_persistence_receipts_unit import (
     PersistenceReceiptAssertionsTest,
     ShutdownReceiptAssertionsTest,
@@ -122,6 +123,7 @@ def run_tests():
             PerDecisionMemoryDisabledTest,
             PerDecisionThresholdOverrideTest,
             MilvusFaultProxyTest,
+            MilvusVerifierTest,
             PersistenceReceiptAssertionsTest,
             # P2: Persistence receipts with controlled write faults
             MemoryPersistenceReceiptTest,

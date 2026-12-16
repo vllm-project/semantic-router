@@ -25,11 +25,14 @@ describe('harness registry', () => {
       'Cursor',
       'OpenClaw',
       'DeepSeek Harness',
+      'Antigravity',
     ])
     // Vite inlines a small SVG as a data URI; the icon's own title names it.
     const title = (id: string) =>
       decodeURIComponent(harnessInfo(id)?.logo ?? '').match(/<title>(.*?)<\/title>/)?.[1]
     expect(title('claude_code')).toBe('Claude Code')
+    // Antigravity's colour logo is too large to inline, so it stays a file.
+    expect(harnessInfo('antigravity')?.logo).toMatch(/antigravity-color\.svg$/)
     expect(title('codex')).toBe('Codex')
     expect(title('opencode')).toBe('opencode')
     expect(title('deepseek_harness')).toBe('DeepSeek')

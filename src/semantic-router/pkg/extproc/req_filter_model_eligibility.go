@@ -72,7 +72,7 @@ func (r *OpenAIRouter) contextEligibleDecisionModelRefs(
 	}
 	r.dropReservesTheCountOverrules(ctx, modelRefNames(eligible), decisionName)
 	ctx.VSREligibleModelRefs = cloneModelRefs(eligible)
-	if excluded > 0 {
+	if excluded > 0 && !ctx.contextPreview {
 		logging.ComponentEvent("extproc", "decision_models_context_filtered", map[string]interface{}{
 			"request_id":          ctx.RequestID,
 			"decision":            decisionName,
@@ -188,12 +188,14 @@ func (r *OpenAIRouter) dropReservesTheCountOverrules(ctx *RequestContext, models
 }
 
 func dropContextReserves(ctx *RequestContext, decisionName string) {
-	logging.ComponentEvent("extproc", "context_reserves_dropped", map[string]interface{}{
-		"request_id":     ctx.RequestID,
-		"decision":       decisionName,
-		"context_tokens": ctx.VSRContextTokenCount,
-		"reserve_tokens": ctx.VSRContextReserveTokens,
-	})
+	if !ctx.contextPreview {
+		logging.ComponentEvent("extproc", "context_reserves_dropped", map[string]interface{}{
+			"request_id":     ctx.RequestID,
+			"decision":       decisionName,
+			"context_tokens": ctx.VSRContextTokenCount,
+			"reserve_tokens": ctx.VSRContextReserveTokens,
+		})
+	}
 	ctx.VSRContextTokenCount = contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount)
 	ctx.VSRContextReserveTokens = 0
 }
