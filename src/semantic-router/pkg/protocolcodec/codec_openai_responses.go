@@ -327,16 +327,22 @@ func decodeResponsesInclude(raw json.RawMessage, policy llmprotocol.Policy) ([]s
 		return nil, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_include", "Responses include must be an array of strings", err)
 	}
 	for _, value := range values {
-		if value != "reasoning.encrypted_content" {
+		if value != responsesIncludeEncryptedReasoning && value != responsesIncludeSearchSources {
 			return nil, rejectUnsupportedRequestField("include", raw)
 		}
 	}
 	return values, nil
 }
 
+const (
+	responsesIncludeEncryptedReasoning = "reasoning.encrypted_content"
+	responsesIncludeSearchSources      = "web_search_call.action.sources"
+)
+
 func decodeResponsesBaseRequest(wire responsesRequestWire, conversationID string) llmprotocol.Request {
 	request := llmprotocol.Request{
-		IncludeEncryptedReasoning: responsesRequestsEncryptedReasoning(wire.Include),
+		IncludeEncryptedReasoning: responsesIncludes(wire.Include, responsesIncludeEncryptedReasoning),
+		IncludeWebSearchSources:   responsesIncludes(wire.Include, responsesIncludeSearchSources),
 		Generation:                1, Model: wire.Model, Stream: wire.Stream, Metadata: wire.Metadata,
 		EndUserID: wire.User, PreviousResponseID: wire.PreviousResponseID, ConversationID: conversationID,
 		Truncation: wire.Truncation, PromptCacheKey: wire.PromptCacheKey,
@@ -437,7 +443,7 @@ func decodeResponsesTool(
 	if toolType == "namespace" {
 		return decodeResponsesNamespaceTool(body, request, policy, diagnostics)
 	}
-	if isResponsesWebSearchTool(toolType) {
+	if llmprotocol.IsResponsesWebSearchType(toolType) {
 		request.Tools = append(request.Tools, llmprotocol.Tool{
 			Kind: llmprotocol.ToolKindServer, Name: toolType, Raw: append(json.RawMessage(nil), body...),
 			RawFormat: llmprotocol.OpenAIResponsesV1,
@@ -448,16 +454,6 @@ func decodeResponsesTool(
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "Responses tool type "+strconv.Quote(toolType)+" is unsupported; only function, custom and image_generation tools enter the model protocol", nil)
 	}
 	return decodeResponsesFunctionTool(body, request, policy, diagnostics)
-}
-
-// isResponsesWebSearchTool names OpenAI's hosted web search tool, by each name
-// it has had.
-func isResponsesWebSearchTool(toolType string) bool {
-	switch toolType {
-	case "web_search", "web_search_2025_08_26", "web_search_preview", "web_search_preview_2025_03_11":
-		return true
-	}
-	return false
 }
 
 func decodeResponsesCustomTool(

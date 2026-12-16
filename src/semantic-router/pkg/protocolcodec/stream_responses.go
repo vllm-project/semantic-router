@@ -141,7 +141,7 @@ func (OpenAIResponsesCodec) NewDecoder(context llmprotocol.StreamContext, policy
 }
 
 func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
-	return &responsesStreamEncoder{
+	return newSearchTranslatingEncoder(&responsesStreamEncoder{
 		streamState:            streamState{context: context, policy: policy},
 		outputIndexes:          make(map[responsesOutputKey]int),
 		outputIDs:              make(map[responsesOutputKey]string),
@@ -162,7 +162,7 @@ func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy
 		completedOutput:        make(map[int]json.RawMessage),
 		imageProgressCompleted: make(map[responsesOutputKey]bool),
 		hostedItems:            make(map[responsesOutputKey]json.RawMessage),
-	}
+	}, llmprotocol.OpenAIResponsesV1)
 }
 
 type responsesEventWire struct {

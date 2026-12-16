@@ -206,31 +206,112 @@
     {
       "name": "web_search_20250305",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_server_tool"
-        }
+        "status": "ok",
+        "body": {
+          "include": [
+            "web_search_call.action.sources"
+          ],
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "Use the selected tool.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "max_output_tokens": 32,
+          "model": "routed-model",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "type": "web_search"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "tools.web_search",
+            "action": "approximated"
+          }
+        ]
       }
     },
     {
       "name": "web_search_20260209",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_server_tool"
-        }
+        "status": "ok",
+        "body": {
+          "include": [
+            "web_search_call.action.sources"
+          ],
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "Use the selected tool.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "max_output_tokens": 32,
+          "model": "routed-model",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "type": "web_search"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "tools.web_search",
+            "action": "approximated"
+          }
+        ]
       }
     },
     {
       "name": "web_search_20260318",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_server_tool"
-        }
+        "status": "ok",
+        "body": {
+          "include": [
+            "web_search_call.action.sources"
+          ],
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "Use the selected tool.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "max_output_tokens": 32,
+          "model": "routed-model",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "type": "web_search"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "tools.web_search",
+            "action": "approximated"
+          }
+        ]
       }
     }
   ]

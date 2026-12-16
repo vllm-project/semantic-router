@@ -366,6 +366,9 @@ type Request struct {
 	ReasoningSummary string
 	// IncludeEncryptedReasoning requests Responses encrypted continuation state.
 	IncludeEncryptedReasoning bool
+	// IncludeWebSearchSources asks a Responses provider for the sources each
+	// hosted web search consulted.
+	IncludeWebSearchSources bool
 	// ReasoningDisplay controls whether a provider returns summarized reasoning
 	// content or only its signed continuation token. It is distinct from whether
 	// reasoning itself is enabled.

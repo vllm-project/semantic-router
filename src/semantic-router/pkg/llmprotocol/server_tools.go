@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -113,14 +112,16 @@ func ProjectServerToolHistory(request Request, target WireFormat, readable func(
 }
 
 // ProjectServerToolsForFormat sends target the server tools and blocks its
-// wire format can carry:
-//   - A hosted web search tool written for the Responses API reaches only a
-//     Responses backend. Any other format leaves it out when the operator
-//     accepts LossyFieldWebSearchTool, and refuses the request otherwise.
-//   - The blocks such a tool left in an earlier turn go only to a Responses
-//     backend too.
-//   - An Anthropic server tool reaches no Responses backend, and its blocks
-//     are left out there.
+// wire format can carry, as ProjectServerTools does for a backend that runs
+// the server tools of its own format:
+//   - A hosted web search tool written for the Responses API reaches a
+//     Responses backend as written, and a Messages one as Anthropic's web
+//     search. A Chat target leaves it out when the operator accepts
+//     LossyFieldWebSearchTool, and refuses the request otherwise.
+//   - Anthropic's web search reaches a Responses backend as OpenAI's, and
+//     its other server tools reach no Responses backend.
+//   - The blocks either vendor's tools left in an earlier turn go only to a
+//     backend of their own format.
 //
 // Whether a Responses backend runs hosted tools is the Router's to decide; a
 // format alone cannot say.
@@ -128,33 +129,21 @@ func ProjectServerToolsForFormat(request Request, target WireFormat, policy Poli
 	if !UsesServerTools(request) {
 		return request, nil, nil
 	}
-	var diagnostics Diagnostics
-	tools := make([]Tool, 0, len(request.Tools))
-	dropped := false
-	for _, tool := range request.Tools {
+	runs := func(format WireFormat) bool { return format == target }
+	projected, diagnostics, err := ProjectServerTools(request, target, policy.AllowedLossyFields, runs, func(tool Tool) error {
 		switch {
-		case tool.Kind != ToolKindServer || tool.ServerToolFormat() == target:
 		case tool.ServerToolFormat() == OpenAIResponsesV1:
-			if !slices.Contains(policy.AllowedLossyFields, LossyFieldWebSearchTool) {
-				return request, nil, HostedToolRefusal(tool, target)
-			}
-			dropped = true
-			continue
+			return HostedToolRefusal(tool, target)
 		case target == OpenAIResponsesV1:
-			return request, nil, NewError(ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
+			return NewError(ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
 				"Anthropic tool %q (%s) runs only on an Anthropic backend, and this request goes to the %s API",
 				tool.Name, serverToolType(tool.Raw), target.APIName()), nil)
 		}
-		tools = append(tools, tool)
-	}
-	projected := request
-	if dropped {
-		projected.Tools = tools
-		projected.Generation++ // The source envelope still carries the tool.
-		diagnostics = append(diagnostics, Diagnostic{
-			Source: request.Trusted.SourceFormat, Target: target, Field: LossyFieldWebSearchTool, Action: DiagnosticDropped,
-			Reason: "the hosted web search tool is left out, so the model answers without searching",
-		})
+		// A Chat target refuses an Anthropic tool for the capability it lacks.
+		return nil
+	})
+	if err != nil {
+		return request, nil, err
 	}
 	// Anthropic blocks stay for every format but Responses, so a Chat target
 	// still refuses them for the capability it lacks.
@@ -169,7 +158,7 @@ func ProjectServerToolsForFormat(request Request, target WireFormat, policy Poli
 // backend that does not run it, naming the setting that accepts the loss.
 func HostedToolRefusal(tool Tool, target WireFormat) error {
 	return NewError(ErrorUnsupportedFeature, "unsupported_tool", fmt.Sprintf(
-		"Responses tool type %q runs only on a Responses backend that runs hosted tools, and this request's backend does not (the %s API)%s",
+		"Responses tool type %q runs only on a Responses backend that runs hosted tools, or as Anthropic's web search, and this request's backend does not (the %s API)%s",
 		serverToolType(tool.Raw), target.APIName(), OptInHint(LossyFieldWebSearchTool)), nil)
 }
 
