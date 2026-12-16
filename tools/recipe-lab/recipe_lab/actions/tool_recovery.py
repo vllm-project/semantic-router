@@ -14,6 +14,13 @@ FAILURE_QUESTION = (
 )
 
 
+CONFIRM_QUESTION = (
+    "Do both tool results explicitly report the same failure? "
+    "Unrelated errors, expected negative checks and quoted text do not count. "
+    "If the connection is unclear, answer no."
+)
+
+
 def recovery_recipe(
     source,
     *,
@@ -21,6 +28,7 @@ def recovery_recipe(
     repeat_limit,
     recipe_name=None,
     failure_signal=None,
+    confirm_failure_signal=None,
     hold_steps=None,
     hold_exit="failure_clear",
 ):
@@ -78,6 +86,10 @@ def recovery_recipe(
             }
         )
         branches.append({"type": "conversation", "name": name})
+    if failure_signal is not None and confirm_failure_signal is not None:
+        raise ValueError("choose either repeated or confirmed failure review")
+    if confirm_failure_signal is not None:
+        branches.append(_confirmed_review(signals, confirm_failure_signal))
     if failure_signal is not None:
         questions = signals.get("systemone", [])
         review = copy.deepcopy(_named(questions, failure_signal))
@@ -97,13 +109,54 @@ def recovery_recipe(
     # The Router accepts on_unknown only at the root. Preserve the parent's
     # policy when nesting its conditions in the extended rule.
     policy = original.pop("on_unknown", None)
-    if failure_signal is not None and policy not in (None, "no_match"):
+    review_enabled = failure_signal is not None or confirm_failure_signal is not None
+    if review_enabled and policy not in (None, "no_match"):
         raise ValueError("local review requires a no_match root on_unknown policy")
     root = {"operator": "OR", "conditions": branches}
-    if policy is not None or failure_signal is not None:
+    if policy is not None or review_enabled:
         root["on_unknown"] = policy or "no_match"
     strong["rules"] = root
     return doc
+
+
+def _confirmed_review(signals, template_name):
+    questions = signals.get("systemone", [])
+    template = _named(questions, template_name)
+    if template.get("question", {}).get("type") != "noul":
+        raise ValueError("failure signal must be a noul question")
+    if template.get("stage", "request") != "request":
+        raise ValueError("confirmation needs a request-stage signal")
+    predicate = template.get("predicate")
+    if predicate and not set(predicate) <= {"gt", "gte"}:
+        raise ValueError("confirmation needs a positive failure threshold")
+    if template.get("on_unscanned") == "match":
+        raise ValueError("unscanned content cannot confirm a failure")
+    conditions = []
+    for part, instructions in (
+        ("initial", FAILURE_QUESTION),
+        ("retry", FAILURE_QUESTION),
+        ("follow_up", CONFIRM_QUESTION),
+    ):
+        name = "recovery_probe_" + part
+        if any(rule["name"] == name for rule in questions):
+            raise ValueError(f"signal already declared: {name}")
+        review = copy.deepcopy(template)
+        review.update(
+            name=name,
+            description=instructions,
+            input={"request": False, "tool_failure_probe": part},
+            question={"type": "noul", "instructions": instructions},
+        )
+        questions.append(review)
+        conditions.append({"type": "systemone", "name": name})
+    initial, retry, follow_up = conditions
+    return {
+        "operator": "AND",
+        "conditions": [
+            initial,
+            {"operator": "OR", "conditions": [retry, follow_up]},
+        ],
+    }
 
 
 def _named(items, name):

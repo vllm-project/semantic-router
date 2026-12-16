@@ -76,8 +76,20 @@ legitimate polling. Choose the threshold for your own tools. A repeated
 failure of the same operation or an explicit deadline report also matches.
 The default enables neither a hold nor a budget block.
 
-Use `--failure-signal NAME` to clone a Noul deployment for a bounded local
-question. Existing questions keep their original inputs. Use `--hold-steps N`
+Choose at most one optional review mode. Both copy a Noul signal's deployment
+and threshold and leave the original questions intact.
+
+* `--failure-signal NAME` reviews an ambiguous result once the same operation
+  has returned it again.
+* `--confirm-failure-signal NAME` probes the first ambiguous report. Only an
+  affirmative initial answer **and** confirmation that the next result reports
+  the same problem can match this branch. The router reads just the new
+  result for an exact retry. Only a different operation needs a comparison
+  of the two results. An intervening ordinary observation expires
+  the first report. The original decision, timeout, repeat and failed-retry
+  branches remain independent.
+
+Use `--hold-steps N`
 only with an explicit session ID. Stateful windows require dispatch history.
 Recipe Lab reports their effect as unknown during stateless replay.
 

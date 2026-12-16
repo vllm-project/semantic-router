@@ -14,7 +14,12 @@ def main():
     parser.add_argument("--recipe")
     parser.add_argument("--strong-decision", required=True)
     parser.add_argument("--repeat-limit", type=int, required=True)
-    parser.add_argument(
+    review = parser.add_mutually_exclusive_group()
+    review.add_argument(
+        "--confirm-failure-signal",
+        help="Use this Noul deployment to review a first report and its follow-up",
+    )
+    review.add_argument(
         "--failure-signal", help="Clone this Noul signal for local review"
     )
     parser.add_argument(
@@ -30,6 +35,7 @@ def main():
         repeat_limit=args.repeat_limit,
         strong_decision=args.strong_decision,
         failure_signal=args.failure_signal,
+        confirm_failure_signal=args.confirm_failure_signal,
         hold_steps=args.hold_steps,
         hold_exit=args.hold_exit,
     )
