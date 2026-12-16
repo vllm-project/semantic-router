@@ -71,6 +71,7 @@ type (
 	LooperDiagnostics             = store.LooperDiagnostics
 	RouteDiagnostics              = store.RouteDiagnostics
 	ToolWindowDiagnostics         = store.ToolWindowDiagnostics
+	PassedOverCandidate           = store.PassedOverCandidate
 	DecisionRanking               = store.DecisionRanking
 	RoutingRecord                 = store.Record
 	ToolTrace                     = store.ToolTrace

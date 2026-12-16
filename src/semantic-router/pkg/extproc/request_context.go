@@ -90,6 +90,9 @@ type RequestContext struct {
 	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
 	// so llm_translation_lossy_total does not count them.
 	protectionReleaseWarnings llmprotocol.Diagnostics
+	// hostedToolPassOvers are the candidates selection passed over for one
+	// that runs the request's hosted tools, for x-vsr-warnings and Replay.
+	hostedToolPassOvers []hostedToolPassOver
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.

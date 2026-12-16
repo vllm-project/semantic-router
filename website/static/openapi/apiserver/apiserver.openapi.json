@@ -22720,6 +22720,29 @@
                               "original_model": {
                                 "type": "string"
                               },
+                              "passed_over": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "field": {
+                                      "type": "string"
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "reason": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "model",
+                                    "field",
+                                    "reason"
+                                  ]
+                                }
+                              },
                               "prepared_dispatch": {
                                 "nullable": true,
                                 "type": "object",
@@ -31103,6 +31126,29 @@
                         },
                         "original_model": {
                           "type": "string"
+                        },
+                        "passed_over": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "model",
+                              "field",
+                              "reason"
+                            ]
+                          }
                         },
                         "prepared_dispatch": {
                           "nullable": true,

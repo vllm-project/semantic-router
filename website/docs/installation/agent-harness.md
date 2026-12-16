@@ -697,15 +697,18 @@ describes. An `anthropic` backend receives those as sent.
 
 Claude Code's WebSearch runs as a request of its own that declares
 Anthropic's server tool `web_search_20250305`. The Router carries it to a model
-whose backend is `anthropic` or `anthropic-compatible`, so the decision that
-request matches must name one; see
-[Anthropic server tools](protocol-compatibility#anthropic-server-tools). A
-decision that sends it to another backend, such as an `openai` or a `vllm`
-one, gets a 400 before any call, and Claude Code 2.1.325 reports it as the
-search's error:
+whose backend is `anthropic` or `anthropic-compatible`, or, as OpenAI's hosted
+web search, to a Responses model that runs it: one of the `openai` provider,
+or whose `capabilities` list `server_tools`. Of the decision that request
+matches, the first such model in order answers, past any that cannot search;
+see [Hosted tools go to a model that runs them](protocol-compatibility#hosted-tools-go-to-a-model-that-runs-them)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
+A decision with no such model gets a 400 before any call, even with
+`tools.web_search` accepted, since the search is the call's only tool, and
+Claude Code 2.1.325 reports it as the search's error:
 
 ```text
-API Error: 400 Anthropic tool "web_search" (web_search_20250305) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1
+API Error: 400 no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up
 ```
 
 When no model the entrypoint reaches has such a backend, every search would
@@ -911,8 +914,16 @@ wire_api = "responses"
 requires_openai_auth = true
 ```
 
-Keep `web_search = "disabled"` in the profile: the Router takes function tools
-only. `vllm-sr connect codex --config <your config>` writes this profile for
+Keep `web_search = "disabled"` in the profile unless the models Codex reaches
+run web search: a Responses backend of the `openai` provider, a model whose
+`capabilities` list `server_tools`, or a Messages backend of the `anthropic`
+or `anthropic-compatible` provider, which receives it as Anthropic's web
+search. Codex's web search then works through the Router. A backend that runs
+neither refuses the tool, unless the Router configuration lists
+`tools.web_search` in `allow_lossy_translation`, which sends each call there
+without it (see
+[OpenAI hosted web search](protocol-compatibility#openai-hosted-web-search)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors)). `vllm-sr connect codex --config <your config>` writes this profile for
 such a configuration, with `requires_openai_auth` and without a key variable,
 and does not probe the gateway, which answers only on Codex's own login. Each
 `connect` command stops before writing anything when the caller backends of the

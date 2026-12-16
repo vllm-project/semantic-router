@@ -130,7 +130,8 @@ func responseWarnings(ctx *RequestContext) string {
 	// a refusal never changes which of them fit. At least len-1 keeps the
 	// bound with several refusals.
 	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
-	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...), fallbackWarnings(ctx), diagnostics, reserve)
+	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...),
+		append(passedOverWarnings(ctx), fallbackWarnings(ctx)...), diagnostics, reserve)
 	translated := min(included, len(ctx.ProtocolDiagnostics))
 	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])

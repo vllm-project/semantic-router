@@ -491,6 +491,35 @@ that:
 - **Capable models are unaffected.** A model that declares `file_input`, or
   declares no capabilities, still receives the file.
 
+### How many tools a request may declare
+
+A request may declare up to 512 tools by default. One that declares more is
+refused before routing with HTTP 400, code `tools_limit`, and a message that
+names the count and the limit, such as `tool limit exceeded: the request
+declares 600 tools, and the Router accepts at most 512`.
+
+- **The Router's limit.** `global.router.max_tools_per_request` sets it, up to
+  4096. The default is the fewest tools a major provider takes: Gemini on
+  Vertex AI takes at most 512 function declarations, while OpenAI's and
+  Anthropic's APIs take more.
+- **A model's limit.** `providers.models[].max_tools` declares the most tools
+  that model's backends accept, such as `512` for a Gemini model when the
+  Router admits more. Auto routing passes the model over for a request that
+  declares more and picks a decision candidate that takes them. When no
+  candidate does, or the request names the model, the client gets the same
+  400 with the model's limit, such as `tool limit exceeded: the request
+  declares 600 tools, and model "gemini-flash" accepts at most 512`.
+
+```yaml
+global:
+  router:
+    max_tools_per_request: 1024
+providers:
+  models:
+    - name: gemini-flash
+      max_tools: 512
+```
+
 ### Deferred tool loading
 
 `tools[].defer_loading` asks the provider's tool search to load a tool on
@@ -544,9 +573,12 @@ as ordinary `tool_use` blocks:
   counts.
 - **Toward any other backend.** A Chat Completions or Responses backend, or a
   Messages backend with another provider, such as `vllm`, cannot run the
-  tool. A request that declares one is refused before it is sent, with HTTP
-  400 and the code `unsupported_server_tool`, for example `Anthropic tool
-  "web_search" (web_search_20250305) runs only on an Anthropic backend, and
+  tool. The exception is web search, which a Responses backend that runs
+  OpenAI's receives as that tool (see
+  [Web search across vendors](#web-search-across-vendors)). A request that
+  declares any other server tool is refused before it is sent, with HTTP 400
+  and the code `unsupported_server_tool`, for example `Anthropic tool
+  "web_fetch" (web_fetch_20250910) runs only on an Anthropic backend, and
   model "qwen-chat" is served by provider vllm over openai.chat.v1`. Selection
   and fallback pass over such a model when the decision has one that runs the
   tool, and a decision with none returns the refusal. Router Replay records it
@@ -566,6 +598,105 @@ as ordinary `tool_use` blocks:
 
 The request field `container`, which picks up a code execution container
 again, stays unsupported, so each request starts in a new one.
+
+### OpenAI hosted web search
+
+Codex declares OpenAI's hosted `web_search` tool (`web_search_preview` in
+older clients) on every Responses call, unless its `web_search` setting is
+`disabled`. The tool runs on OpenAI's side:
+
+- **Toward a backend that runs it.** That's a Responses backend whose
+  `provider` is `openai`, or whose model lists `server_tools` in its
+  `capabilities`, as a gateway in front of OpenAI's models can. It receives
+  the tool as the client sent it. Its `web_search_call` items, with each
+  search's query, reach the client as the backend wrote them, buffered or
+  streamed: the item's added and done events and its
+  `response.web_search_call.in_progress`, `searching` and `completed`
+  progress, in OpenAI's order. The answer's `url_citation` annotations come
+  with it. The `web_search_call` items a client sends back in later turns
+  reach such a backend too, and a response kept for `previous_response_id`
+  keeps them.
+- **Toward a Messages backend of an Anthropic provider.** It receives the
+  tool as Anthropic's web search (see
+  [Web search across vendors](#web-search-across-vendors)).
+- **Toward any other backend.** Selection and fallback pass over it for a
+  model of the decision that runs the tool (see
+  [Hosted tools go to a model that runs them](#hosted-tools-go-to-a-model-that-runs-them)).
+  When the decision has none, the request is refused before it is sent, with
+  HTTP 400 and the code `unsupported_tool`, which names the decision and the
+  setting below.
+
+Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps a
+client working on a decision whose models run neither vendor's web search,
+such as a Gemini model on Chat Completions. The setting covers Anthropic's
+web search too:
+
+- **Without the tool.** The request reaches that model without the web
+  search tool, and without the searches of earlier turns, so the model
+  answers without searching. Its other tools stay.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `tools.web_search`.
+- **Never for a search call.** A request whose only tool is the web search,
+  as Claude Code's WebSearch call is, is still refused: an answer without the
+  search would be made up. So is a `tool_choice` that forces web search.
+
+### Hosted tools go to a model that runs them
+
+A request that carries a hosted tool, such as the web search Codex declares
+on every call or Claude Code's WebSearch call, goes to a model of its
+decision that runs the tool, as written or as the other vendor's web search:
+
+- **Capable first.** Selection and fallback consider only the decision's
+  candidates that run every hosted tool the request carries, in the
+  decision's order, whenever at least one does. A model that would leave a
+  tool out answers only when none of them can, and only with the loss
+  accepted. A request without hosted tools routes as before.
+- **Reported.** `x-vsr-warnings` names each candidate passed over, for
+  example `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search), which claude-haiku-5-5 runs"`,
+  and the Replay record lists them in `route_diagnostics.passed_over`. No
+  model is called for a candidate passed over, so it counts as no failure for
+  its backend's circuit breaker or the session's failover.
+- **A search call.** A request made for the tool, whose only tool it is, or
+  whose `tool_choice` forces it, is never sent without it. When no model of
+  the decision runs it, the request is refused with HTTP 400 and the code
+  `unsupported_server_tool` or `unsupported_tool`, for example `no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up`.
+
+### Web search across vendors
+
+A client's web search reaches a backend that runs the other vendor's as that
+vendor's tool, so Codex and Claude Code both search on GPT and Claude models.
+`x-vsr-warnings` reports an `approximated` diagnostic for `tools.web_search`:
+
+- **Codex on Claude.** A Messages backend whose `provider` is `anthropic` or
+  `anthropic-compatible` receives OpenAI's `web_search` as Anthropic's
+  `web_search_20250305`, keeping `filters.allowed_domains` and
+  `user_location`. Anthropic's tool has no `search_context_size` or
+  `external_web_access`, so they're left out. Claude's `server_tool_use` and
+  `web_search_tool_result` blocks reach the client as one `web_search_call`
+  item, with the query and each result's URL as its `sources`, buffered or
+  with each of OpenAI's events, streamed. Claude's citations become
+  `url_citation` annotations spanning the text they cite.
+- **Claude Code on GPT.** A Responses backend that runs OpenAI's hosted web
+  search receives `web_search_20250305` as OpenAI's `web_search`, keeping
+  `allowed_domains` and `user_location`, and is asked for each search's
+  sources. OpenAI's tool has no `max_uses` or `blocked_domains`, so they're
+  left out. Each `web_search_call` reaches the client as a `server_tool_use`
+  block with its query and a `web_search_tool_result` that lists each
+  source. A buffered reply titles a source by the citation of it; a stream
+  has no citations yet when the result is written, so it titles a source by
+  its URL. The answer's `url_citation` annotations become
+  `web_search_result_location` citations quoting the text they span, with
+  an empty `encrypted_index`: only Anthropic can index its own results.
+- **History.** Each vendor's backend can take only its own searches.
+  OpenAI doesn't know the other's calls, and Anthropic needs results it
+  encrypted. So a later turn sends a backend only the searches it ran. A
+  translated search a client sends back reaches no backend, and a Messages
+  backend gets earlier turns' text without its URL citations.
+  `x-vsr-warnings` reports each as a `dropped` diagnostic.
+
+A failed search fails in the other vendor's form too. Anthropic's other
+server tools, such as `web_fetch`, have no OpenAI counterpart and stay
+refused on a Responses backend.
 
 ### Optional sampling controls
 
@@ -1077,8 +1208,10 @@ tools or error translation.
   for deferred tool loading, all described above,
   `reasoning.signature` for signed thinking in a response or in a Messages
   request's history (see signed reasoning above), `store` (see stored
-  completions above), and `reasoning_budget_tokens` (see Chat reasoning budgets
-  above). Every other lossy translation still fails closed.
+  completions above), `reasoning_budget_tokens` (see Chat reasoning budgets
+  above), and `tools.web_search` for OpenAI's hosted web search tool (see
+  OpenAI hosted web search above). Every other lossy translation still fails
+  closed.
   An entrypoint's own `allow_lossy_translation` replaces the global list for
   the requests that name it, and `[]` accepts no loss; see
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
