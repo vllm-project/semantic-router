@@ -31,6 +31,7 @@ describe('harness logos', () => {
       ['codex', 'Codex'],
       ['opencode', 'OpenCode'],
       ['deepseek_harness', 'DeepSeek Harness'],
+      ['antigravity', 'Antigravity'],
     ]) {
       const html = render(<HarnessLogo harness={harness} />)
       expect(html).toContain(`aria-label="${label}"`)

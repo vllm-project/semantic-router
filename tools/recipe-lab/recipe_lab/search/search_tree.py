@@ -9,17 +9,46 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 from recipe_lab.actions import semantic_space
+from recipe_lab.actions.window_action import space_mapping, window_bounds
 from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
-from recipe_lab.planning.planning_space import build_space
-from recipe_lab.search import control_map, exposure
+from recipe_lab.planning.planning_space import build_space, native_edits
+from recipe_lab.search import control_map, exposure, legacy_comparisons
+from recipe_lab.search.allocator import MECHANISMS
 
 SCHEMA = "recipe-lab-search-tree-v1"
 FAMILIES = control_map.FAMILIES
 # Design A1: an elapsed-only advance is worth at most one unit at this fraction.
 REWARD_THETA = 0.10
+EXTERNAL_UNMATCHED = (
+    "study parent is outside the evidence bundle",
+    "comparison baseline is outside the evidence bundle",
+)
+
+
+def local_studies(tree):
+    """Studies that belong to this root: its classes and its ancestry path.
+
+    A study whose baseline is outside the root's ancestry measures another
+    branch, so it is reported as unmatched and never feeds the mode history.
+    """
+    rows = [
+        study
+        for family in tree["root"]["families"]
+        for item in family["classes"]
+        for study in item["trials"]
+    ]
+    rows.extend(
+        study
+        for study in tree["root"].get("unmatched_studies") or []
+        if study.get("unmatched_reason") not in EXTERNAL_UNMATCHED
+    )
+    for entry in tree["root"].get("ancestry") or []:
+        rows.extend(entry.get("studies") or [])
+    return rows
 
 
 def _loop():
@@ -51,19 +80,54 @@ def _semantic_direction(site, after, strong, fast):
     return "ambiguous"
 
 
-def _window_bounds(inventory, class_id):
-    parts = class_id.split(":")
-    if len(parts) != 3 or parts[0] != "window":  # noqa: PLR2004
-        return None
-    _, lower, upper = parts
-    after = None if upper == "open" else float(upper)
-    for item in (
+def _window_targets(inventory):
+    return (
         inventory["families"]["trigger"]["tool_result_window_upper"].get("targets")
         or []
-    ):
-        if _number(item["current_lower"]) == lower:
-            return (item.get("current_upper"), after)
-    return None
+    )
+
+
+def _window_class(target, lower, upper, targets):
+    """Name a window class; qualify it only when the lower bound is shared."""
+    bound = "open" if upper is None else _number(upper)
+    prefix = f"window:{_number(lower)}"
+    shared = sum(1 for item in targets if item.get("current_lower") == lower) > 1
+    fields = (
+        target.get("decision"),
+        target.get("lower_signal"),
+        target.get("upper_signal"),
+    )
+    if shared and all(isinstance(field, str) and field for field in fields):
+        prefix = (
+            "window:"
+            + ":".join(quote(field, safe="") for field in fields)
+            + f":{_number(lower)}"
+        )
+    return f"{prefix}:{bound}"
+
+
+def _window_bounds(inventory, class_id):
+    parts = class_id.split(":")
+    targets = _window_targets(inventory)
+    if len(parts) == 3 and parts[0] == "window":  # noqa: PLR2004
+        lower = parts[1]
+        sites = [item for item in targets if _number(item["current_lower"]) == lower]
+    elif len(parts) == 6 and parts[0] == "window":  # noqa: PLR2004
+        lower = parts[4]
+        sites = [
+            item
+            for item in targets
+            if item.get("decision") == parts[1]
+            and item.get("lower_signal") == parts[2]
+            and item.get("upper_signal") == parts[3]
+            and _number(item["current_lower"]) == lower
+        ]
+    else:
+        return None
+    if len(sites) != 1:
+        return None
+    after = None if parts[-1] == "open" else float(parts[-1])
+    return sites[0].get("current_upper"), after
 
 
 def _class_direction(family, class_id, inventory, control, strong, fast):
@@ -76,6 +140,11 @@ def _class_direction(family, class_id, inventory, control, strong, fast):
     if family == "trigger":
         return _direction(
             control, [], strong, fast, bounds=_window_bounds(inventory, class_id)
+        )
+    if family == "condition":
+        decision = class_id.split(":", 2)[1]
+        return _direction(
+            control, _lane(inventory, decision).get("models") or [], strong, fast
         )
     if family == "semantic":
         parts = class_id.split(":")
@@ -103,7 +172,13 @@ def _class_direction(family, class_id, inventory, control, strong, fast):
 
 def _representative(family, class_id, action):
     if family == "trigger":
-        return action.get("after_upper")
+        upper = action.get("after_upper")
+        if upper is not None:
+            return upper
+        parts = class_id.split(":")
+        if len(parts) in (3, 6) and parts[0] == "window":
+            return None if parts[-1] == "open" else int(parts[-1])
+        return None
     if family == "priority":
         try:
             return int(class_id.rsplit(":", 1)[1])
@@ -119,7 +194,7 @@ def _representative(family, class_id, action):
     return (action.get("predicate") or {}).get("after")
 
 
-def _space_target(path, card, action):
+def _space_target(path, card, action, doc=None, inventory=None):
     """Recover a native-edit class from the card's pinned edit space."""
     candidate = (action or {}).get("candidate")
     name = card.get("space")
@@ -127,7 +202,7 @@ def _space_target(path, card, action):
         return None, None
     try:
         raw = (path.parent / name).read_bytes()
-        space = json.loads(raw)
+        space = space_mapping(raw)
     except (OSError, ValueError):
         return None, None
     prefix = f"edit-{digest(raw)[:12]}-"
@@ -152,6 +227,34 @@ def _space_target(path, card, action):
                 "semantic",
                 f"semantic:{space['signal']}:direct_predicate:"
                 f"{_number(float(value))}",
+            )
+        if kind == "toggle_conversation_condition":
+            return (
+                "condition",
+                f"condition:{space['decision']}:{space['condition']['signal']}:negated",
+            )
+        if kind == "tool_result_window_upper":
+            lower = action.get("lower")
+            if not isinstance(lower, int) or isinstance(lower, bool):
+                if doc is None:
+                    return None, None
+                lower, _ = window_bounds(doc, space)
+            upper = int(value)
+            if inventory is None:
+                return "trigger", f"window:{_number(lower)}:{_number(upper)}"
+            targets = _window_targets(inventory)
+            return (
+                "trigger",
+                _window_class(
+                    {
+                        "decision": space.get("decision"),
+                        "lower_signal": space.get("lower_signal"),
+                        "upper_signal": space.get("upper_signal"),
+                    },
+                    lower,
+                    upper,
+                    targets,
+                ),
             )
     except (KeyError, TypeError, ValueError):
         return None, None
@@ -205,6 +308,10 @@ def _class(payload):
         "direction": payload["direction"],
         "editable": payload["editable"],
         "source": payload["source"],
+        "parent": bool(payload.get("parent")),
+        "aliases": [payload["class_id"]],
+        "merged_from": [],
+        "untried": False,
         "changed_requests": None,
         "exposure_seconds": None,
         "magnitude": None,
@@ -217,6 +324,165 @@ def _class(payload):
         "reward_mean": None,
         "reward_max": None,
     }
+
+
+def _representative_key(node):
+    """Order a class by its representative, falling back to the class id."""
+    value = node.get("representative")
+    if isinstance(value, bool):
+        return (1, 0.0, node["class_id"])
+    if isinstance(value, (int, float)):
+        return (0, float(value), node["class_id"])
+    return (1, 0.0, node["class_id"])
+
+
+def _merge_classes(classes, by_id, families):
+    """Collapse same-signature classes inside one family.
+
+    A signature is the set of requests the edit re-routes. Two values with the
+    same signature are one behavior class; keeping them apart dilutes N/Q and
+    duplicates Pareto points. Merging only happens when a packet observed the
+    signature, because without it two values cannot be proven equivalent.
+    """
+    grouped = {}
+    for node in list(classes):
+        if node.get("unknown_routes") or node.get("unknown_conditions"):
+            # A recorded request could still tell these classes apart once the
+            # missing evidence arrives, so never collapse them now.
+            continue
+        signature = node.get("signature")
+        if not isinstance(signature, list) or not signature:
+            continue
+        grouped.setdefault((node["family"], tuple(signature)), []).append(node)
+    for nodes in grouped.values():
+        if len(nodes) == 1:
+            continue
+        canonical = min(
+            nodes,
+            key=(
+                _representative_key
+                if nodes[0].get("ordered")
+                else lambda node: (2, 0.0, node["class_id"])
+            ),
+        )
+        aliases = sorted(node["class_id"] for node in nodes)
+        canonical["aliases"] = aliases
+        canonical["merged_from"] = sorted(
+            node["class_id"] for node in nodes if node is not canonical
+        )
+        canonical["changed_requests"] = len(nodes[0]["signature"])
+        canonical["exposure_seconds"] = max(
+            node.get("exposure_seconds") or 0 for node in nodes
+        )
+        canonical["magnitude"] = canonical["exposure_seconds"]
+        if any("partial" in node for node in nodes):
+            canonical["partial"] = any(node["partial"] for node in nodes)
+        canonical["editable"] = any(node["editable"] for node in nodes)
+        canonical["trials"] = sorted(
+            (study for node in nodes for study in node["trials"]),
+            key=lambda study: study.get("order", 0),
+        )
+        canonical["untried"] = not canonical["trials"]
+        directions = [
+            node.get("directions") for node in nodes if node.get("directions")
+        ]
+        canonical["directions"] = (
+            directions[0]
+            if directions and all(item == directions[0] for item in directions)
+            else {"toward_fast": 0, "toward_strong": 0, "other": 0}
+        )
+        mechanisms = {}
+        for node in nodes:
+            for name, count in (node.get("mechanisms") or {}).items():
+                mechanisms[name] = mechanisms.get(name, 0) + count
+        canonical["mechanisms"] = dict(sorted(mechanisms.items()))
+        for node in nodes:
+            if node is canonical:
+                continue
+            classes.remove(node)
+            by_id.pop(node["class_id"], None)
+        by_id[canonical["class_id"]] = canonical
+    for family in families:
+        family["classes"] = [
+            node["class_id"] for node in classes if node["family"] == family["family"]
+        ]
+
+
+def _edit_space_classes(
+    doc, spaces, parent, strong, fast, controls, inventory, by_id, classes, families
+):
+    """Add the untried classes a pinned window edit space declares."""
+    trigger = next(family for family in families if family["family"] == "trigger")
+    condition_family = next(
+        family for family in families if family["family"] == "condition"
+    )
+    trigger_control = next(
+        row for row in controls["families"] if row["name"] == "trigger"
+    )
+    condition_control = next(
+        row for row in controls["families"] if row["name"] == "condition"
+    )
+    for raw_space in spaces:
+        payload = (
+            raw_space if isinstance(raw_space, bytes) else Path(raw_space).read_bytes()
+        )
+        for candidate, _ in native_edits(
+            doc,
+            payload,
+            base_sha=parent["config_sha256"],
+            public_model=parent["public_model"],
+            strong=strong,
+            fast=fast,
+        ):
+            edit = candidate.get("edit") or {}
+            if edit.get("action") == "tool_result_window_upper":
+                lower, upper = edit.get("lower"), edit.get("after_upper")
+                class_id = _window_class(edit, lower, upper, _window_targets(inventory))
+                if class_id in by_id:
+                    continue
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": "trigger",
+                        "representative": upper,
+                        "ordered": trigger_control["ordered"],
+                        "direction": _direction(
+                            trigger_control,
+                            [],
+                            strong,
+                            fast,
+                            bounds=(edit.get("before_upper"), upper),
+                        ),
+                        "editable": True,
+                        "source": "declared_edit_space",
+                    }
+                )
+                classes.append(node)
+                by_id[class_id] = node
+                trigger["classes"].append(class_id)
+            elif edit.get("action") == "toggle_conversation_condition":
+                class_id = f"condition:{edit['decision']}:{edit['signal']}:negated"
+                if class_id in by_id:
+                    continue
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": "condition",
+                        "representative": "present" if edit["after"] else "absent",
+                        "ordered": condition_control["ordered"],
+                        "direction": _direction(
+                            condition_control,
+                            _lane(inventory, edit["decision"]).get("models") or [],
+                            strong,
+                            fast,
+                        ),
+                        "editable": True,
+                        "source": "declared_edit_space",
+                    }
+                )
+                classes.append(node)
+                by_id[class_id] = node
+                condition_family["classes"].append(class_id)
 
 
 def _inventory_classes(inventory, strong, fast, controls):
@@ -270,17 +536,18 @@ def _inventory_classes(inventory, strong, fast, controls):
             )
         )
     window = inventory["families"]["trigger"]["tool_result_window_upper"]
-    for item in window.get("targets") or []:
+    window_targets = window.get("targets") or []
+    for item in window_targets:
         lower, upper = item["current_lower"], item["current_upper"]
         trigger.append(
             make(
                 "trigger",
-                class_id=f"window:{_number(lower)}:"
-                + ("open" if upper is None else _number(upper)),
+                class_id=_window_class(item, lower, upper, window_targets),
                 representative=upper,
                 direction="ambiguous",
                 editable=item["editable"],
                 source=item.get("decision", "decision.rules"),
+                parent=True,
             )
         )
     add("trigger", trigger)
@@ -383,6 +650,7 @@ def _inventory_classes(inventory, strong, fast, controls):
             entry["reason"] = item.get("reason")
             excluded.append(entry)
     add("semantic", semantic)
+    add("condition", [])
 
     family_list = []
     for name in FAMILIES:
@@ -405,21 +673,53 @@ def _study_predicate(action):
     if isinstance(predicate, dict):
         return predicate
     if isinstance(action, dict) and {"lower", "after_upper"} <= set(action):
-        return {
+        result = {
             "feature": "tool_results",
             "lower": action["lower"],
             "upper": action["after_upper"],
         }
+        if isinstance(action.get("decision"), str):
+            result["decision"] = action["decision"]
+        if isinstance(action.get("upper_signal"), str):
+            result["signal"] = action["upper_signal"]
+        return result
     return {}
 
 
-def _locate(predicate):
+def _locate(predicate, inventory=None):
     feature = predicate.get("feature")
     if feature == "tool_results":
         lower, upper = predicate.get("lower"), predicate.get("upper")
+        if inventory is None:
+            return (
+                "trigger",
+                f"window:{_number(lower)}:"
+                + ("open" if upper is None else _number(upper)),
+            )
+        targets = _window_targets(inventory)
+        sites = [item for item in targets if item.get("current_lower") == lower]
+        if len(sites) == 1:
+            return "trigger", _window_class(sites[0], lower, upper, targets)
+        site = next(
+            (
+                item
+                for item in sites
+                if item.get("decision") == predicate.get("decision")
+                and item.get("upper_signal") == predicate.get("signal")
+            ),
+            None,
+        )
+        if site is not None:
+            return "trigger", _window_class(site, lower, upper, targets)
+        # Without a unique site the legacy bound still names the edit.
         return (
             "trigger",
             f"window:{_number(lower)}:" + ("open" if upper is None else _number(upper)),
+        )
+    if feature == "conversation_condition":
+        return (
+            "condition",
+            f"condition:{predicate.get('decision')}:{predicate.get('signal')}:negated",
         )
     if feature == "semantic_depth":
         shape = "ordered_fallback" if "bindings" in predicate else "direct_predicate"
@@ -517,6 +817,12 @@ def _study(summary, card):
     status = summary["decision"]
     counted = status in ("advance", "revise", "drop")
     cost = summary.get("cost") or {}
+    guard = (summary.get("by_task") or {}).get(summary.get("guard_task") or "", {})
+    attempts = guard.get("attempts") or []
+    baseline = next((item for item in attempts if item.get("role") == "baseline"), {})
+    candidate = next((item for item in attempts if item.get("role") == "candidate"), {})
+    guard_regressed = bool(baseline.get("strict")) and not bool(candidate.get("strict"))
+    mechanism = card.get("mechanism")
     return {
         "study": summary["study"],
         "card_sha256": summary["card_sha256"],
@@ -527,6 +833,8 @@ def _study(summary, card):
         "reward": None,
         "guard_task": summary["guard_task"],
         "target_task": summary["target_task"],
+        "guard_regressed": guard_regressed,
+        "mechanism": mechanism if mechanism in MECHANISMS else None,
         "candidate_sha256": summary["candidate_sha256"],
         "reflection": {
             "predicted_change": summary["prediction"],
@@ -642,7 +950,7 @@ def _ancestry(ledger, parent, fast):
     return list(reversed(chain))
 
 
-def _exposure_class(entry):
+def _exposure_class(entry, inventory=None):
     name = entry["family"]
     if name == "decision_priority":
         return f"priority:{entry['decision']}:{_number(entry['class'])}"
@@ -654,15 +962,96 @@ def _exposure_class(entry):
         return (
             f"semantic:{entry['signal']}:direct_predicate:" f"{_number(entry['class'])}"
         )
+    if name == "tool_result_window_upper":
+        targets = _window_targets(inventory or {})
+        site = next(
+            (
+                item
+                for item in targets
+                if item.get("decision") == entry.get("decision")
+                and item.get("upper_signal") == entry.get("signal")
+                and item.get("current_lower") == entry["lower"]
+            ),
+            None,
+        )
+        if site is not None:
+            return _window_class(site, entry["lower"], entry["class"], targets)
+        return f"window:{_number(entry['lower'])}:{_number(entry['class'])}"
+    if name == "conversation_condition":
+        return f"condition:{entry['decision']}:{entry['signal']}:negated"
     return f"first_tool:{entry['decision']}:{entry['class']}"
 
 
-def build(ledger, parent_id, *, fast, cards=(), signal_evidence=None, headroom=None):
+def _attach_legacy(
+    legacy,
+    parent_id,
+    ancestry_by_id,
+    by_id,
+    classes,
+    families,
+    inventory,
+    controls,
+    strong,
+    fast,
+    unmatched,
+):
+    """Attach read-only legacy studies to the tree's classes.
+
+    Each study keeps the ledger order recorded by the comparison row, so old
+    results cannot look newer than scheduled studies completed later.
+    """
+    for study in legacy:
+        family, class_id = study["family"], study["class_id"]
+        if study["parent"] in ancestry_by_id:
+            ancestry_by_id[study["parent"]]["studies"].append(study)
+            continue
+        if study["parent"] != parent_id:
+            study["unmatched_reason"] = (
+                "comparison baseline is outside the evidence bundle"
+            )
+            unmatched.append(study)
+            continue
+        node = by_id.get(class_id)
+        if node is None:
+            control = next(row for row in controls["families"] if row["name"] == family)
+            node = _class(
+                {
+                    "class_id": class_id,
+                    "family": family,
+                    "representative": _representative(family, class_id, {}),
+                    "ordered": control["ordered"],
+                    "direction": _class_direction(
+                        family, class_id, inventory, control, strong, fast
+                    ),
+                    "editable": True,
+                    "source": "legacy-comparison",
+                }
+            )
+            classes.append(node)
+            by_id[class_id] = node
+            next(item for item in families if item["family"] == family)[
+                "classes"
+            ].append(class_id)
+        node["trials"].append(study)
+
+
+def build(
+    ledger,
+    parent_id,
+    *,
+    fast,
+    cards=(),
+    signal_evidence=None,
+    headroom=None,
+    edit_spaces=(),
+    legacy=False,
+):
     """Project the evidence bundle into one deterministic search tree."""
     loop = _loop()
     parent = ledger.measure(parent_id)
     check(parent["split"] == "dev", "search trees require a development parent")
-    loop.verify(parent)
+    loop.verify_evidence(parent)
+    parent_warnings = [str(error) for error in loop.history_warnings(parent)]
     paths = [Path(path) for path in cards]
     loop.check_visible([parent], loop.released_assignments(ledger, paths))
     controls, control_sha = control_map.load()
@@ -685,18 +1074,38 @@ def build(ledger, parent_id, *, fast, cards=(), signal_evidence=None, headroom=N
     ancestry = _ancestry(ledger, parent, fast)
     ancestry_by_id = {entry["record_id"]: entry for entry in ancestry}
     studies, unmatched = [], []
-    order = 0
+    ledger_order = {}
 
-    for path in paths:
+    for index, path in enumerate(paths):
         summary = decision_summary.summarize(ledger, path)
         check(summary["complete"], f"incomplete schedule card: {path}")
         card = json.loads(path.read_bytes())
         study = _study(summary, card)
-        study["order"] = order
-        order += 1
-        family, class_id = _locate(_study_predicate(summary.get("action") or {}))
+        measurements = {
+            attempt["measurement"]
+            for stats in (summary.get("by_task") or {}).values()
+            for attempt in stats.get("attempts") or []
+            if attempt.get("measurement")
+        }
+        if measurements and not ledger_order:
+            ledger_order = {row["record_id"]: i for i, row in enumerate(ledger.rows())}
+        if measurements:
+            check(
+                measurements <= set(ledger_order),
+                "scheduled measurements are absent from the ledger",
+            )
+            study["order"] = max(ledger_order[ref] for ref in measurements)
+            study["order_source"] = "ledger_measurement"
+        else:
+            study["order"] = index
+            study["order_source"] = "inferred_card_order"
+        family, class_id = _locate(
+            _study_predicate(summary.get("action") or {}), inventory
+        )
         if family is None:
-            family, class_id = _space_target(path, card, summary.get("action") or {})
+            family, class_id = _space_target(
+                path, card, summary.get("action") or {}, doc, inventory
+            )
         study["family"] = family
         study["class_id"] = class_id
         if summary["parent"] in ancestry_by_id:
@@ -746,6 +1155,37 @@ def build(ledger, parent_id, *, fast, cards=(), signal_evidence=None, headroom=N
         node["trials"].append(study)
         studies.append(study)
 
+    _edit_space_classes(
+        doc,
+        edit_spaces,
+        parent,
+        strong,
+        fast,
+        controls,
+        inventory,
+        by_id,
+        classes,
+        families,
+    )
+    legacy_report = None
+    if legacy:
+        legacy_studies, legacy_report = legacy_comparisons.normalize(ledger, parent_id)
+        _attach_legacy(
+            legacy_studies,
+            parent_id,
+            ancestry_by_id,
+            by_id,
+            classes,
+            families,
+            inventory,
+            controls,
+            strong,
+            fast,
+            unmatched,
+        )
+    for node in classes:
+        node["untried"] = not node["trials"]
+
     if signal_evidence is not None:
         result = exposure.annotate(
             doc,
@@ -755,9 +1195,10 @@ def build(ledger, parent_id, *, fast, cards=(), signal_evidence=None, headroom=N
             strong=strong,
             fast=fast,
             base_sha=parent["config_sha256"],
+            edit_spaces=edit_spaces,
         )
         for entry in result["entries"]:
-            node = by_id.get(_exposure_class(entry))
+            node = by_id.get(_exposure_class(entry, inventory))
             if node is None:
                 continue
             for key in (
@@ -784,6 +1225,8 @@ def build(ledger, parent_id, *, fast, cards=(), signal_evidence=None, headroom=N
         }
     else:
         packet_sha, exposure_summary = None, None
+
+    _merge_classes(classes, by_id, families)
 
     for node in classes:
         _aggregate(node)
@@ -827,6 +1270,8 @@ def build(ledger, parent_id, *, fast, cards=(), signal_evidence=None, headroom=N
         "strong": strong,
         "fast": fast,
         "recipe": parent["recipe"],
+        "verification": "warning" if parent_warnings else "ok",
+        "warnings": parent_warnings,
         "stats": _stats(studies),
         "ancestry": ancestry,
         "families": sorted(families, key=lambda item: FAMILIES.index(item["family"])),
@@ -852,6 +1297,7 @@ def build(ledger, parent_id, *, fast, cards=(), signal_evidence=None, headroom=N
                 digest(Path(headroom).read_bytes()) if headroom is not None else None
             ),
             "exposure": exposure_summary,
+            "legacy_comparisons": legacy_report,
         },
         "control_map": control_report,
         "root": root,
