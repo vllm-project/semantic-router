@@ -275,10 +275,11 @@ def wait(port: int, timeout: float, log: Path) -> int:
 
 
 def unit_text(kind: str, command: list[str], log: Path) -> tuple[Path, str]:
+    # The Claude Code plugin writes the same service; test_pin.py holds the two texts equal.
     if kind == "systemd":
         path = Path.home() / f".config/systemd/user/{LABEL}.service"
         return path, (
-            "[Unit]\nDescription=vLLM Semantic Router runtime for vSR\nAfter=network-online.target\n\n"
+            "[Unit]\nDescription=vLLM Semantic Router runtime for the vSR Claude Code plugin\nAfter=network-online.target\n\n"
             f"[Service]\nExecStart={shlex.join(command)}\nRestart=on-failure\nRestartSec=5\n"
             f"StandardOutput=append:{log}\nStandardError=append:{log}\n\n[Install]\nWantedBy=default.target\n"
         )
