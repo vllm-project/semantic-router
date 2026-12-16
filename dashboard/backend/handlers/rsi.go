@@ -636,6 +636,16 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 		}
 	}
 
+	autonomyBlock := map[string]any{
+		"mode": intent.AutonomyMode,
+	}
+	if !intent.LiveCanary && (intent.AutonomyMode == "auto" || intent.AutonomyMode == "canary") {
+		autonomyBlock["graduation"] = map[string]any{
+			"require_shadow_days":      0,
+			"require_canary_successes": 0,
+		}
+	}
+
 	doc := map[string]any{
 		"apiVersion": rsiDefaultAPIVersion,
 		"kind":       "IntentSpec",
@@ -643,10 +653,8 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 			"name": intent.Name,
 		},
 		"spec": map[string]any{
-			"profile": intent.Preset,
-			"autonomy": map[string]any{
-				"mode": intent.AutonomyMode,
-			},
+			"profile":          intent.Preset,
+			"autonomy":         autonomyBlock,
 			"long_loop": map[string]any{
 				"enabled":          true,
 				"proposers":        []string{rsiDefaultProposer},
