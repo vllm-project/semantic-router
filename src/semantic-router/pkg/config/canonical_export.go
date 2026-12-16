@@ -131,6 +131,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 
 			AllowLossyTranslation:       cfg.AllowLossyTranslation,
 			AllowRequestExtensionFields: cfg.AllowRequestExtensionFields,
+			MaxToolsPerRequest:          cfg.MaxToolsPerRequest,
 			RoutingInput:                cfg.RoutingInput,
 			Headers:                     cfg.Headers,
 			ContextWindow:               cfg.ContextWindow,
@@ -279,6 +280,7 @@ func canonicalProviderModelFromRuntime(
 		providerModel.ProviderModelID = providerModelID
 	}
 	providerModel.UnsupportedCapabilities = append([]string(nil), params.UnsupportedCapabilities...)
+	providerModel.MaxTools = params.MaxTools
 	if params.Catalog == "" {
 		providerModel.ModelFacts = ModelFacts{
 			ParamSize:         params.ParamSize,

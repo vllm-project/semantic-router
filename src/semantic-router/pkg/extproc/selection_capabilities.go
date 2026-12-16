@@ -74,6 +74,9 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 	if err != nil {
 		return err
 	}
+	if err = r.modelToolLimitMismatch(ref.Model, len(preview.Tools)); err != nil {
+		return err
+	}
 	demand, err := selection.EffectiveCandidateDemand(&preview, decision)
 	if err != nil {
 		return err
@@ -112,6 +115,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 	}
 	requirements := r.candidateRequirements(ctx)
 	eligible := make([]config.ModelRef, 0, len(input.CandidateModels))
+	considered := make([]config.ModelRef, 0, len(input.CandidateModels))
 	var unsupported *llmprotocol.ProtocolError
 	onlyUnsupported := true
 	// Context, budget, and hard-policy filters can narrow the decision before
@@ -131,6 +135,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 			onlyUnsupported = false
 			continue
 		}
+		considered = append(considered, ref)
 		if err := r.candidateCapabilityMismatch(ctx, ref, request, ctx.VSRSelectedDecision, requirements, ctx.AutomaticCandidateDemands, contextReservesCounted(ctx)); err != nil {
 			var protocolErr *llmprotocol.ProtocolError
 			if !errors.As(err, &protocolErr) || protocolErr.Category != llmprotocol.ErrorUnsupportedFeature {
@@ -142,10 +147,15 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 		eligible = append(eligible, ref)
 	}
+	decision := &config.Decision{Name: input.DecisionName, Algorithm: algorithm}
+	eligible = r.preferHostedToolRunners(ctx, request, decision, considered, eligible)
 	if len(eligible) == 0 {
 		// Dispatch to a named model reports this mismatch as a client error, so
 		// auto routing does too when it is the only reason no candidate qualified.
 		if onlyUnsupported && unsupported != nil {
+			if refusal := r.hostedToolRouteRefusal(ctx, request, input.DecisionName, considered); refusal != nil {
+				return nil, refusal
+			}
 			return nil, unsupported
 		}
 		message := fmt.Sprintf("decision %q has no candidate supporting the request capabilities", input.DecisionName)
@@ -154,7 +164,6 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 		return nil, fmt.Errorf("%w: %s", selection.ErrNoEligibleCandidates, message)
 	}
-	decision := &config.Decision{Name: input.DecisionName, Algorithm: algorithm}
 	if err := validateMinimumEligibleDecisionModels(decision, eligible, ctx.VSRContextTokenCount); err != nil {
 		return nil, fmt.Errorf("%w: %s", selection.ErrNoEligibleCandidates, err.Error())
 	}

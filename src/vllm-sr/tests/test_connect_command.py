@@ -972,9 +972,9 @@ def test_cli_leaves_the_login_to_claude_code_for_a_caller_gateway(
     assert len(seen) == asked
 
 
-def _web_search_config(tmp_path, provider=None):
+def _web_search_config(tmp_path, provider=None, api_format="anthropic", **model):
     """A Router configuration whose entrypoint reaches a Chat model on vLLM and,
-    with provider, a Messages model on a backend of that provider."""
+    with provider, a model of api_format on a backend of that provider."""
     qwen = {
         "name": "qwen",
         "api_format": "openai",
@@ -986,9 +986,14 @@ def _web_search_config(tmp_path, provider=None):
     if provider:
         backend = {"name": "c", "provider": provider, "endpoint": "https://gw.test"}
         models.append(
-            {"name": "claude", "api_format": "anthropic", "backend_refs": [backend]}
+            {
+                "name": "searcher",
+                "api_format": api_format,
+                "backend_refs": [backend],
+                **model,
+            }
         )
-        refs.append({"model": "claude"})
+        refs.append({"model": "searcher"})
     doc = {
         "providers": {"defaults": {"model": "qwen"}, "models": models},
         "entrypoints": [
@@ -1030,17 +1035,30 @@ def test_claude_code_web_search_is_denied_when_no_backend_runs_it(tmp_path, gate
     assert json.loads(path.read_text()) == mine
 
 
-@pytest.mark.parametrize("provider", ["anthropic", "anthropic-compatible"])
+@pytest.mark.parametrize(
+    "searcher",
+    [
+        {"provider": "anthropic"},
+        {"provider": "anthropic-compatible"},
+        {"provider": "openai", "api_format": "responses"},
+        {
+            "provider": "openai-compatible",
+            "api_format": "responses",
+            "capabilities": ["chat", "tools", "server_tools"],
+        },
+    ],
+)
 def test_claude_code_web_search_stays_when_a_backend_runs_it(
-    tmp_path, gateway, provider
+    tmp_path, gateway, searcher
 ):
-    # one model the entrypoint reaches runs Anthropic's server tools
+    # one model the entrypoint reaches runs Anthropic's server tools, or
+    # OpenAI's hosted web search, which the Router sends WebSearch to
     url, _, _ = gateway
     path = tmp_path / "settings.json"
     mine = {"permissions": {"deny": ["Bash(rm:*)"]}}
     path.write_text(json.dumps(mine))
     env = {"CLAUDE_CONFIG_DIR": str(tmp_path), "VLLM_SR_API_KEY": "sk-test"}
-    config = _web_search_config(tmp_path, provider)
+    config = _web_search_config(tmp_path, **searcher)
     args = ["connect", "claude-code", "--config", str(config), "--base-url", url]
     result = CliRunner().invoke(main, [*args, "--yes"], env=env)
     assert result.exit_code == 0, result.output
