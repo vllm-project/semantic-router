@@ -911,10 +911,12 @@ wire_api = "responses"
 requires_openai_auth = true
 ```
 
-Keep `web_search = "disabled"` in the profile: the Router runs no hosted web
-search and refuses Codex's web search tool, unless the Router configuration
-lists `tools.web_search` in `allow_lossy_translation`, which sends each call
-without it (see
+Keep `web_search = "disabled"` in the profile unless the models Codex reaches
+run OpenAI's hosted web search: a Responses backend of the `openai` provider,
+or a model whose `capabilities` list `server_tools`. Codex's web search then
+works through the Router. A backend that doesn't run it refuses the tool,
+unless the Router configuration lists `tools.web_search` in
+`allow_lossy_translation`, which sends each call there without it (see
 [OpenAI hosted web search](protocol-compatibility#openai-hosted-web-search)). `vllm-sr connect codex --config <your config>` writes this profile for
 such a configuration, with `requires_openai_auth` and without a key variable,
 and does not probe the gateway, which answers only on Codex's own login. Each

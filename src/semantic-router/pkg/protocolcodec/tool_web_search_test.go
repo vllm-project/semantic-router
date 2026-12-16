@@ -15,20 +15,30 @@ const codexWebSearchRequest = `{"model":"m","input":"What changed in the latest 
 	{"type":"function","name":"exec_command","parameters":{"type":"object"}},
 	{"type":"%s","external_web_access":false,"search_context_size":"medium"}]}`
 
-// Strict translation refuses OpenAI's hosted web search, whatever its name,
-// and says which setting accepts the loss. With tools.web_search accepted, the
-// request reaches the backend without the tool, whether the Router re-encodes
-// it or not, and the loss is reported once.
+// OpenAI's hosted web search, whatever its name, reaches a Responses backend
+// as written. Any other format refuses it, naming the setting that accepts
+// the loss; with tools.web_search accepted, the request reaches it without the
+// tool, whether the Router re-encodes it or not, and the loss is reported once.
 func TestWebSearchToolOptIn(t *testing.T) {
 	for _, toolType := range []string{"web_search", "web_search_2025_08_26", "web_search_preview", "web_search_preview_2025_03_11"} {
-		for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
+		body := strings.Replace(codexWebSearchRequest, "%s", toolType, 1)
+		t.Run(toolType+"->responses", func(t *testing.T) {
+			result, err := NewBuiltinEngine().TranslateRequest(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIResponsesV1, []byte(body),
+				func(request *llmprotocol.Request) error { request.Model = "routed"; return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sent struct {
+				Tools []json.RawMessage `json:"tools"`
+			}
+			if err := json.Unmarshal(result.Body, &sent); err != nil || len(sent.Tools) != 2 {
+				t.Fatalf("backend body = %s (%v), want both tools", result.Body, err)
+			}
+			requireJSONEqual(t, "web search tool", sent.Tools[1], `{"type":"`+toolType+`","external_web_access":false,"search_context_size":"medium"}`)
+		})
+		for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
 			t.Run(toolType+"->"+string(target), func(t *testing.T) {
-				body := strings.Replace(codexWebSearchRequest, "%s", toolType, 1)
-				strict, err := NewEngine(NewBuiltinRegistry(), llmprotocol.DefaultPolicy())
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, err = strict.TranslateRequest(llmprotocol.OpenAIResponsesV1, target, []byte(body), nil)
+				_, err := NewBuiltinEngine().TranslateRequest(llmprotocol.OpenAIResponsesV1, target, []byte(body), nil)
 				assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_tool")
 				if !strings.Contains(err.Error(), "tools.web_search in global.router.allow_lossy_translation") {
 					t.Fatalf("the refusal names no setting that accepts the loss: %v", err)
@@ -69,29 +79,10 @@ func TestWebSearchToolOptIn(t *testing.T) {
 	}
 }
 
-// A request whose only tool is web search goes on with no tools, and tool
-// choice none or auto stays as the client sent it; a tool choice that forces
-// web search is still refused, since the backend cannot honor it.
-func TestWebSearchToolOptInLeavesNoToolsAndRefusesAForcedSearch(t *testing.T) {
-	policy := llmprotocol.DefaultPolicy()
-	policy.AllowedLossyFields = []string{llmprotocol.LossyFieldWebSearchTool}
-	engine, err := NewEngine(NewBuiltinRegistry(), policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	route := func(request *llmprotocol.Request) error { request.Model = "routed"; return nil }
-	result, err := engine.TranslateRequest(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIResponsesV1,
-		[]byte(`{"model":"m","input":"hi","tool_choice":"auto","tools":[{"type":"web_search"},{"type":"web_search_preview"}]}`), route)
-	if err != nil {
-		t.Fatalf("a request with only web search was refused: %v", err)
-	}
-	var body struct {
-		Tools []json.RawMessage `json:"tools"`
-	}
-	if decodeErr := json.Unmarshal(result.Body, &body); decodeErr != nil || len(body.Tools) != 0 {
-		t.Fatalf("backend body = %s (%v), want no tools", result.Body, decodeErr)
-	}
-	_, err = engine.TranslateRequest(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIResponsesV1,
-		[]byte(`{"model":"m","input":"hi","tool_choice":{"type":"web_search_preview"},"tools":[{"type":"web_search_preview"}]}`), route)
+// A tool choice that forces web search is still refused, since the Router
+// does not carry it.
+func TestWebSearchToolChoiceIsRefused(t *testing.T) {
+	_, err := NewBuiltinEngine().TranslateRequest(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIResponsesV1,
+		[]byte(`{"model":"m","input":"hi","tool_choice":{"type":"web_search_preview"},"tools":[{"type":"web_search_preview"}]}`), nil)
 	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_tool_choice")
 }

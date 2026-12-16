@@ -347,13 +347,16 @@ providers:
 
 ### OpenAI 托管网页搜索 {#openai-hosted-web-search}
 
-除非 Codex 的 `web_search` 设置为 `disabled`，它会在每个 Responses 调用中声明 OpenAI 的托管工具 `web_search`（较旧的客户端为 `web_search_preview`）。这个工具在 OpenAI 一侧运行，而 Router 不在任何后端上运行它，因此无论后端是什么，声明它的请求都会被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`。
+除非 Codex 的 `web_search` 设置为 `disabled`，它会在每个 Responses 调用中声明 OpenAI 的托管工具 `web_search`（较旧的客户端为 `web_search_preview`）。这个工具在 OpenAI 一侧运行：
 
-在 `global.router.allow_lossy_translation` 中列出 `tools.web_search` 可以让这类客户端继续工作：
+- **发往能运行它的后端。** 即 `provider` 为 `openai` 的 Responses 后端，或其模型在 `capabilities` 中列出 `server_tools` 的 Responses 后端（OpenAI 模型前面的网关可以这样声明）。后端按客户端发送的原样收到该工具。它的 `web_search_call` 条目（含每次搜索的查询）按后端写出的原样到达客户端，无论缓冲还是流式：条目的 added 和 done 事件，以及 `response.web_search_call.in_progress`、`searching` 和 `completed` 进度，顺序与 OpenAI 相同。回答中的 `url_citation` 注释一并到达。客户端在后续轮次中发回的 `web_search_call` 条目也会到达这类后端，为 `previous_response_id` 保存的响应也会保留它们。
+- **发往其他后端。** 请求在发送前被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`，并指出下面的设置。如果决策中有能运行该工具的后端，选择和回退会跳过不能运行它的后端。
 
-- **不带该工具。** 请求在每种后端格式上都会不带网页搜索工具发送到后端，因此模型不经搜索直接回答。请求的其他工具保持不变。
+在 `global.router.allow_lossy_translation` 中列出 `tools.web_search`，可以让客户端在不能运行该工具的后端上继续工作：
+
+- **不带该工具。** 请求发往该后端时不带网页搜索工具，也不带之前轮次的 `web_search_call` 条目，因此模型不经搜索直接回答。请求的其他工具保持不变。
 - **会报告。** `x-vsr-warnings` 会为 `tools.web_search` 报告一条 `dropped` 诊断。
-- **强制搜索。** 强制使用网页搜索的 `tool_choice` 仍会被拒绝，因为没有后端能满足它。
+- **强制搜索。** 强制使用网页搜索的 `tool_choice` 仍会被拒绝。
 
 ### 可选的采样控制 {#optional-sampling-controls}
 
