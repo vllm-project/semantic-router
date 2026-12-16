@@ -298,6 +298,32 @@ class TestConfigTranslator:
         )
         assert disabled["dependencies"]["observability"]["jaeger"]["enabled"] is False
 
+    def test_profile_observability_flags_survive_default_serve(self, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text(yaml.safe_dump({"listeners": []}))
+        profile = {
+            "dependencies": {
+                "observability": {
+                    "jaeger": {"enabled": False},
+                    "prometheus": {"enabled": True},
+                }
+            }
+        }
+
+        values = translate_config_to_helm_values(
+            str(config), enable_observability=True, profile_values=profile
+        )
+        deps = values["dependencies"]["observability"]
+        assert deps["jaeger"]["enabled"] is False
+        assert deps["prometheus"]["enabled"] is True
+        assert deps["grafana"]["enabled"] is True
+
+        minimal = translate_config_to_helm_values(
+            str(config), enable_observability=False, profile_values=profile
+        )
+        deps = minimal["dependencies"]["observability"]
+        assert not any(deps[name]["enabled"] for name in deps)
+
     def test_config_sections_pass_through(self, tmp_path):
         config = tmp_path / "config.yaml"
         config.write_text(
