@@ -54,7 +54,7 @@ type LogsResponse struct {
 // without one, from the Kubernetes API when the Dashboard runs in a cluster.
 // This handler never invokes a container runtime or mounts its control socket.
 func LogsHandler(_ string) http.HandlerFunc {
-	return newLogsHandler(os.Getenv(logSpoolRootEnv), newInClusterPodLogSource())
+	return newLogsHandler(os.Getenv(logSpoolRootEnv), newClusterPodLogSource(os.Getenv))
 }
 
 // newLogsHandler serves the spool at spoolRoot and falls back to pods when no
@@ -73,18 +73,25 @@ func newLogsHandler(spoolRoot string, pods *podLogSource) http.HandlerFunc {
 		if component == "" {
 			component = "router"
 		}
-		if !validLogSpoolComponent(component) {
+		if !validLogSpoolComponent(component) && !pods.readsComponent(component) {
 			writeLogsError(w, http.StatusBadRequest, "invalid_component", "Component must be router, envoy, dashboard, or all.")
 			return
 		}
 		lines := requestedLogTailLines(r.URL.Query().Get("lines"))
 
 		reader, err := openLogSpoolReader(spoolRoot)
-		if errors.Is(err, errLogSpoolUnsupported) {
-			if pods != nil {
-				writeLogsResponse(w, pods.read(r.Context(), component, lines))
-				return
+		if errors.Is(err, errLogSpoolUnsupported) && pods != nil {
+			writeLogsResponse(w, pods.read(r.Context(), component, lines))
+			return
+		}
+		if !validLogSpoolComponent(component) {
+			if err == nil {
+				reader.Close()
 			}
+			writeLogsError(w, http.StatusBadRequest, "invalid_component", "Component must be router, envoy, dashboard, or all.")
+			return
+		}
+		if errors.Is(err, errLogSpoolUnsupported) {
 			writeLogsResponse(w, LogsResponse{
 				DeploymentType: "unsupported",
 				Service:        component,

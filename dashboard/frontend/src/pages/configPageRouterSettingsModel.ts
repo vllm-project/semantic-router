@@ -21,6 +21,7 @@ import {
   Repeat,
   RotateCcw,
   ServerCog,
+  Share2,
   ShieldCheck,
   Telescope,
   Timer,
@@ -336,6 +337,7 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   vector_store: Database,
   tool_sessions: Wrench,
   guard_verdicts: ShieldCheck,
+  shared_redis: Share2,
   kv_transfer: ArrowLeftRight,
   looper: Repeat,
   system_models: BrainCircuit,
@@ -362,6 +364,11 @@ const SECTION_COPY: Record<string, { title: string; description: string }> = {
     title: 'Guard verdicts',
     description:
       'Reuse complete request-stage guard checks across Router replicas through an authenticated store.',
+  },
+  shared_redis: {
+    title: 'Shared Redis',
+    description:
+      'One Redis or Sentinel connection that the session and Responses stores share across Router replicas.',
   },
   kv_transfer: {
     title: 'KV transfer',
@@ -564,8 +571,8 @@ export function isSecretSetting(schema: RouterStructuredSchema, key: string): bo
 
 // Global fields the running stack cannot take in place. The Router judges the
 // first; Envoy's generated config carries the others, so a split stack waits
-// for `vllm-sr serve` to recreate Envoy.
-const RESTART_SENSITIVE: Array<{ path: string; reason: string }> = [
+// for `vllm-sr serve` to recreate Envoy. A standalone Router has no Envoy.
+const RESTART_SENSITIVE: Array<{ path: string; reason: string; envoyOnly?: boolean }> = [
   {
     path: 'services.api.routing_preview.max_concurrency',
     reason: 'The management listener sizes its routing preview pool when it starts.',
@@ -573,17 +580,24 @@ const RESTART_SENSITIVE: Array<{ path: string; reason: string }> = [
   {
     path: 'services.authz.identity',
     reason: 'Envoy’s generated config strips these identity headers.',
+    envoyOnly: true,
   },
   {
     path: 'services.authz.delegated_credential.header',
     reason: 'Envoy’s generated config strips this header.',
+    envoyOnly: true,
   },
 ]
 
-export function restartReason(path: readonly string[]): string | undefined {
+export function restartReason(
+  path: readonly string[],
+  gateway: 'standalone' | 'envoy' = 'envoy',
+): string | undefined {
   const dotted = path.join('.')
   return RESTART_SENSITIVE.find(
-    (entry) => dotted === entry.path || dotted.startsWith(`${entry.path}.`),
+    (entry) =>
+      (dotted === entry.path || dotted.startsWith(`${entry.path}.`)) &&
+      !(entry.envoyOnly && gateway === 'standalone'),
   )?.reason
 }
 

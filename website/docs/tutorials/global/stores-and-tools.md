@@ -192,8 +192,13 @@ decisions:
 | `hybrid_mode` | `weighted`, `rrf` (exact, lowercase) | `weighted` |
 | `reflection.algorithm` | `heuristic`, `noop` | `heuristic` |
 
-`hybrid_mode` takes effect only with `hybrid_search: true`. Older configs that
-use `hybrid_mode: rerank` or `algorithm: recency_semantic` fail at startup.
+`hybrid_mode` takes effect only with `hybrid_search: true`. In `rrf` mode,
+equal scores from one retriever share a rank. For example, if two memories
+tie for first, the next ranks third. The router breaks ties in the combined
+score by memory ID before applying the result limit.
+
+Older configs that use `hybrid_mode: rerank` or `algorithm: recency_semantic`
+fail at startup.
 Replace them with `weighted` and `heuristic`, which is how those values
 already ran.
 
@@ -313,6 +318,74 @@ combined with identity-bound runtime document embeddings. Use `memory`,
 `milvus`, `valkey` or `qdrant` for that. Remote provider identity verification
 is a separate capability.
 :::
+
+### Shared Redis connection
+
+`global.stores.redis` is the connection the Router's Redis-backed stores share
+when they name no address of their own: the
+[learning state store](../learning/overview.md) (`state_store.backend: redis`)
+and the Response API store (`response_api.store_backend: redis`). Several
+Routers that share it hold the same sessions, so any replica serves any
+session.
+
+```yaml
+global:
+  stores:
+    redis:
+      sentinel:
+        master_name: primary
+        addresses: [valkey-sentinel-0:26379, valkey-sentinel-1:26379, valkey-sentinel-2:26379]
+      username: router
+      password_env: VALKEY_PASSWORD
+      # tls: {ca_file: /etc/ssl/valkey/ca.pem}
+  router:
+    learning:
+      state_store:
+        backend: redis
+        timeout_ms: 500
+        redis: {key_prefix: "stg:router-session:v1:"}
+  services:
+    response_api:
+      enabled: true
+      store_backend: redis
+      redis: {key_prefix: "stg:resp"}
+```
+
+- **One server or Sentinels.** `address` names one server. `sentinel` names the
+  Sentinels that monitor a primary, and the clients follow the primary they
+  announce after a failover.
+- **Secrets stay out of the config.** `password_env` and
+  `sentinel.password_env` name environment variables that hold the passwords.
+  A named variable that is unset stops the store from starting, instead of
+  connecting without a password.
+- **Prefixes keep stores apart.** Each store keeps its own `key_prefix`, so
+  environments that share one Redis keep their keys apart.
+- **A store's own address wins.** A store that names an address, a cluster or
+  a config file keeps using it, so existing configs don't change.
+- **Failover.** During a failover no node takes writes until the Sentinels
+  promote a replica, typically a second after their down timeout. The
+  learning state store fails open to the Router's own memory: give it a
+  `timeout_ms` of a few hundred milliseconds so its retries ride over the
+  switch. The Response API store waits up to 10 s for a writable primary
+  (`redis.failover_budget`, seconds), or less if the request has an earlier
+  deadline; time spent in a Redis command counts toward that limit. It retries
+  what a failover causes: a dial or Sentinel lookup that failed or timed out,
+  `READONLY`, `LOADING`, `MASTERDOWN` and `NOREPLICAS` (a primary with
+  `min-replicas-to-write` waiting for a replica). A create whose reply was lost
+  is sent again, and finding its key then counts as success, since response ids
+  are never reused. Set the budget above your measured failover time. If a
+  buffered response's write still fails, the client gets `503`
+  `response_store_unavailable`, which it can retry, instead of a completed
+  response whose id no `previous_response_id` could find.
+- **Each store keeps its timeouts.** The learning state store's `timeout_ms`
+  and the Response API's `redis.dial_timeout`, `read_timeout` and
+  `write_timeout` (seconds), with its `pool_size` and `max_retries`, apply to
+  its client on the shared connection. A client asks a Sentinel for the
+  primary on every new connection, and a Sentinel that went down with the old
+  primary costs a dial timeout before the next one is asked; give the Response
+  API a `dial_timeout` of 1 so history reads ride over the switch.
+- **Guard verdicts** keep their own connection (`guard_verdicts.redis`), a
+  Router-private store with its own credentials.
 
 ### Tools
 

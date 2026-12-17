@@ -290,7 +290,7 @@ def serve(options, state, python):
                 **os.environ,
                 **values,
                 "SR_BENCH_URL": capture_origin,
-                "DASHBOARD_BIND_HOST": "127.0.0.1",
+                "DASHBOARD_BIND_ADDRESS": "127.0.0.1",
                 "SR_BENCH_TOKEN_ENV": "SR_BENCH_TOKEN",
                 "VLLM_SR_CONFIG_BASE_DIR": str(ROOT),
                 "TARGET_ROUTER_API_URL": "http://127.0.0.1:1",

@@ -94,6 +94,7 @@ MEDIA_REASONS = (
     "image_aspect_ratio",
     "image_malformed",
     "image_unsupported",
+    "image_count",
     "video_format",
     "video_too_large",
     "video_too_long",
@@ -273,3 +274,7 @@ class PlacementError(RuntimeError):
 
 class UnsupportedDeviceError(PlacementError):
     """Every device the model may use lacks a capability it requires; loading again changes nothing."""
+
+
+class UnsupportedArgumentError(RuntimeError):
+    """A serve argument the model's package cannot honour; loading again changes nothing."""
