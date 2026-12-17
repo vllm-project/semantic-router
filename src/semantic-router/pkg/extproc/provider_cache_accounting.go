@@ -9,7 +9,9 @@ import (
 )
 
 func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPricing) *store.ProviderCacheAccounting {
-	if ctx == nil || ctx.SemanticResponse == nil {
+	// A streaming Looper's semantic response covers only the synthesis
+	// call. Keep its breakdown off the multi-call parent record.
+	if ctx == nil || ctx.SemanticResponse == nil || ctx.LooperStreamingActive {
 		return nil
 	}
 	usage := ctx.SemanticResponse.Usage

@@ -19,7 +19,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
-func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
+func tieredProviderCacheResponses(t *testing.T) (llmprotocol.Response, llmprotocol.Response) {
+	t.Helper()
 	const usage = `{"input_tokens":10,"cache_read_input_tokens":10,"cache_creation_input_tokens":80,"cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":50},"output_tokens":2}`
 	const message = `{"id":"msg_cost","type":"message","role":"assistant","model":"claude","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":` + usage + `}`
 	engine := protocolcodec.NewBuiltinEngine()
@@ -35,6 +36,11 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return buffered, streamed
+}
+
+func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
+	buffered, streamed := tieredProviderCacheResponses(t)
 	write, write1h := 4.0, 8.0
 	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
 	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{"claude": {Pricing: pricing}}}}}
@@ -256,4 +262,48 @@ func TestProviderCacheWriteTierEvidence(t *testing.T) {
 	require.Equal(t, 0.0, fields["cache_write_5m_cost"])
 	cache.State = "invalid"
 	require.Empty(t, providerCacheWriteTiers(cache))
+}
+
+func TestProviderCacheStreamingLooperDoesNotReportSynthesisAsParent(t *testing.T) {
+	_, synthesis := tieredProviderCacheResponses(t)
+	recorder := routerreplay.NewRecorder(store.NewMemoryStore(1, 0))
+	id, err := recorder.AddRecord(routerreplay.RoutingRecord{RequestID: t.Name()})
+	require.NoError(t, err)
+	router := &OpenAIRouter{ReplayRecorder: recorder}
+	ctx := &RequestContext{
+		RequestModel:          t.Name(),
+		RouterReplayID:        id,
+		LooperStreamingActive: true,
+		LooperTargetModel:     "claude",
+		SemanticResponse:      &synthesis,
+		ResponseObjectState:   &ResponseObjectState{SessionTrackingID: t.Name()},
+	}
+	ctx.LooperIntermediateUsage.PromptTokens = 40
+	ctx.LooperIntermediateUsage.TotalTokens = 40
+
+	logs := observeRouterEvents(t)
+	writes := func(tier string) float64 {
+		return testutil.ToFloat64(metrics.ProviderCacheWriteTokens.WithLabelValues(ctx.RequestModel, tier))
+	}
+	before5m, before1h := writes("5m"), writes("1h")
+	router.reportSemanticStreamingUsage(ctx, time.Second, router.takeNeutralResponseUsage(ctx))
+
+	record, ok := recorder.GetRecord(id)
+	require.True(t, ok)
+	require.NotNil(t, record.TotalTokens)
+	require.Equal(t, 142, *record.TotalTokens)
+	require.NotNil(t, record.CacheWriteTokens)
+	require.Equal(t, 80, *record.CacheWriteTokens)
+	require.Nil(t, record.ProviderCache, "the last call only accounts for 102 of the parent's 142 tokens")
+	require.Equal(t, before5m, writes("5m"))
+	require.Equal(t, before1h, writes("1h"))
+	for _, event := range []string{"llm_usage", "session_turn_tokens"} {
+		entries := logs.FilterMessage(event).All()
+		require.Len(t, entries, 1, event)
+		fields := entries[0].ContextMap()
+		for _, tier := range []string{"5m", "1h"} {
+			require.NotContains(t, fields, "cache_write_"+tier+"_tokens")
+			require.NotContains(t, fields, "cache_write_"+tier+"_cost")
+		}
+	}
 }

@@ -271,15 +271,10 @@ func (r *OpenAIRouter) recordProviderUsage(
 	pricing sessiontelemetry.TurnPricing,
 ) routerreplay.UsageCost {
 	var replayUsage routerreplay.UsageCost
-	var tiers []sessiontelemetry.CacheWriteTier
 	if ctx.RequestModel != "" {
 		replayUsage = r.buildReplayUsageCost(ctx, usage)
-		// A streaming Looper answer covers several calls. Its last
-		// provider's breakdown does not describe the whole turn.
-		if !ctx.LooperStreamingActive {
-			tiers = providerCacheWriteTiers(replayUsage.ProviderCache)
-		}
 	}
+	tiers := providerCacheWriteTiers(replayUsage.ProviderCache)
 	if responseUsageTotal(usage) > 0 {
 		recordSessionTurnWithTiers(ctx, usage, pricing, tiers)
 	}
