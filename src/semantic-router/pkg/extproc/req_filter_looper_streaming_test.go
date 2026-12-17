@@ -1222,13 +1222,13 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 			want:      false,
 		},
 		{
-			name:      "non-OpenAIChat source format (Anthropic)",
+			name:      "Anthropic Messages API request",
 			router:    routerEnabled,
 			ownership: eligible,
 			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.AnthropicMessagesV1},
 			request:   &llmprotocol.Request{Stream: true},
 			decision:  fusionDecision,
-			want:      false,
+			want:      true,
 		},
 		{
 			name:      "OpenAI Responses API request",

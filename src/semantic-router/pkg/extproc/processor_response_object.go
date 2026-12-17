@@ -24,7 +24,9 @@ func requiresClientResponseRewrite(ctx *RequestContext) bool {
 		return false
 	}
 	return ctx.TargetFormat != "" && ctx.TargetFormat != ctx.SourceFormat ||
-		responseObjectPublicID(ctx) != ""
+		responseObjectPublicID(ctx) != "" ||
+		// The backend's own bytes name the Looper's synthesis model.
+		streamsLooperToNonChatClient(ctx)
 }
 
 func responseObjectPreviousID(ctx *RequestContext) string {

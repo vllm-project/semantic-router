@@ -170,7 +170,7 @@ func (r *OpenAIRouter) shouldStreamLooperFinalStage(
 	if request == nil || !request.Stream {
 		return false
 	}
-	if reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
+	if !looperStreamsSourceFormat(reqCtx.SourceFormat) {
 		return false
 	}
 	return ownership.Eligibility == looper.StreamingEligible
@@ -217,10 +217,22 @@ func looperStreamingBufferingReason(
 	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
 		return string(looper.BufferingReasonUnsupportedAlgorithm)
 	}
-	if reqCtx != nil && reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
+	if reqCtx != nil && !looperStreamsSourceFormat(reqCtx.SourceFormat) {
 		return "unsupported_source_format"
 	}
 	return "streaming_ineligible"
+}
+
+func looperStreamsSourceFormat(format llmprotocol.WireFormat) bool {
+	return format == llmprotocol.OpenAIChatV1 || format == llmprotocol.AnthropicMessagesV1
+}
+
+// streamsLooperToNonChatClient reports whether the final Looper stage is
+// streamed to a client that does not speak Chat. A Chat client's stream has its
+// own filter, which names the requested model.
+func streamsLooperToNonChatClient(ctx *RequestContext) bool {
+	_, client := responseWireFormats(ctx)
+	return ctx != nil && ctx.LooperStreamingActive && client != llmprotocol.OpenAIChatV1
 }
 
 func (r *OpenAIRouter) handleLooperStreamingDispatch(
@@ -462,6 +474,9 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	synthesisReq.StreamOptions = clientOptions
 	synthesisReq.Generation++
 	synthesisTextBytes := extractSemanticRequestSignals(&synthesisReq).ContextTextBytes
+	if reqCtx.SourceFormat == llmprotocol.AnthropicMessagesV1 {
+		reqCtx.LooperSynthesisTokens = estimateCountTokens(&synthesisReq)
+	}
 
 	// Retire the client's raw byte-replay envelope because the outgoing payload
 	// is now the synthesized/fallback stage request.

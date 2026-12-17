@@ -32,6 +32,9 @@ import (
 type semanticResponseStreamState struct {
 	responseID string
 	model      string
+	// providerModel is the model the provider's stream names, when the client
+	// reads another one.
+	providerModel string
 	// sawContent marks the first model content, including a choice held by
 	// the decoder for ordering. It ignores keepalive and metadata frames.
 	sawContent bool
@@ -202,11 +205,12 @@ func (buffers *semanticStreamBuffers) recordError(ctx *RequestContext, err error
 }
 
 // bridgeBufferedResponsesBody renders a buffered provider answer as the event
-// stream the client asked for. A provider may ignore stream:true and reply with
-// one JSON object; that body carries no data: line for the SSE decoder, so the
-// forced streaming path would drop every byte and report stream_incomplete. The
-// neutral response is decoded and re-emitted through the same encoder synthetic
-// producers and cache replay use.
+// stream the provider would have sent, for a client that keeps its event stream;
+// the client's stream then translates it. A provider may ignore stream:true and
+// reply with one JSON object; that body carries no data: line for the SSE
+// decoder, so the forced streaming path would drop every byte and report
+// stream_incomplete. The neutral response is decoded and re-emitted through the
+// same encoder synthetic producers and cache replay use.
 //
 // It only applies to a body the provider did not send as SSE, and only once the
 // body is complete: the header phase keeps such an answer out of streamed reads
@@ -214,7 +218,7 @@ func (buffers *semanticStreamBuffers) recordError(ctx *RequestContext, err error
 // since the streaming path leaves content coding to the client; the client body
 // is encoded again under that header.
 func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestContext) ([]byte, bool) {
-	if !isResponseAPIStreamRequest(ctx) || ctx.UpstreamBodyStreamed {
+	if !keepsEventStream(ctx) || ctx.UpstreamBodyStreamed {
 		return nil, false
 	}
 	if ctx.UpstreamResponseGzip {
@@ -227,22 +231,24 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) || !json.Valid(body) {
 		return nil, false
 	}
-	var probe struct {
-		Object string `json:"object"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil || probe.Object != "response" {
+	source, _ := responseWireFormats(ctx)
+	if !isWholeAnswer(ctx, source, body) {
 		return nil, false
 	}
 	engine, err := r.protocolEngineForBackend(ctx)
 	if err != nil {
 		return nil, false
 	}
-	source, target := responseWireFormats(ctx)
 	response, _, diagnostics, err := engine.DecodeResponse(source, body)
 	if err != nil {
 		return nil, false
 	}
-	frames, encoded, err := engine.EncodeResponseStream(target, response, responseStreamContext(ctx, source, target))
+	// The Router asks a Chat backend for a stream's usage, so the frames that
+	// stand in for that stream carry it too.
+	streamContext := responseStreamContext(ctx, source, source)
+	includeUsage := true
+	streamContext.Options.IncludeUsage = &includeUsage
+	frames, encoded, err := engine.EncodeResponseStream(source, response, streamContext)
 	if err != nil || len(frames) == 0 {
 		return nil, false
 	}
@@ -250,6 +256,30 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	// the buffered path's diagnostics are recorded here.
 	observeProtocolStream(ctx, nil, append(diagnostics, encoded...))
 	return frames, true
+}
+
+// isWholeAnswer reports whether body is an answer a provider sent as one JSON
+// object: a Responses object or, from the backend of a streamed Looper stage, a
+// Chat completion or a Messages message. A Chat completion may omit its object
+// but always carries choices, which an HTTP 200 error object does not.
+func isWholeAnswer(ctx *RequestContext, source llmprotocol.WireFormat, body []byte) bool {
+	var probe struct {
+		Object  string          `json:"object"`
+		Type    string          `json:"type"`
+		Choices json.RawMessage `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return false
+	}
+	switch {
+	case ctx.LooperStreamingActive && source == llmprotocol.OpenAIChatV1:
+		return (probe.Object == "" || probe.Object == "chat.completion") &&
+			bytes.HasPrefix(probe.Choices, []byte("["))
+	case ctx.LooperStreamingActive && source == llmprotocol.AnthropicMessagesV1:
+		return probe.Type == "message"
+	default:
+		return probe.Object == "response"
+	}
 }
 
 // encodeGzip encodes frames under the coding the client's content-encoding
@@ -417,7 +447,12 @@ func responseStreamContext(
 	// Chat and Responses providers report usage only at the end, after the
 	// message_start a Messages client reads input usage from.
 	if target == llmprotocol.AnthropicMessagesV1 && source != llmprotocol.AnthropicMessagesV1 && ctx.SemanticRequest != nil {
-		streamContext.EstimatedInputTokens = int64(estimateCountTokens(ctx.SemanticRequest))
+		if ctx.LooperStreamingActive {
+			// The provider counts the synthesis prompt, not the client's.
+			streamContext.EstimatedInputTokens = int64(ctx.LooperSynthesisTokens)
+		} else {
+			streamContext.EstimatedInputTokens = int64(estimateCountTokens(ctx.SemanticRequest))
+		}
 	}
 	return streamContext
 }
@@ -437,6 +472,13 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	streamContext := responseStreamContext(ctx, source, target)
 	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
 	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
+	state := &semanticResponseStreamState{
+		usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		items: make(map[int]*semanticStreamItem),
+	}
+	if streamsLooperToNonChatClient(ctx) {
+		mutation = state.nameRequestedModel(ctx.RequestModel, mutation)
+	}
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err
@@ -449,11 +491,23 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 			ctx.PublicChatUsageFilter.SetPublicModel(ctx.RequestModel)
 		}
 	}
-	ctx.SemanticStreamState = &semanticResponseStreamState{
-		usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
-		items: make(map[int]*semanticStreamItem),
-	}
+	ctx.SemanticStreamState = state
 	return nil
+}
+
+// nameRequestedModel names a stream's events with the model the client
+// requested, as Chat's public stream filter does, and keeps the provider's.
+func (state *semanticResponseStreamState) nameRequestedModel(
+	requested string, next protocolcodec.StreamEventMutation,
+) protocolcodec.StreamEventMutation {
+	return func(event *llmprotocol.Event) error {
+		state.providerModel = event.Model
+		event.Model = requested
+		if next == nil {
+			return nil
+		}
+		return next(event)
+	}
 }
 
 func streamUsageRequestedByClient(ctx *RequestContext) bool {
@@ -825,7 +879,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	// that never initialised (unsupported source format) still settles here.
 	responseModel := ""
 	if state := ctx.SemanticStreamState; state != nil {
-		responseModel = state.model
+		responseModel = firstNonEmpty(state.providerModel, state.model)
 	}
 	observeUpstreamResponse(ctx, responseModel, usage)
 	r.reportSemanticStreamingUsage(ctx, completionLatency, usage)

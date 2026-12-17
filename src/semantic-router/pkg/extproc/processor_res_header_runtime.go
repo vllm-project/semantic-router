@@ -59,7 +59,7 @@ func evaluateResponseHeaderOutcome(
 	if ctx != nil {
 		ctx.UpstreamBodyStreamed = outcome.bodyStreamed
 		ctx.IsStreamingResponse = outcome.isSuccessful &&
-			(isStreamingContentType(v.ResponseHeaders.Headers) || isResponseAPIStreamRequest(ctx))
+			(isStreamingContentType(v.ResponseHeaders.Headers) || keepsEventStream(ctx))
 	}
 	recordResponseHeaderErrorMetrics(ctx, outcome.statusCode)
 	return outcome
@@ -151,7 +151,7 @@ func buildResponseStreamingMutation(
 	// filtering can determine its final size, including same-wire Chat. A
 	// provider's length describes its own bytes and cannot frame that output.
 	mutation := &ext_proc.HeaderMutation{RemoveHeaders: []string{"content-length"}}
-	if isResponseAPIStreamRequest(ctx) {
+	if keepsEventStream(ctx) {
 		mutation.SetHeaders = []*core.HeaderValueOption{{
 			Header: &core.HeaderValue{
 				Key: "content-type", RawValue: []byte("text/event-stream; charset=utf-8"),
@@ -164,6 +164,12 @@ func buildResponseStreamingMutation(
 
 func isResponseAPIStreamRequest(ctx *RequestContext) bool {
 	return isResponseAPIRequest(ctx) && ctx.SemanticRequest != nil && ctx.SemanticRequest.Stream
+}
+
+// keepsEventStream reports whether the client gets the event stream it asked
+// for even from a provider that ignores stream: true and sends one JSON object.
+func keepsEventStream(ctx *RequestContext) bool {
+	return isResponseAPIStreamRequest(ctx) || streamsLooperToNonChatClient(ctx)
 }
 
 func mergeHeaderMutations(mutations ...*ext_proc.HeaderMutation) *ext_proc.HeaderMutation {
