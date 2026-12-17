@@ -87,9 +87,11 @@ def test_the_receipt_lists_only_the_kernels_the_model_may_select(fused_module):
 def test_the_invariant_rms_norm_runs_only_where_a_model_names_it(fused_module):
     kernels = cuda.CUDAAccelerator().kernels(device("sm_90"))
     assert kernels.select("rms_norm").source == "torch-reference"
+    assert kernels.preferred_source("rms_norm") == "torch-reference"
     kernels.use_variants({"rms_norm": INVARIANT})
     assert kernels.select("rms_norm").source == "triton"
     assert kernels.select("rms_norm").exact
+    assert kernels.preferred_source("rms_norm") == "triton"
 
 
 def test_gpus_before_ampere_have_no_invariant_rms_norm(fused_module):
