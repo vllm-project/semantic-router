@@ -216,7 +216,7 @@ class ReleaseVersionContractTests(unittest.TestCase):
         self.assertIn("behind the released v0.4.0 that the docs pin", behind[0])
 
     def test_the_documented_release_comes_from_the_runbook(self) -> None:
-        self.assertEqual(release_contract.runbook_release(), "0.4.0")
+        self.assertEqual(release_contract.runbook_release(), "0.5.0")
         original = release_contract.read_text
 
         def without_runbook_pin(path: Path) -> str:
@@ -264,11 +264,13 @@ class ReleaseVersionContractTests(unittest.TestCase):
     @staticmethod
     def _docs_pinned_at(version: str):
         original = release_contract.read_text
+        # The runbook pins the last release; move that pin, whatever it is.
+        documented = release_contract.runbook_release()
 
         def read(path: Path) -> str:
             text = original(path)
             if path == release_contract.UPGRADE_ROLLBACK_DOC_PATH:
-                return text.replace("0.4.0", version)
+                return text.replace(documented, version)
             return text
 
         return read

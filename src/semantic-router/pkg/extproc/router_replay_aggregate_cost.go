@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -39,6 +40,14 @@ func (a *replayCostAccumulator) add(record routerreplay.RoutingRecord) {
 		a.summary.Coverage.LooperHopRecords++
 		return
 	}
+	if replayRefusedBeforeModel(record) {
+		a.summary.Coverage.RefusedRecords++
+		return
+	}
+	if replayUnanswered(record) {
+		a.summary.Coverage.UnansweredRecords++
+		return
+	}
 	if record.CostAccounting != nil && record.CostAccounting.CallerLogin {
 		a.summary.Coverage.CallerLoginRecords++
 	}
@@ -47,11 +56,12 @@ func (a *replayCostAccumulator) add(record routerreplay.RoutingRecord) {
 	modelPriced := a.addModelCost(record)
 	routerPriced, routerGap := a.addRouterCalls(record)
 	if record.LifecycleState != routerreplay.LifecycleCompleted {
-		// Its cost may still miss calls, and only a completed request is
-		// compared with a baseline. A stream cut short is priced at the
-		// usage it reported.
-		partial := modelPriced && routerGap == "" && record.CostAccounting != nil && record.CostAccounting.PartialUsage
-		a.countRecord(modelPriced || routerPriced, partial, store.UnpricedNotCompleted)
+		// Its cost may still miss calls, unless the Router refused the answer
+		// of a priced call or a stream cut short is priced at the usage it
+		// reported, and only a completed request is compared with a baseline.
+		partial := record.CostAccounting != nil && record.CostAccounting.PartialUsage
+		complete := modelPriced && routerGap == "" && (replayRouterRefused(record) || partial)
+		a.countRecord(modelPriced || routerPriced, complete, store.UnpricedNotCompleted)
 		return
 	}
 	a.addSavings(record, modelPriced)
@@ -229,6 +239,68 @@ func replayRouterCalls(record routerreplay.RoutingRecord) []store.RouterCallCost
 		return nil
 	}
 	return record.CostAccounting.RouterCalls
+}
+
+// replayDisposition is who answered a settled request, the one rule Runs,
+// the cost totals, vllm-sr usage and the Codex hook read: refused when the
+// Router refused it before any model answered, unanswered when no provider
+// answered, else answered. A request still in progress has none.
+func replayDisposition(record routerreplay.RoutingRecord) string {
+	switch {
+	case record.LifecycleState == routerreplay.LifecycleInProgress:
+		return ""
+	case replayRefusedBeforeModel(record):
+		return store.DispositionRefused
+	case replayUnanswered(record):
+		return store.DispositionUnanswered
+	}
+	return store.DispositionAnswered
+}
+
+// withReplayDisposition gives each record the disposition the Router reads
+// for it, as it serves them.
+func withReplayDisposition(records []routerreplay.RoutingRecord) {
+	for index := range records {
+		records[index].Disposition = replayDisposition(records[index])
+	}
+}
+
+// replayRefusedBeforeModel reports a request the Router refused itself
+// before any model answered it: its record holds no usage, no price and no
+// Router call, so it cost nothing and is neither priced nor unpriced.
+func replayRefusedBeforeModel(record routerreplay.RoutingRecord) bool {
+	if !replayRouterBlocked(record) || record.PromptTokens != nil || record.TotalTokens != nil || record.ActualCost != nil {
+		return false
+	}
+	accounting := record.CostAccounting
+	return accounting == nil || accounting.PricingSource == "" && accounting.UnpricedReason == "" && len(accounting.RouterCalls) == 0
+}
+
+// replayRouterBlocked reports a request the Router refused itself, before a
+// model answered or in place of its answer: a guard that blocked it or
+// answered with its fast response, a refusal reason, or a 4xx the Router
+// wrote, which no upstream_ reason marks as the provider's.
+func replayRouterBlocked(record routerreplay.RoutingRecord) bool {
+	guarded := (record.JailbreakDetected || record.PIIDetected) &&
+		(record.SelectionMethod == "fast_response" || record.SelectedModel == "")
+	routerError := record.LifecycleState == routerreplay.LifecycleFailed && replayClientError(record) &&
+		!strings.HasPrefix(record.TerminalReason, "upstream_")
+	return record.PIIBlocked || guarded || replayRouterRefused(record) || routerError
+}
+
+// replayUnanswered reports a request no provider answered: its upstream
+// connection failed, was reset or timed out before any response, so the
+// Router wrote the reply itself and nothing was charged. A provider's own
+// error reply ends upstream_error_response, and a response with no price
+// stays unpriced.
+func replayUnanswered(record routerreplay.RoutingRecord) bool {
+	reason := record.TerminalReason
+	if record.LifecycleState != routerreplay.LifecycleFailed || !strings.HasPrefix(reason, "upstream_") ||
+		reason == "upstream_error_response" || record.ResponseStatus >= 200 && record.ResponseStatus < 300 ||
+		record.PromptTokens != nil || record.TotalTokens != nil || record.ActualCost != nil {
+		return false
+	}
+	return record.CostAccounting == nil || len(record.CostAccounting.RouterCalls) == 0
 }
 
 // isLooperReplayRecord reports a Looper request, whose cost is its attempts'

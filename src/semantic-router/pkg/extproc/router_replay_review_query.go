@@ -31,7 +31,7 @@ func parseRouterReplayReviewFilters(values url.Values) (routerReplayReviewFilter
 		target  *string
 		allowed []string
 	}{
-		{"request_kind", &filters.requestKind, []string{store.RequestKindCodexApprovalReview}},
+		{"request_kind", &filters.requestKind, []string{string(store.RequestKindCodexApprovalReview)}},
 		{"review_status", &filters.status, routerReplayReviewStatuses},
 		{"review_outcome", &filters.outcome, []string{store.ReviewOutcomeAllow, store.ReviewOutcomeDeny}},
 		{"review_risk", &filters.risk, []string{"low", "medium", "high", "critical"}},
@@ -53,7 +53,7 @@ func (filters routerReplayReviewFilters) matches(record routerreplay.RoutingReco
 	if record.Review != nil {
 		status = record.Review.Status
 	}
-	return matchesOptionalValue(record.RequestKind, filters.requestKind) &&
+	return matchesOptionalValue(string(record.RequestKind), filters.requestKind) &&
 		matchesOptionalValue(status, filters.status) &&
 		matchesOptionalValue(record.Review.Outcome(), filters.outcome) &&
 		matchesOptionalValue(record.Review.RiskLevel(), filters.risk)

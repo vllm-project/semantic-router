@@ -398,11 +398,7 @@ function HistoryRow({
       </td>
       <td
         title={
-          agent === HIDDEN
-            ? 'The agent is hidden from this viewer'
-            : agent
-              ? `Agent identity hash ${agent}`
-              : undefined
+          agent === HIDDEN ? 'Content hidden' : agent ? `Agent identity hash ${agent}` : undefined
         }
       >
         <span className="inline-flex items-center gap-1.5 font-mono text-[12px]">

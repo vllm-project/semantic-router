@@ -48,7 +48,7 @@ Go commands against that module's dependencies.
 
 - Use the existing `vllm-sr serve` local-image flow for local runtime behavior.
 - Keep steady-state configuration canonical. The public document is
-  `version/listeners/providers/evaluation/routing/entrypoints/recipes/global`;
+  `version/listeners/providers/evaluation/entrypoints/recipes/global`;
   legacy layouts belong in explicit migration tooling, not the runtime parser.
 - A behavior-visible routing, startup, config, Docker, CLI, or API change needs
   an appropriate integration or E2E assertion. Pure refactors do not.
@@ -74,8 +74,10 @@ Go commands against that module's dependencies.
 
 ## Optional repository skills
 
-Choose a skill by the semantics of the task, not by an automatic path match:
+Choose from the [repository skill guide](tools/agent/skills/README.md) by task.
 
+- [Recipe Lab](tools/agent/skills/recipe-lab-loop/SKILL.md): build a recipe for two backends or tune an existing recipe against graded tasks
+- [Router operations](tools/agent/skills/vllm-sr-agent-operations/SKILL.md): configure a stack, inspect routing decisions and verify delivery
 - `router-contract-change`: request-visible config/signal/decision/algorithm/plugin changes
 - `routing-calibration`: live maintained-recipe probe and calibration work
 - `maintainer-ops`: reviewed issue, PR, release, or GitHub mutation workflows

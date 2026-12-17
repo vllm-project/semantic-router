@@ -5,8 +5,16 @@ from pathlib import Path
 
 import pytest
 from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.families.vela3 import vision_images
 from vllm_srun.runtime import Runtime
 from vllm_srun.testing.fixtures import write_package
+
+# vela3-fast-vision's image path, and so its verification, needs PyTorch 2.12;
+# test_vela3v_preprocess and test_vela3v_package check the refusals.
+needs_lanczos = pytest.mark.skipif(
+    not vision_images.has_lanczos(),
+    reason="vela3-fast-vision needs PyTorch 2.12 or newer",
+)
 
 
 @pytest.fixture(scope="session")

@@ -29,7 +29,7 @@ func TestDeepSeekHarnessIsNamedByItsUserAgent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := &RequestContext{Headers: test.headers}
-			require.Equal(t, test.harness, agentHarness(ctx))
+			require.Equal(t, test.harness, requestHarness(ctx))
 			require.Equal(t, test.harness, requestHarness(ctx))
 		})
 	}

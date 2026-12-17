@@ -75,8 +75,8 @@ class MilvusVerifier:
     ) -> list[dict]:
         """Search for memories containing a keyword (in content field).
 
-        Uses retry logic with flush between attempts to handle Milvus
-        consistency delays.
+        Retries until a match appears or all attempts are exhausted, flushing
+        before each query to handle Milvus consistency delays.
         """
         if not self.client:
             return []
@@ -103,22 +103,19 @@ class MilvusVerifier:
                 if matches:
                     return matches
 
-                if results and not matches:
+                if results:
                     print(
                         f"   ⚠️  Found {len(results)} memories but none contain '{keyword}'"
                     )
                     for r in results[:3]:
                         print(f"      - {r.get('content', '')[:50]}...")
 
-                if not results and attempt < max_retries - 1:
+                if attempt < max_retries - 1:
                     print(
                         f"   ⏳ Milvus search attempt {attempt + 1}/{max_retries}: "
-                        f"no results, retrying..."
+                        "no matching memories, retrying..."
                     )
                     time.sleep(2)
-                    continue
-
-                return matches
 
             except Exception as e:
                 print(f"⚠️  Milvus search failed (attempt {attempt + 1}): {e}")

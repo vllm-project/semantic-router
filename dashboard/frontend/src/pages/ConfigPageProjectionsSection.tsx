@@ -29,14 +29,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  GRID_PAGE_SIZE_OPTIONS,
   IconTile,
+  Pager,
   SectionLabel,
   Tabs,
   TabsList,
   TabsTrigger,
-  Tooltip,
   toast,
+  Tooltip,
   useCopy,
+  usePagination,
 } from '../ui'
 import ConfigPageManagerLayout from './ConfigPageManagerLayout'
 import ConfigPageProjectionSheet, {
@@ -390,8 +393,14 @@ export default function ConfigPageProjectionsSection({
   const navigate = useNavigate()
   const { copy } = useCopy()
   const { params, update } = useRoutingPageParams()
-  const { applyScopedConfig, routingScopes, scopedConfig, selectedScope, selectedScopeId } =
-    useRoutingScopeManager(config, params.get('recipe') ?? '')
+  const {
+    applyScopedConfig,
+    routingScopes,
+    scopedConfig,
+    selectedScope,
+    selectedScopeId,
+    recentScopeIds,
+  } = useRoutingScopeManager(config, params.get('recipe') ?? '')
   const [search, setSearch] = React.useState('')
   const [pendingDelete, setPendingDelete] = React.useState<{
     kind: ProjectionKind
@@ -475,6 +484,10 @@ export default function ConfigPageProjectionsSection({
   const visible = lists[tabKind].filter(
     (entity) => !query || JSON.stringify(entity).toLowerCase().includes(query),
   )
+  const paged = usePagination(visible, {
+    pageSizeOptions: GRID_PAGE_SIZE_OPTIONS,
+    resetKey: `${selectedScopeId}|${tabKind}|${query}`,
+  })
 
   const open = (kind: ProjectionKind, name: string, nextView?: ProjectionSheetView) =>
     update({ id: `${kind}:${name}`, new: null, tab: KIND_TAB[kind], view: nextView ?? null })
@@ -585,6 +598,7 @@ export default function ConfigPageProjectionsSection({
               label="Recipe"
               scopes={routingScopes}
               value={selectedScopeId}
+              recent={recentScopeIds}
               onChange={(scopeId) => update({ recipe: scopeId, id: null, new: null, view: null })}
             />
             {isReadonly ? null : newMenu}
@@ -648,7 +662,7 @@ export default function ConfigPageProjectionsSection({
               />
             ) : (
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-                {visible.map((entity, index) => (
+                {paged.items.map((entity, index) => (
                   <ProjectionCard
                     key={entity.name}
                     kind={tabKind}
@@ -674,6 +688,7 @@ export default function ConfigPageProjectionsSection({
                 )}
               </div>
             )}
+            <Pager {...paged.pagerProps(tab)} />
           </>
         )}
       </ConfigPageManagerLayout>
