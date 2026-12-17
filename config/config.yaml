@@ -2622,6 +2622,10 @@ global:
     # the model is unchanged. Empty lists route on the last user message that
     # has text.
     routing_input:
+      # Optional agent class hints. Leave both empty for native detection.
+      # For example, use x-request-purpose and request_purpose.
+      request_class_header: ""
+      request_class_metadata_key: ""
       skip_user_messages_matching:
         - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
       strip_blocks:

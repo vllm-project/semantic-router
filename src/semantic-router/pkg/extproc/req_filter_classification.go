@@ -29,6 +29,8 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		return "", 0.0, entropy.ReasoningDecision{}, fallbackModel, nil
 	}
 
+	// Preview and offline replay can enter here without the transport decoder.
+	r.captureRequestClass(ctx)
 	signalInput := r.prepareSignalEvaluationInput(history)
 	ctx.toolEvidence = history.toolEvidence
 	if explicitToolSession(ctx) && r.classifierForRequest(ctx).ReadsRequestRepeats() {
@@ -246,7 +248,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      sessionKey(reqCtx, recipeName, sessionID),
+		SessionStateKey:      routingSessionKey(reqCtx, recipeName, sessionID),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
@@ -287,7 +289,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 		return nil
 	}
 	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), sessionID))
+		routingSessionKey(reqCtx, reqCtx.Routing.RecipeName(), sessionID))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(

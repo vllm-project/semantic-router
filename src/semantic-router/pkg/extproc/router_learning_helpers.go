@@ -45,7 +45,19 @@ func routingSessionStateKey(ctx *RequestContext) string {
 	if ctx.Routing.IsPassthrough() {
 		return ""
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), ctx.SessionID)
+	return routingSessionKey(ctx, ctx.Routing.RecipeName(), ctx.SessionID)
+}
+
+// Keep the public session for correlation. A bounded side class gets its
+// own dispatch history, including holds, request repeats and last model.
+func routingSessionKey(ctx *RequestContext, recipe config.RecipeName, id string) string {
+	if ctx != nil {
+		switch class := protectionSideRequestClass(ctx); class {
+		case config.AgentRequestClassCompaction, config.AgentRequestClassAuxiliary:
+			return sessionKey(ctx, recipe, id, "class", class)
+		}
+	}
+	return sessionKey(ctx, recipe, id)
 }
 
 // sessionKey is the routing session key of components, namespaced by the

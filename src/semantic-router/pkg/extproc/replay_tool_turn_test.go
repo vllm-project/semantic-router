@@ -2,11 +2,97 @@ package extproc
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
+
+func TestRoutingClassHints(t *testing.T) {
+	r := &OpenAIRouter{Config: &config.RouterConfig{}}
+	for _, tc := range []struct{ header, metadata, want string }{
+		{" COMPACTION ", "main", "compaction"},
+		{"other", "auxiliary", "auxiliary"},
+		{"", "unknown", ""},
+		{strings.Repeat("x", 512), "", ""},
+		{"main", "compaction", "main"},
+	} {
+		ctx := &RequestContext{
+			Headers:         map[string]string{"x-purpose": tc.header},
+			SemanticRequest: &llmprotocol.Request{Metadata: map[string]string{"purpose": tc.metadata}},
+		}
+		r.Config.RoutingInput = config.RoutingInputConfig{}
+		r.captureRequestClass(ctx)
+		if ctx.requestClassHint != "" {
+			t.Fatal("class hints must be opt-in")
+		}
+		r.Config.RoutingInput = config.RoutingInputConfig{RequestClassHeader: "x-purpose", RequestClassMetadataKey: "purpose"}
+		r.captureRequestClass(ctx)
+		if got := agentFacts(ctx, config.RouterLearningProtectionConfig{}).RequestClass; got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestSideRequestKeepsMainToolWindow(t *testing.T) {
+	doc := strings.Replace(toolTurnWindowConfig(1, "progress"), "    signals:", `    signals:
+      agent:
+        - name: side
+          request_classes: [compaction, auxiliary]`, 1)
+	doc = strings.Replace(doc, "    decisions:", `    decisions:
+      - name: summarize
+        priority: 300
+        rules: {type: agent, name: side}
+        modelRefs: [{model: worker}]`, 1)
+	r := toolTurnWindowRouterFromConfig(t, doc+`
+global:
+  router:
+    routing_input:
+      request_class_header: x-purpose
+      request_class_metadata_key: purpose
+    allow_request_extension_fields: [client_data]
+`)
+	codec, err := r.ToolReplayCodec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := []map[string]any{{"role": "user", "content": "review the artifact"}}
+	for i := range 4 {
+		id := "call-" + strconv.Itoa(i)
+		call := map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "read", "arguments": `{"path":"note"}`}}
+		messages = append(messages,
+			map[string]any{"role": "assistant", "tool_calls": []any{call}},
+			map[string]any{"role": "tool", "tool_call_id": id, "content": "same result"},
+		)
+	}
+	for i, tc := range []struct {
+		n                          int
+		header, meta, name, action string
+		sequence                   int
+	}{
+		{2, "", "", "escalate", "open", 1},
+		{3, "compaction", "main", "summarize", "evaluate", 1},
+		{3, "", "auxiliary", "summarize", "evaluate", 1},
+		{3, "", "compaction", "summarize", "evaluate", 2},
+		{3, "", "", "escalate", "hold", 2},
+		{4, "", "", "work", "evaluate", 3},
+	} {
+		body := mustToolLoopJSON(t, map[string]any{
+			"model": "vllm-sr/auto", "max_tokens": 64, "messages": messages[:1+2*tc.n],
+			"metadata": map[string]string{"purpose": tc.meta}, "client_data": map[string]any{"opaque": true},
+		})
+		req, _, _, err := codec.DecodeRequestForMutation(llmprotocol.OpenAIChatV1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, _, d, err := r.ReplayToolTurnWithClass(req.Model, "single", strconv.Itoa(i), &req, tc.header)
+		if err != nil || name != tc.name || d == nil || d.Action != tc.action || d.Sequence != tc.sequence || d.RequestClassHeader != tc.header {
+			t.Fatalf("turn %d: decision=%q trace=%+v err=%v", i, name, d, err)
+		}
+	}
+}
 
 func TestReplayToolTurnIsolatesPolicyHistories(t *testing.T) {
 	progress := toolTurnWindowRouter(t, 2, "progress")

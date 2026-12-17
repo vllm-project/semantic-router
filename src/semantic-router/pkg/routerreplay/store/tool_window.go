@@ -16,6 +16,8 @@ type ToolWindowDiagnostics struct {
 	Committed bool   `json:"committed"`
 	Active    bool   `json:"active"`
 	Batch     string `json:"batch,omitempty"`
+	// Only an admitted enum is retained. Body hints replay from the prefix.
+	RequestClassHeader string `json:"request_class_header,omitempty"`
 	// ParentBatch follows the request's serial history, even outside a hold.
 	// Previous below instead identifies the last dispatch served by the hold.
 	ParentBatch string            `json:"parent_batch,omitempty"`

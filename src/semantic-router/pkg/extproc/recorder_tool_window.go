@@ -13,7 +13,8 @@ import (
 func (ctx *RequestContext) beginToolWindowTrace(facts classification.ConversationFacts) {
 	ctx.toolWindowTrace = &routerreplay.ToolWindowDiagnostics{
 		Version: 1, Turn: facts.TurnIndex + 1,
-		Active: conversationFactsIndicateActiveToolLoop(facts),
+		Active:             conversationFactsIndicateActiveToolLoop(facts),
+		RequestClassHeader: ctx.requestClassHeader,
 	}
 }
 

@@ -225,6 +225,9 @@ type RequestContext struct {
 	// of the sessionIDHeaders the Router reads in order.
 	SessionIDHeader  string
 	sessionIDHeaders []string
+	// Hints on the original request, before plugins or protocol translation.
+	requestClassHint   string
+	requestClassHeader string
 	// conversationStartID is read through conversationStart, which takes it
 	// once per request.
 	conversationStartID    string

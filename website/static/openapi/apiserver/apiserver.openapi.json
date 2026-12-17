@@ -23568,6 +23568,9 @@
                                   "previous": {
                                     "type": "string"
                                   },
+                                  "request_class_header": {
+                                    "type": "string"
+                                  },
                                   "revisited": {
                                     "type": "boolean"
                                   },
@@ -31973,6 +31976,9 @@
                               "type": "string"
                             },
                             "previous": {
+                              "type": "string"
+                            },
+                            "request_class_header": {
                               "type": "string"
                             },
                             "revisited": {

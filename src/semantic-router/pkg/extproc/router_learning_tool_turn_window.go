@@ -279,7 +279,7 @@ func (r *OpenAIRouter) toolTurnHoldKey(ctx *RequestContext) string {
 	if !explicitToolSession(ctx) {
 		return ""
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), ctx.SessionID)
+	return routingSessionStateKey(ctx)
 }
 
 func explicitToolSession(ctx *RequestContext) bool {
