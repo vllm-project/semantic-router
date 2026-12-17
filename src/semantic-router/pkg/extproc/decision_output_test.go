@@ -374,7 +374,7 @@ func TestAResponsesRequestEnteringAnImageEditDecisionDispatchesToImageEdits(t *t
 	ctx := routingTestContext(llmprotocol.OpenAIResponsesV1, request)
 	ctx.VSRSelectedDecision = decision
 
-	if err := router.applyDecisionOutput(ctx); err != nil {
+	if err = router.applyDecisionOutput(ctx); err != nil {
 		t.Fatalf("applyDecisionOutput: %v", err)
 	}
 	if request.ImageGeneration == nil || request.ImageGeneration.Action != config.OutputActionEdit || request.ToolChoice.Mode != llmprotocol.ToolChoiceImageGeneration {
