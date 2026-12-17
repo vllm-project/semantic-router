@@ -6,9 +6,14 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -34,7 +39,7 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
 	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{"claude": {Pricing: pricing}}}}}
 	var previous *store.ProviderCacheAccounting
-	for _, response := range []llmprotocol.Response{buffered, streamed} {
+	for i, response := range []llmprotocol.Response{buffered, streamed} {
 		ctx := replayCostContext("claude", "claude")
 		ctx.SemanticResponse = &response
 		snapshot := router.buildReplayUsageCost(ctx, responseUsageFromSemanticUsage(response.Usage))
@@ -49,6 +54,8 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 			{accounting.UncachedInput.Cost, .00002},
 			{accounting.CacheRead.Cost, .00001},
 			{accounting.CacheWrite.Cost, .00052},
+			{accounting.CacheWrite5m.Cost, .00012},
+			{accounting.CacheWrite1h.Cost, .0004},
 			{accounting.Output.Cost, .00002},
 			{accounting.NoCacheCost, .00022},
 			{accounting.CacheSavings, -.00035},
@@ -87,6 +94,7 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 		if previous != nil && !reflect.DeepEqual(previous, accounting) {
 			t.Fatal("streaming and buffered accounting differ")
 		}
+		assertProviderCacheReporting(t, router, ctx, i == 1)
 		previous = accounting
 	}
 }
@@ -195,4 +203,57 @@ func TestProviderCacheAccountingOmittedForRouterCacheHit(t *testing.T) {
 		t.Fatalf("a Router response-cache hit reported provider cache accounting: %#v", snapshot.ProviderCache)
 	}
 	assertApproxFloat64(t, snapshot.ActualCost, 0)
+}
+
+func assertProviderCacheReporting(t *testing.T, router *OpenAIRouter, ctx *RequestContext, streaming bool) {
+	t.Helper()
+	logs := observeRouterEvents(t)
+	ctx.ResponseObjectState = &ResponseObjectState{SessionTrackingID: t.Name()}
+	tokens := func(tier string) float64 {
+		return testutil.ToFloat64(metrics.ProviderCacheWriteTokens.WithLabelValues(ctx.RequestModel, tier))
+	}
+	cost := func(tier string) float64 {
+		return testutil.ToFloat64(metrics.ProviderCacheWriteCost.WithLabelValues(ctx.RequestModel, tier, "USD"))
+	}
+	before5m, before1h := tokens("5m"), tokens("1h")
+	cost5m, cost1h := cost("5m"), cost("1h")
+	usage := router.takeNeutralResponseUsage(ctx)
+	if streaming {
+		router.reportSemanticStreamingUsage(ctx, time.Second, usage)
+	} else {
+		router.reportNonStreamingUsage(ctx, time.Second, usage)
+	}
+	require.Equal(t, 30.0, tokens("5m")-before5m)
+	require.Equal(t, 50.0, tokens("1h")-before1h)
+	require.InDelta(t, .00012, cost("5m")-cost5m, 1e-12)
+	require.InDelta(t, .0004, cost("1h")-cost1h, 1e-12)
+	for _, event := range []string{"llm_usage", "session_turn_tokens"} {
+		entries := logs.FilterMessage(event).All()
+		require.Len(t, entries, 1, event)
+		fields := entries[0].ContextMap()
+		require.EqualValues(t, 80, fields["cache_write_tokens"])
+		require.EqualValues(t, 30, fields["cache_write_5m_tokens"])
+		require.EqualValues(t, 50, fields["cache_write_1h_tokens"])
+		require.InDelta(t, .00012, fields["cache_write_5m_cost"], 1e-12)
+		require.InDelta(t, .0004, fields["cache_write_1h_cost"], 1e-12)
+	}
+}
+
+func TestProviderCacheWriteTierEvidence(t *testing.T) {
+	count, free := 10, 0.0
+	cache := &store.ProviderCacheAccounting{State: "complete", CacheWrite: store.TokenCostComponent{Tokens: &count, Provenance: "authoritative"}}
+	require.Empty(t, providerCacheWriteTiers(cache))
+	cache.State = "partial"
+	cache.CacheWrite5m = store.TokenCostComponent{Tokens: &count, Provenance: "derived"}
+	cache.CacheWrite1h = store.TokenCostComponent{Tokens: &count, Provenance: "estimated"}
+	tiers := providerCacheWriteTiers(cache)
+	require.Len(t, tiers, 1)
+	fields := map[string]any{}
+	tiers[0].AddLogFields(fields)
+	require.Equal(t, map[string]any{"cache_write_5m_tokens": count}, fields)
+	cache.CacheWrite5m.Cost = &free
+	providerCacheWriteTiers(cache)[0].AddLogFields(fields)
+	require.Equal(t, 0.0, fields["cache_write_5m_cost"])
+	cache.State = "invalid"
+	require.Empty(t, providerCacheWriteTiers(cache))
 }

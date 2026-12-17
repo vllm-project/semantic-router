@@ -5,6 +5,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPricing) *store.ProviderCacheAccounting {
@@ -111,4 +112,20 @@ func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPric
 func priceableProviderComponent(component store.TokenCostComponent) bool {
 	return component.Tokens != nil &&
 		(component.Provenance == string(llmprotocol.UsageAuthoritative) || component.Provenance == string(llmprotocol.UsageDerived))
+}
+
+// Keep missing tiers absent. An aggregate alone says nothing about retention.
+func providerCacheWriteTiers(cache *store.ProviderCacheAccounting) []sessiontelemetry.CacheWriteTier {
+	if cache == nil || (cache.State != "complete" && cache.State != "partial") {
+		return nil
+	}
+	var tiers []sessiontelemetry.CacheWriteTier
+	add := func(retention string, component store.TokenCostComponent) {
+		if priceableProviderComponent(component) {
+			tiers = append(tiers, sessiontelemetry.CacheWriteTier{Retention: retention, Tokens: *component.Tokens, Cost: component.Cost})
+		}
+	}
+	add("5m", cache.CacheWrite5m)
+	add("1h", cache.CacheWrite1h)
+	return tiers
 }

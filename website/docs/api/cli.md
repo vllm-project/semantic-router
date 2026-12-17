@@ -2115,6 +2115,11 @@ selected model and by the model the client asked for; each row adds its
 requests' own priced costs, the Router's calls for them included, as the
 window's spend does.
 
+Cache-write tiers show recorded 5-minute and 1-hour token counts and
+spend by currency for completed requests. Usage reported only as an
+aggregate is omitted from the tier rows. Tier tokens without a recorded
+price are counted separately from priced spend.
+
 | Parameter | Description |
 | --- | --- |
 | `--since TEXT` | Start of the window, as a time back from now such as 30m, 1h or 7d.  [default: midnight today, local time] |
