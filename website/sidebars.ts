@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
         'installation/agent',
         'installation/agent-skills',
         'installation/shell-completion',
+        'installation/jev-duo-desktop-client',
         {
           type: 'category',
           label: 'Plan a Deployment',
