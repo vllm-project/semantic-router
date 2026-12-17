@@ -15,25 +15,25 @@ Jev Duo is maintained outside this repository and is not part of Semantic Router
 
 1. Install the client from the project's [Releases](https://github.com/yiminghub2024/jev-duo-agent/releases).
 2. Open **Settings → Backends → System Duo**.
-3. Set **Base URL** to the Router's OpenAI-compatible root, for example `https://app.vllm-sr.ai/v1`, or `http://localhost:8899/v1` for a local stack started with [`vllm-sr serve`](installation).
-4. Paste an API key if your endpoint requires one. The client encrypts keys with the operating system's credential store.
+3. Set **Base URL** to the Router's OpenAI-compatible root, for example `https://app.vllm-sr.ai/v1`, or `http://localhost:8899/v1` for a local stack started with [`vllm-sr serve`](/docs/installation).
+4. Paste an API key if your endpoint requires one. The client encrypts the key with Electron `safeStorage` when the operating system provides encryption; otherwise it stores the key unencrypted in its settings file.
 5. Use **Test connection** to call `GET /models`.
 
 The client sends each chat turn to `POST /chat/completions` with `"model": "vllm-sr/auto"` and lets the Router choose the serving model. Streaming uses standard SSE `data:` events and ends at `[DONE]`.
 
 ## Routing headers
 
-When **Show routing details** is on, the client adds [`x-vsr-debug: true`](../api/headers.md#request-headers) to each request and reads these [response headers](../api/headers.md#response-headers):
+When **Show routing details** is on, the client adds [`x-vsr-debug: true`](/docs/api/headers#request-headers) to each request and reads these [response headers](/docs/api/headers#response-headers):
 
 | Header | Shown as |
 | --- | --- |
-| [`x-vsr-selected-model`](../api/headers.md#response-headers) | The model badge under each answer |
-| [`x-vsr-selected-decision`](../api/headers.md#response-headers) | **Decision** in the routing panel |
-| [`x-vsr-trace`](../api/headers.md#the-trace) | **Trace** in the routing panel |
+| [`x-vsr-selected-model`](/docs/api/headers#response-headers) | The model badge under each answer |
+| [`x-vsr-selected-decision`](/docs/api/headers#response-headers) | **Decision** in the routing panel |
+| [`x-vsr-trace`](/docs/api/headers#the-trace) | **Trace** in the routing panel |
 
-The Router returns `x-vsr-trace` only to a caller that [`global.router.headers.debug`](../api/headers.md#who-may-turn-on-the-trace) allows, and ignores `x-vsr-debug` from everyone else.
+The Router returns `x-vsr-trace` only to a caller that [`global.router.headers.debug`](/docs/api/headers#who-may-turn-on-the-trace) allows, and ignores `x-vsr-debug` from everyone else.
 
-The client stores the headers with each turn, so the routing panel still works after a restart. If a deployment does not return a header, the panel says so instead of guessing.
+The client stores the routing details with each turn, so the routing panel still works after a restart. If the Router returns no `x-vsr-selected-model`, the model badge falls back to the `model` field of the completion and then to the configured model, so the badge alone does not show that the Router chose the model. A missing decision shows as `—`, and a missing trace as **No routing trace returned**.
 
 ## Model capabilities and switching
 
@@ -48,7 +48,7 @@ Switching backends keeps the conversation: the next request carries the earlier 
 
 The client sends images inline as `image_url` data URLs and videos as `video_url` data URLs, only on the turn where the user attached them. In later turns, history messages are plain strings, and an earlier attachment is replaced by a note such as `[Earlier attachments: image]`. This keeps follow-up requests small and lets a text-only model answer a follow-up about an image. To look at the image again, the user attaches it again.
 
-Typed decisions use `POST /v1/systemone` with `images` and `videos` arrays of data URLs.
+Typed decisions on the System Duo backend send `POST /v1/systemone` with top-level `images` and `videos` arrays of data URLs. The TypeSafe Jev backend sends PNG or JPEG images as `assets` referenced from `state.images` instead, and the local decision adapter accepts text state only.
 
 ## Where to report issues
 
