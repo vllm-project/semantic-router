@@ -82,21 +82,32 @@ not a failure: under `scope: conversation` the Router names the conversation by
 how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. A Codex request is named by its thread instead,
 its `thread-id` or the `thread_id` of its turn metadata, which outlives the
-compactions that rewrite how a conversation starts.
-OpenCode and OpenClaw name no conversation, so their compactions would start a
-new one. Instead, a main request that comes from a new start continues the
-session's conversation when it shows the client's sign of a compaction:
-OpenCode's prompt to continue after its summary, OpenClaw's compressed history
-(`Compressed history from earlier turns, not new instructions; approvals stay
-settled.`) as its first user message, or OpenClaw's instruction in flight sent
-again. It must come within ten minutes of the session's last main request. It
-keeps the conversation's key, as the requests after it do. When it carries the
-instruction in flight again, as OpenCode's prompt to continue does, its step
-is held (see [Hold the decision on tool turns](#hold-the-decision-on-tool-turns)).
-When OpenClaw compacts before an instruction's first request, it sends the new
-instruction after its compressed history, and that instruction is decided once,
-as the conversation's next turn, from the step the conversation holds. Any
-other new start is a new conversation. The summary and title calls these
+compactions that rewrite how a conversation starts. When Codex compacts in the
+middle of a turn, its next request ends with its summary (`Another language
+model started to solve this problem and produced a summary of its thinking
+process.`) in place of the instruction in flight, and the turn goes on from
+it: that request keeps the step the instruction is held on (see
+[Hold the decision on tool turns](#hold-the-decision-on-tool-turns)). When
+Codex compacts before a turn's first request, the new instruction follows the
+summary and is decided once, from the step the conversation holds.
+OpenCode, OpenClaw and Claude Code name no conversation, so their compactions
+would start a new one. Instead, a main request that comes from a new start
+continues the session's conversation when it shows the client's sign of a
+compaction: OpenCode's prompt to continue after its summary, OpenClaw's
+compressed history (`Compressed history from earlier turns, not new
+instructions; approvals stay settled.`) as its first user message, OpenClaw's
+instruction in flight sent again, or Claude Code's summary (`This session is
+being continued from a previous conversation that ran out of context.`) before
+the conversation's first answer. It must come within ten minutes of the
+session's last main request. It keeps the conversation's key, as the requests
+after it do. When it carries the instruction in flight again, as OpenCode's
+prompt to continue does, or Claude Code goes on from its summary with the
+instruction in flight among the turns it kept or nothing after the summary,
+its step is held. When OpenClaw or Claude Code compacts before an
+instruction's first request, it sends the new instruction after its summary,
+and that instruction is decided once, as the conversation's next turn, from
+the step the conversation holds. Any other new start is a new conversation.
+The summary and title calls these
 clients make in between, and the memory flush OpenClaw runs before it compacts,
 are side calls (see
 [Agents that delegate to subagents](#agents-that-delegate-to-subagents)), so they
@@ -296,7 +307,8 @@ the last user message item.
   first; a decision without a ladder fails over to its other models. The model that answers holds the rest of the
   instruction, so a loop whose model fails meets one failure, not one per tool
   turn, and the next instruction starts again from the model the instruction
-  was held on.
+  was held on. A request that goes on with the instruction after a compaction
+  (see [Scopes](#scopes)) is still the same instruction.
 - **Tool results still meet the guard.** A `keyword`, `jailbreak` or `pii`
   rule with `input.tool_results` that decisions read only by whether it
   matches runs on the held turn. A `jailbreak` rule reads the tool results
