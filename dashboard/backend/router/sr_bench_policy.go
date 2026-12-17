@@ -18,20 +18,19 @@ func srBenchRouteContracts() []auth.RouteContract {
 	contracts := []auth.RouteContract{read("")}
 	for _, path := range []string{
 		"/health", "/catalog", "/datasets", "/datasets/selection", "/targets",
-		"/replay-options", "/comparison-options", "/dataset-preparations/options",
-		"/datasets/{id}", "/datasets/{id}/cases", "/dataset-preparations/{id}",
-		"/runs/{id}", "/runs/{id}/results", "/runs/{id}/report", "/runs/{id}/events",
-		"/runs/{id}/calls", "/runs/{id}/calls/{callID}",
+		"/comparison-options", "/dataset-preparations/options",
+		"/datasets/{id}", "/dataset-preparations/{id}",
+		"/runs/{id}", "/runs/{id}/report",
 	} {
 		contracts = append(contracts, read(path))
 	}
 	contracts = append(contracts,
 		read("/workloads/status"),
-		read("/workloads/projects/{id}/traces"),
+		read("/workloads/projects/{id}/traces").Requiring(auth.PermRequestContentRead),
 		write("/workloads/projects/{id}/rotate-token", "srbench.workload.token.rotate"),
 		write("/workloads/projects/{id}/retention", "srbench.workload.retention.set"),
 		write("/workloads/projects/{id}/delete", "srbench.workload.project.delete"),
-		read("/workloads/projects/{id}/datasets/{datasetID}"),
+		read("/workloads/projects/{id}/datasets/{datasetID}").Requiring(auth.PermRequestContentRead),
 		write("/workloads/projects/{id}/imports/preview", "srbench.workload.import.preview"),
 		auth.Route(base+"/workloads/projects/{id}/datasets",
 			auth.ReadPolicy(http.MethodGet, auth.PermEvalRead, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation),
@@ -40,12 +39,20 @@ func srBenchRouteContracts() []auth.RouteContract {
 			auth.ReadPolicy(http.MethodGet, auth.PermEvalRead, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation),
 			auth.MutationPolicy(http.MethodPost, auth.PermEvalWrite, "srbench.workload.project.create", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 8<<20)),
 	)
+	// Cases, calls and results quote prompts and answers, and a dataset can be
+	// built from recorded traffic.
+	for _, path := range []string{
+		"/replay-options", "/datasets/{id}/cases", "/runs/{id}/results", "/runs/{id}/events",
+		"/runs/{id}/calls", "/runs/{id}/calls/{callID}",
+	} {
+		contracts = append(contracts, read(path).Requiring(auth.PermRequestContentRead))
+	}
 	for _, path := range []string{"/plans", "/replays", "/datasets/compose"} {
 		contracts = append(contracts, write(path, "srbench.write"))
 	}
 	compare := auth.ReadPolicy(http.MethodPost, auth.PermEvalRead, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation)
 	compare.MaxBodyBytes = 8 << 20
-	contracts = append(contracts, auth.Route(base+"/comparisons", compare))
+	contracts = append(contracts, auth.Route(base+"/comparisons", compare).Requiring(auth.PermRequestContentRead))
 	for _, path := range []string{"/runs", "/experiments/{id}/runs"} {
 		create := auth.MutationPolicy(http.MethodPost, auth.PermEvalWrite, "srbench.run.create", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 8<<20)
 		create.AdditionalPermissions = []string{auth.PermEvalRun}

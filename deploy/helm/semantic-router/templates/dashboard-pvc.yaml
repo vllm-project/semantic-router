@@ -1,4 +1,18 @@
-{{- if and .Values.dashboard.enabled .Values.dashboard.persistence.enabled (not .Values.dashboard.persistence.existingClaim) }}
+{{- if and .Values.dashboard.enabled .Values.dashboard.persistence.enabled }}
+{{- $existingClaim := .Values.dashboard.persistence.existingClaim }}
+{{- if $existingClaim }}
+{{- if .Release.IsUpgrade }}
+{{- /* Helm prunes the managed PVC when it disappears from the release manifest. */}}
+{{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) $existingClaim }}
+{{- $metadata := (get $claim "metadata") | default (dict) }}
+{{- $annotations := (get $metadata "annotations") | default (dict) }}
+{{- $labels := (get $metadata "labels") | default (dict) }}
+{{- $dashboardClaim := or (eq (get $labels "app.kubernetes.io/component") "dashboard") (eq $existingClaim (include "semantic-router.dashboardManagedPvcName" .)) }}
+{{- if and $dashboardClaim (eq (get $annotations "meta.helm.sh/release-name") .Release.Name) (eq (get $annotations "meta.helm.sh/release-namespace") .Release.Namespace) }}
+{{- fail (printf "dashboard.persistence.existingClaim points to PVC %q, which this Helm release manages. Clear the setting to keep the current claim, or migrate its data to a separately managed PVC before switching." $existingClaim) }}
+{{- end }}
+{{- end }}
+{{- else }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -24,4 +38,5 @@ spec:
   resources:
     requests:
       storage: {{ .Values.dashboard.persistence.size }}
+{{- end }}
 {{- end }}

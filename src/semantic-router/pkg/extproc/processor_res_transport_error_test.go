@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -24,8 +25,37 @@ func TestUpstreamTransportErrorMalformedBodyUsesNativeClientFallback(t *testing.
 			}
 			protocolError := translated.TransportError.Error
 			if protocolError == nil || protocolError.Category != llmprotocol.ErrorUpstreamUnavailable ||
-				protocolError.Message != "model service returned an invalid error response" {
+				protocolError.Message != "the model service answered HTTP 503 with a reply that is not a readable error (20 bytes)" {
 				t.Fatalf("fallback semantics = %+v", protocolError)
+			}
+		})
+	}
+}
+
+// LM Studio answers a request it refuses before a model runs with HTTP 400
+// and the message alone, as the "error" string. The client receives that
+// message as an invalid request in its own format.
+func TestUpstreamTransportErrorKeepsAPlainErrorMessage(t *testing.T) {
+	const message = `Unexpected token 'U', "Unexpected"... is not valid JSON.`
+	router := &OpenAIRouter{}
+	engine := protocolcodec.NewBuiltinEngine()
+	for _, target := range extProcMatrixFormats {
+		t.Run(string(target), func(t *testing.T) {
+			ctx := &RequestContext{
+				SourceFormat: target, TargetFormat: llmprotocol.OpenAIChatV1,
+				UpstreamStatusCode: 400, RequestID: "request_1", RequestModel: "public-model",
+			}
+			response := router.handleUpstreamTransportError(
+				[]byte(`{"error":"Unexpected token 'U', \"Unexpected\"... is not valid JSON."}`), ctx,
+			)
+			body := response.GetResponseBody().GetResponse().GetBodyMutation().GetBody()
+			translated, err := engine.TranslateTransportError(target, target, body, nil)
+			if err != nil {
+				t.Fatalf("not a valid %s error: %v\n%s", target, err, body)
+			}
+			protocolError := translated.TransportError.Error
+			if protocolError == nil || protocolError.Category != llmprotocol.ErrorInvalidRequest || protocolError.Message != message {
+				t.Fatalf("client error = %+v\n%s", protocolError, body)
 			}
 		})
 	}
@@ -69,10 +99,25 @@ func TestUpstreamTransportFallbackPreservesOnlySafeStatusSemantics(t *testing.T)
 		{status: 599, category: llmprotocol.ErrorUpstreamUnavailable, code: "invalid_upstream_error"},
 	}
 	for _, test := range tests {
-		protocolError := upstreamTransportFallback(test.status, nil)
+		protocolError := upstreamTransportFallback(test.status, nil, nil)
 		if protocolError.Category != test.category || protocolError.Code != test.code ||
-			protocolError.Message != "model service returned an invalid error response" {
+			protocolError.Message != fmt.Sprintf("the model service answered HTTP %d with an empty body", test.status) {
 			t.Fatalf("status %d fallback = %+v, want category=%q code=%q", test.status, protocolError, test.category, test.code)
+		}
+	}
+}
+
+// An error body the client's protocol cannot carry reaches the client as the
+// upstream status and what came back, without the body's text.
+func TestAnUndecodableUpstreamErrorPassesItsStatus(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"", "the model service answered HTTP 500 with an empty body"},
+		{"  \n", "the model service answered HTTP 500 with an empty body"},
+		{"<html>oops</html>", "the model service answered HTTP 500 with a reply that is not a readable error (17 bytes)"},
+		{`{"detail":"prompt"}`, "the model service answered HTTP 500 with a reply that is not a readable error (19 bytes)"},
+	} {
+		if got := upstreamTransportFallback(500, []byte(tc.body), nil).Message; got != tc.want {
+			t.Errorf("body %q: message = %q, want %q", tc.body, got, tc.want)
 		}
 	}
 }

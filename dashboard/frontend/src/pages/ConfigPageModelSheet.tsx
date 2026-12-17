@@ -705,7 +705,7 @@ export default function ConfigPageModelSheet(props: ConfigPageModelSheetProps) {
       <DetailSheetFooter>
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {isReadonly
-            ? 'Read-only: your account can view this configuration.'
+            ? 'View only'
             : healthPhase !== 'unavailable'
               ? `Health checks run every ${props.healthIntervalSeconds} s`
               : deleteBlocker || 'The Router validates every change when you save.'}

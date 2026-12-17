@@ -92,7 +92,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			EndpointMetadata{
 				Path:        apiObservabilityReplaysPath + "/models",
 				Method:      "GET",
-				Description: "List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id",
+				Description: "List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id, else its configured name where two models would read alike",
 			},
 			policy,
 			(*ClassificationAPIServer).handleRouterReplay,
@@ -150,7 +150,7 @@ func routerReplayFilterParameters() []OpenAPIParameter {
 		queryParameter("session_id", "Filter by logical session identifier.", "string"),
 		queryParameter("has_session", "With true, keep only the records that belong to a session, as the agent runs hold them.", "boolean"),
 		queryParameter("turn_id", "Filter by agent turn: the requests a Codex turn sent and the ones it started, such as its approval reviews, matched on turn_id or parent_turn_id.", "string"),
-		queryParameter("harness", "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.", "string"),
+		queryParameter("harness", "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.", "string"),
 		queryParameter("since", "Keep the records at or after this RFC 3339 timestamp, such as 2026-11-15T15:00:00Z; send an offset's + as %2B.", "string"),
 		queryParameter("cache_status", "Filter by response-cache outcome.", "string", "all", "cached", "streamed"),
 		queryParameter("request_kind", "Filter by request kind; codex_approval_review selects Codex approval reviews.", "string", "all", "codex_approval_review"),
@@ -185,8 +185,16 @@ func routerReplayListParameters() []OpenAPIParameter {
 	)
 }
 
+// routerReplayRunListParameters are the filters with since read as a window:
+// the list comes from the window's last scan, refreshed in the background.
 func routerReplayRunListParameters() []OpenAPIParameter {
-	return append(routerReplayFilterParameters(),
+	parameters := routerReplayFilterParameters()
+	for index, parameter := range parameters {
+		if parameter.Name == "since" {
+			parameters[index] = queryParameter("since", "Summarize the records of a window back from now (24h, 90m, 7d, up to the retention) or back to an RFC 3339 time, to the minute; defaults to 24h. The answer's since and refreshed_at say which scan it comes from.", "string")
+		}
+	}
+	return append(parameters,
 		queryParameter("limit", "Maximum runs; defaults to 20 and is capped at 100.", "integer"),
 		queryParameter("offset", "Zero-based result offset.", "integer"),
 	)

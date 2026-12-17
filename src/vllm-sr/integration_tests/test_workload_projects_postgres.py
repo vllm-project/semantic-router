@@ -41,7 +41,6 @@ def service(path, **kwargs):
 
 
 def test_invalid_dsn_does_not_leak_connection_details(tmp_path):
-    pytest.importorskip("psycopg")
     with service(tmp_path, workload_dsn="invalid-dsn secret-value") as request:
         response = request("GET", "/workloads/status")
         assert response.status_code == HTTPStatus.OK
@@ -55,7 +54,7 @@ def test_invalid_dsn_does_not_leak_connection_details(tmp_path):
 def test_postgres_project_lifecycle_and_admin_owner_isolation(tmp_path):
     dsn = os.environ.get("SR_WORKLOAD_TEST_DATABASE_URL")
     if not dsn:
-        pytest.skip("set SR_WORKLOAD_TEST_DATABASE_URL to a disposable database")
+        pytest.fail("set SR_WORKLOAD_TEST_DATABASE_URL to a disposable database")
     retention_days = 7
     owner = "alice-" + uuid.uuid4().hex
     store = workload_store.WorkloadStore(dsn)

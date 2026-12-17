@@ -11,9 +11,13 @@ import (
 // tool-less call whose last user message is its built-in checkpoint prompt,
 // and names its title thread in its turn metadata; OpenClaw compacts with a
 // tool-less call whose system prompt is its built-in summarization prompt.
+// Before it compacts, OpenClaw runs a memory flush: a turn of its own, with
+// tools to write the session's memory files, whose instruction is its
+// built-in flush prompt, not the user's.
 const (
-	codexCompactionPrompt    = "You are performing a CONTEXT CHECKPOINT COMPACTION."
-	openClawCompactionPrompt = "You are a context summarization assistant."
+	codexCompactionPrompt     = "You are performing a CONTEXT CHECKPOINT COMPACTION."
+	openClawCompactionPrompt  = "You are a context summarization assistant."
+	openClawMemoryFlushPrompt = "Pre-compaction memory flush."
 )
 
 // codexRequestClass is the class of a Codex call: auxiliary for its title
@@ -30,9 +34,14 @@ func codexRequestClass(ctx *RequestContext, subagent bool) string {
 }
 
 // openClawRequestClass is the class of an OpenClaw call: compaction for its
-// summary of the session, else subagent or main.
+// summary of the session and for the memory flush before it, tool turns
+// included, else subagent or main.
 func openClawRequestClass(request *llmprotocol.Request, subagent bool) string {
-	if request != nil && len(request.Tools) == 0 && strings.HasPrefix(leadingInstructionText(request), openClawCompactionPrompt) {
+	if request == nil {
+		return mainOrSubagent(subagent)
+	}
+	if (len(request.Tools) == 0 && strings.HasPrefix(leadingInstructionText(request), openClawCompactionPrompt)) ||
+		strings.HasPrefix(instructionInFlight(request), openClawMemoryFlushPrompt) {
 		return config.AgentRequestClassCompaction
 	}
 	return mainOrSubagent(subagent)

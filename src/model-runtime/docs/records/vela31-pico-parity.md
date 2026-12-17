@@ -76,5 +76,6 @@ all 41 recorded answers.
 `--device rocm:0`, 16 generated requests each (seed 5), GPU bar 0.02: no
 decision or span set changed on either model, max |dp| 0.0039 (380m) and
 0.0076 (150m). The package computes its decisions under BF16 autocast on a
-GPU and the family in FP32, so GPU answers are not bit-identical; golden
-answers are recorded for CPU only.
+GPU and the family in FP32, so GPU answers are not bit-identical. The
+`cuda:sm_90` golden answers and the H200 run are in
+[`cuda-vela31-pico-parity.md`](cuda-vela31-pico-parity.md).
