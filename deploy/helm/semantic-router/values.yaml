@@ -782,13 +782,6 @@ dependencies:
       timeout: 30
       tls:
         enabled: false
-    milvus:
-      enabled: false
-      host: ""
-      port: 19530
-      database: "semantic_router_cache"
-      responseCollection: "semantic_router_responses"
-      conversationCollection: "semantic_router_conversations"
   observability:
     jaeger:
       enabled: false
