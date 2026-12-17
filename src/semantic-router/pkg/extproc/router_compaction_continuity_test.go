@@ -46,10 +46,6 @@ var (
 		headers: map[string]string{"x-claude-code-session-id": "cc-compacted", "x-vsr-session-id": "cc-compacted"},
 		system:  "You are Claude Code, Anthropic's official CLI for Claude.",
 	}
-	codexClient = harnessClient{
-		headers: map[string]string{"session-id": "codex-compacted", "thread-id": "codex-thread", "x-vsr-session-id": "codex-compacted"},
-		system:  "You are Codex, a coding agent.",
-	}
 )
 
 // routeHarnessTurn routes a harness's Chat Completions call as live routing
@@ -464,30 +460,4 @@ func TestACompactionLongAfterTheConversationIsDecidedAfresh(t *testing.T) {
 	})
 	require.Equal(t, 3, decider.calls())
 	require.False(t, turn.ctx.continuesCompaction())
-}
-
-// Claude Code and Codex are routed after a compaction as before: Claude
-// Code's new start is decided afresh, and Codex keeps its thread's
-// conversation, whose tool turns hold.
-func TestClaudeCodeAndCodexAreUnchangedAfterACompaction(t *testing.T) {
-	router, decider := compactionRouter(t, "start", "up", "keep")
-	escalate(t, router, claudeCodeClient)
-	turn := routeHarnessTurn(t, router, claudeCodeClient, []map[string]any{
-		chatUser("This session is being continued from a previous conversation that ran out of context."),
-		chatAssistant("Understood."),
-		chatUser("That plan is wrong."),
-	})
-	require.Equal(t, 3, decider.calls(), "Claude Code's new start is decided afresh")
-	require.Nil(t, turn.ctx.compactionContinuity)
-
-	router, decider = compactionRouter(t, "start", "up")
-	escalate(t, router, codexClient)
-	turn = routeHarnessTurn(t, router, codexClient, []map[string]any{
-		chatUser("Another language model started to solve this problem and produced a summary of its thinking process."),
-		chatUser("That plan is wrong."), chatToolCall("call_1"), chatToolResult("call_1"),
-	})
-	require.Equal(t, 2, decider.calls())
-	require.Equal(t, "top", turn.model, "Codex's thread keeps its conversation's step")
-	require.Equal(t, headers.LadderMoveHold, turn.ctx.ladderMove)
-	require.Nil(t, turn.ctx.compactionContinuity)
 }

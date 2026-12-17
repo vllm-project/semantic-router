@@ -13,18 +13,26 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
-// After a compaction, OpenCode and OpenClaw go on with the conversation from a
-// new start: OpenCode with its summary and a prompt to continue, OpenClaw with
-// its compressed history and the instruction in flight, sent again, or sent
-// for the first time when OpenClaw compacted before sending it. Protection
-// keys such a conversation on its start, so the request would begin a new
-// one: no held model, a fresh decision, and an escalated instruction back on
-// the decision's first choice. The Router remembers each session's
-// conversation and its instruction in flight. A main request from a new start
-// that shows the client's sign of a compaction continues that conversation,
-// and the requests after it keep the conversation's key. Sent again, the
-// instruction keeps the conversation's held step; a new instruction is
-// decided as the conversation's next turn.
+// After a compaction, OpenCode, OpenClaw and Claude Code go on with the
+// conversation from a new start: OpenCode with its summary and a prompt to
+// continue, OpenClaw with its compressed history and the instruction in
+// flight, sent again, or sent for the first time when OpenClaw compacted
+// before sending it, and Claude Code with its summary of the earlier turns,
+// then the turns it kept and the instruction in flight or the next one.
+// Protection keys such a conversation on its start, so the request would
+// begin a new one: no held model, a fresh decision, and an escalated
+// instruction back on the decision's first choice. The Router remembers each
+// session's conversation and its instruction in flight. A main request from a
+// new start that shows the client's sign of a compaction continues that
+// conversation, and the requests after it keep the conversation's key. Sent
+// again, the instruction keeps the conversation's held step; a new
+// instruction is decided as the conversation's next turn.
+//
+// Codex keys its conversation on its thread, which a compaction keeps. When
+// Codex compacts in the middle of a turn, its next request ends with its
+// summary in place of the instruction in flight, and the turn goes on from
+// it: that request keeps the held step too. When it compacts before a turn's
+// first request, the new instruction follows the summary and is decided.
 const (
 	// openCodeContinuePrompt closes the message OpenCode sends after a
 	// compaction, behind a note when it dropped media to fit.
@@ -33,6 +41,12 @@ const (
 	// OpenClaw's summary of the turns a compaction folded, the first user
 	// message of the conversation's new start.
 	openClawCompressedHistory = "Compressed history from earlier turns, not new instructions; approvals stay settled."
+	// claudeCodeContinuation opens the summary Claude Code starts a compacted
+	// conversation with.
+	claudeCodeContinuation = "This session is being continued from a previous conversation that ran out of context."
+	// codexSummaryPrefix opens the summary Codex ends its compacted history
+	// with, a user message.
+	codexSummaryPrefix = "Another language model started to solve this problem and produced a summary of its thinking process."
 	// compactionContinuityWindow is how soon after a conversation's last main
 	// request a request from a new start can continue it.
 	compactionContinuityWindow = 10 * time.Minute
@@ -77,9 +91,22 @@ func (ctx *RequestContext) continuesCompaction() bool {
 
 // continueCompactedConversation keys identity on the conversation a compacted
 // start continues and records the session's conversation in flight, for the
-// main requests of an OpenCode or OpenClaw session that protection keys on a
-// named session and the conversation's start.
+// main requests of an OpenCode, OpenClaw or Claude Code session that
+// protection keys on a named session and the conversation's start. A Codex
+// thread keeps its key, and the request that goes on from its summary
+// continues the thread's instruction in flight.
 func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identity *routerLearningIdentity) {
+	if continuesCodexCompaction(ctx, identity) {
+		if ctx.compactionContinuity == nil {
+			logging.ComponentEvent("extproc", "compaction_continued", map[string]interface{}{
+				"request_id": ctx.RequestID,
+				"harness":    store.HarnessCodex,
+				"resent":     true,
+			})
+		}
+		ctx.compactionContinuity = &compactionContinuity{derived: identity.memoryKey, key: identity.memoryKey, continuation: true}
+		return
+	}
 	if !compactionContinuityApplies(ctx, identity) {
 		return
 	}
@@ -119,8 +146,8 @@ func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identi
 
 // compactionContinuityApplies reports whether a request's identity can
 // continue a compacted conversation: the main agent's main request of an
-// OpenCode or OpenClaw session, keyed under scope conversation on a session it
-// names and on how its conversation starts.
+// OpenCode, OpenClaw or Claude Code session, keyed under scope conversation on
+// a session it names and on how its conversation starts.
 func compactionContinuityApplies(ctx *RequestContext, identity *routerLearningIdentity) bool {
 	if ctx == nil || identity == nil || ctx.LooperRequest || ctx.Hop != nil ||
 		identity.scope != config.RouterLearningScopeConversation || !identity.conversationDerived ||
@@ -129,16 +156,29 @@ func compactionContinuityApplies(ctx *RequestContext, identity *routerLearningId
 		return false
 	}
 	harness := requestHarness(ctx)
-	return harness == store.HarnessOpenCode || harness == store.HarnessOpenClaw
+	return harness == store.HarnessOpenCode || harness == store.HarnessOpenClaw || harness == store.HarnessClaudeCode
+}
+
+// continuesCodexCompaction reports whether a request of a Codex thread is the
+// first after Codex compacted it in the middle of a turn: its last message is
+// the summary its compacted history ends with, which the turn goes on from.
+func continuesCodexCompaction(ctx *RequestContext, identity *routerLearningIdentity) bool {
+	if ctx == nil || identity == nil || ctx.LooperRequest || ctx.Hop != nil || identity.sideClass != "" ||
+		ctx.SemanticRequest == nil || requestHarness(ctx) != store.HarnessCodex {
+		return false
+	}
+	return strings.HasPrefix(lastUserText(ctx.SemanticRequest), codexSummaryPrefix)
 }
 
 // compactionSign reports whether a request from a new start shows its
-// client's sign of a compaction: OpenCode's prompt to continue, or OpenClaw's
-// compressed history or its instruction in flight sent again. resent reports
-// that the request carries the instruction in flight again, as OpenCode's
-// prompt to continue does. OpenClaw sends a new instruction after its
-// compressed history when it compacted before the instruction's first
-// request.
+// client's sign of a compaction: OpenCode's prompt to continue, OpenClaw's
+// compressed history or its instruction in flight sent again, or Claude
+// Code's summary. resent reports that the request carries the instruction in
+// flight again, as OpenCode's prompt to continue does, or that Claude Code
+// goes on from its summary, the instruction in flight among the turns it kept
+// or nothing after the summary. OpenClaw and Claude Code send a new
+// instruction after the summary when they compacted before the instruction's
+// first request.
 func compactionSign(ctx *RequestContext, previous conversationInFlight) (continues, resent bool) {
 	request := ctx.SemanticRequest
 	if request == nil {
@@ -152,8 +192,34 @@ func compactionSign(ctx *RequestContext, previous conversationInFlight) (continu
 	case store.HarnessOpenClaw:
 		resent = previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
 		return resent || strings.HasPrefix(firstUserText(request), openClawCompressedHistory), resent
+	case store.HarnessClaudeCode:
+		if !opensWithClaudeCodeSummary(request) {
+			return false, false
+		}
+		resent = strings.HasPrefix(instruction, claudeCodeContinuation) ||
+			previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
+		return true, resent
 	}
 	return false, false
+}
+
+// opensWithClaudeCodeSummary reports whether a text of a user message before
+// the conversation's first answer opens with Claude Code's summary.
+func opensWithClaudeCodeSummary(request *llmprotocol.Request) bool {
+	for _, message := range request.Messages {
+		if message.Role == llmprotocol.RoleAssistant {
+			return false
+		}
+		if message.Role != llmprotocol.RoleUser {
+			continue
+		}
+		for _, part := range message.Content {
+			if part.Kind == llmprotocol.ContentText && strings.HasPrefix(strings.TrimSpace(part.Text), claudeCodeContinuation) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // instructionInFlight is the text of the request's last user message that
