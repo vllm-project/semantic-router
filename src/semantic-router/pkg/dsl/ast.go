@@ -618,13 +618,14 @@ func (s *SignalRefExpr) GetPos() Position { return s.Pos }
 
 // ModelRef represents a model reference in a ROUTE.
 type ModelRef struct {
-	Model     string
-	Reasoning *bool
-	Mode      string
-	Effort    string
-	LoRA      string
-	ParamSize string
-	Weight    float64
+	Model                string
+	Reasoning            *bool
+	Mode                 string
+	Effort               string
+	ReasoningDescription string
+	LoRA                 string
+	ParamSize            string
+	Weight               float64
 	// Rung is the model's place on the route's ladder (RETENTION move).
 	Rung int
 	Pos  Position

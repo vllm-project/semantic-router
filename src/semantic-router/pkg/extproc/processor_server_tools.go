@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,7 +34,7 @@ const hostedToolProvider = "openai"
 //     before the request is sent.
 //
 // Selection and fallback pass over a backend that refuses, for one that runs
-// the tool, and over one that would leave it out, while another runs it
+// the tool, and over one that would leave out the tool a request is made for
 // (preferHostedToolRunners). History the tools left in an earlier turn goes
 // only to a backend that reads it, and is sent without it elsewhere.
 func (r *OpenAIRouter) projectServerToolsForBackend(
@@ -127,9 +128,9 @@ func (r *OpenAIRouter) backendProviderType(model string) string {
 
 func serverToolRefusal(tool llmprotocol.Tool, model, provider string, target llmprotocol.WireFormat, purpose bool) error {
 	if llmprotocol.IsWebSearchTool(tool) {
-		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
+		return searchRefusal(llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
 			"Anthropic tool %q (%s) runs only on a backend that runs Anthropic's or OpenAI's web search, and model %q is served by %s over %s%s",
-			tool.Name, llmprotocol.ServerToolType(tool), model, servedBy(provider), target, llmprotocol.WebSearchHint(purpose)), nil)
+			tool.Name, llmprotocol.ServerToolType(tool), model, servedBy(provider), target, llmprotocol.WebSearchHint(purpose)), nil), purpose, tool)
 	}
 	return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool", fmt.Sprintf(
 		"Anthropic tool %q (%s) runs only on an Anthropic backend, and model %q is served by %s over %s",
@@ -137,19 +138,31 @@ func serverToolRefusal(tool llmprotocol.Tool, model, provider string, target llm
 }
 
 func hostedToolRefusal(tool llmprotocol.Tool, model, provider string, target llmprotocol.WireFormat, purpose bool) error {
-	return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", fmt.Sprintf(
+	return searchRefusal(llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", fmt.Sprintf(
 		"Responses tool type %q runs only on a Responses backend that runs hosted tools, or as Anthropic's web search, and model %q is served by %s over %s%s",
-		tool.Name, model, servedBy(provider), target, llmprotocol.WebSearchHint(purpose)), nil)
+		tool.Name, model, servedBy(provider), target, llmprotocol.WebSearchHint(purpose)), nil), purpose, tool)
 }
 
-// hostedToolRouteRefusal refuses a request whose server tools no candidate
-// of its decision runs, in any form: each of considered, the candidates
-// other checks left, would leave one out or refuse it. It names the decision
-// and the tools, with the setting that accepts the loss of a web search, or
-// that never drops a tool the request is made for. Nil when a candidate runs
-// them and was excluded for another reason.
-func (r *OpenAIRouter) hostedToolRouteRefusal(request *llmprotocol.Request, decisionName string, considered []config.ModelRef) error {
-	if request == nil || len(considered) == 0 {
+// searchRefusal is refusal itself, or, for a request made for the web
+// search, the search's failure the client is answered with instead.
+func searchRefusal(refusal *llmprotocol.ProtocolError, purpose bool, tools ...llmprotocol.Tool) error {
+	if !purpose || slices.ContainsFunc(tools, func(tool llmprotocol.Tool) bool { return !llmprotocol.IsWebSearchTool(tool) }) {
+		return refusal
+	}
+	return &searchUnavailable{refusal: refusal, tools: tools}
+}
+
+// hostedToolRouteRefusal refuses a request made for its server tools that no
+// candidate of its decision runs, in any form: each of considered, the
+// candidates other checks left, refused them. It names the decision and the
+// tools, and that the setting accepting a web search's loss never drops a
+// tool the request is made for; a web search is answered as unavailable
+// instead (searchUnavailable), and each candidate is noted as passed over.
+// Nil for a turn that merely carries the tools, which keeps its first
+// candidate's refusal, and when a candidate runs them and was excluded for
+// another reason.
+func (r *OpenAIRouter) hostedToolRouteRefusal(ctx *RequestContext, request *llmprotocol.Request, decisionName string, considered []config.ModelRef) error {
+	if request == nil || len(considered) == 0 || !llmprotocol.ServerToolPurpose(*request) {
 		return nil
 	}
 	var lost []llmprotocol.Tool
@@ -169,10 +182,20 @@ func (r *OpenAIRouter) hostedToolRouteRefusal(request *llmprotocol.Request, deci
 		code = "unsupported_tool"
 	}
 	if slices.ContainsFunc(lost, llmprotocol.IsWebSearchTool) {
-		hint = llmprotocol.WebSearchHint(llmprotocol.ServerToolPurpose(*request))
+		hint = llmprotocol.WebSearchHint(true)
 	}
-	return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, code, fmt.Sprintf(
-		"no model of decision %q runs the request's %s%s", decisionName, describeServerTools(lost), hint), nil)
+	refusal := searchRefusal(llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, code, fmt.Sprintf(
+		"no model of decision %q runs the request's %s%s", decisionName, describeServerTools(lost), hint), nil), true, lost...)
+	var unavailable *searchUnavailable
+	if errors.As(refusal, &unavailable) && ctx != nil {
+		for _, ref := range considered {
+			ctx.notePassOver(hostedToolPassOver{
+				model: candidateModelIdentity(ref), field: llmprotocol.LossyFieldWebSearchTool,
+				reason: "runs no " + describeServerTools(r.lostServerTools(*request, ref.Model)),
+			})
+		}
+	}
+	return refusal
 }
 
 // describeServerTools names tools by type: web search, or the server tools.

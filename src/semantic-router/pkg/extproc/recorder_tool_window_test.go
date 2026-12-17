@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -66,6 +67,10 @@ func TestToolWindowReplayUsesCommittedDispatchOrder(t *testing.T) {
 		case 2, 3:
 			if d.Step != i-2 || d.Previous != last || d.Origin != opening {
 				t.Fatalf("hold: %+v", d)
+			}
+			policy, ok := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+			if !ok || policy.Reason != toolTurnHoldReasonWindow || ctx.ladderMove != headers.LadderMoveHold {
+				t.Fatalf("window hold: protection=%+v, ladder move=%q", policy, ctx.ladderMove)
 			}
 		case 5:
 			if d.Exit != "" || d.Limit != 0 || d.Suppressed["conversation:repeated_reads"] != "same_run" {

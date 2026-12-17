@@ -72,6 +72,7 @@ type (
 	RouteDiagnostics              = store.RouteDiagnostics
 	ToolWindowDiagnostics         = store.ToolWindowDiagnostics
 	PassedOverCandidate           = store.PassedOverCandidate
+	HostedToolExecution           = store.HostedToolExecution
 	DecisionRanking               = store.DecisionRanking
 	RoutingRecord                 = store.Record
 	ToolTrace                     = store.ToolTrace

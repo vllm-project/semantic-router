@@ -701,18 +701,19 @@ whose backend is `anthropic` or `anthropic-compatible`, or, as OpenAI's hosted
 web search, to a Responses model that runs it: one of the `openai` provider,
 or whose `capabilities` list `server_tools`. Of the decision that request
 matches, the first such model in order answers, past any that cannot search;
-see [Hosted tools go to a model that runs them](protocol-compatibility#hosted-tools-go-to-a-model-that-runs-them)
+see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
 and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
-A decision with no such model gets a 400 before any call, even with
-`tools.web_search` accepted, since the search is the call's only tool, and
-Claude Code 2.1.325 reports it as the search's error:
+A decision with no such model sends it to the first of its
+`hosted_tool_executors` that has one, and Claude Code gets that model's
+search. With no such executor either, it gets no model call: even with
+`tools.web_search` accepted, since the search is the call's only tool, the
+Router answers it with the search's failure in Anthropic's own shape, and
+Claude Code 2.1.341 tells its model `Web search error: unavailable` and
+carries on.
 
-```text
-API Error: 400 no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up
-```
-
-When no model the entrypoint reaches has such a backend, every search would
-fail that way, so `vllm-sr connect claude-code` adds `WebSearch` to
+When no model the entrypoint reaches has such a backend, as a candidate or
+a hosted tool executor, every search would fail that way, so
+`vllm-sr connect claude-code` adds `WebSearch` to
 `permissions.deny` in the settings, after the rules already there, and says
 so. `--dry-run` shows the rule, and `--undo` puts the deny rules back as they
 were. Once the entrypoint reaches a model that runs it, connect run again

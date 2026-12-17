@@ -147,7 +147,9 @@ checked with agy 1.5.31 in enterprise gateway mode.
 
 OpenClaw marks no request class either: a call without tools whose system
 prompt opens with its summary instructions, `You are a context summarization
-assistant.`, is `compaction`, and every other call is `main` or `subagent`.
+assistant.`, is `compaction`, and so is its memory flush, the turn it runs
+before it compacts, whose instruction opens with `Pre-compaction memory flush.`
+(checked with OpenClaw 2026.12.8). Every other call is `main` or `subagent`.
 
 Cursor, with a custom OpenAI base URL, sends its calls from Cursor's servers
 with `User-Agent: Cursor/<version>`; an agent that only contains `Cursor/`,

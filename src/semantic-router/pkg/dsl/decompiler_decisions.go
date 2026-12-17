@@ -55,6 +55,9 @@ func candidateIterationModelRefOptions(model *config.ModelRef) string {
 	if model.ReasoningMode != "" {
 		opts = append(opts, fmt.Sprintf("mode = %q", model.ReasoningMode))
 	}
+	if model.ReasoningDescription != "" {
+		opts = append(opts, fmt.Sprintf("reasoning_description = %q", model.ReasoningDescription))
+	}
 	if model.LoRAName != "" {
 		opts = append(opts, fmt.Sprintf("lora = %q", model.LoRAName))
 	}
@@ -78,9 +81,12 @@ func candidateIterationsCoverModelRefs(dec config.Decision) bool {
 	if len(dec.ModelRefs) != len(iter.Models) {
 		return false
 	}
+	// Omitting MODEL rebuilds the modelRefs from the iteration's models, so a
+	// modelRef whose reasoning_description differs keeps its MODEL line.
 	for i := range dec.ModelRefs {
 		if dec.ModelRefs[i].Model != iter.Models[i].Model ||
-			dec.ModelRefs[i].LoRAName != iter.Models[i].LoRAName {
+			dec.ModelRefs[i].LoRAName != iter.Models[i].LoRAName ||
+			dec.ModelRefs[i].ReasoningDescription != iter.Models[i].ReasoningDescription {
 			return false
 		}
 	}

@@ -131,7 +131,7 @@ func responseWarnings(ctx *RequestContext) string {
 	// bound with several refusals.
 	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
 	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...),
-		append(passedOverWarnings(ctx), fallbackWarnings(ctx)...), diagnostics, reserve)
+		slices.Concat(passedOverWarnings(ctx), searchUnavailableWarnings(ctx), hostedToolExecutorWarnings(ctx), fallbackWarnings(ctx)), diagnostics, reserve)
 	translated := min(included, len(ctx.ProtocolDiagnostics))
 	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])

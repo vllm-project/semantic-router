@@ -351,21 +351,22 @@ providers:
 
 - **发往能运行它的后端。** 即 `provider` 为 `openai` 的 Responses 后端，或其模型在 `capabilities` 中列出 `server_tools` 的 Responses 后端（OpenAI 模型前面的网关可以这样声明）。后端按客户端发送的原样收到该工具。它的 `web_search_call` 条目（含每次搜索的查询）按后端写出的原样到达客户端，无论缓冲还是流式：条目的 added 和 done 事件，以及 `response.web_search_call.in_progress`、`searching` 和 `completed` 进度，顺序与 OpenAI 相同。回答中的 `url_citation` 注释一并到达。客户端在后续轮次中发回的 `web_search_call` 条目也会到达这类后端，为 `previous_response_id` 保存的响应也会保留它们。
 - **发往 Anthropic 提供方的 Messages 后端。** 后端以 Anthropic 的网页搜索收到该工具（见[跨厂商的网页搜索](#web-search-across-vendors)）。
-- **发往其他后端。** 选择和回退会跳过它，改用决策中能运行该工具的模型（见[托管工具发往能运行它的模型](#hosted-tools-go-to-a-model-that-runs-them)）。决策中没有这样的模型时，请求在发送前被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`，并指出该决策和下面的设置。
+- **发往其他后端。** 请求在发送前被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`，并指出下面的设置。如果决策中有能运行该工具的后端，选择和回退会跳过不能运行它的后端。
 
-在 `global.router.allow_lossy_translation` 中列出 `tools.web_search`，可以让客户端在模型都不能运行两家网页搜索的决策上继续工作，例如走 Chat Completions 的 Gemini 模型。该设置同样适用于 Anthropic 的网页搜索：
+在 `global.router.allow_lossy_translation` 中列出 `tools.web_search`，可以让客户端在两家的网页搜索都不能运行的后端上继续工作，例如走 Chat Completions 的 Gemini 模型。该设置同样适用于 Anthropic 的网页搜索：
 
-- **不带该工具。** 请求发往该模型时不带网页搜索工具，也不带之前轮次的搜索，因此模型不经搜索直接回答。请求的其他工具保持不变。
+- **决策的顺序不变。** 选择不会因为一个轮次只是携带的工具而跳过某个模型（Codex 的每次调用都携带网页搜索）：这个轮次是否搜索，由模型在回答过程中决定。决策选中的模型来回答，按它能运行的形式带上该工具，或者不带。
+- **不带该工具。** 请求发往该后端时不带网页搜索工具，也不带之前轮次的搜索，因此模型不经搜索直接回答。请求的其他工具保持不变。
 - **会报告。** `x-vsr-warnings` 会为 `tools.web_search` 报告一条 `dropped` 诊断。
-- **搜索调用除外。** 只带网页搜索这一个工具的请求（例如 Claude Code 的 WebSearch 调用）仍会被拒绝：不经搜索的回答是编造的。强制使用网页搜索的 `tool_choice` 同样会被拒绝。
+- **搜索调用除外。** 为搜索而发的请求永远不会在不带搜索的情况下发送（见[搜索调用发往能运行它的模型](#a-search-call-goes-to-a-model-that-runs-it)）。
 
-### 托管工具发往能运行它的模型 {#hosted-tools-go-to-a-model-that-runs-them}
+### 搜索调用发往能运行它的模型 {#a-search-call-goes-to-a-model-that-runs-it}
 
-携带托管工具的请求（例如 Codex 在每次调用中声明的网页搜索，或 Claude Code 的 WebSearch 调用）会发往其决策中能运行该工具的模型，按原样或以另一家的网页搜索运行：
+为托管工具而发的请求会发往其决策中能运行该工具的模型，按原样或以另一家的网页搜索运行，并且永远不会由不带该工具的模型回答，因为那样的回答是编造的。这类请求只带托管工具（例如 Claude Code 的 WebSearch 调用），或者其 `tool_choice` 强制使用某个托管工具：
 
-- **能运行的优先。** 只要决策中至少有一个候选模型能运行请求携带的每个托管工具，选择和回退就只考虑这些候选模型，并保持决策中的顺序。会省略工具的模型只在没有任何候选模型能运行时才回答，而且需要接受该损失。不带托管工具的请求按原来的方式路由。
-- **会报告。** `x-vsr-warnings` 会列出每个被跳过的候选模型，例如 `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search), which claude-haiku-5-5 runs"`，Replay 记录在 `route_diagnostics.passed_over` 中列出它们。被跳过的候选模型不会被调用，因此不会计为其后端熔断器或会话故障转移的失败。
-- **搜索调用。** 为该工具而发的请求（该工具是它唯一的工具，或其 `tool_choice` 强制使用它）永远不会在不带该工具的情况下发送。决策中没有能运行它的模型时，请求被拒绝，返回 HTTP 400 和错误码 `unsupported_server_tool` 或 `unsupported_tool`，例如 `no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up`。
+- **能运行的优先。** 选择和回退只考虑决策中能运行该工具的候选模型，并保持决策中的顺序。
+- **会报告。** `x-vsr-warnings` 会列出每个被跳过的候选模型，例如 `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search_20250305), which claude-haiku-5-5 runs"`，Replay 记录在 `route_diagnostics.passed_over` 中列出它们。被跳过的候选模型不会被调用，因此不会计为其后端熔断器或会话故障转移的失败。
+- **没有模型能运行时回答为不可用。** Router 不调用任何模型，而是以客户端自己的协议返回一个成功的响应，就像一次运行了但失败的搜索：对 Messages 客户端，是一个 `server_tool_use` 块和一个内容为 `web_search_tool_result_error`（`error_code` 为 `unavailable`）的 `web_search_tool_result`；对 Responses 客户端，是一个 `status` 为 `failed` 的 `web_search_call`；随后是一段说明网页搜索不可用的简短文本，非流式和流式都一样。`x-vsr-response-path` 为 `search_unavailable`，`x-vsr-warnings` 在 `search_unavailable` 成员中写明原因，并列出每个 `passed_over` 候选模型。Claude Code 2.1.341 会把这样的结果作为 `Web search error: unavailable` 告诉它的模型，然后继续。为其他服务端工具（例如 `web_fetch`）而发的请求仍会被拒绝，返回 HTTP 400。
 
 ### 跨厂商的网页搜索 {#web-search-across-vendors}
 

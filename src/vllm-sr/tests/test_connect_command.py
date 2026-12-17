@@ -972,9 +972,14 @@ def test_cli_leaves_the_login_to_claude_code_for_a_caller_gateway(
     assert len(seen) == asked
 
 
-def _web_search_config(tmp_path, provider=None, api_format="anthropic", **model):
+def _web_search_config(
+    tmp_path, provider=None, api_format="anthropic", executors=None, **model
+):
     """A Router configuration whose entrypoint reaches a Chat model on vLLM and,
-    with provider, a model of api_format on a backend of that provider."""
+    with provider, a model of api_format on a backend of that provider: as a
+    candidate, or, with executors, only as one of those global.router names
+    and the decision's hosted_tool_executors replace when executors is a
+    (global, decision) pair."""
     qwen = {
         "name": "qwen",
         "api_format": "openai",
@@ -993,16 +998,21 @@ def _web_search_config(tmp_path, provider=None, api_format="anthropic", **model)
                 **model,
             }
         )
-        refs.append({"model": "searcher"})
+        if executors is None:
+            refs.append({"model": "searcher"})
+    decision = {"name": "all", "modelRefs": refs}
     doc = {
         "providers": {"defaults": {"model": "qwen"}, "models": models},
         "entrypoints": [
             {"model_names": ["vllm-sr/auto"], "recipe": "agent", "default": True}
         ],
-        "recipes": [
-            {"name": "agent", "decisions": [{"name": "all", "modelRefs": refs}]}
-        ],
+        "recipes": [{"name": "agent", "decisions": [decision]}],
     }
+    if executors is not None:
+        global_executors, decision_executors = executors
+        doc["global"] = {"router": {"hosted_tool_executors": global_executors}}
+        if decision_executors is not None:
+            decision["hosted_tool_executors"] = decision_executors
     config = tmp_path / "config.yaml"
     config.write_text(yaml.safe_dump(doc))
     return config
@@ -1064,6 +1074,32 @@ def test_claude_code_web_search_stays_when_a_backend_runs_it(
     assert result.exit_code == 0, result.output
     assert "WebSearch" not in result.output
     assert json.loads(path.read_text())["permissions"] == mine["permissions"]
+
+
+@pytest.mark.parametrize(
+    "executors,denied",
+    [
+        ((["searcher"], None), False),
+        ((["qwen", "searcher"], None), False),
+        ((["searcher"], []), True),
+        ((["qwen"], None), True),
+    ],
+)
+def test_claude_code_web_search_follows_the_hosted_tool_executors(
+    tmp_path, gateway, executors, denied
+):
+    # a hosted tool executor that searches answers the WebSearch no candidate
+    # of the decision runs, unless the decision's own list names none
+    url, _, _ = gateway
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"permissions": {"deny": []}}))
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path), "VLLM_SR_API_KEY": "sk-test"}
+    config = _web_search_config(tmp_path, provider="anthropic", executors=executors)
+    args = ["connect", "claude-code", "--config", str(config), "--base-url", url]
+    result = CliRunner().invoke(main, [*args, "--yes"], env=env)
+    assert result.exit_code == 0, result.output
+    deny = json.loads(path.read_text())["permissions"]["deny"]
+    assert ("WebSearch" in deny) is denied, result.output
 
 
 def test_claude_code_web_search_deny_goes_once_a_backend_runs_it(tmp_path, gateway):

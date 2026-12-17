@@ -15,15 +15,17 @@ import (
 )
 
 // searchModels are two Responses models, search-gpt behind a gateway that
-// runs OpenAI's hosted tools, as its server_tools capability says, and
+// runs OpenAI's hosted tools and takes their encrypted reasoning back, as its
+// server_tools and reasoning_continuity capabilities say, and
 // plain-responses on a model server that runs none; search-claude behind an
-// Anthropic-compatible gateway, which runs Anthropic's; chat-only, a Chat
-// model that runs neither, as a Gemini rung does; and fail-search-gpt, a GPT
-// that runs search but answers every call with a 503.
+// Anthropic-compatible gateway, which runs Anthropic's; chat-only and
+// gemini-chat, Chat models that run neither, as Gemma and Gemini rungs do;
+// and fail-search-gpt, a GPT that runs search but answers every call with a
+// 503.
 const searchModels = `    - name: search-gpt
       provider_model_id: search-gpt
       api_format: responses
-      capabilities: [chat, tools, streaming, server_tools]
+      capabilities: [chat, tools, streaming, server_tools, reasoning_continuity]
       backend_refs: [{name: fake-search-gpt, endpoint: BACKEND, protocol: http, provider: openai-compatible}]
     - name: plain-responses
       provider_model_id: plain-responses
@@ -42,6 +44,10 @@ const searchModels = `    - name: search-gpt
       api_format: responses
       capabilities: [chat, tools, streaming, server_tools]
       backend_refs: [{name: fake-fail-search-gpt, endpoint: BACKEND, protocol: http, provider: openai-compatible}]
+    - name: gemini-chat
+      provider_model_id: gemini-chat
+      api_format: openai
+      backend_refs: [{name: fake-gemini-chat, endpoint: BACKEND, protocol: http, provider: openai-compatible}]
 `
 
 const searchSignals = `        - {name: searchgpt, operator: OR, keywords: ["SEARCHGPT"], case_sensitive: true}
@@ -51,6 +57,8 @@ const searchSignals = `        - {name: searchgpt, operator: OR, keywords: ["SEA
         - {name: chatonly, operator: OR, keywords: ["CHATONLY"], case_sensitive: true}
         - {name: quickfree, operator: OR, keywords: ["QUICKFREE"], case_sensitive: true}
         - {name: gptfirst, operator: OR, keywords: ["GPTFIRST"], case_sensitive: true}
+        - {name: geminiclaude, operator: OR, keywords: ["GEMINICLAUDE"], case_sensitive: true}
+        - {name: gptclaude, operator: OR, keywords: ["GPTCLAUDE"], case_sensitive: true}
 `
 
 const searchDecisions = `      - name: searchgpt
@@ -83,6 +91,14 @@ const searchDecisions = `      - name: searchgpt
         rules: {operator: AND, conditions: [{type: keyword, name: gptfirst}]}
         modelRefs: [{model: fail-search-gpt}, {model: chat-only}, {model: search-claude}]
         fallback: {enabled: true, max_attempts: 3}
+      - name: geminiclaude
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: geminiclaude}]}
+        modelRefs: [{model: gemini-chat}, {model: search-claude}]
+      - name: gptclaude
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: gptclaude}]}
+        modelRefs: [{model: search-gpt}, {model: search-claude}]
 `
 
 func withSearchModels(cfg string) string {

@@ -555,6 +555,10 @@ func rawToModelRef(r *rawModelRef) *ModelRef {
 			if v.Str != nil {
 				m.Mode = unquote(*v.Str)
 			}
+		case "reasoning_description":
+			if v.Str != nil {
+				m.ReasoningDescription = unquote(*v.Str)
+			}
 		case "lora":
 			if v.Str != nil {
 				m.LoRA = unquote(*v.Str)

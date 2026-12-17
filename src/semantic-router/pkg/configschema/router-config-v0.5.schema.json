@@ -1139,6 +1139,12 @@
         },
         "candidate_requirements": {
           "$ref": "#/$defs/CandidateRequirements"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -1200,6 +1206,12 @@
           "type": "array"
         },
         "allow_request_extension_fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hosted_tool_executors": {
           "items": {
             "type": "string"
           },
@@ -1929,6 +1941,12 @@
         },
         "fallback": {
           "$ref": "#/$defs/FallbackOverride"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "plugins": {
           "items": {

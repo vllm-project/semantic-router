@@ -20,8 +20,8 @@ func stageAgenticSessionDecision(
 		return
 	}
 
-	if ctx.VSRProgressGateError != nil {
-		return
+	if ctx.VSRProgressGateError != nil || ctx.hostedToolExecution != nil {
+		return // A hosted tool executor serves one call, not the session.
 	}
 	policy := sessionPolicyMapForTelemetry(ctx, result)
 	activeToolLoop := false

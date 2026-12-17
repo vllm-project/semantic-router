@@ -95,10 +95,11 @@ func codexConversationThread(ctx *RequestContext) (string, string) {
 // protectionSideRequestClass is the class of a side request, such as a
 // compaction or an auxiliary call that names the session's title: any class
 // but main and the subagent classes, whose requests name their agent. Claude
-// Code names it in a header; a Codex or Antigravity call shows it
-// (codexRequestClass, antigravityRequestClass). A side request is held under
-// a key of its own beside its agent's, so it neither sets nor moves the model
-// that agent is held on.
+// Code names it in a header; an OpenCode, Codex, OpenClaw or Antigravity call
+// shows it (openCodeRequestClass, codexRequestClass, openClawRequestClass,
+// antigravityRequestClass). A side request is held under a key of its own
+// beside its agent's, so it neither sets nor moves the model that agent is
+// held on, nor becomes the conversation a compaction continues.
 func protectionSideRequestClass(ctx *RequestContext) string {
 	class := ctx.requestClassHint
 	if class == "" {
@@ -106,8 +107,12 @@ func protectionSideRequestClass(ctx *RequestContext) string {
 	}
 	if class == "" {
 		switch requestHarness(ctx) {
+		case config.AgentHarnessOpenCode:
+			class = openCodeRequestClass(ctx.SemanticRequest, false)
 		case config.AgentHarnessCodex:
 			class = codexRequestClass(ctx, false)
+		case config.AgentHarnessOpenClaw:
+			class = openClawRequestClass(ctx.SemanticRequest, false)
 		case config.AgentHarnessAntigravity:
 			class = antigravityRequestClass(ctx.SemanticRequest, false)
 		}

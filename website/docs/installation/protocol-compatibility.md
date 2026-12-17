@@ -614,52 +614,98 @@ older clients) on every Responses call, unless its `web_search` setting is
   `response.web_search_call.in_progress`, `searching` and `completed`
   progress, in OpenAI's order. The answer's `url_citation` annotations come
   with it. The `web_search_call` items a client sends back in later turns
-  reach such a backend too, and a response kept for `previous_response_id`
-  keeps them.
+  reach such a backend with the encrypted reasoning that produced them, when
+  it receives that reasoning: an OpenAI-hosted backend, or one whose model
+  lists `reasoning_continuity` (see [Codex CLI](#codex-cli)). Otherwise
+  they're left out and the answer stays. A response kept for
+  `previous_response_id` keeps them.
 - **Toward a Messages backend of an Anthropic provider.** It receives the
   tool as Anthropic's web search (see
   [Web search across vendors](#web-search-across-vendors)).
-- **Toward any other backend.** Selection and fallback pass over it for a
-  model of the decision that runs the tool (see
-  [Hosted tools go to a model that runs them](#hosted-tools-go-to-a-model-that-runs-them)).
-  When the decision has none, the request is refused before it is sent, with
-  HTTP 400 and the code `unsupported_tool`, which names the decision and the
-  setting below.
+- **Toward any other backend.** The request is refused before it is sent,
+  with HTTP 400 and the code `unsupported_tool`, which names the setting
+  below. Selection and fallback pass over such a backend when the decision
+  has one that runs the tool.
 
 Listing `tools.web_search` in `global.router.allow_lossy_translation` keeps a
-client working on a decision whose models run neither vendor's web search,
-such as a Gemini model on Chat Completions. The setting covers Anthropic's
-web search too:
+client working on a backend that runs neither vendor's web search, such as a
+Gemini model on Chat Completions. The setting covers Anthropic's web search
+too:
 
-- **Without the tool.** The request reaches that model without the web
+- **The decision's order stands.** Selection never passes a model over for a
+  tool a turn merely carries, as every Codex call carries web search: whether
+  the turn searches is the model's choice, made mid-answer. The model the
+  decision chooses answers, with the tool in the form it runs, or without it.
+- **Without the tool.** The request reaches that backend without the web
   search tool, and without the searches of earlier turns, so the model
   answers without searching. Its other tools stay.
 - **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
   `tools.web_search`.
-- **Never for a search call.** A request whose only tool is the web search,
-  as Claude Code's WebSearch call is, is still refused: an answer without the
-  search would be made up. So is a `tool_choice` that forces web search.
+- **Never for a search call.** A request made for the search is never sent
+  without it (see
+  [A search call goes to a model that runs it](#a-search-call-goes-to-a-model-that-runs-it)).
 
-### Hosted tools go to a model that runs them
+### A search call goes to a model that runs it
 
-A request that carries a hosted tool, such as the web search Codex declares
-on every call or Claude Code's WebSearch call, goes to a model of its
-decision that runs the tool, as written or as the other vendor's web search:
+A request made for a hosted tool goes to a model of its decision that runs
+the tool, as written or as the other vendor's web search, and is never
+answered by a model without it, since its answer would be made up. Such a request's
+only tools are hosted, as in Claude Code's WebSearch call, or its
+`tool_choice` forces one:
 
 - **Capable first.** Selection and fallback consider only the decision's
-  candidates that run every hosted tool the request carries, in the
-  decision's order, whenever at least one does. A model that would leave a
-  tool out answers only when none of them can, and only with the loss
-  accepted. A request without hosted tools routes as before.
+  candidates that run the tool, in the decision's order.
 - **Reported.** `x-vsr-warnings` names each candidate passed over, for
-  example `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search), which claude-haiku-5-5 runs"`,
+  example `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search_20250305), which claude-haiku-5-5 runs"`,
   and the Replay record lists them in `route_diagnostics.passed_over`. No
   model is called for a candidate passed over, so it counts as no failure for
   its backend's circuit breaker or the session's failover.
-- **A search call.** A request made for the tool, whose only tool it is, or
-  whose `tool_choice` forces it, is never sent without it. When no model of
-  the decision runs it, the request is refused with HTTP 400 and the code
-  `unsupported_server_tool` or `unsupported_tool`, for example `no model of decision "quick" runs the request's web search (web_search_20250305); tools.web_search in allow_lossy_translation never drops a tool the request is made for (its only tool, or the one its tool_choice forces), since the answer would be made up`.
+- **A hosted tool executor when none runs it.** The request goes to the
+  first model of the decision's `hosted_tool_executors` that runs the tool,
+  as written or as the other vendor's web search, and passes the checks a
+  candidate passes. The executors after it are its fallback chain, when the
+  decision's fallback is on. Its answer reaches the client in the client's
+  own protocol, as a candidate's would. `x-vsr-warnings` names the executor
+  and why in a `hosted_tool_executor` member, for example
+  `hosted_tool_executor;model="claude-haiku-5-5";reason="no model of decision \"gemini-only\" runs the request's web search (web_search_20250305)"`,
+  beside each `passed_over` candidate. The Replay record has the same in
+  `route_diagnostics.hosted_tool_executor`, and its selected model is the
+  one that answered. The executor answers the call, not the session: it
+  never becomes the session's model.
+- **Answered as unavailable when nothing runs it.** With no executor that
+  runs it either, the Router calls no model and answers with a successful
+  response in the client's own protocol, as a search that ran and failed:
+  for a Messages client, a `server_tool_use` block and a
+  `web_search_tool_result` whose content is a `web_search_tool_result_error`
+  with `error_code` `unavailable`; for a Responses client, a
+  `web_search_call` whose `status` is `failed`; then a short text saying web
+  search isn't available, buffered or streamed. `x-vsr-response-path` is
+  `search_unavailable`, and `x-vsr-warnings` names the reason in a
+  `search_unavailable` member, beside each `passed_over` candidate. Claude
+  Code 2.1.341 reports such a result to its model as
+  `Web search error: unavailable` and carries on. A request made for another
+  server tool, such as `web_fetch`, goes to an executor that runs it too,
+  and is refused with HTTP 400 when none does.
+
+`global.router.hosted_tool_executors` names the executors by
+`providers.models[].name`, in order of preference. A recipe's
+`hosted_tool_executors` replaces the list for its decisions, and a
+decision's replaces its recipe's. An empty list names none, for a decision
+whose queries must stay with its own models:
+
+```yaml
+global:
+  router:
+    hosted_tool_executors: [claude-haiku-5-5, gpt-6-luna]
+recipes:
+  - name: agent
+    decisions:
+      - name: private
+        hosted_tool_executors: []   # answered as unavailable
+```
+
+A turn that merely carries a hosted tool, as every Codex call carries web
+search, never goes to an executor.
 
 ### Web search across vendors
 
@@ -791,8 +837,18 @@ global:
   `messages[].role`.
 - **Leading instructions on other backends are not merged.** Responses
   backends keep each leading instruction's role, and Messages backends receive
-  them in `system`. Messages backends receive later instructions as system
-  messages inside the conversation, with or without the opt-in.
+  them in `system`.
+- **Messages backends take later instructions where Anthropic does.** A
+  later instruction reaches a Messages backend as a system message inside
+  the conversation, right after a user turn or tool results, or after an
+  assistant turn that ends in a server tool's result. Codex sends developer
+  items right after an assistant turn, where Anthropic refuses a system
+  message. With the opt-in, such an instruction becomes user text opening the
+  next user turn, or a user turn of its own before an assistant turn or at
+  the end, and one right after a system message in place joins it. Earlier
+  turns are rewritten the same way on every turn, so the cached prefix holds.
+  Without the opt-in, it reaches the backend where the client put it, and
+  Anthropic refuses the request.
 
 Without the opt-in, Chat and Responses backends receive each system and
 developer message in its own role and position, except for instructions moved
@@ -900,7 +956,29 @@ The same setting lets these requests through:
   decision's choice or as a fallback candidate, still receives the signature.
 
 A thinking block whose signature is empty, `"signature": ""`, carries none, so
-it reaches every backend without the setting.
+it reaches Chat Completions and Responses backends without the setting.
+
+### Unsigned reasoning toward Messages backends
+
+Anthropic takes back only the thinking its own model signed, and a gateway in
+front of it can answer a thinking block without a signature with an empty
+`500`. Reasoning in the history that carries no signature would fail the call
+and every fallback to a Messages backend. That reasoning includes the summary
+of an OpenAI model's reasoning that a Responses client sends back, a Chat
+client's `reasoning_content`, and thinking a Messages client got from another
+model. So the Router leaves it out:
+
+- **Left out.** A Messages backend, as the decision's choice or as a fallback
+  candidate, receives the history without that reasoning. An assistant turn
+  that held nothing else goes too.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `reasoning`.
+- **Signed thinking is kept**, and so is redacted thinking. Typed continuity
+  blocks follow their own rules: a Responses item's encrypted reasoning is
+  dropped, and other `reasoning_details` still fail closed.
+
+No setting turns this on or off, since such a backend accepts that reasoning
+in no form.
 
 ### Stored completions
 
@@ -915,7 +993,7 @@ A Chat Completions client asks the provider to keep the completion with
 Listing `store` in `global.router.allow_lossy_translation` sends such a
 request without `store` and reports a `dropped` diagnostic for `store` in
 `x-vsr-warnings`. Chat Completions and Responses backends still receive
-`store` as the client sent it.
+`store` as the client sent it (see [Responses state](#responses-state-custom-tools-and-verbosity)).
 
 ### Chat reasoning budgets
 
@@ -957,6 +1035,12 @@ not a requirement:
   current input follows the stored turns, so its developer and system items
   stay in their place there, at its start or later. The earlier request's
   top-level `instructions` are not carried over.
+- **`store` as sent.** A Responses backend, as the decision's choice or a
+  fallback candidate, gets the client's `store` as the client sent it, and
+  none when the client sent none. The Router keeps the conversation itself,
+  so a backend of another format gets no `store`. A shadow is sent
+  `store: false`, and so is a backend on a person's login, whatever the
+  client sent (see the security guide).
 - **Access to stored Responses.** Use the creation entrypoint's exact alias
   for every continuation, including requests with `store: false`. Two aliases
   that share a recipe or keys still have separate histories. Requests made
@@ -1217,11 +1301,16 @@ tools or error translation.
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
-  successful model responses. A provider error body that is not a readable
-  error, such as an empty one, reaches the client with the provider's HTTP
-  status and a message that names the status and what came back; the body's
-  text is not repeated, since a provider may echo the prompt there, and Router
-  Replay keeps it when response capture is on.
+  successful model responses. A gateway in front of providers, such as
+  AMD's, may wrap the provider's error in an envelope of its own, with a
+  `statusCode` and the provider's error, Anthropic's or OpenAI's, in
+  `response`, as an object or a JSON string. The client gets that provider
+  error in its own protocol, without the gateway's own fields. A provider
+  error body that is not a readable error, such as an empty one, reaches the
+  client with the provider's HTTP status and a message that names the status
+  and what came back; the body's text is not repeated, since a provider may
+  echo the prompt there, and Router Replay keeps it when response capture is
+  on.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
   interpreted as null with a bounded compatibility diagnostic. This applies to
   buffered Messages, `message_start.message`, and `message_delta.delta`.
@@ -1378,7 +1467,7 @@ The Router handles them as follows:
 | Field | Router behavior |
 | --- | --- |
 | `prompt_cache_key` | Forwarded to `openai` and `responses` backends. A route to an `anthropic` backend omits it and reports `dropped`, because Messages has no equivalent. A decision's `request_params.blocked_params` can remove it before dispatch. |
-| `include: ["reasoning.encrypted_content"]` | Forwarded to OpenAI-hosted Responses targets. Responses clients receive `encrypted_content` verbatim on reasoning items, including encrypted-only items. Other `include` values remain unsupported. |
+| `include: ["reasoning.encrypted_content"]` | Forwarded to OpenAI-hosted Responses targets, and to Responses targets whose model lists `reasoning_continuity` in its `capabilities`. Responses clients receive `encrypted_content` verbatim on reasoning items, including encrypted-only items. Other `include` values remain unsupported. |
 | `client_metadata` | Accepted and not forwarded, because it carries Codex telemetry rather than model input. |
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |
@@ -1398,6 +1487,27 @@ omitted. Internal Chat paths, including Looper, context recovery, and memory
 history, also drop Responses blobs and the include. Other reasoning continuity
 formats still fail closed on paths that cannot carry them. These omissions are
 reported through translation diagnostics.
+
+A gateway in front of OpenAI's models takes the encrypted reasoning back, but
+the Router can't tell it from another compatible Responses server. List
+`reasoning_continuity` in such a model's `capabilities`, and it receives the
+encrypted reasoning as a hosted target does:
+
+```yaml
+providers:
+  models:
+    - name: gpt-gateway
+      api_format: responses
+      capabilities: [chat, tools, streaming, server_tools, reasoning_continuity]
+```
+
+A Responses target that receives no encrypted reasoning also gets the history
+without the hosted tool items, such as a `web_search_call`, that the withheld
+reasoning produced. OpenAI refuses such an item without the reasoning item
+that produced it ("provided without its required 'reasoning' item"), and the
+item can't go without its id, as the other items do. The answer that used the
+search stays, with its URL citations, and `x-vsr-warnings` reports a `dropped`
+diagnostic for `content.server_tool`.
 The Router's `previous_response_id` store retains the ciphertext with the item.
 A blob's format does not establish its account or model provenance; replay still
 requires a compatible provider context.
