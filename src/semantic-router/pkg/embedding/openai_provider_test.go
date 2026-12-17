@@ -3,6 +3,7 @@ package embedding
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 func TestOpenAICompatibleProviderEmbedBatch(t *testing.T) {
@@ -98,6 +101,68 @@ func TestOpenAICompatibleProviderRetriesRetryableStatus(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("calls = %d, want 2", calls)
+	}
+}
+
+func TestOpenAICompatibleProviderHonorsRetryLimit(t *testing.T) {
+	for _, mode := range []string{"deployment", "standalone", "injected"} {
+		for retries := range 4 {
+			t.Run(fmt.Sprintf("%s/max_retries=%d", mode, retries), func(t *testing.T) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					calls.Add(1)
+					http.Error(w, "busy", http.StatusServiceUnavailable)
+				}))
+				t.Cleanup(server.Close)
+
+				cfg := OpenAICompatibleConfig{BaseURL: server.URL, Model: "embedding-model", MaxRetries: retries}
+				if mode != "standalone" {
+					cfg.Deployment = &config.ModelDeployment{
+						Provider: config.OpenAIEmbeddingsProvider, Endpoint: cfg.BaseURL, Model: cfg.Model, MaxRetries: &retries,
+					}
+				}
+				if mode == "injected" {
+					cfg.HTTPClient = server.Client()
+				}
+				provider := newTestOpenAIProvider(t, cfg)
+				t.Cleanup(func() { _ = provider.Close() })
+
+				wantAttempts := retries + 1
+				_, err := provider.EmbedBatch(t.Context(), []string{"hello"})
+				if got := int(calls.Load()); got != wantAttempts {
+					t.Errorf("requests = %d, want %d", got, wantAttempts)
+				}
+				if want := fmt.Sprintf("after %d attempt(s)", wantAttempts); err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("EmbedBatch() error = %v, want %q", err, want)
+				}
+			})
+		}
+	}
+}
+
+func TestOpenAICompatibleProviderUsesRetryFallback(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK) // Empty body exercises decoding after the retry.
+	}))
+	t.Cleanup(server.Close)
+
+	deployment := config.ModelDeployment{Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL, Model: "embedding-model"}
+	provider := newTestOpenAIProvider(t, OpenAICompatibleConfig{
+		BaseURL: deployment.Endpoint, Model: deployment.Model, Deployment: &deployment, MaxRetries: 1,
+	})
+	t.Cleanup(func() { _ = provider.Close() })
+
+	_, err := provider.Embed(t.Context(), "hello")
+	if got := calls.Load(); got != 2 {
+		t.Errorf("requests = %d, want 2", got)
+	}
+	if err == nil || !strings.Contains(err.Error(), "after 2 attempt(s): decode embedding response") {
+		t.Errorf("Embed() error = %v, want a decode error after 2 attempts", err)
 	}
 }
 

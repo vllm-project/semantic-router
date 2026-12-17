@@ -320,6 +320,7 @@ export default function DecisionTaskBindings({
       <DataTable
         data={data?.bindings ?? []}
         columns={columns}
+        pagination={{ itemLabel: 'tasks', resetKey: data?.bindings.length ?? 0 }}
         loading={!data && observation.loading}
         getRowId={bindingId}
         onRowClick={(binding) => (editable(binding) ? setEditing(binding) : undefined)}

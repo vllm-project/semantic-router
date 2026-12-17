@@ -24,6 +24,15 @@ type CanonicalEntrypoint struct {
 	// MemoryModel names another entrypoint model for agent memory extraction
 	// and consolidation.
 	MemoryModel string `yaml:"memory_model,omitempty"`
+	// AllowLossyTranslation replaces global.router.allow_lossy_translation
+	// for requests to this entrypoint. Unset, the global list applies; an
+	// empty list accepts no loss.
+	AllowLossyTranslation *[]string `yaml:"allow_lossy_translation,omitempty"`
+	// ReasoningEffortPolicy replaces providers.defaults.reasoning_effort_policy
+	// for requests to this entrypoint, such as when_client_unset for one whose
+	// clients keep their own effort, or never for one that leaves every
+	// request's reasoning as its client sent it.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset,enum=never"`
 }
 
 // CanonicalRecipe is a named routing profile: its signals, projections and
@@ -43,6 +52,10 @@ type CanonicalRecipe struct {
 	Strategy              RoutingStrategy          `yaml:"strategy,omitempty"`
 	Fallback              *fallback.FallbackPolicy `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 	CandidateRequirements *CandidateRequirements   `yaml:"candidate_requirements,omitempty"`
+	// HostedToolExecutors replaces global.router.hosted_tool_executors for
+	// the recipe's decisions. Unset, the global list applies; an empty list
+	// names no executor.
+	HostedToolExecutors *[]string `yaml:"hosted_tool_executors,omitempty"`
 }
 
 // recipePath is the document path of a recipe.
@@ -55,7 +68,7 @@ func recipePath(name string) string {
 // its decisions, and the default recipe mirrored in the flat routing fields.
 // A configuration without recipes routes with an empty default recipe.
 func applyCanonicalRecipeState(cfg *RouterConfig, canonical *CanonicalConfig) error {
-	if err := validateCanonicalRecipes(canonical); err != nil {
+	if err := validateCanonicalRecipes(cfg, canonical); err != nil {
 		return err
 	}
 	defaultRecipe, err := canonicalDefaultRecipe(canonical)
@@ -107,6 +120,7 @@ func routingRecipeFromCanonical(defaults RoutingDefaults, recipe CanonicalRecipe
 			Decisions:             decisions,
 			Strategy:              defaults.resolveStrategy(recipe.Strategy),
 			Fallback:              defaults.resolveFallback(recipe.Fallback),
+			HostedToolExecutors:   cloneStringListPtr(recipe.HostedToolExecutors),
 		},
 	}
 }
@@ -126,7 +140,7 @@ func (c *RouterConfig) mirrorDefaultRecipe() {
 	c.Fallback = profile.Fallback.Clone()
 }
 
-func validateCanonicalRecipes(canonical *CanonicalConfig) error {
+func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) error {
 	cards, err := canonicalModelCardIndex(canonical.Providers.Models)
 	if err != nil {
 		return err
@@ -134,6 +148,11 @@ func validateCanonicalRecipes(canonical *CanonicalConfig) error {
 	aliases := make(map[string]CanonicalProviderModel, len(canonical.Providers.Models))
 	for _, model := range canonical.Providers.Models {
 		aliases[model.Name] = model
+	}
+	if canonical.Global != nil {
+		if err := validateHostedToolExecutors("global.router.hosted_tool_executors", canonical.Global.Router.HostedToolExecutors, aliases); err != nil {
+			return err
+		}
 	}
 
 	seen := make(map[RecipeName]struct{}, len(canonical.Recipes))
@@ -157,10 +176,19 @@ func validateCanonicalRecipes(canonical *CanonicalConfig) error {
 		if err := recipe.CandidateRequirements.Validate(); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
+		if recipe.HostedToolExecutors != nil {
+			if err := validateHostedToolExecutors(path+".hosted_tool_executors", *recipe.HostedToolExecutors, aliases); err != nil {
+				return err
+			}
+		}
 		if err := validatePluginLayer(path+".plugins", recipe.Plugins); err != nil {
 			return err
 		}
-		if err := validateCanonicalDecisions(path, recipe.Decisions, aliases, cards); err != nil {
+		defaults, err := layerPlugins(cfg.GlobalPlugins, recipe.Plugins)
+		if err != nil {
+			return fmt.Errorf("%s.plugins: %w", path, err)
+		}
+		if err := validateCanonicalDecisions(path, recipe.Decisions, aliases, cards, canonicalProviderDefaults(canonical.Providers).DefaultModel, defaults); err != nil {
 			return err
 		}
 	}
@@ -238,6 +266,9 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 		if err != nil {
 			return nil, err
 		}
+		if err := validateReasoningEffortPolicy(fmt.Sprintf("entrypoints[%d].reasoning_effort_policy", index), entrypoint.ReasoningEffortPolicy); err != nil {
+			return nil, err
+		}
 
 		result = append(result, EntrypointMapping{
 			API:         entrypoint.API,
@@ -247,6 +278,9 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 			Default:     entrypoint.Default,
 			ReviewModel: strings.TrimSpace(entrypoint.ReviewModel),
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
+
+			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	view := *cfg
@@ -344,6 +378,7 @@ func CanonicalRecipeFromRouting(recipe RoutingRecipe) CanonicalRecipe {
 		Strategy:              recipe.Profile.Strategy,
 		Fallback:              recipe.Profile.Fallback.Clone(),
 		CandidateRequirements: recipe.Profile.CandidateRequirements.Clone(),
+		HostedToolExecutors:   cloneStringListPtr(recipe.Profile.HostedToolExecutors),
 	}
 }
 
@@ -362,6 +397,9 @@ func canonicalEntrypointsFromRouterConfig(cfg *RouterConfig) []CanonicalEntrypoi
 			Default:     entrypoint.Default,
 			ReviewModel: strings.TrimSpace(entrypoint.ReviewModel),
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
+
+			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	return entrypoints

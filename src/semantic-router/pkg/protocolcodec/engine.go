@@ -13,6 +13,10 @@ type (
 	TransportErrorMutation func(*llmprotocol.TransportError) error
 )
 
+// ErrResponseUnchanged is what a ResponseMutation returns when it left the
+// response as decoded, so that a same-format reply keeps its bytes.
+var ErrResponseUnchanged = errors.New("response unchanged by its mutation")
+
 type RequestResult struct {
 	Request     llmprotocol.Request
 	Envelope    llmprotocol.Envelope
@@ -103,6 +107,7 @@ func (engine *Engine) decodeRequest(
 	applyRequestSemanticDefaults(&request)
 	llmprotocol.MarkDeferredToolLinks(&request)
 	diagnostics = appendDiagnostics(diagnostics, closeTruncatedHistoryCalls(format, &request, engine.policy.Limits), engine.policy.Limits.Diagnostics)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.DropTranslatedSearches(&request), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, diagnostics, err
 	}
@@ -149,6 +154,17 @@ func (engine *Engine) EncodeRequest(format llmprotocol.WireFormat, request llmpr
 	projected, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, format)
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, format)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, verbosityDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, samplingDiagnostics := llmprotocol.ProjectSamplingForFormat(projected, pair.buffered.Capabilities(), format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, samplingDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, serverToolDiagnostics, err := llmprotocol.ProjectServerToolsForFormat(projected, format, engine.policy)
+	if err != nil {
+		return RequestResult{Request: projected, Envelope: envelope, Diagnostics: projectionDiagnostics}, err
+	}
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, serverToolDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, citationDiagnostics := llmprotocol.ProjectCitationHistory(projected, format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, citationDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, reasoningDiagnostics := llmprotocol.ProjectUnsignedReasoning(projected, format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, reasoningDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(format, pair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(projected)); err != nil {
 		return RequestResult{Request: projected, Envelope: envelope, Diagnostics: projectionDiagnostics}, err
 	}
@@ -208,6 +224,7 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	applyRequestSemanticDefaults(&request)
 	llmprotocol.MarkDeferredToolLinks(&request)
 	diagnostics = appendDiagnostics(diagnostics, closeTruncatedHistoryCalls(source, &request, engine.policy.Limits), engine.policy.Limits.Diagnostics)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.DropTranslatedSearches(&request), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -227,6 +244,17 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	request, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	request, projectionDiagnostics = llmprotocol.ProjectTextVerbosity(request, target)
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectSamplingForFormat(request, targetPair.buffered.Capabilities(), target)
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics, translateRequestErr = llmprotocol.ProjectServerToolsForFormat(request, target, engine.policy)
+	if translateRequestErr != nil {
+		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, translateRequestErr
+	}
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectCitationHistory(request, target)
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectUnsignedReasoning(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(target, targetPair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(request)); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
@@ -256,6 +284,7 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 		return ResponseResult{Diagnostics: diagnostics}, translateResponseErr
 	}
 	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(source, &response, &envelope), engine.policy.Limits.Diagnostics)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -263,11 +292,15 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 	if translateResponseErr != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, translateResponseErr
 	}
+	trimDecodedAnswerSeparator(sourcePair.buffered, source == target, &response, &envelope)
 	if mutate != nil {
-		if err := mutate(&response); err != nil {
+		switch err := mutate(&response); {
+		case errors.Is(err, ErrResponseUnchanged):
+		case err != nil:
 			return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
+		default:
+			response.Generation++
 		}
-		response.Generation++
 	}
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
@@ -361,7 +394,7 @@ func (engine *Engine) TranslateTransportError(
 	decodePolicy := engine.policy
 	decodePolicy.UnknownFields = llmprotocol.UnknownReject
 	decodePolicy.SourcePreservation = llmprotocol.SourceDisabled
-	transportError, diagnostics, err := sourcePair.buffered.DecodeTransportError(body, decodePolicy)
+	transportError, diagnostics, err := decodeTransportError(sourcePair.buffered, body, decodePolicy)
 	if err != nil {
 		return TransportErrorResult{Diagnostics: diagnostics}, err
 	}
@@ -402,7 +435,7 @@ func (engine *Engine) DecodeTransportError(
 	decodePolicy := engine.policy
 	decodePolicy.UnknownFields = llmprotocol.UnknownReject
 	decodePolicy.SourcePreservation = llmprotocol.SourceDisabled
-	transportError, diagnostics, err := pair.buffered.DecodeTransportError(body, decodePolicy)
+	transportError, diagnostics, err := decodeTransportError(pair.buffered, body, decodePolicy)
 	if err != nil {
 		return llmprotocol.TransportError{}, diagnostics, err
 	}
@@ -654,7 +687,7 @@ func positiveProtocolLimits(limits llmprotocol.Limits) bool {
 		limits.OutputItems, limits.ContentBlocks, limits.Citations,
 		limits.CitationURLBytes, limits.CitationTitleBytes, limits.JSONDepth,
 		limits.ToolResultDepth, limits.Tools, limits.ToolNameBytes,
-		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.SchemaBytes,
+		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.ToolCallIDBytes, limits.SchemaBytes,
 		limits.MetadataBytes, limits.MetadataEntries, limits.MetadataKeyBytes,
 		limits.MetadataValueBytes, limits.ToolArgumentsBytes, limits.ReasoningEffortBytes,
 		limits.StopSequences, limits.StopBytes, limits.LogitBiasEntries, limits.TextBytes,
@@ -693,6 +726,7 @@ type StreamEngine struct {
 	finalized          bool
 	failure            error
 	pendingCompletion  *llmprotocol.Event
+	answerSeparator    answerSeparator
 	// continuityDropped reports the continuity drop once per stream.
 	continuityDropped bool
 }
@@ -772,6 +806,10 @@ func (engine *StreamEngine) encodeEvents(
 }
 
 func (engine *StreamEngine) prepareEvent(event *llmprotocol.Event) (llmprotocol.Diagnostics, error) {
+	// The separator is judged before request policy can hide the reasoning.
+	if err := engine.answerSeparator.trimEvent(event); err != nil {
+		return nil, err
+	}
 	if engine.mutation != nil {
 		if err := engine.mutation(event); err != nil {
 			return nil, err

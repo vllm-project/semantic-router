@@ -36,6 +36,8 @@ type anthropicUsageWire struct {
 	ServiceTier              string                           `json:"service_tier"`
 	Speed                    string                           `json:"speed,omitempty"`
 	Iterations               []json.RawMessage                `json:"iterations,omitempty"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type anthropicCacheCreationUsageWire struct {
@@ -198,10 +200,12 @@ func decodeAnthropicUsage(wire anthropicUsageWire, policy llmprotocol.Policy, di
 		InputTotal:        authoritative(inputTotal),
 		OutputTotal:       authoritative(wire.OutputTokens),
 		Total:             llmprotocol.TokenCount{Value: llmprotocol.Int64(inputTotal + wire.OutputTokens), Provenance: llmprotocol.UsageDerived},
+		BilledCost:        llmprotocol.ProviderBilledCost(wire.TotalCost),
 	}
 }
 
 func (AnthropicMessagesCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	response, _ = translateSearches(response, llmprotocol.AnthropicMessagesV1)
 	if err := rejectReasoningContinuity(llmprotocol.AnthropicMessagesV1, llmprotocol.RequiredResponseCapabilities(response)); err != nil {
 		return nil, nil, err
 	}
@@ -341,6 +345,7 @@ func encodeAnthropicUsage(usage llmprotocol.Usage) *anthropicUsageWire {
 		OutputTokensDetails:      anthropicOutputUsageDetailsWire{ThinkingTokens: tokenValue(usage.OutputReasoning)},
 		ServerToolUse:            anthropicServerToolUsageWire{},
 		ServiceTier:              "standard",
+		TotalCost:                llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	return wire
 }

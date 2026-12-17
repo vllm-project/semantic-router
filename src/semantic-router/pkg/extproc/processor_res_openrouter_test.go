@@ -43,6 +43,49 @@ func TestSameFormatOpenRouterBufferedReplyRemovesDroppedDecorations(t *testing.T
 	}
 }
 
+func TestLiveChatKeepsAlternativeFinishReason(t *testing.T) {
+	const plain = `{"id":"chat_1","object":"chat.completion","model":"backend-model","choices":[
+		{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"},
+		{"index":1,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"}
+	]}`
+	for _, test := range []struct {
+		name    string
+		body    string
+		rewrite bool
+	}{
+		{name: "plain", body: plain},
+		{name: "decorated", body: `{"provider":"example",` + plain[1:], rewrite: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			router := &OpenAIRouter{}
+			ctx := replayContext(t)
+			_, immediate := router.prepareProtocolRequest([]byte(`{"model":"public-model","n":2,"messages":[{"role":"user","content":"hi"}]}`), ctx)
+			if immediate != nil {
+				t.Fatalf("request refused: %v", immediate)
+			}
+			reply := router.handleNonStreamingResponseBody([]byte(test.body), ctx, 0, false)
+			client := replayClientBody(t, reply, test.body)
+			if reply.GetResponseBody() == nil {
+				t.Fatalf("expected a buffered body response, got %v", reply)
+			}
+			if rewritten := reply.GetResponseBody().GetResponse().GetBodyMutation() != nil; rewritten != test.rewrite {
+				t.Fatalf("body rewritten = %t, want %t", rewritten, test.rewrite)
+			}
+			var got struct {
+				Choices []struct {
+					FinishReason string `json:"finish_reason"`
+				} `json:"choices"`
+			}
+			if err := json.Unmarshal(client, &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Choices) != 2 || got.Choices[0].FinishReason != "stop" || got.Choices[1].FinishReason != "length" {
+				t.Fatalf("want finish reasons [stop, length], got %s", client)
+			}
+		})
+	}
+}
+
 func TestSameFormatOpenRouterStreamRemovesDecorationsAcrossPartialFrames(t *testing.T) {
 	fixture, err := os.ReadFile("../protocolcodec/testdata/contracts/openrouter-chat-stream-in.json")
 	if err != nil {

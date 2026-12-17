@@ -146,7 +146,13 @@ def required_config_env_references(config_path: Path | str | None) -> set[str]:
         node = pending.pop()
         if isinstance(node, dict):
             # Runtime credentials may be named rather than interpolated.
-            for field in (API_KEY_ENV_FIELD, "key_env", "hmac_key_env", "password_env"):
+            for field in (
+                API_KEY_ENV_FIELD,
+                "key_env",
+                "hmac_key_env",
+                "password_env",
+                "bearer_token_env",
+            ):
                 named = node.get(field)
                 if isinstance(named, str) and named.strip():
                     names.add(named.strip())

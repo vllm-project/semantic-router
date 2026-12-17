@@ -16,8 +16,8 @@ from cli.config_algorithm_forms import REMOVED_ALGORITHM_TYPES
 from cli.config_schema import routing_surface_catalog, surface_types
 
 from .config_contract import QuorumFailurePolicy
-from .models_native import AlgorithmBudget, EscalateAlgorithm
-from .models_systemone import SystemOneSelectionConfig
+from .models_native import AlgorithmBudget, EscalateAlgorithm, RuntimeMetrics
+from .models_systemone import MAX_SYSTEMONE_TIMEOUT_MS, SystemOneSelectionConfig
 
 SUPPORTED_ALGORITHM_TYPES = frozenset(surface_types("algorithms"))
 
@@ -58,6 +58,8 @@ class ModelRef(BaseModel):
     reasoning_effort: str | None = None  # Model-specific reasoning effort level.
     lora_name: str | None = None  # LoRA adapter name (if using LoRA)
     weight: float | None = None
+    # The model's place on the decision's ladder, which retention.move moves along.
+    rung: int | None = Field(default=None, ge=0)
 
 
 class RatingsAlgorithmConfig(BaseModel):
@@ -279,7 +281,12 @@ class WorkflowsAlgorithmConfig(BaseModel):
 
 
 class MultiFactorWeightsConfig(BaseModel):
-    """Weights for the multi_factor selector."""
+    """Weights for the multi_factor selector.
+
+    kv_pressure, headroom, queue and cache_affinity are accepted for config
+    compatibility with the Router. When runtime_metrics is enabled the Router
+    treats capacity as an admission gate and ignores these pressure weights.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -287,6 +294,10 @@ class MultiFactorWeightsConfig(BaseModel):
     latency: float | None = Field(default=None, ge=0)
     cost: float | None = Field(default=None, ge=0)
     load: float | None = Field(default=None, ge=0)
+    kv_pressure: float | None = Field(default=None, ge=0)
+    headroom: float | None = Field(default=None, ge=0)
+    queue: float | None = Field(default=None, ge=0)
+    cache_affinity: float | None = Field(default=None, ge=0)
 
 
 class MultiFactorSLOConfig(BaseModel):
@@ -298,6 +309,8 @@ class MultiFactorSLOConfig(BaseModel):
     max_ttft_ms: float | None = Field(default=None, ge=0)
     max_cost_per_1m: float | None = Field(default=None, ge=0)
     max_inflight: int | None = Field(default=None, ge=0)
+    # Ceiling on the estimated request cost; reads the candidate estimates.
+    max_estimated_cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class QualityEvidenceConfig(BaseModel):
@@ -331,17 +344,26 @@ class MultiFactorPriorityConfig(BaseModel):
 
 
 class MultiFactorObjectiveConfig(BaseModel):
-    """Weighted balance or ordered factor comparison."""
+    """Weighted balance, ordered factor comparison, or estimated utility.
+
+    Utility compares value_per_success * success_probability - estimated_cost
+    over the candidate estimates; without them it compares with the weights.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    strategy: Literal["weighted", "lexicographic"] = "weighted"
+    strategy: Literal["weighted", "lexicographic", "utility"] = "weighted"
     priorities: list[MultiFactorPriorityConfig] = Field(default_factory=list)
+    value_per_success: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def validate_strategy(self):
-        if self.strategy == "weighted" and self.priorities:
+        if self.strategy != "lexicographic" and self.priorities:
             raise ValueError("priorities require strategy=lexicographic")
+        if self.strategy == "utility" and self.value_per_success is None:
+            raise ValueError("utility objective requires value_per_success")
+        if self.strategy != "utility" and self.value_per_success is not None:
+            raise ValueError("value_per_success requires strategy=utility")
         if self.strategy == "lexicographic" and not self.priorities:
             raise ValueError("lexicographic objective requires priorities")
         factors = [priority.factor for priority in self.priorities]
@@ -350,10 +372,38 @@ class MultiFactorObjectiveConfig(BaseModel):
         return self
 
 
+class MultiFactorEstimatesConfig(BaseModel):
+    """Per-request candidate estimates the decision model answers.
+
+    In observe mode they are recorded in Router Replay and the selection is
+    unchanged. In apply mode, which is experimental, the objective chooses
+    with them. Without a deployment, the decision model answers.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "apply"]
+    deployment: str | None = None
+    timeout_ms: int | None = Field(default=None, ge=0, le=MAX_SYSTEMONE_TIMEOUT_MS)
+
+    @model_validator(mode="after")
+    def validate_deployment(self):
+        if self.deployment is not None and (
+            not self.deployment.strip() or self.deployment != self.deployment.strip()
+        ):
+            raise ValueError(
+                "deployment must name a model_runtime or systemone deployment; "
+                "omit it to ask the decision model"
+            )
+        return self
+
+
 class MultiFactorSelectionConfig(BaseModel):
     """Configuration for the canonical multi_factor selector."""
 
     model_config = ConfigDict(extra="forbid")
+
+    runtime_metrics: RuntimeMetrics | None = None
 
     objective: MultiFactorObjectiveConfig | None = None
     weights: MultiFactorWeightsConfig | None = None
@@ -362,6 +412,7 @@ class MultiFactorSelectionConfig(BaseModel):
     latency_percentile: int | None = Field(default=95, ge=1, le=100)
     latency_metric: Literal["ttft", "tpot"] | None = None
     on_no_candidates: Literal["cheapest", "first", "fail"] | None = "cheapest"
+    estimates: MultiFactorEstimatesConfig | None = None
 
     @model_validator(mode="after")
     def validate_objective(self):
@@ -373,6 +424,16 @@ class MultiFactorSelectionConfig(BaseModel):
             raise ValueError(
                 "weights cannot be combined with a lexicographic objective"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_estimate_readers(self):
+        if self.estimates is not None:
+            return self
+        if self.objective is not None and self.objective.strategy == "utility":
+            raise ValueError("the utility objective reads the candidate estimates")
+        if self.slo is not None and self.slo.max_estimated_cost:
+            raise ValueError("slo.max_estimated_cost reads the candidate estimates")
         return self
 
 

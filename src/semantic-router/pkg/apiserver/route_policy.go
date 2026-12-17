@@ -56,6 +56,7 @@ const (
 	AuditActionRecipeSave            RouteAuditAction = "recipe.save"
 	AuditActionRecipeDelete          RouteAuditAction = "recipe.delete"
 	AuditActionOutcomeIngest         RouteAuditAction = "outcome.ingest"
+	AuditActionToolEventIngest       RouteAuditAction = "tool_event.ingest"
 	AuditActionMemoryDelete          RouteAuditAction = "memory.delete"
 	AuditActionDataWrite             RouteAuditAction = "data.write"
 	AuditActionCacheInvalidate       RouteAuditAction = "cache.invalidate"

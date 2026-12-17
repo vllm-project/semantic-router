@@ -29,9 +29,7 @@ def exit_with_logged_error(
                     raise
                 log.info(interrupt_message)
                 sys.exit(0)
-            except click.exceptions.Exit:
-                raise
-            except click.ClickException:
+            except (click.Abort, click.ClickException, click.exceptions.Exit):
                 raise
             except Exception as exc:
                 log.error(f"Error: {exc}")
