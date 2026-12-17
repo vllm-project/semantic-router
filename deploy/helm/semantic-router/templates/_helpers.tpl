@@ -319,14 +319,6 @@ Resolve semantic cache Milvus host for dependency-based deployments.
 {{- end }}
 
 {{/*
-Resolve Response API Milvus address for dependency-based deployments.
-*/}}
-{{- define "semantic-router.responseApi.milvusAddress" -}}
-{{- $host := .Values.dependencies.responseApi.milvus.host | default (printf "%s-semantic-cache-milvus" .Release.Name) -}}
-{{- printf "%s:%d" $host (int .Values.dependencies.responseApi.milvus.port) -}}
-{{- end }}
-
-{{/*
 Resolve Jaeger OTLP endpoint for dependency-based deployments.
 */}}
 {{- define "semantic-router.jaeger.otlpEndpoint" -}}
