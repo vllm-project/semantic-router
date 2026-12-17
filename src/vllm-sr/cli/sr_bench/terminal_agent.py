@@ -89,8 +89,10 @@ class SRBenchTerminalAgent(BaseAgent):
                             "return_code": result.return_code,
                         }
                     )
-                except (ValueError, TimeoutError, RuntimeError) as exc:
+                except (ValueError, TimeoutError) as exc:
                     output = type(exc).__name__
+                except RuntimeError as exc:
+                    output = str(exc)
                 messages.append(
                     {"role": "tool", "tool_call_id": tool["id"], "content": output}
                 )
