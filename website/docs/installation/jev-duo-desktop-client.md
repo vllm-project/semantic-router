@@ -15,7 +15,7 @@ Jev Duo is maintained outside this repository and is not part of Semantic Router
 
 1. Install the client from the project's [Releases](https://github.com/yiminghub2024/jev-duo-agent/releases).
 2. Open **Settings → Backends → System Duo**.
-3. Set **Base URL** to the Router's OpenAI-compatible root, for example `https://app.vllm-sr.ai/v1`, or `http://localhost:8899/v1` for a local stack started with [`vllm-sr serve`](./installation.md).
+3. Set **Base URL** to the Router's OpenAI-compatible root, for example `https://app.vllm-sr.ai/v1`, or `http://localhost:8899/v1` for a local stack started with [`vllm-sr serve`](installation).
 4. Paste an API key if your endpoint requires one. The client encrypts keys with the operating system's credential store.
 5. Use **Test connection** to call `GET /models`.
 
