@@ -96,6 +96,9 @@ type RequestContext struct {
 	// searchUnavailableReason is why a call made for a hosted web search was
 	// answered with the search's failure, for x-vsr-warnings.
 	searchUnavailableReason string
+	// hostedToolExecution is why a hosted tool executor answers the request,
+	// for x-vsr-warnings and Replay; nil when a candidate does.
+	hostedToolExecution *hostedToolExecution
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
