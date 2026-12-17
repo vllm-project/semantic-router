@@ -7,6 +7,7 @@ import {
   sessionParam,
 } from './insightsAgentIdentity'
 import { fetchInsightsJSON } from './insightsPageApi'
+import { SESSION_LOOKUP_WINDOW } from './insightsRunsData'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
 
 const RUNS = '/api/router/api/v1/observability/replays/runs'
@@ -25,7 +26,12 @@ export function sessionMatches(raw: string, runs: RunSummary[]): RunSummary[] {
 export function lookUpSession(raw: string): Promise<RunSummary[]> {
   const known = lookups.get(raw)
   if (known) return known
-  const query = new URLSearchParams({ search: raw, limit: String(LOOKUP_LIMIT), offset: '0' })
+  const query = new URLSearchParams({
+    search: raw,
+    since: SESSION_LOOKUP_WINDOW,
+    limit: String(LOOKUP_LIMIT),
+    offset: '0',
+  })
   const lookup = fetchInsightsJSON<RunListResponse>(`${RUNS}?${query.toString()}`, 'agent runs')
     .then((list) => sessionMatches(raw, list.data ?? []))
     .then((matches) => {

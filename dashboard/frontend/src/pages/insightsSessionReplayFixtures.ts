@@ -17,18 +17,24 @@ const id = (n: number) =>
 
 type Raw = Record<string, unknown>
 
-const identity = {
-  scope: 'session',
-  headers: { session: 'x-claude-code-session-id' },
+// Claude Code names its session but not its conversations, so the Router
+// keys each conversation on how it starts: the main thread, the Explore
+// sub-agent's, and the one the harness opens to title the session.
+const conversationIdentity = (conversation: string, memoryKey: string) => ({
+  scope: 'conversation',
+  headers: { session: 'x-claude-code-session-id', conversation: 'x-conversation-id' },
   session: {
     source: 'header:x-claude-code-session-id',
     required: true,
     status: 'present',
     hash: '9c2e41ab',
   },
-  conversation: { source: 'header:', required: false, status: 'not_required' },
-  memory_key_hash: '5be0c3d1',
-}
+  conversation: { source: 'message_hash', required: true, status: 'present', hash: conversation },
+  memory_key_hash: memoryKey,
+})
+const identity = conversationIdentity('a3f09c1d', '5be0c3d1')
+const subagentIdentity = conversationIdentity('b81e44f2', '71c2f0ae')
+const titleIdentity = conversationIdentity('e07d55a9', '2d9a6b13')
 
 const answers = (rule: string, options: Record<string, number>) =>
   Object.fromEntries(Object.entries(options).map(([key, p]) => [`systemone:${rule}:${key}`, p]))
@@ -240,6 +246,12 @@ export const REPLAY_RECORDS: Raw[] = [
     },
     signals: { agent: ['subagent'] },
     route_diagnostics: { selected_model: HAIKU, session_action: 'none' },
+    session_policy: {
+      identity: subagentIdentity,
+      mode: 'observe',
+      action: 'establish_baseline',
+      phase: 'user_turn',
+    },
     ...usage(9411, 0, 8800, 455, 0.0129),
   }),
   record(5, 31, {
@@ -260,6 +272,16 @@ export const REPLAY_RECORDS: Raw[] = [
       previous_model: HAIKU,
       session_action: 'hard_lock',
       hard_lock_reason: 'active_tool_loop',
+    },
+    session_policy: {
+      identity: subagentIdentity,
+      mode: 'observe',
+      action: 'hard_lock',
+      phase: 'tool_loop',
+      current_model: HAIKU,
+      selected_model: HAIKU,
+      active_tool_loop: true,
+      hard_locked: true,
     },
     ...usage(10220, 9411, 300, 610, 0.0021),
   }),
@@ -443,6 +465,7 @@ export const REPLAY_RECORDS: Raw[] = [
     agent: { harness: 'claude_code', request_class: 'compaction' },
     signals: { agent: ['compaction'] },
     route_diagnostics: { selected_model: HAIKU, session_action: 'none' },
+    session_policy: { identity, mode: 'observe', action: 'none', phase: 'user_turn' },
     ...usage(30120, 0, 0, 1840, 0.0161),
   }),
   record(9, 730, {
@@ -543,6 +566,22 @@ export const REPLAY_RECORDS: Raw[] = [
       session_action: 'stay',
       session_phase: 'user_turn',
       session_reason: 'stay_has_best_adjusted_score',
+      // From a Router that records stage times: ms from the record's timestamp, taken after routing.
+      stage_timings: {
+        memory_load: { start_ms: -415.9, duration_ms: 0.002, outcome: 'hit' },
+        signals: { start_ms: -415.8, duration_ms: 412.6 },
+        decision: { start_ms: -3.1, duration_ms: 0.021 },
+        selection: { start_ms: -3.05, duration_ms: 2.61 },
+        session_policy: { start_ms: -2.9, duration_ms: 0.004 },
+        upstream: {
+          start_ms: 0.42,
+          duration_ms: 5259.1,
+          first_byte_ms: 1105.6,
+          first_token_ms: 1190.3,
+        },
+        memory_update: { start_ms: 5259.8, duration_ms: 0.031, outcome: 'stored' },
+      },
+      skipped_questions: { difficulty: 'not_needed', needs_reasoning: 'not_needed' },
     },
     session_policy: {
       identity,
@@ -601,6 +640,25 @@ export const REPLAY_RECORDS: Raw[] = [
     },
     ...usage(24822, 23610, 1212, 540, 0.0061),
   }),
+  record(12, 816, {
+    turn_index: 4,
+    request_kind: 'session_title',
+    decision: 'housekeeping',
+    selected_model: HAIKU,
+    reasoning_effort: 'low',
+    selection_method: 'static',
+    duration_ms: 940,
+    agent: { harness: 'claude_code', request_class: 'auxiliary' },
+    signals: { agent: ['auxiliary'] },
+    route_diagnostics: { selected_model: HAIKU, session_action: 'none' },
+    session_policy: {
+      identity: titleIdentity,
+      mode: 'observe',
+      action: 'none',
+      phase: 'user_turn',
+    },
+    ...usage(412, 0, 0, 18, 0.0005),
+  }),
 ]
 
 const RECORD_CALL: Record<number, Partial<RunCall>> = {
@@ -625,6 +683,7 @@ const RECORD_CALL: Record<number, Partial<RunCall>> = {
   9: { markers: ['switch'] },
   10: { markers: ['tool_loop'] },
   11: { markers: ['switch'], final_answer: true },
+  12: { request_kind: 'session_title', request_class: 'auxiliary', markers: ['housekeeping'] },
 }
 
 /** The session's calls as the run API returns them. */
@@ -680,7 +739,7 @@ export const REPLAY_RUN: RunResponse = {
     agents: [
       {
         label: 'main',
-        calls: 9,
+        calls: 10,
         first_call_at: at(0),
         last_call_at: at(812),
         models: [HAIKU, SONNET, KIMI],
@@ -709,7 +768,7 @@ export const REPLAY_RUN: RunResponse = {
       },
     ],
     models: [
-      { name: HAIKU, value: 9 },
+      { name: HAIKU, value: 10 },
       { name: KIMI, value: 2 },
     ],
     outcome: { status: 'answered', tool_results: 6, tool_failures: 1 },
@@ -720,7 +779,14 @@ export const REPLAY_RUN: RunResponse = {
       prompt_tokens: REPLAY_CALLS.reduce((sum, call) => sum + (call.prompt_tokens ?? 0), 0),
       completion_tokens: REPLAY_CALLS.reduce((sum, call) => sum + (call.completion_tokens ?? 0), 0),
     },
-    events: { tool_loop: 6, subagent_start: 1, compaction: 1, fallback: 1, switch: 3 },
+    events: {
+      tool_loop: 6,
+      subagent_start: 1,
+      compaction: 1,
+      housekeeping: 1,
+      fallback: 1,
+      switch: 3,
+    },
   },
   calls: REPLAY_CALLS,
 }

@@ -1,7 +1,6 @@
 package extproc
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"time"
@@ -50,6 +49,7 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 			DialTimeout:      cfg.ResponseAPI.Redis.DialTimeout,
 			ReadTimeout:      cfg.ResponseAPI.Redis.ReadTimeout,
 			WriteTimeout:     cfg.ResponseAPI.Redis.WriteTimeout,
+			FailoverBudget:   cfg.ResponseAPI.Redis.FailoverBudget,
 			TLSEnabled:       cfg.ResponseAPI.Redis.TLSEnabled,
 			TLSCertPath:      cfg.ResponseAPI.Redis.TLSCertPath,
 			TLSKeyPath:       cfg.ResponseAPI.Redis.TLSKeyPath,
@@ -77,9 +77,8 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 		if err != nil {
 			return nil, err
 		}
-		// Warm the startup check before admitting concurrent requests. A
-		// failed ping leaves the client available for a later Responses call.
-		store.StartupReady(context.Background())
+		// Redis may come up after the Router; readiness waits for the store.
+		store.ConnectInBackground()
 		return store, nil
 	}
 	return responsestore.NewStore(storeConfig)

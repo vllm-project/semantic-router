@@ -104,3 +104,81 @@
     - index: vllm-sr/agentic@1.0.0
       weight: 0.20
       normalization: {type: identity}
+
+- id: vllm-sr/t2i@1.0.0
+  display_name: Text-to-Image
+  description: Text-to-image generation quality measured by GenEval and DPG-Bench.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale: [0, 100]
+  missing:
+    policy: require_all
+  domains:
+    image_generation: 1.0
+  components:
+    - benchmark: djghosh/geneval@1.0.0
+      metric: overall
+      benchmark_profiles: [published-standard]
+      weight: 0.50
+      normalization: {type: identity}
+    - benchmark: hu-nlp/dpg-bench@1.0.0
+      metric: overall
+      benchmark_profiles: [published-standard]
+      weight: 0.50
+      normalization: {type: identity}
+
+- id: vllm-sr/image-edit@1.0.0
+  display_name: Image Edit
+  description: Instruction-guided image editing quality measured by GEdit-Bench overall score.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale: [0, 100]
+  missing:
+    policy: require_all
+  domains:
+    image_editing: 1.0
+  components:
+    - benchmark: stepfun/gedit-bench@1.0.0
+      metric: g_o
+      benchmark_profiles: [published-en]
+      weight: 1.0
+      normalization: {type: linear_clamp, min: 0, max: 10}
+
+- id: vllm-sr/omni-chat@1.0.0
+  display_name: Omni Chat
+  description: Omni multimodal audiovisual understanding measured by Daily-Omni average accuracy.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale: [0, 100]
+  missing:
+    policy: require_all
+  domains:
+    omni_multimodal: 1.0
+  components:
+    - benchmark: llair/daily-omni@1.0.0
+      metric: accuracy
+      benchmark_profiles: [published-av]
+      weight: 1.0
+      normalization: {type: identity}
+
+- id: vllm-sr/tts@1.0.0
+  display_name: Text-to-Speech
+  description: Speech content consistency measured by Seed-TTS Eval English WER and Chinese CER.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale: [0, 100]
+  missing:
+    policy: require_all
+  domains:
+    speech_generation: 1.0
+  components:
+    - benchmark: bytedance/seed-tts-eval@1.0.0
+      metric: wer_en
+      benchmark_profiles: [published-zero-shot]
+      weight: 0.50
+      normalization: {type: one_minus}
+    - benchmark: bytedance/seed-tts-eval@1.0.0
+      metric: cer_zh
+      benchmark_profiles: [published-zero-shot]
+      weight: 0.50
+      normalization: {type: one_minus}

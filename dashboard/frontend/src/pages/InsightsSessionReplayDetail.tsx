@@ -1,5 +1,5 @@
-import { useEffect, type ReactNode } from 'react'
-import { animate, motion, useMotionValue, useTransform } from 'framer-motion'
+import { type ReactNode } from 'react'
+import { motion } from 'framer-motion'
 import {
   ArrowRight,
   CircleCheck,
@@ -11,12 +11,17 @@ import {
   Lock,
   Plus,
   Repeat,
+  Server,
 } from 'lucide-react'
 
 import { cn } from '../ui'
 
 import { formatLatency, formatTokenCount } from './insightsDisplayFormat'
-import { ModelChip } from './insightsModelLabelSupport'
+import { ModelMark } from '../components/marks/BrandMarks'
+import { MotionNumber } from '../components/marks/MotionNumber'
+import { isOnPrem } from '../components/marks/brandMarks'
+import { useInsightsConfig } from './insightsConfigFacts'
+import { modelLabel, useModelLabels } from './insightsModelLabelSupport'
 import {
   CACHE_TTL_SECONDS,
   STAGE_TITLES,
@@ -113,26 +118,40 @@ function Facts({ facts }: { facts: ReplayFact[] }) {
   )
 }
 
-function CountUp({
-  value,
-  format,
-  reduced,
+/**
+ * A model as the replay names it: its vendor's mark, from the shared marks,
+ * beside the label the Router's configuration gives it, and the on-prem sign
+ * where the configuration serves it on premises.
+ */
+export function ReplayModel({
+  name,
+  fallback = '—',
+  size = 14,
+  className,
 }: {
-  value: number
-  format: (value: number) => string
-  reduced: boolean
+  name?: string
+  fallback?: string
+  size?: number
+  className?: string
 }) {
-  const current = useMotionValue(reduced ? value : 0)
-  const text = useTransform(current, (latest) => format(latest))
-  useEffect(() => {
-    if (reduced) {
-      current.set(value)
-      return undefined
-    }
-    const controls = animate(current, value, { duration: 0.8, ease: [0.16, 1, 0.3, 1] })
-    return () => controls.stop()
-  }, [current, reduced, value])
-  return <motion.span className="tabular-nums">{text}</motion.span>
+  const labels = useModelLabels()
+  // the Requests page's configuration facts already hold each model's provider
+  const { modelProviders } = useInsightsConfig()
+  const onPrem = Boolean(name) && isOnPrem(name ?? '', modelProviders)
+  if (!name) return <span className="text-subtle-foreground">{fallback}</span>
+  const label = modelLabel(labels, name)
+  return (
+    <span
+      className={cn('inline-flex min-w-0 items-center gap-1.5', className)}
+      title={label === name ? name : `${label} · configured as ${name}`}
+    >
+      <ModelMark model={name} size={size} />
+      <span className="truncate">{label}</span>
+      {onPrem ? (
+        <Server aria-label="On-prem" role="img" className="size-3 shrink-0 text-muted-foreground" />
+      ) : null}
+    </span>
+  )
 }
 
 const appear = (reduced: boolean, index = 0) =>
@@ -172,7 +191,7 @@ function MemoryBody({ detail, reduced }: { detail: MemoryDetail; reduced: boolea
           className="inline-flex items-center gap-1.5 text-[12px]"
         >
           <span className="text-subtle-foreground">holds</span>
-          <ModelChip name={detail.held.model} className="font-medium" />
+          <ReplayModel name={detail.held.model} className="font-medium" />
           {detail.held.effort ? <Chip mono>{detail.held.effort}</Chip> : null}
         </motion.span>
       ) : null}
@@ -527,7 +546,7 @@ function PolicyBody({ detail, reduced }: { detail: PolicyDetail; reduced: boolea
             <Chip tone={detail.gate.pass ? 'positive' : 'neutral'}>
               {detail.gate.pass ? 'pass' : 'no pass'}
             </Chip>
-            {detail.gate.model ? <ModelChip name={detail.gate.model} /> : null}
+            {detail.gate.model ? <ReplayModel name={detail.gate.model} /> : null}
             {detail.gate.applied !== undefined ? (
               <Chip tone={detail.gate.applied ? 'positive' : 'neutral'}>
                 {detail.gate.applied
@@ -549,7 +568,7 @@ function SelectionBody({ detail, reduced }: { detail: SelectionDetail; reduced: 
         {detail.previous && detail.switched ? (
           <>
             <motion.span {...appear(reduced, 0)} className="opacity-70">
-              <ModelChip name={detail.previous} />
+              <ReplayModel name={detail.previous} />
             </motion.span>
             <motion.span {...appear(reduced, 1)}>
               <ArrowRight className="size-4 text-chart-3" aria-label="switched to" />
@@ -557,7 +576,7 @@ function SelectionBody({ detail, reduced }: { detail: SelectionDetail; reduced: 
           </>
         ) : null}
         <motion.span {...appear(reduced, 2)} className="font-medium">
-          <ModelChip name={detail.model} fallback="no model" size={16} />
+          <ReplayModel name={detail.model} fallback="no model" size={16} />
         </motion.span>
         {detail.effort ? (
           <Chip
@@ -615,7 +634,7 @@ function UpstreamBody({ detail, reduced }: { detail: UpstreamDetail; reduced: bo
                 #{attempt.ordinal}
               </span>
               <span className="flex min-w-0 flex-col">
-                <ModelChip name={attempt.model} />
+                <ReplayModel name={attempt.model} />
                 {attempt.publisher || attempt.backend ? (
                   <span className="truncate text-[10.5px] text-subtle-foreground">
                     {[attempt.publisher, attempt.backend].filter(Boolean).join(' · ')}
@@ -641,6 +660,7 @@ function UpstreamBody({ detail, reduced }: { detail: UpstreamDetail; reduced: bo
                 >
                   {attempt.status || 'no reply'}
                 </span>
+                {attempt.retry ? <span className="text-chart-3">same-model retry</span> : null}
                 {attempt.trigger ? (
                   <span className="text-subtle-foreground">{words(attempt.trigger)}</span>
                 ) : null}
@@ -655,6 +675,20 @@ function UpstreamBody({ detail, reduced }: { detail: UpstreamDetail; reduced: bo
           )
         })}
       </ol>
+      {detail.anchor ? (
+        <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+          <Chip tone="accent">anchor kept</Chip>
+          the session returns to
+          <ReplayModel name={detail.anchor.model} />
+          {detail.anchor.effort ? <Chip mono>{detail.anchor.effort}</Chip> : null}
+          once its vendor cools down
+          {detail.servedByFallback ? (
+            <>
+              ; this answer came from <ReplayModel name={detail.servedByFallback} />
+            </>
+          ) : null}
+        </p>
+      ) : null}
       {detail.avoided.length || detail.reordered ? (
         <div className="flex flex-wrap items-center gap-1.5">
           {detail.reordered ? <Chip tone="warning">fallback tried other vendors first</Chip> : null}
@@ -709,10 +743,9 @@ function ResponseBody({ detail, reduced }: { detail: ResponseDetail; reduced: bo
             <span className={cn('size-2 rounded-sm', part.className)} aria-hidden />
             <span className="text-subtle-foreground">{part.label}</span>
             <span className="font-mono text-foreground">
-              <CountUp
+              <MotionNumber
                 value={parts[part.key]}
                 format={(value) => Math.round(value).toLocaleString()}
-                reduced={reduced}
               />
             </span>
           </span>
@@ -721,7 +754,7 @@ function ResponseBody({ detail, reduced }: { detail: ResponseDetail; reduced: bo
           <span className="flex items-center gap-1.5">
             <span className="text-subtle-foreground">cost</span>
             <span className="font-mono text-foreground">
-              <CountUp value={detail.cost} format={(value) => value.toFixed(6)} reduced={reduced} />{' '}
+              <MotionNumber value={detail.cost} format={(value) => value.toFixed(6)} />{' '}
               {detail.currency}
             </span>
           </span>
@@ -753,7 +786,7 @@ function UpdateBody({ detail, reduced }: { detail: UpdateDetail; reduced: boolea
         {detail.served ? (
           <span className="inline-flex items-center gap-1.5">
             <span className="text-subtle-foreground">served</span>
-            <ModelChip name={detail.served.model} />
+            <ReplayModel name={detail.served.model} />
             {detail.served.effort ? <Chip mono>{detail.served.effort}</Chip> : null}
           </span>
         ) : null}
@@ -769,7 +802,7 @@ function UpdateBody({ detail, reduced }: { detail: UpdateDetail; reduced: boolea
                 {...appear(reduced, index)}
                 className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)_4.5rem] items-center gap-2.5 text-[12px]"
               >
-                <ModelChip name={one.model} />
+                <ReplayModel name={one.model} />
                 <span className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                   <span
                     className="block h-full rounded-full bg-chart-7"
@@ -811,18 +844,72 @@ function Body({ stage, reduced }: { stage: ReplayStage; reduced: boolean }) {
   }
 }
 
+export interface WaterfallRow {
+  id: StageId
+  start: number
+  end: number
+}
+
+/**
+ * Where the request's time went, as the Router recorded it: each stage on one
+ * axis from the first to start to the last to end, in ms from the record's
+ * timestamp, which the Router takes after routing. A stage too short to see
+ * keeps a sliver and its exact time beside it.
+ */
+function StageWaterfall({ rows, current }: { rows: WaterfallRow[]; current: StageId }) {
+  const min = Math.min(...rows.map((row) => row.start))
+  const max = Math.max(...rows.map((row) => row.end))
+  const span = Math.max(1e-6, max - min)
+  return (
+    <ol className="flex flex-col gap-0.5" aria-label="Stage times">
+      {rows.map((row) => (
+        <li
+          key={row.id}
+          className={cn(
+            'grid grid-cols-[7.5rem_minmax(0,1fr)_5rem] items-center gap-2 text-[11px]',
+            row.id === current ? 'text-foreground' : 'text-subtle-foreground',
+          )}
+          data-waterfall={row.id}
+        >
+          <span className="truncate">{STAGE_TITLES[row.id]}</span>
+          <span className="relative h-2 rounded-full bg-muted">
+            <span
+              className={cn(
+                'absolute inset-y-0 rounded-full',
+                row.id === current ? 'bg-primary' : 'bg-chart-8/60',
+              )}
+              style={{
+                left: `${((row.start - min) / span) * 100}%`,
+                width: `max(3px, ${((row.end - row.start) / span) * 100}%)`,
+              }}
+            />
+          </span>
+          <span className="text-right font-mono tabular-nums">
+            {row.end - row.start < 1
+              ? `${(row.end - row.start).toFixed(3)}ms`
+              : formatLatency(row.end - row.start)}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 /** One stage of the request in full: what the Router did there, and every field it read. */
 export default function InsightsSessionReplayDetail({
   stage,
   id,
   following,
   reduced,
+  waterfall = [],
 }: {
   stage: ReplayStage | undefined
   id: StageId
   /** The panel follows the packet; otherwise a person chose the stage. */
   following: boolean
   reduced: boolean
+  /** The request's recorded stage times; empty before the Router records them. */
+  waterfall?: WaterfallRow[]
 }) {
   const Icon = STAGE_ICONS[id]
   const time = stageTimeText(stage)
@@ -850,6 +937,7 @@ export default function InsightsSessionReplayDetail({
           </span>
         ) : null}
       </div>
+      {waterfall.length > 1 ? <StageWaterfall rows={waterfall} current={id} /> : null}
       {stage && stage.state !== 'ran' && stage.why ? (
         <p className="text-[12.5px] italic text-subtle-foreground">{stage.why}</p>
       ) : null}

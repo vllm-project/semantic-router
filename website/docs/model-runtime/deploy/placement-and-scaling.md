@@ -146,6 +146,32 @@ global:
   ejection back, `replica_ejection_withheld`, and counts ejections and
   readmissions in its [metrics](../reference/metrics.md).
 
+## Split one worker across GPUs
+
+A model too large for one GPU can run as one worker on several GPUs of one
+accelerator. Set its `device` to a list, and the runtime splits the model's
+decoder layers into contiguous stages, one per GPU:
+
+```yaml title="config.yaml"
+global:
+  model_catalog:
+    deployments:
+      primary:
+        provider: model_runtime
+        artifact: vllm-sr/Decision-2.0-Vega-27B
+        device: cuda:0,cuda:1
+```
+
+- A list names two or more distinct GPUs of one accelerator, each with its
+  index. `auto` never splits a model.
+- The split is by layers, not tensor parallelism: each layer runs whole on one
+  GPU and hands its hidden states to the next stage.
+- Only CUDA and models on Qwen3.5 backbones split; the runtime refuses a list
+  for any other model at startup.
+- Each replica may name its own list, such as `cuda:0,cuda:1` and
+  `cuda:2,cuda:3`. `vllm-sr serve --target kubernetes` requests every GPU the
+  lists name.
+
 ## CPU threads
 
 Each managed CPU worker defaults to half the Router's available CPU budget,
