@@ -37,8 +37,9 @@ type toolTurnHold struct {
 	// the nearest rungs with another model for a step alone on its rung. A
 	// decision without a ladder has all its models on rung 0.
 	rung retentionMove
-	// continuation marks the first request of a compacted conversation,
-	// which keeps the step it was held on whatever its turn.
+	// continuation marks the first request of a compacted conversation that
+	// carries its instruction in flight again, which keeps the step it was
+	// held on whatever its turn.
 	continuation bool
 }
 
@@ -75,11 +76,12 @@ func (r *OpenAIRouter) holdOn(decision *config.Decision, step config.ModelRef) (
 // heldToolTurn reports the hold a request takes. Protection runs with
 // hold_decision_on_tool_turns, and the request continues an active tool loop
 // of the user turn whose decision its key holds, for the same user, or is the
-// first request of a compacted conversation (continueCompactedConversation),
-// which holds whatever its turn. The decision is still the recipe's and
-// lists the held model, which can serve the request. A recipe whose rules
-// route by tool results is evaluated on every turn. A held turn's new content
-// still meets the recipe's tool-result guards first (toolTurnGuardPasses).
+// first request of a compacted conversation that carries its instruction in
+// flight again (continueCompactedConversation), which holds whatever its
+// turn. The decision is still the recipe's and lists the held model, which
+// can serve the request. A recipe whose rules route by tool results is
+// evaluated on every turn. A held turn's new content still meets the
+// recipe's tool-result guards first (toolTurnGuardPasses).
 func (r *OpenAIRouter) heldToolTurn(
 	originalModel string,
 	facts classification.ConversationFacts,

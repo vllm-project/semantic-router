@@ -86,14 +86,23 @@ compactions that rewrite how a conversation starts.
 OpenCode and OpenClaw name no conversation, so their compactions would start a
 new one. Instead, a main request that comes from a new start continues the
 session's conversation when it shows the client's sign of a compaction:
-OpenCode's prompt to continue after its summary, or OpenClaw's instruction in
-flight sent again. It must come within ten minutes of the session's last main
-request. It keeps the conversation's key, as the requests after it do, and its
-step is held (see [Hold the decision on tool turns](#hold-the-decision-on-tool-turns)).
-Any other new start is a new conversation. The summary and title calls these
-clients make in between are side calls (see
+OpenCode's prompt to continue after its summary, OpenClaw's compressed history
+(`Compressed history from earlier turns, not new instructions; approvals stay
+settled.`) as its first user message, or OpenClaw's instruction in flight sent
+again. It must come within ten minutes of the session's last main request. It
+keeps the conversation's key, as the requests after it do. When it carries the
+instruction in flight again, as OpenCode's prompt to continue does, its step
+is held (see [Hold the decision on tool turns](#hold-the-decision-on-tool-turns)).
+When OpenClaw compacts before an instruction's first request, it sends the new
+instruction after its compressed history, and that instruction is decided once,
+as the conversation's next turn, from the step the conversation holds. Any
+other new start is a new conversation. The summary and title calls these
+clients make in between, and the memory flush OpenClaw runs before it compacts,
+are side calls (see
 [Agents that delegate to subagents](#agents-that-delegate-to-subagents)), so they
-never become the conversation a compaction continues.
+never become the conversation a compaction continues. OpenClaw also sends a
+turn's runtime context as user messages of its own, after the instruction and
+after tool results; that context is never taken for the instruction in flight.
 On `/v1/responses` a request that carries its whole conversation, with
 `store: false` and no `previous_response_id` as Codex sends it, is named
 either way. A request that continues stored state is named by the root of its
@@ -149,8 +158,11 @@ protection:
   its own child session id, while the main agent keeps the session key.
 - **OpenCode and OpenClaw side calls**, OpenCode's session title and summary
   calls and OpenClaw's summary call, are tool-less calls that open with the
-  client's built-in prompt. They are held under a key of their own class, as
-  Codex's are, so they never set or move the model of the session they serve.
+  client's built-in prompt. OpenClaw's memory flush, the turn in which it
+  writes the session's memory files before it compacts, is one too: its
+  instruction opens with `Pre-compaction memory flush.`, on its tool turns as
+  well. They are held under a key of their own class, as Codex's are, so they
+  never set or move the model of the session they serve.
 
 [Session identification](../../api/session-identification#choose-the-identity-you-need)
 lists the headers read by default. `identity.headers` replaces them: naming
@@ -302,11 +314,13 @@ the last user message item.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
 - **A compaction's continuation is held too.** The first request of an
-  OpenCode or OpenClaw conversation that a compaction rewrote keeps the
-  decision and step the conversation was held on, whatever its turn, with no
-  routing question, so an escalated instruction keeps its model. Replay and
-  `x-vsr-trace` record `action=hold_decision` with the reason
-  `compaction_continuation`, and the ladder move is `keep`.
+  OpenCode or OpenClaw conversation that a compaction rewrote, when it carries
+  the instruction in flight again, keeps the decision and step the
+  conversation was held on, whatever its turn, with no routing question, so an
+  escalated instruction keeps its model. Replay and `x-vsr-trace` record
+  `action=hold_decision` with the reason `compaction_continuation`, and the
+  ladder move is `keep`. A new instruction that OpenClaw sends after its
+  compressed history is a new decision, made from that step.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the
   reason `tool_loop_continuation`, and the route's selection method is
   `hold_decision`.

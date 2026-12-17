@@ -15,17 +15,24 @@ import (
 
 // After a compaction, OpenCode and OpenClaw go on with the conversation from a
 // new start: OpenCode with its summary and a prompt to continue, OpenClaw with
-// its summary and the instruction in flight sent again. Protection keys such a
-// conversation on its start, so the request would begin a new one: no held
-// model, a fresh decision, and an escalated instruction back on the
-// decision's first choice. The Router remembers each session's conversation
-// and its instruction in flight. A main request from a new start that shows
-// the client's sign of a compaction continues that conversation on its held
-// step, and the requests after it keep the conversation's key.
+// its compressed history and the instruction in flight, sent again, or sent
+// for the first time when OpenClaw compacted before sending it. Protection
+// keys such a conversation on its start, so the request would begin a new
+// one: no held model, a fresh decision, and an escalated instruction back on
+// the decision's first choice. The Router remembers each session's
+// conversation and its instruction in flight. A main request from a new start
+// that shows the client's sign of a compaction continues that conversation,
+// and the requests after it keep the conversation's key. Sent again, the
+// instruction keeps the conversation's held step; a new instruction is
+// decided as the conversation's next turn.
 const (
 	// openCodeContinuePrompt closes the message OpenCode sends after a
 	// compaction, behind a note when it dropped media to fit.
 	openCodeContinuePrompt = "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
+	// openClawCompressedHistory opens the user message that carries
+	// OpenClaw's summary of the turns a compaction folded, the first user
+	// message of the conversation's new start.
+	openClawCompressedHistory = "Compressed history from earlier turns, not new instructions; approvals stay settled."
 	// compactionContinuityWindow is how soon after a conversation's last main
 	// request a request from a new start can continue it.
 	compactionContinuityWindow = 10 * time.Minute
@@ -57,12 +64,13 @@ type conversationInFlight struct {
 // to, from the key its start gives.
 type compactionContinuity struct {
 	derived, key string
-	// continuation marks the first request of a compacted conversation.
+	// continuation marks the first request of a compacted conversation when
+	// it carries the instruction in flight again.
 	continuation bool
 }
 
 // continuesCompaction reports whether the request is the first of a
-// compacted conversation.
+// compacted conversation and carries its instruction in flight again.
 func (ctx *RequestContext) continuesCompaction() bool {
 	return ctx != nil && ctx.compactionContinuity != nil && ctx.compactionContinuity.continuation
 }
@@ -87,15 +95,18 @@ func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identi
 	if continued, ok := routerCompactionContinuity.get(start, ttl, now); ok && continued.value != "" {
 		resolved.key = continued.value
 	} else if previous, ok := conversationInFlightOf(scope, ttl, now); ok && previous.Key != derived &&
-		now.Sub(time.UnixMilli(previous.At)) <= compactionContinuityWindow && showsCompaction(ctx, previous) {
-		resolved.key, resolved.continuation = previous.Key, true
-		if ctx.learningPreview == nil {
-			routerCompactionContinuity.put(start, previous.Key, "", ttl, now)
+		now.Sub(time.UnixMilli(previous.At)) <= compactionContinuityWindow {
+		if continues, resent := compactionSign(ctx, previous); continues {
+			resolved.key, resolved.continuation = previous.Key, resent
+			if ctx.learningPreview == nil {
+				routerCompactionContinuity.put(start, previous.Key, "", ttl, now)
+			}
+			logging.ComponentEvent("extproc", "compaction_continued", map[string]interface{}{
+				"request_id": ctx.RequestID,
+				"harness":    requestHarness(ctx),
+				"resent":     resent,
+			})
 		}
-		logging.ComponentEvent("extproc", "compaction_continued", map[string]interface{}{
-			"request_id": ctx.RequestID,
-			"harness":    requestHarness(ctx),
-		})
 	}
 	if ctx.learningPreview == nil {
 		recordConversationInFlight(scope, conversationInFlight{
@@ -121,22 +132,34 @@ func compactionContinuityApplies(ctx *RequestContext, identity *routerLearningId
 	return harness == store.HarnessOpenCode || harness == store.HarnessOpenClaw
 }
 
-// showsCompaction reports whether a request from a new start shows its
+// compactionSign reports whether a request from a new start shows its
 // client's sign of a compaction: OpenCode's prompt to continue, or OpenClaw's
-// instruction in flight sent again.
-func showsCompaction(ctx *RequestContext, previous conversationInFlight) bool {
-	instruction := instructionInFlight(ctx.SemanticRequest)
+// compressed history or its instruction in flight sent again. resent reports
+// that the request carries the instruction in flight again, as OpenCode's
+// prompt to continue does. OpenClaw sends a new instruction after its
+// compressed history when it compacted before the instruction's first
+// request.
+func compactionSign(ctx *RequestContext, previous conversationInFlight) (continues, resent bool) {
+	request := ctx.SemanticRequest
+	if request == nil {
+		return false, false
+	}
+	instruction := instructionInFlight(request)
 	switch requestHarness(ctx) {
 	case store.HarnessOpenCode:
-		return strings.HasSuffix(instruction, openCodeContinuePrompt)
+		resent = strings.HasSuffix(instruction, openCodeContinuePrompt)
+		return resent, resent
 	case store.HarnessOpenClaw:
-		return previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
+		resent = previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
+		return resent || strings.HasPrefix(firstUserText(request), openClawCompressedHistory), resent
 	}
-	return false
+	return false, false
 }
 
 // instructionInFlight is the text of the request's last user message that
-// carries no tool results.
+// carries no tool results and is not OpenClaw's runtime context, which
+// follows an instruction or a tool result in messages of its own, not always
+// the same ones when the instruction is sent again.
 func instructionInFlight(request *llmprotocol.Request) string {
 	if request == nil {
 		return ""
@@ -146,7 +169,7 @@ func instructionInFlight(request *llmprotocol.Request) string {
 		if message.Role != llmprotocol.RoleUser || message.WithToolResults {
 			continue
 		}
-		if text := strings.TrimSpace(semanticText(message.Content)); text != "" {
+		if text := strings.TrimSpace(semanticText(message.Content)); text != "" && !openClawRuntimeContext(text) {
 			return text
 		}
 	}
