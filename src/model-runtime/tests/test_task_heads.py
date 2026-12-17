@@ -15,6 +15,7 @@ from vllm_srun.families.task_heads.family import (
     TaskHeadsFamily,
     batch_invariant,
 )
+from vllm_srun.families.task_heads.package import labels_of
 from vllm_srun.heads.task import identical
 from vllm_srun.plugins.base import PackageRef, SurfaceRequest
 from vllm_srun.registry import builtin
@@ -583,6 +584,53 @@ def test_a_classifier_saved_without_special_tokens_map_serves(packages, tmp_path
         )
     finally:
         runtime.stop()
+
+
+@pytest.mark.parametrize(
+    ("id2label", "match"),
+    [
+        ({"0": "benign", "00": "jailbreak", "1": "other"}, "duplicate numeric indices"),
+        ({"0": "A", "00": "B"}, "duplicate numeric indices"),
+    ],
+)
+def test_duplicate_numeric_label_indices_are_refused_directly(id2label, match):
+    with pytest.raises(PackageError, match=match):
+        labels_of({"id2label": id2label})
+
+
+@pytest.mark.parametrize(
+    "id2label, expected",
+    [
+        ({"0": "NEGATIVE", "1": "POSITIVE"}, ("NEGATIVE", "POSITIVE")),
+        (
+            {"0": "NEGATIVE", "1": "NEUTRAL", "2": "POSITIVE"},
+            ("NEGATIVE", "NEUTRAL", "POSITIVE"),
+        ),
+        ({"0": "A", "+1": "B"}, ("A", "B")),
+    ],
+)
+def test_canonical_label_indices_are_accepted(id2label, expected):
+    assert labels_of({"id2label": id2label}) == expected
+
+
+def test_duplicate_numeric_label_indices_are_refused(packages, tmp_path):
+    import json
+    import shutil
+
+    copy = tmp_path / "duplicate-label-indices"
+    shutil.copytree(packages["sequence"], copy)
+
+    config_path = copy / "config.json"
+    config = json.loads(config_path.read_text())
+    config["id2label"] = {
+        "0": "NEGATIVE",
+        "00": "SHADOW",
+        "1": "POSITIVE",
+    }
+    config_path.write_text(json.dumps(config))
+
+    with pytest.raises(PackageError, match="duplicate numeric indices"):
+        TaskHeadsFamily().verify(PackageRef(root=copy))
 
 
 def test_unservable_checkpoints_are_refused(packages, tmp_path):
