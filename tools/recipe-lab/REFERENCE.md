@@ -816,7 +816,10 @@ thresholds. Ordinary repeats stay within the current instruction. The
 optional `resumed_tool_repeat` counts earlier identical pairs only when
 the first fresh call after a text interruption returns the same result.
 It cannot identify who wrote the message. Disable that trigger if repeated
-checks across user turns are intentional.
+checks across user turns are intentional. With `exit: repair` a different
+observation alone does not release the model. A confirmed recovery can
+release it early, and `steps` bounds the additional calls. Search the
+thresholds, trigger membership, step budget and exit mode independently.
 
 For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
 `exits` and the directions of delivery changes. `repeat_on_return` counts

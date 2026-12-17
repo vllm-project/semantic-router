@@ -190,6 +190,30 @@ class PolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "delivery mismatch"):
             replay._verify_parent({**route, "model": "large"}, rows[0], None)
 
+    def test_resumed_repeat_and_handback_have_independent_edits(self):
+        example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"
+        doc = yaml.safe_load(example.read_bytes())
+        candidates = replay.inventory(
+            doc, "vllm-sr/auto", "premium", "worker", native_action.config_hash(doc)
+        )
+        edits = set()
+        for item in candidates.values():
+            proposal = item["proposal"]
+            space = proposal["space"]
+            if space.get("decision") == "repeat":
+                edits.add((space["field"], space["signal"], proposal["value"]))
+        self.assertTrue(
+            {
+                ("gte", "resumed", 1),
+                ("gte", "resumed", 3),
+                ("trigger", "resumed", "off"),
+                ("steps", "", 0),
+                ("steps", "", 2),
+                ("exit", "", "progress"),
+            }
+            <= edits
+        )
+
     def test_fixed_class_branch_is_never_a_tool_edit(self):
         example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"
         doc = yaml.safe_load(example.read_bytes())

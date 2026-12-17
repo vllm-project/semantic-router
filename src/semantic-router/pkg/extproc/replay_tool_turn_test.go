@@ -94,6 +94,43 @@ global:
 	}
 }
 
+func TestReplayResumedToolRepeatAndBoundedHandback(t *testing.T) {
+	cfg := strings.Replace(toolTurnWindowConfig(1, "repair"), "repeated_tool_result", "resumed_tool_repeat", 1)
+	r := toolTurnWindowRouterFromConfig(t, strings.Replace(cfg, "gte: 1", "gte: 2", 1))
+	user := map[string]any{"role": "user", "content": "check the resource"}
+	messages := []map[string]any{user}
+	for i, tc := range []struct {
+		interrupt             bool
+		result, model, action string
+	}{
+		{false, "pending", "worker", "evaluate"},
+		{true, "pending", "worker", "evaluate"},
+		{true, "pending", "premium", "open"},
+		{false, "new information", "premium", "hold"},
+		{false, "more information", "worker", "evaluate"},
+		{true, "unrelated", "worker", "evaluate"},
+	} {
+		if tc.interrupt {
+			messages = append(messages, map[string]any{"role": "user", "content": "additional context " + strconv.Itoa(i)})
+		}
+		id := strconv.Itoa(i)
+		call := map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "lookup", "arguments": `{"id":5}`}}
+		messages = append(messages,
+			map[string]any{"role": "assistant", "tool_calls": []any{call}},
+			map[string]any{"role": "tool", "tool_call_id": id, "content": tc.result},
+		)
+		body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "messages": messages})
+		req, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, model, d, err := r.ReplayToolTurn(req.Model, "interrupted", id, &req)
+		if err != nil || model != tc.model || d == nil || d.Action != tc.action || !d.Committed {
+			t.Fatalf("step %d: model=%s trace=%+v err=%v", i, model, d, err)
+		}
+	}
+}
+
 func TestReplayToolTurnIsolatesPolicyHistories(t *testing.T) {
 	progress := toolTurnWindowRouter(t, 2, "progress")
 	repair := toolTurnWindowRouter(t, 1, "repair")

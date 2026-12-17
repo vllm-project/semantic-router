@@ -75,7 +75,7 @@ recipes:
             - {type: conversation, name: repeated}
             - {type: conversation, name: resumed}
         modelRefs: [{model: premium}]
-        tool_turn_hold: {steps: 1, exit: progress}
+        tool_turn_hold: {steps: 1, exit: repair}
       - name: work
         priority: 1
         rules: {operator: AND, conditions: []}
