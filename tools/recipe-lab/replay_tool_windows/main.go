@@ -15,7 +15,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/extproc"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
 
 type header struct {
@@ -24,10 +23,11 @@ type header struct {
 }
 
 type prefix struct {
-	Session  int
-	Sequence int
-	Protocol string
-	Request  json.RawMessage
+	Session            int
+	Sequence           int
+	Protocol           string
+	Request            json.RawMessage
+	RequestClassHeader string `json:"request_class_header"`
 }
 
 type route struct {
@@ -44,6 +44,9 @@ type route struct {
 type policy struct {
 	router *extproc.OpenAIRouter
 	window bool
+	// A candidate can introduce the first hold. A windowless parent numbers
+	// all calls together, but the Router commits them per scoped session.
+	sequences map[string]int
 }
 
 func newPolicy(raw json.RawMessage, public string) (policy, error) {
@@ -69,12 +72,17 @@ func newPolicy(raw json.RawMessage, public string) (policy, error) {
 func (p policy) evaluate(public string, index int, row prefix, request llmprotocol.Request) (route, error) {
 	session := fmt.Sprintf("offline-%d-%d", index, row.Session)
 	id := fmt.Sprintf("%s-%d", session, row.Sequence)
-	decision, model, d, err := p.router.ReplayToolTurn(public, session, id, &request)
+	decision, model, d, err := p.router.ReplayToolTurnWithClass(public, session, id, &request, row.RequestClassHeader)
 	if err != nil {
 		return route{}, err
 	}
 	out := route{Decision: decision, Model: model, Action: "evaluate"}
-	if p.window != (d != nil) || d != nil && (!d.Committed || d.Sequence != row.Sequence) {
+	expected := row.Sequence
+	if d != nil && p.sequences != nil {
+		p.sequences[d.Session]++
+		expected = p.sequences[d.Session]
+	}
+	if p.window != (d != nil) || d != nil && (!d.Committed || d.Sequence != expected) {
 		return route{}, fmt.Errorf("missing or non-contiguous dispatch")
 	}
 	if d != nil {
@@ -97,9 +105,16 @@ func run(output *json.Encoder) error {
 		if err != nil {
 			return fmt.Errorf("config %d: %w", i, err)
 		}
+		if i > 0 && !policies[0].window && p.window {
+			p.sequences = make(map[string]int)
+		}
 		policies[i] = p
 	}
-	engine := protocolcodec.NewBuiltinEngine()
+	// All candidates inherit the parent's ingress policy. Decode each prefix once.
+	engine, err := policies[0].router.ToolReplayCodec()
+	if err != nil {
+		return err
+	}
 	for n := 1; sc.Scan(); n++ {
 		var row prefix
 		if json.Unmarshal(sc.Bytes(), &row) != nil {
@@ -113,8 +128,8 @@ func run(output *json.Encoder) error {
 		default:
 			return fmt.Errorf("unsupported protocol on prefix %d", n)
 		}
-		request, _, _, err := engine.DecodeRequest(format, row.Request)
-		if err != nil {
+		request, _, _, err := engine.DecodeRequestForMutation(format, row.Request)
+		if err != nil || llmprotocol.RefuseUnansweredToolCalls(request) != nil {
 			return fmt.Errorf("invalid request on prefix %d", n)
 		}
 		results := make([]route, len(policies))

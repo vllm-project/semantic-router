@@ -17,6 +17,21 @@ from recipe_lab.search import parameter_space
 SCHEMA = "recipe-lab-tool-policy-replay-v1"
 
 
+def _ingress(doc):
+    """Carry only deterministic parsing options shared by every policy."""
+    settings = doc.get("global") or {}
+    router = settings.get("router") or {}
+    check(
+        set(settings)
+        <= {"router", "services", "stores", "integrations", "model_catalog"}
+        and set(router) <= {"routing_input", "allow_request_extension_fields"}
+        and set(router.get("routing_input", {}))
+        <= {"request_class_header", "request_class_metadata_key"},
+        "unsupported global routing policy",
+    )
+    return router
+
+
 def inventory(doc, public, strong, fast, base):
     """Rebuild executable edits from the parent, never from a replay receipt."""
     check(
@@ -29,11 +44,10 @@ def inventory(doc, public, strong, fast, base):
             "entrypoints",
             "recipes",
             "global",
-        }
-        and not (doc.get("global") or {}).get("router")
-        and not (doc.get("global") or {}).get("router_learning"),
+        },
         "unsupported global routing policy",
     )
+    _ingress(doc)
     result = {}
     for proposal in tool_policy.proposals(doc, public, strong, fast, base):
         child, edit = native_action.apply(
@@ -56,10 +70,11 @@ def inventory(doc, public, strong, fast, base):
     return result
 
 
-def _isolated(recipe, public, strong, fast):
-    # Provider secrets, plugins and deployment endpoints never reach the helper.
+def _isolated(recipe, public, strong, fast, ingress):
+    # No provider credentials or deployment endpoints reach the helper.
     return {
         "version": "v0.5",
+        **({"global": {"router": ingress}} if ingress else {}),
         "providers": {
             "defaults": {"model": fast},
             "models": [
@@ -126,6 +141,18 @@ def _send(pipe, prefixes, rows, public, window):
                 "request": request,
                 "protocol": item.get("protocol", "openai"),
             }
+            # Only replay the bounded class, never a raw header map. The body
+            # already carries any configured metadata hint.
+            hint = (trace or {}).get("request_class_header", "")
+            if trace:
+                check(
+                    item.get("request_class_header", hint) == hint,
+                    "class header mismatch",
+                )
+            else:
+                hint = item.get("request_class_header", "")
+            if hint:
+                payload["request_class_header"] = hint
             pipe.write(json.dumps(payload, ensure_ascii=False).encode() + b"\n")
             ordered.append((row, sid, trace))
     check(ordered and not lookup, "incomplete development prefix packet")
@@ -149,6 +176,10 @@ def _verify_parent(route, row, trace):
 def _read(path, ordered, configs, strong, fast):
     # A compact route vector aligned to packet order is sufficient for static
     # two-backend delivery. Window counts remain diagnostics, never rewards.
+    # Side calls count toward backend usage, never toward a main-task handoff.
+    parent = next(iter(configs.values()))
+    editable = {d["name"] for d in tool_policy.validate(parent, strong, fast)}
+    fixed = {d["name"] for d in parent["decisions"]} - editable
     states = [
         {
             "models": {},
@@ -173,6 +204,13 @@ def _read(path, ordered, configs, strong, fast):
                 model = route["model"]
                 check(model in (strong, fast), "unknown native backend")
                 state["models"][request_key(row)] = "1" if model == strong else "0"
+                if row["decision"] in fixed:
+                    check(
+                        route["decision"] == row["decision"]
+                        and model == row["selected_model"],
+                        "candidate changed a fixed side request",
+                    )
+                    continue
                 state["opens"] += route["action"] == "open"
                 if route["action"] == "hold":
                     state["holds"] += 1
@@ -212,9 +250,12 @@ def replay(config, signal_evidence, prefixes, replay_bin, public, strong, fast):
     configs = {base: recipe, **{k: c["recipe"] for k, c in candidates.items()}}
     window = any(d.get("tool_turn_hold") for d in recipe["decisions"])
     helper = Path(replay_bin).resolve(strict=True)
+    ingress = _ingress(doc)
     header = {
         "public": public,
-        "configs": [_isolated(r, public, strong, fast) for r in configs.values()],
+        "configs": [
+            _isolated(r, public, strong, fast, ingress) for r in configs.values()
+        ],
     }
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "routes.jsonl"

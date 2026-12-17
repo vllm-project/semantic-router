@@ -734,9 +734,23 @@ policy. Stateless candidate replay still reports `stateful_tool_turn_hold`.
 Use this opt-in path for a development parent with two static backends, a
 lower-priority fast fallback and positive conversation triggers. Supported
 triggers include repeated tool results or replies, timeouts and failures.
-Use individual leaves or flat disjunctions. The replay rejects model-backed
-signals, dynamic selectors, plugins and compound guards. It evaluates only
-the target recipe in an isolated local process. It never calls a backend.
+Use individual leaves or flat disjunctions. The replay evaluates the target
+recipe in an isolated local process. It never calls a backend.
+
+[One recipe for work and compaction](examples/tool-takeover.yaml) shows a
+fixed, higher-priority branch. Its single agent signal matches only
+`compaction` or `auxiliary` request classes. It can bind either static model
+and optionally use the tools plugin in `none` mode with history preserved.
+Tool edits leave these branches intact. Other plugins, model-backed signals,
+dynamic selectors and compound guards remain unsupported. Replay compares
+dispatches, so it cannot measure the quality of a generated summary.
+
+Use the same `global.router.routing_input` class sources and
+`allow_request_extension_fields` as the measured deployment. Keep metadata
+and opaque extensions in the original request. Unlisted extensions still
+fail decoding. A committed window carries the normalized class header when
+present. Without windows, supply `request_class_header` on that prefix when
+the caller used the configured header. Never include a raw header map.
 
 Build the helper from the same revision as the measured Router. From
 `tools/recipe-lab`, with `$WORK` an absolute workspace path, run

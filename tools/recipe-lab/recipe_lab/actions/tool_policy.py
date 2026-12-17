@@ -81,14 +81,69 @@ def _hold(decision):
     return steps, mode
 
 
+def _side_signals(signals):
+    names = set()
+    for rule in signals:
+        classes = rule.get("request_classes")
+        check(
+            set(rule) <= {"name", "description", "request_classes"}
+            and isinstance(classes, list)
+            and classes
+            and set(classes) <= {"compaction", "auxiliary"}
+            and rule["name"] not in names,
+            "expected an unambiguous side request class",
+        )
+        names.add(rule["name"])
+    return names
+
+
+def _fixed_side_rule(decision, names):
+    """A disjoint, static side call may drop definitions, never tool history."""
+    rule = decision["rules"]
+    if set(rule) == {"operator", "conditions"} and rule["operator"] in ("OR", "AND"):
+        if len(rule["conditions"]) != 1:
+            return False
+        rule = rule["conditions"][0]
+    if rule.get("type") != "agent":
+        return False
+    check(
+        set(rule) == {"type", "name"}
+        and rule["name"] in names
+        and "tool_turn_hold" not in decision,
+        "unsupported side request decision",
+    )
+    if "plugins" in decision:
+        plugins = decision["plugins"]
+        check(
+            isinstance(plugins, list) and len(plugins) == 1, "unsupported side plugins"
+        )
+        plugin = plugins[0]
+        cfg = plugin.get("configuration", {})
+        policy = cfg.get("policy", {})
+        check(
+            set(plugin) == {"type", "configuration"}
+            and plugin["type"] == "tools"
+            and set(cfg) == {"enabled", "policy"}
+            and cfg["enabled"] is True
+            and set(policy) <= {"mode", "strip_tool_history"}
+            and policy.get("mode") == "none"
+            and policy.get("strip_tool_history", False) is False,
+            "unsupported side tool policy",
+        )
+    return True
+
+
 def validate(recipe, strong, fast):
-    """Do not approximate plugin, model-backed, ranked or guarded routing."""
+    """Return editable tool decisions. Retain fixed branches in every replay."""
     check(
         strong != fast
         and set(recipe) <= {"name", "description", "signals", "decisions"}
-        and set(recipe.get("signals", {})) == {"conversation"},
-        "native tool replay requires a conversation-only static recipe",
+        and {"conversation"}
+        <= set(recipe.get("signals", {}))
+        <= {"conversation", "agent"},
+        "unsupported native tool replay signals",
     )
+    side = _side_signals(recipe["signals"].get("agent", []))
     signals = recipe["signals"]["conversation"]
     names = {s["name"] for s in signals}
     check(len(names) == len(signals), "ambiguous tool signal")
@@ -106,7 +161,7 @@ def validate(recipe, strong, fast):
         and len({d["priority"] for d in rules}) == len(rules),
         "expected distinct decisions and priorities",
     )
-    defaults = []
+    defaults, editable, fixed = [], [], []
     for decision in rules:
         check(
             set(decision)
@@ -118,12 +173,18 @@ def validate(recipe, strong, fast):
                 "modelRefs",
                 "tool_turn_hold",
                 "algorithm",
+                "plugins",
             }
             and decision.get("algorithm", {"type": "static"}) == {"type": "static"}
             and _model(decision) in (strong, fast)
             and type(decision["priority"]) is int,
             "unsupported tool decision",
         )
+        if _fixed_side_rule(decision, side):
+            fixed.append(decision["priority"])
+            continue
+        check("plugins" not in decision, "unsupported tool decision plugin")
+        editable.append(decision)
         steps, _ = _hold(decision)
         leaves = _leaves(decision)
         if not leaves:
@@ -140,6 +201,11 @@ def validate(recipe, strong, fast):
         and defaults[0]["priority"] == min(d["priority"] for d in rules),
         "expected one lower-priority fast fallback",
     )
+    check(
+        not fixed or min(fixed) > max(d["priority"] for d in editable),
+        "fixed side decisions must precede tool decisions",
+    )
+    return editable
 
 
 def _neighbors(value, upper=None):
@@ -156,15 +222,15 @@ def proposals(doc, public, strong, fast, base_sha):
             sum(m["name"] == model for m in doc["providers"]["models"]) == 1,
             "expected distinct named provider models",
         )
-    validate(recipe, strong, fast)
+    editable = validate(recipe, strong, fast)
     bound = {
         "base_config_sha256": base_sha,
         "public_model": public,
         "recipe": recipe["name"],
     }
     signals = {s["name"]: s for s in recipe["signals"]["conversation"]}
-    uses = [leaf["name"] for d in recipe["decisions"] for leaf in _leaves(d)]
-    for decision in recipe["decisions"]:
+    uses = [leaf["name"] for d in editable for leaf in _leaves(d)]
+    for decision in editable:
         if _model(decision) != strong:
             continue
         name = decision["name"]

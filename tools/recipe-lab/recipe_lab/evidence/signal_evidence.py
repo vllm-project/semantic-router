@@ -153,6 +153,16 @@ def tool_window(value):
     ):
         return None
     trace = {k: value[k] for k in ("version", "active", "committed", "action")}
+    if "request_class_header" in value:
+        if value["request_class_header"] not in (
+            "main",
+            "subagent",
+            "workflow",
+            "compaction",
+            "auxiliary",
+        ):
+            return None
+        trace["request_class_header"] = value["request_class_header"]
     for field in ("sequence", "turn", "step", "limit"):
         num = value.get(field)
         minimum = 1 if field in ("turn", "sequence") else 0

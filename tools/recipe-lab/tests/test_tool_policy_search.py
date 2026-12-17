@@ -190,6 +190,118 @@ class PolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "delivery mismatch"):
             replay._verify_parent({**route, "model": "large"}, rows[0], None)
 
+    def test_fixed_class_branch_is_never_a_tool_edit(self):
+        example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"
+        doc = yaml.safe_load(example.read_bytes())
+        recipe = doc["recipes"][0]
+        branch = recipe["decisions"][0]
+        # A fixed rule remains fixed even if it names the strong backend.
+        branch["modelRefs"][0]["model"] = "premium"
+        before = deepcopy(doc)
+
+        def inventory():
+            return replay.inventory(
+                doc, "vllm-sr/auto", "premium", "worker", native_action.config_hash(doc)
+            )
+
+        candidates = inventory()
+        self.assertTrue(candidates)
+        for item in candidates.values():
+            self.assertEqual(item["recipe"]["decisions"][0], branch)
+            self.assertEqual(
+                item["recipe"]["signals"]["agent"], recipe["signals"]["agent"]
+            )
+        self.assertEqual(doc, before)
+        for change in (
+            {"priority": 2},
+            {"plugins": [{"type": "unknown"}]},
+            {"tool_turn_hold": {"steps": 2}},
+            {"rules": {"type": "agent", "name": "unknown"}},
+        ):
+            recipe["decisions"][0] = {**branch, **change}
+            with self.assertRaises(ValueError):
+                inventory()
+        recipe["decisions"][0] = branch
+        doc["global"]["router"]["learning"] = {"enabled": True}
+        with self.assertRaisesRegex(ValueError, "global routing"):
+            inventory()
+
+    @unittest.skipUnless(
+        os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"), "requires native replay binary"
+    )
+    def test_side_calls_replay_class_and_allowed_extensions(self):
+        example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"
+        doc = yaml.safe_load(example.read_bytes())
+        doc["global"]["router"]["allow_request_extension_fields"] = ["client_data"]
+        self.config.write_text(yaml.safe_dump(doc), encoding="utf-8")
+        p = packet(4)
+        entries = []
+        for i, row in enumerate(p["requests"]):
+            side = i in (1, 2)
+            trace = {
+                "version": 1,
+                "active": False,
+                "committed": True,
+                "action": "evaluate",
+                "step": 0,
+                "limit": 0,
+                "turn": 1,
+                "sequence": 1 if i < 2 else 2,
+                "session": ("a" if side else "b") * 64,
+            }
+            row.update(
+                decision="compact" if side else "work",
+                selected_model="worker",
+                tool_window=trace,
+            )
+            body = {
+                "model": "vllm-sr/auto",
+                "messages": [{"role": "user", "content": "same text"}],
+                "client_data": {"opaque": "private payload"},
+            }
+            if i == 1:
+                trace["request_class_header"] = "compaction"
+            if i == 2:
+                body["metadata"] = {"request_purpose": "compaction"}
+            entries.append({"request_id": row["request_id"], "request": body})
+
+        def run():
+            self.packet.write_text(json.dumps(p), encoding="utf-8")
+            self.prefixes.write_text(
+                "".join(json.dumps(r) + "\n" for r in entries), encoding="utf-8"
+            )
+            return replay.replay(
+                self.config,
+                self.packet,
+                self.prefixes,
+                os.environ["RECIPE_LAB_TOOL_REPLAY_BIN"],
+                "vllm-sr/auto",
+                "premium",
+                "worker",
+            )
+
+        proof = run()
+        self.assertNotIn("private payload", json.dumps(proof))
+        for route in proof["tool_policy_replay"]["routes"].values():
+            self.assertEqual(route["strong_calls"], 0)
+        entries[1]["request_class_header"] = "main"
+        with self.assertRaisesRegex(ValueError, "class header mismatch"):
+            run()
+        del entries[1]["request_class_header"]
+        # An unwindowed parent numbers the public session continuously, even
+        # when a candidate introduces separate main and side hold counters.
+        for decision in doc["recipes"][0]["decisions"]:
+            decision.pop("tool_turn_hold", None)
+        self.config.write_text(yaml.safe_dump(doc), encoding="utf-8")
+        for i, row in enumerate(p["requests"]):
+            row.pop("tool_window")
+            entries[i].update(session="one", sequence=i + 1)
+        entries[1]["request_class_header"] = "compaction"
+        run()
+        entries[0]["request"]["unlisted"] = True
+        with self.assertRaisesRegex(ValueError, "native tool replay"):
+            run()
+
     def fixture(self):
         # The singles are inert except for two aliases with identical delivery.
         # Both joint candidates have the same count but different destinations.
