@@ -221,7 +221,7 @@ describe('snippets', () => {
   })
 
   it('takes the agent commands from the agent-harness guide', () => {
-    const [claude, codex, opencode, dsh] = buildAgentSnippets(target)
+    const [claude, codex, opencode, dsh, agy] = buildAgentSnippets(target)
     expect(claude.code).toContain('vllm-sr connect claude-code')
     expect(claude.code).toContain('--base-url http://localhost:8899')
     expect(claude.code).toContain('--model vllm-sr/balanced')
@@ -238,10 +238,17 @@ describe('snippets', () => {
     })
     expect(dsh.code).toContain('baseURL: http://localhost:8899/v1')
     expect(dsh.code).toContain('model: vllm-sr/balanced')
+    // agy appends /v1/chat/completions to the gateway URL itself.
+    expect(agy.code).toContain('export AGY_LLM_GATEWAY_URL=http://localhost:8899\n')
+    expect(agy.code).toContain('export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai')
+    expect(agy.code).toContain('AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/balanced')
+    expect(agy.code).toContain('agy --model vllm-sr/balanced')
+    expect(agy.code).toContain('AGY_LLM_GATEWAY_API_KEY=none')
 
     const auto = buildAgentSnippets({ ...target, model: 'vllm-sr/auto', requiresKey: true })
     expect(auto[0].code).not.toContain('--model')
     expect(auto[0].code).toContain("export VLLM_SR_API_KEY=<the listener's API key>")
+    expect(auto[4].code).toContain('export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"')
   })
 })
 

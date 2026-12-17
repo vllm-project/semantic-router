@@ -10,7 +10,9 @@ import {
   RotateCcw,
   StepBack,
   StepForward,
+  Waypoints,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { useFlowClock } from '../components/flow/useFlowClock'
 import {
@@ -29,9 +31,8 @@ import {
 } from '../ui'
 
 import { formatLatency } from './insightsDisplayFormat'
-import { ModelChip } from './insightsModelLabelSupport'
 import type { RunCall } from './insightsRunTypes'
-import InsightsSessionReplayDetail from './InsightsSessionReplayDetail'
+import InsightsSessionReplayDetail, { ReplayModel } from './InsightsSessionReplayDetail'
 import { useReplayRecords } from './insightsSessionReplayData'
 import {
   STAGE_IDS,
@@ -48,14 +49,19 @@ import {
   stageIndexAt,
   stepStage,
 } from './insightsSessionReplaySchedule'
-import InsightsSessionReplayStrip from './InsightsSessionReplayStrip'
-import { segmentTrack } from './insightsSessionReplayVisuals'
+import {
+  ROLE_TEXT,
+  agentName,
+  memoryLane,
+  placeText,
+  stripLayout,
+} from './insightsSessionReplayConversations'
+import InsightsSessionReplayStrip, { ReplayRoleGlyph } from './InsightsSessionReplayStrip'
+import { STRIP_WINDOW, segmentTrack, stripWindowStart } from './insightsSessionReplayVisuals'
 
 export const REPLAY_SPEEDS = [0.5, 1, 2, 4] as const
 /** Requests read ahead of the one playing, so playback rarely waits. */
 const READ_AHEAD = 6
-
-const KIND_LABEL = { instruction: 'Instruction', tool: 'Tool turn', side: 'Side call' } as const
 
 const KEYS: [string, string][] = [
   ['Space', 'Play or pause'],
@@ -77,11 +83,14 @@ export default function InsightsSessionReplay({
   calls,
   autoplay = false,
   startAt,
+  memoryPath,
   onOpenRecord,
 }: {
   sessionId: string
   calls: RunCall[]
   autoplay?: boolean
+  /** The session's Memory view, for a Router that names the session there. */
+  memoryPath?: string
   /** The record the replay opens on; the session's first request otherwise. */
   startAt?: string
   onOpenRecord?: (recordId: string) => void
@@ -112,6 +121,27 @@ export default function InsightsSessionReplay({
   )
   const schedule = useMemo(() => buildSchedule(stages, reduced), [reduced, stages])
   const segments = useMemo(() => segmentTrack(requests, replay.records), [replay.records, requests])
+  const layout = useMemo(() => stripLayout(requests, replay.records), [replay.records, requests])
+  const from = stripWindowStart(index, requests.length)
+  const memory = useMemo(
+    () =>
+      memoryLane(
+        requests.slice(from, from + STRIP_WINDOW),
+        replay.records,
+        segments.slice(from, from + STRIP_WINDOW),
+      ),
+    [from, replay.records, requests, segments],
+  )
+  const waterfall = useMemo(
+    () =>
+      STAGE_IDS.flatMap((id) => {
+        const stage = stages?.[id]
+        return stage?.startMs !== undefined && stage.ms !== undefined
+          ? [{ id, start: stage.startMs, end: stage.startMs + stage.ms }]
+          : []
+      }),
+    [stages],
+  )
 
   const last = requests.length - 1
   const onEnd = useCallback(() => {
@@ -155,6 +185,12 @@ export default function InsightsSessionReplay({
     if (!requests.length) return
     replay.ensure(requests.slice(index, index + READ_AHEAD).map((one) => one.recordId))
   }, [index, replay, requests])
+
+  // The strip groups the requests in view by their records' conversations.
+  const { ensure } = replay
+  useEffect(() => {
+    ensure(requests.slice(from, from + STRIP_WINDOW).map((one) => one.recordId))
+  }, [ensure, from, requests])
 
   useEffect(() => {
     if (!autoplay || !requests.length) return
@@ -248,8 +284,9 @@ export default function InsightsSessionReplay({
 
   const shown: StageId = focus ?? STAGE_IDS[Math.min(stageIndex, STAGE_IDS.length - 1)]
   const atEnd = index >= last && stageIndex >= STAGE_IDS.length
-  const recorded = Boolean(record?.route_diagnostics?.stage_timings?.stages?.length)
+  const recorded = Object.keys(record?.route_diagnostics?.stage_timings ?? {}).length > 0
   const call = request?.call
+  const mark = request ? layout.marks[request.index] : undefined
 
   return (
     <Card className="mb-5 scroll-mt-6 overflow-hidden" id="session-replay">
@@ -347,6 +384,18 @@ export default function InsightsSessionReplay({
               <Keyboard className="size-4" />
             </span>
           </Tooltip>
+          {memoryPath ? (
+            <Button variant="outline" size="xs" asChild>
+              <Link
+                to={memoryPath}
+                aria-label="Open this session in Memory"
+                title="Open this session in Memory"
+              >
+                <Waypoints />
+                Memory
+              </Link>
+            </Button>
+          ) : null}
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -368,7 +417,9 @@ export default function InsightsSessionReplay({
             <>
               <InsightsSessionReplayStrip
                 requests={requests}
+                layout={layout}
                 segments={segments}
+                memory={memory}
                 current={index}
                 onSeek={(next) => {
                   setPlaying(false)
@@ -384,22 +435,19 @@ export default function InsightsSessionReplay({
                     Request {index + 1}
                     <span className="text-subtle-foreground"> / {requests.length}</span>
                   </span>
-                  <Badge
-                    size="sm"
-                    tone={
-                      request.kind === 'instruction'
-                        ? 'brand'
-                        : request.kind === 'tool'
-                          ? 'outline'
-                          : 'neutral'
-                    }
-                  >
-                    {KIND_LABEL[request.kind]}
-                  </Badge>
+                  {mark ? (
+                    <Badge size="sm" tone="outline" className="gap-1.5">
+                      <ReplayRoleGlyph role={mark.role} />
+                      {ROLE_TEXT[mark.role]}
+                    </Badge>
+                  ) : null}
+                  {mark ? (
+                    <span className="text-muted-foreground" data-replay-place>
+                      {placeText(mark, layout.marks)}
+                    </span>
+                  ) : null}
                   <span className="text-muted-foreground">
-                    {call.agent === 'main'
-                      ? 'Main agent'
-                      : call.agent.replace(/^subagent/, 'Subagent')}
+                    {agentName(call.agent)}
                     {call.agent_type ? ` · ${call.agent_type}` : ''}
                   </span>
                   <span className="font-mono text-[11.5px] tabular-nums text-subtle-foreground">
@@ -410,7 +458,7 @@ export default function InsightsSessionReplay({
                       {call.decision}
                     </span>
                   ) : null}
-                  <ModelChip name={call.model} fallback="no model" className="max-w-56" />
+                  <ReplayModel name={call.model} fallback="no model" className="max-w-56" />
                   {call.effort ? (
                     <span className="font-mono text-[11.5px] text-muted-foreground">
                       {call.effort}
@@ -464,13 +512,14 @@ export default function InsightsSessionReplay({
                   id={shown}
                   following={focus === null}
                   reduced={reduced}
+                  waterfall={waterfall}
                 />
               </div>
-              {stages && !recorded ? (
+              {stages ? (
                 <p className="text-[11.5px] text-subtle-foreground">
-                  Replay records no per-stage times yet, so the Router’s own stages are paced
-                  evenly; the upstream call reads the request’s end-to-end time, or its fallback
-                  attempts’.
+                  {recorded
+                    ? 'Stage times as the Router recorded them, from the record’s timestamp, which it takes after routing. The upstream call waits for its first byte; the response receives the rest.'
+                    : 'This record holds no stage times (a Router from before stage timing), so the Router’s own stages are paced evenly; the upstream call reads the request’s end-to-end time, or its fallback attempts’.'}
                 </p>
               ) : null}
             </>

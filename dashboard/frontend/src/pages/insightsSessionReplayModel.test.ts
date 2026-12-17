@@ -39,6 +39,7 @@ describe('session replay requests', () => {
       'instruction',
       'tool',
       'instruction',
+      'side',
     ])
     expect(requestKindOf({ request_kind: 'session_title' })).toBe('side')
     expect(requestKindOf({ request_class: 'auxiliary' })).toBe('side')
@@ -138,30 +139,96 @@ describe('the stages of an instruction', () => {
     expect(stages.signals.timing).toBe('nominal')
   })
 
-  it('uses stage times once the Router records them', () => {
+  it('uses stage times once the Router records them, the upstream call split at its first byte', () => {
     const record = records.get(requests[0].recordId) as ReplayRecord
+    // policy's sample: the record's timestamp is taken after routing
     const timed: ReplayRecord = {
       ...record,
       route_diagnostics: {
         ...record.route_diagnostics,
         stage_timings: {
-          stages: [
-            { stage: 'signals', start_ms: 1.2, duration_ms: 412.5 },
-            { stage: 'upstream', start_ms: 420, duration_ms: 5900, ttfb_ms: 812 },
-          ],
-          skipped_rules: { approach_cue: 'not_needed' },
+          memory_load: { start_ms: -37.47, duration_ms: 0.001, outcome: 'miss' },
+          signals: { start_ms: -37.464, duration_ms: 0.2 },
+          decision: { start_ms: -37.259, duration_ms: 0.023 },
+          selection: { start_ms: -37.223, duration_ms: 36.461 },
+          session_policy: { start_ms: -0.756, duration_ms: 0.003 },
+          upstream: {
+            start_ms: 0.477,
+            duration_ms: 1915,
+            first_byte_ms: 1336,
+            first_token_ms: 1402,
+          },
+          memory_update: { start_ms: 1916, duration_ms: 0.025, outcome: 'stored' },
         },
+        skipped_questions: { approach_cue: 'not_needed', hard: 'no_input' },
       },
     }
     const stages = buildStages(timed, stageContext(REPLAY_SESSION, requests, records, 0))
-    expect(stages.signals).toMatchObject({ ms: 412.5, clock: 'stage', timing: 'recorded' })
-    expect(stages.upstream).toMatchObject({ ms: 5900, clock: 'stage' })
-    expect(stages.upstream.detail.ttfbMs).toBe(812)
-    expect(
-      stages.signals.detail.questions.find((one) => one.rule === 'approach_cue'),
-    ).toMatchObject({
-      state: 'skipped',
-      reason: 'not_needed',
+    expect(stages.signals).toMatchObject({
+      ms: 0.2,
+      startMs: -37.464,
+      clock: 'stage',
+      timing: 'recorded',
+    })
+    expect(stages.policy).toMatchObject({ ms: 0.003, timing: 'recorded' })
+    expect(stages.upstream).toMatchObject({ ms: 1336 - 0.477, clock: 'first_byte', startMs: 0.477 })
+    expect(stages.response).toMatchObject({
+      ms: 0.477 + 1915 - 1336,
+      clock: 'receiving',
+      startMs: 1336,
+    })
+    expect(stages.upstream.detail.ttfbMs).toBeCloseTo(1335.523)
+    expect(stages.upstream.detail.ttftMs).toBeCloseTo(1401.523)
+    expect(stages.memory.detail.read).toBe('miss')
+    expect(stages.memory.facts).toContainEqual({ label: 'Memory read', value: 'miss' })
+    expect(stages.update.detail.write).toBe('stored')
+    const skipped = stages.signals.detail.questions.filter((one) => one.state === 'skipped')
+    expect(skipped.map((one) => [one.rule, one.reason])).toEqual([
+      ['approach_cue', 'not_needed'],
+      ['hard', 'no_input'],
+    ])
+    expect(stages.signals.headline).toBe('6 answered · 2 not asked')
+  })
+
+  it('reads the failover anchor and the same-model retry from the fallback audit', () => {
+    const record = records.get(requests[5].recordId) as ReplayRecord
+    const execution = JSON.stringify({
+      selected_model: 'Kimi-K3.1-Pro',
+      final_status: 'succeeded',
+      attempts: [
+        { ordinal: 1, model: 'Claude-Sonnet-5-5', publisher: 'anthropic', status_code: 500 },
+        { ordinal: 2, model: 'Claude-Sonnet-5-5', publisher: 'anthropic', status_code: 500 },
+        { ordinal: 3, model: 'Kimi-K3.1-Pro', publisher: 'moonshot', status_code: 200 },
+      ],
+    })
+    const anchored: ReplayRecord = {
+      ...record,
+      outcomes: [
+        {
+          source: 'fallback',
+          target: 'request',
+          verdict: 'completed',
+          metadata: {
+            execution_record: execution,
+            retry_same_model: 'true',
+            anchor_model: 'Claude-Sonnet-5-5',
+            anchor_effort: 'medium',
+            served_by_fallback: 'Kimi-K3.1-Pro',
+          },
+        },
+      ],
+    }
+    const stages = buildStages(anchored, stageContext(REPLAY_SESSION, requests, records, 5))
+    expect(stages.upstream.detail.attempts.map((one) => [one.publisher, one.retry])).toEqual([
+      ['anthropic', false],
+      ['anthropic', true],
+      ['moonshot', false],
+    ])
+    expect(stages.upstream.detail.anchor).toEqual({ model: 'Claude-Sonnet-5-5', effort: 'medium' })
+    expect(stages.update.facts).toContainEqual({
+      label: 'Anchor for the next instruction',
+      value: 'Claude-Sonnet-5-5 · medium',
+      mono: true,
     })
   })
 

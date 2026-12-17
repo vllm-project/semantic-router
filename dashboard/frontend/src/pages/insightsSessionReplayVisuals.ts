@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 
 import { formatLatency } from './insightsDisplayFormat'
+import { conversationKey, type ReplayRole } from './insightsSessionReplayConversations'
 import {
   STAGE_IDS,
   type ReplayRequest,
@@ -18,6 +19,7 @@ import {
   type StageId,
   type StageTone,
 } from './insightsSessionReplayModel'
+import type { ReplayRecord } from './insightsSessionReplayTypes'
 
 export const STAGE_ICONS: Record<StageId, LucideIcon> = {
   memory: Database,
@@ -46,7 +48,10 @@ export function stageTimeText(stage: ReplayStage | undefined): string | null {
   if (stage.state === 'unrecorded') return 'not recorded'
   if (stage.ms === undefined) return null
   const text = stage.ms > 0 && stage.ms < 1 ? `${stage.ms.toFixed(2)}ms` : formatLatency(stage.ms)
-  return stage.clock === 'end_to_end' ? `${text} end to end` : text
+  if (stage.clock === 'end_to_end') return `${text} end to end`
+  if (stage.clock === 'first_byte') return `${text} to first byte`
+  if (stage.clock === 'receiving') return `${text} receiving`
+  return text
 }
 
 // ---------------------------------------------------------------- station satellites
@@ -160,16 +165,24 @@ export function pointAlong(points: Point[], fraction: number): Point {
 
 /** The most requests the strip draws at once; a longer session shows the window around the one playing. */
 export const STRIP_WINDOW = 240
-const MAX_LANES = 4
 
+/** Each role's colour on the strip, in its legend and on the request's badge. */
+export const ROLE_COLOR: Record<ReplayRole, string> = {
+  instruction: 'var(--chart-1)',
+  tool: 'var(--chart-4)',
+  subagent: 'var(--chart-3)',
+  housekeeping: 'var(--chart-8)',
+}
+
+// Models take the colours the roles leave free first.
 const PALETTE = [
-  'var(--chart-1)',
-  'var(--chart-3)',
-  'var(--chart-4)',
   'var(--chart-7)',
   'var(--chart-6)',
   'var(--chart-5)',
   'var(--chart-2)',
+  'var(--chart-1)',
+  'var(--chart-3)',
+  'var(--chart-4)',
 ]
 
 /** A colour per model, in the order the session first used each. */
@@ -180,30 +193,6 @@ export function modelPalette(requests: ReplayRequest[]): Map<string, string> {
     if (model && !colors.has(model)) colors.set(model, PALETTE[colors.size % PALETTE.length])
   }
   return colors
-}
-
-/** The strip's lanes: the main agent, then each subagent by first call, the rest sharing the last lane. */
-export function stripLanes(requests: ReplayRequest[]): {
-  labels: string[]
-  laneOf: Map<string, number>
-} {
-  const order: string[] = []
-  for (const request of requests) {
-    const agent = request.call.agent || 'main'
-    if (!order.includes(agent)) order.push(agent)
-  }
-  order.sort((left, right) => (left === 'main' ? -1 : right === 'main' ? 1 : 0))
-  const laneOf = new Map<string, number>()
-  const labels: string[] = []
-  order.forEach((agent, index) => {
-    laneOf.set(agent, Math.min(index, MAX_LANES - 1))
-    if (index < MAX_LANES - 1 || order.length === MAX_LANES) {
-      labels.push(agent === 'main' ? 'Main agent' : agent.replace(/^subagent/, 'Subagent'))
-    } else if (index === MAX_LANES - 1) {
-      labels.push(`${order.length - MAX_LANES + 1} more agents`)
-    }
-  })
-  return { labels, laneOf }
 }
 
 export interface SegmentMark {
@@ -229,29 +218,30 @@ export function segmentColor(segment: number): string {
 /**
  * The routing memory's task segments along the session: each instruction's
  * from its record's session policy trace, and each tool turn or side call its
- * agent's last instruction's (a subagent keeps a memory of its own). A request
+ * conversation's last instruction's. Each conversation keeps a memory of its
+ * own, and each agent does where no conversation key is recorded. A request
  * whose record has not loaded has none yet.
  */
 export function segmentTrack(
   requests: ReplayRequest[],
-  records: ReadonlyMap<string, { session_policy?: { utility?: { segment?: number } } }>,
+  records: ReadonlyMap<string, ReplayRecord>,
 ): SegmentMark[] {
   const seen = new Map<string, Set<number>>()
   const current = new Map<string, number>()
   return requests.map((request) => {
-    const agent = request.call.agent || 'main'
     const record = records.get(request.recordId)
+    const memory = conversationKey(record)?.key ?? (request.call.agent || 'main')
     const segment = record?.session_policy?.utility?.segment
     if (segment !== undefined) {
-      const known = seen.get(agent) ?? new Set<number>()
+      const known = seen.get(memory) ?? new Set<number>()
       const move =
-        segment === current.get(agent) ? 'continued' : known.has(segment) ? 'returned' : 'opened'
-      seen.set(agent, known.add(segment))
-      current.set(agent, segment)
+        segment === current.get(memory) ? 'continued' : known.has(segment) ? 'returned' : 'opened'
+      seen.set(memory, known.add(segment))
+      current.set(memory, segment)
       return { segment, move }
     }
-    return record && request.kind !== 'instruction' && current.has(agent)
-      ? { segment: current.get(agent) }
+    return record && request.kind !== 'instruction' && current.has(memory)
+      ? { segment: current.get(memory) }
       : {}
   })
 }

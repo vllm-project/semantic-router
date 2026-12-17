@@ -234,7 +234,7 @@ class ChartDependencyTests(unittest.TestCase):
 
 
 class MainWorkflowContractTests(unittest.TestCase):
-    def test_a_newer_push_supersedes_qualification_but_never_publication(
+    def test_a_newer_push_cancels_neither_started_qualification_nor_publication(
         self,
     ) -> None:
         workflow = yaml.safe_load(
@@ -272,7 +272,15 @@ class MainWorkflowContractTests(unittest.TestCase):
                     {"format": lambda text, value: text.replace("{0}", value)},
                 )
                 self.assertEqual(actual, expected)
-        self.assertTrue(workflow["jobs"]["ci"]["concurrency"]["cancel-in-progress"])
+        # A push's qualification that started finishes and publishes its commit;
+        # a newer push only replaces a waiting one. A newer publication dispatch
+        # still cancels an older one's.
+        cancel = workflow["jobs"]["ci"]["concurrency"]["cancel-in-progress"]
+        cancel = cancel.removeprefix("${{").removesuffix("}}").strip()
+        for event, expected in (("push", False), ("workflow_dispatch", True)):
+            with self.subTest(event=event, cancel=cancel):
+                python = cancel.replace("github.event_name", repr(event))
+                self.assertIs(eval(python, {"__builtins__": {}}), expected)
         # Publication queues in groups of its own; a newer push cannot cancel it.
         for job in ("images", "latest", "helm", "pypi"):
             with self.subTest(job=job):
@@ -288,7 +296,7 @@ class MainWorkflowContractTests(unittest.TestCase):
         jobs["pypi"]["concurrency"]["cancel-in-progress"] = True
         validate_main_latest({"main.yml": SimpleNamespace(jobs=jobs)}, errors)
         self.assertEqual(len(errors), 1)
-        # The superseding run checks the cancelled commits' changes too.
+        # The newest push checks the replaced commits' changes too.
         base = yaml.safe_load(
             (REPO_ROOT / ".github/workflows/ci-changes.yml").read_text(encoding="utf-8")
         )["jobs"]["plan"]["steps"]

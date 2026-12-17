@@ -15,7 +15,7 @@ import type {
   ReplayPolicyStep,
   ReplayPolicyTrace,
   ReplayRecord,
-  ReplayStageTiming,
+  ReplayStageTimings,
   ReplayUtilityTerms,
 } from './insightsSessionReplayTypes'
 
@@ -43,16 +43,16 @@ export const STAGE_TITLES: Record<StageId, string> = {
   update: 'Memory update',
 }
 
-/** The stage_timings names the Router is asked to record, by stage. */
-const TIMING_NAMES: Record<StageId, string[]> = {
-  memory: ['memory_load', 'session_load', 'identity'],
-  signals: ['signals'],
-  decision: ['decision'],
-  policy: ['session_policy'],
-  selection: ['selection'],
-  upstream: ['upstream'],
-  response: ['response'],
-  update: ['memory_update'],
+/** Each stage's entry in route_diagnostics.stage_timings; the response is the upstream call's tail. */
+const TIMING_KEYS: Record<StageId, keyof ReplayStageTimings | null> = {
+  memory: 'memory_load',
+  signals: 'signals',
+  decision: 'decision',
+  policy: 'session_policy',
+  selection: 'selection',
+  upstream: 'upstream',
+  response: null,
+  update: 'memory_update',
 }
 
 /** ran: the stage did its work; skipped: the Router passed over it; unrecorded: the record has no field for it; hidden: redacted for this viewer. */
@@ -76,6 +76,8 @@ export interface IdentityDetail {
 
 export interface MemoryDetail {
   identity: IdentityDetail
+  /** How the read of the session's routing memory went: hit, miss or error. */
+  read?: string
   phase?: string
   toolLoop: boolean
   memoryTurns?: number
@@ -107,7 +109,6 @@ export interface SignalsDetail {
   errors: { name: string; error: string }[]
   evidence?: ReplayPolicyEvidence
   fallbackCause?: string
-  callMs?: number
 }
 
 export interface DecisionDetail {
@@ -161,6 +162,8 @@ export interface SelectionDetail {
 export interface UpstreamAttempt {
   ordinal: number
   model: string
+  /** The same model again through the same publisher, after a failure before any answer byte. */
+  retry?: boolean
   backend?: string
   publisher?: string
   status: number
@@ -177,7 +180,13 @@ export interface UpstreamDetail {
   lifecycle?: string
   terminal?: string
   ms?: number
+  /** From the dispatch to the first response's headers, and on a stream to its first token. */
   ttfbMs?: number
+  ttftMs?: number
+  /** The failover anchor: the step a fallback-served turn keeps for the next instruction. */
+  anchor?: ReplayPolicyStep
+  servedByFallback?: string
+  retrySameModel: boolean
   streaming: boolean
   fromCache: boolean
   avoided: { vendor: string; until: number; status?: number }[]
@@ -204,6 +213,9 @@ export interface WarmModel {
 
 export interface UpdateDetail {
   kind: RequestKind
+  /** How the write went: stored, newer_kept (another Router stored a later instruction) or error. */
+  write?: string
+  anchor?: ReplayPolicyStep
   instruction?: number
   segment?: number
   segmentMove?: 'opened' | 'continued' | 'returned'
@@ -231,7 +243,7 @@ export interface StageDetails {
  * call, its fallback attempts, or the whole request end to end, the only time
  * today's records hold for the upstream call.
  */
-export type StageClock = 'stage' | 'call' | 'attempts' | 'end_to_end'
+export type StageClock = 'stage' | 'first_byte' | 'receiving' | 'attempts' | 'end_to_end'
 
 export interface ReplayStage<K extends StageId = StageId> {
   id: K
@@ -244,6 +256,8 @@ export interface ReplayStage<K extends StageId = StageId> {
   /** The stage's recorded time, in ms, and what it measures. */
   ms?: number
   clock?: StageClock
+  /** When the stage started, in ms from the record's timestamp, once the Router records stage times. */
+  startMs?: number
   /** nominal: the record holds no time for the stage, and the replay paces it evenly. */
   timing: 'recorded' | 'nominal'
   facts: ReplayFact[]
@@ -295,11 +309,31 @@ const num = (value: number, digits = 4) =>
     ? String(value)
     : value.toFixed(digits).replace(/0+$/, '').replace(/\.$/, '')
 
-function timingOf(record: ReplayRecord | undefined, id: StageId): ReplayStageTiming | undefined {
-  const stages = record?.route_diagnostics?.stage_timings?.stages
-  if (!stages?.length) return undefined
-  const names = TIMING_NAMES[id]
-  return stages.find((stage) => names.includes(stage.stage))
+interface StageTime {
+  startMs: number
+  ms: number
+  clock: StageClock
+}
+
+/**
+ * A stage's recorded time. The upstream call splits at its first byte: the
+ * upstream stage waits for it, and the response stage receives the rest.
+ */
+export function timingOf(record: ReplayRecord | undefined, id: StageId): StageTime | undefined {
+  const timings = record?.route_diagnostics?.stage_timings
+  if (!timings) return undefined
+  const upstream = timings.upstream
+  const firstByte = upstream?.first_byte_ms
+  if (upstream && firstByte !== undefined && firstByte >= upstream.start_ms) {
+    const end = upstream.start_ms + upstream.duration_ms
+    if (id === 'upstream')
+      return { startMs: upstream.start_ms, ms: firstByte - upstream.start_ms, clock: 'first_byte' }
+    if (id === 'response')
+      return { startMs: firstByte, ms: Math.max(0, end - firstByte), clock: 'receiving' }
+  }
+  const key = TIMING_KEYS[id]
+  const timing = key ? timings[key] : undefined
+  return timing ? { startMs: timing.start_ms, ms: timing.duration_ms, clock: 'stage' } : undefined
 }
 
 function stage<K extends StageId>(
@@ -308,7 +342,16 @@ function stage<K extends StageId>(
   fields: Omit<ReplayStage<K>, 'id' | 'timing'>,
 ): ReplayStage<K> {
   const timing = timingOf(record, id)
-  if (timing) return { id, ...fields, ms: timing.duration_ms, clock: 'stage', timing: 'recorded' }
+  if (timing) {
+    return {
+      id,
+      ...fields,
+      ms: timing.ms,
+      clock: timing.clock,
+      startMs: timing.startMs,
+      timing: 'recorded',
+    }
+  }
   if (fields.ms !== undefined && Number.isFinite(fields.ms)) {
     return { id, ...fields, clock: fields.clock ?? 'stage', timing: 'recorded' }
   }
@@ -373,6 +416,7 @@ function memoryStage(
   const phase = policy?.phase ?? protection?.phase ?? diagnostics?.session_phase
   const detail: MemoryDetail = {
     identity,
+    read: record?.route_diagnostics?.stage_timings?.memory_load?.outcome,
     phase,
     toolLoop: Boolean(policy?.active_tool_loop) || phase === 'tool_loop' || kind === 'tool',
     memoryTurns: policy?.memory_turn_count ?? (protection?.memory_turn_count as number | undefined),
@@ -418,17 +462,23 @@ function memoryStage(
     facts.push({ label: 'Instruction', value: `#${detail.instruction}` })
   if (detail.backend) facts.push({ label: 'Memory backend', value: detail.backend })
   if (detail.status) facts.push({ label: 'Memory status', value: words(detail.status) })
-  const known = Boolean(policy || protection || utility)
+  if (detail.read) facts.push({ label: 'Memory read', value: words(detail.read) })
+  const known = Boolean(policy || protection || utility || detail.read)
   return stage('memory', record, {
     state: known ? 'ran' : 'unrecorded',
-    tone: 'neutral',
-    headline: detail.held
-      ? `holds ${shortModel(detail.held.model)}`
-      : detail.toolLoop
-        ? 'tool loop'
-        : known
-          ? 'new session state'
-          : IDENTITY_TEXT[identity.source],
+    tone: detail.read === 'error' ? 'warning' : 'neutral',
+    headline:
+      detail.read === 'error'
+        ? 'memory read failed'
+        : detail.held
+          ? `holds ${shortModel(detail.held.model)}`
+          : detail.toolLoop
+            ? 'tool loop'
+            : detail.read === 'miss'
+              ? 'no memory yet'
+              : known
+                ? 'new session state'
+                : IDENTITY_TEXT[identity.source],
     why: known ? undefined : 'This record carries no session policy or protection state.',
     facts,
     detail,
@@ -481,9 +531,7 @@ export function questionsOf(record: ReplayRecord): QuestionDetail[] {
     const known = questions.get(rule)
     questions.set(rule, { ...(known ?? { rule, options: [] }), state: questionState(error), error })
   }
-  for (const [rule, reason] of Object.entries(
-    record.route_diagnostics?.stage_timings?.skipped_rules ?? {},
-  )) {
+  for (const [rule, reason] of Object.entries(record.route_diagnostics?.skipped_questions ?? {})) {
     if (!questions.has(rule)) questions.set(rule, { rule, state: 'skipped', options: [], reason })
   }
   return [...questions.values()].sort((left, right) => left.rule.localeCompare(right.rule))
@@ -509,9 +557,6 @@ function signalsStage(record: ReplayRecord | undefined, kind: RequestKind): Repl
   const errors = Object.entries(record.route_diagnostics?.signal_errors ?? {})
     .filter(([name]) => !name.startsWith('systemone:'))
     .map(([name, error]) => ({ name, error }))
-  const call = record.route_diagnostics?.stage_timings?.signal_calls?.find(
-    (one) => one.family === 'systemone',
-  )
   const detail: SignalsDetail = {
     questions,
     keywords,
@@ -519,19 +564,29 @@ function signalsStage(record: ReplayRecord | undefined, kind: RequestKind): Repl
     errors,
     evidence: utility?.evidence,
     fallbackCause: utility?.fallback ? (utility.fallback_cause ?? 'fallback') : undefined,
-    callMs: call?.duration_ms,
   }
   const answered = questions.filter((one) => one.state === 'answered').length
   const timedOut = questions.filter((one) => one.state === 'timeout').length
   const failed = questions.filter((one) => one.state === 'failed').length
-  const nothing = questions.length === 0 && keywords.length === 0 && families.length === 0
+  const skipped = questions.filter((one) => one.state === 'skipped')
+  const nothing =
+    questions.length === skipped.length && keywords.length === 0 && families.length === 0
+  const notAsked = skipped.length
+    ? [
+        {
+          label: 'Not asked',
+          value: skipped.map((one) => `${one.rule} (${words(one.reason ?? 'skipped')})`).join(', '),
+          mono: true,
+        },
+      ]
+    : []
   if (isHeldToolTurn(record) && nothing) {
     return stage('signals', record, {
       state: 'skipped',
       tone: 'neutral',
       headline: 'held tool turn',
       why: 'The Router held this tool turn on its instruction’s route, so it asked no questions.',
-      facts: [],
+      facts: notAsked,
       detail,
     })
   }
@@ -541,7 +596,7 @@ function signalsStage(record: ReplayRecord | undefined, kind: RequestKind): Repl
       tone: 'neutral',
       headline: 'no signals read',
       why: 'No signal matched or was asked on this tool turn.',
-      facts: [],
+      facts: notAsked,
       detail,
     })
   }
@@ -549,15 +604,15 @@ function signalsStage(record: ReplayRecord | undefined, kind: RequestKind): Repl
   if (answered) parts.push(`${answered} answered`)
   if (timedOut) parts.push(`${timedOut} timed out`)
   if (failed) parts.push(`${failed} failed`)
+  if (skipped.length) parts.push(`${skipped.length} not asked`)
   if (keywords.length) parts.push(`${keywords.length} cue${keywords.length === 1 ? '' : 's'}`)
   if (!parts.length && families.length) parts.push(`${families.length} signal families`)
   const facts: ReplayFact[] = []
   if (detail.fallbackCause)
     facts.push({ label: 'Answers fell back', value: words(detail.fallbackCause) })
-  if (detail.callMs !== undefined)
-    facts.push({ label: 'Decision-model call', value: `${num(detail.callMs, 1)} ms` })
   for (const error of errors)
     facts.push({ label: error.name, value: words(error.error), mono: true })
+  facts.push(...notAsked)
   return stage('signals', record, {
     state: nothing ? 'unrecorded' : 'ran',
     tone: timedOut || failed || detail.fallbackCause === 'unavailable' ? 'warning' : 'neutral',
@@ -565,8 +620,6 @@ function signalsStage(record: ReplayRecord | undefined, kind: RequestKind): Repl
     why: nothing ? 'The record carries no signal for this request.' : undefined,
     facts,
     detail,
-    ms: call?.duration_ms,
-    clock: 'call',
   })
 }
 
@@ -803,6 +856,22 @@ function selectionStage(record: ReplayRecord | undefined): ReplayStage<'selectio
 
 // ---------------------------------------------------------------- upstream
 
+/** The fallback audit's own fields: the same-model retry and the failover anchor. */
+export function fallbackAuditOf(record: ReplayRecord): {
+  retrySameModel: boolean
+  anchor?: ReplayPolicyStep
+  servedByFallback?: string
+} {
+  const metadata = record.outcomes?.find((outcome) => outcome.source === 'fallback')?.metadata ?? {}
+  return {
+    retrySameModel: metadata.retry_same_model === 'true',
+    anchor: metadata.anchor_model
+      ? { model: metadata.anchor_model, effort: metadata.anchor_effort || undefined }
+      : undefined,
+    servedByFallback: metadata.served_by_fallback || undefined,
+  }
+}
+
 export function fallbackExecutionOf(record: ReplayRecord): ReplayFallbackExecution | undefined {
   for (const outcome of record.outcomes ?? []) {
     if (outcome.source !== 'fallback') continue
@@ -820,13 +889,17 @@ export function fallbackExecutionOf(record: ReplayRecord): ReplayFallbackExecuti
 
 function upstreamStage(record: ReplayRecord | undefined): ReplayStage<'upstream'> {
   const failover = record?.session_policy?.failover
-  const timing = timingOf(record, 'upstream')
+  const timing = record?.route_diagnostics?.stage_timings?.upstream
   const execution = record ? fallbackExecutionOf(record) : undefined
+  const audit = record
+    ? fallbackAuditOf(record)
+    : { retrySameModel: false, anchor: undefined, servedByFallback: undefined }
   const served = execution?.selected_model
   const attempts: UpstreamAttempt[] = execution
-    ? execution.attempts.map((attempt) => ({
+    ? execution.attempts.map((attempt, at, all) => ({
         ordinal: attempt.ordinal,
         model: attempt.model,
+        retry: audit.retrySameModel && at > 0 && all[at - 1].model === attempt.model,
         backend: attempt.backend,
         publisher: attempt.publisher,
         status: attempt.status_code,
@@ -856,7 +929,13 @@ function upstreamStage(record: ReplayRecord | undefined): ReplayStage<'upstream'
     lifecycle: record?.lifecycle_state,
     terminal: record?.terminal_reason,
     ms: record?.duration_ms,
-    ttfbMs: timing?.ttfb_ms ?? timing?.ttft_ms,
+    ttfbMs:
+      timing?.first_byte_ms !== undefined ? timing.first_byte_ms - timing.start_ms : undefined,
+    ttftMs:
+      timing?.first_token_ms !== undefined ? timing.first_token_ms - timing.start_ms : undefined,
+    anchor: audit.anchor,
+    servedByFallback: audit.servedByFallback,
+    retrySameModel: audit.retrySameModel,
     streaming: Boolean(record?.streaming),
     fromCache: Boolean(record?.from_cache),
     avoided: (failover?.avoided ?? []).map((one) => ({
@@ -883,7 +962,14 @@ function upstreamStage(record: ReplayRecord | undefined): ReplayStage<'upstream'
   if (detail.ms !== undefined)
     facts.push({ label: 'Request, end to end', value: `${num(detail.ms, 1)} ms` })
   if (detail.ttfbMs !== undefined)
-    facts.push({ label: 'First byte', value: `${num(detail.ttfbMs, 1)} ms` })
+    facts.push({ label: 'First byte after', value: `${num(detail.ttfbMs, 1)} ms` })
+  if (detail.ttftMs !== undefined)
+    facts.push({ label: 'First token after', value: `${num(detail.ttftMs, 1)} ms` })
+  if (detail.retrySameModel) facts.push({ label: 'Same-model retry', value: 'yes' })
+  if (detail.servedByFallback)
+    facts.push({ label: 'Served by fallback', value: detail.servedByFallback, mono: true })
+  if (detail.anchor)
+    facts.push({ label: 'Anchor kept', value: stepText(detail.anchor), mono: true })
   if (execution?.final_status)
     facts.push({ label: 'Fallback chain', value: words(execution.final_status) })
   if (detail.reordered)
@@ -925,7 +1011,7 @@ function upstreamStage(record: ReplayRecord | undefined): ReplayStage<'upstream'
     state: 'ran',
     tone: failed ? 'negative' : fellBack || failedAttempts ? 'warning' : 'positive',
     headline: fellBack
-      ? `${attempts.length} attempts · ${failed ? 'failed' : `served by ${shortModel(served ?? attempts[attempts.length - 1].model)}`}`
+      ? `${audit.retrySameModel && attempts.every((one) => one.model === attempts[0].model) ? 'retried' : `${attempts.length} attempts`} · ${failed ? 'failed' : `served by ${shortModel(served ?? attempts[attempts.length - 1].model)}`}`
       : failed
         ? `${words(record.lifecycle_state ?? 'failed')}${record.response_status ? ` · ${record.response_status}` : ''}`
         : `${record.response_status ?? 200} · ${shortModel(attempts[0].model)}`,
@@ -1044,8 +1130,11 @@ function updateStage(
     if (age >= 0 && age <= CACHE_TTL_SECONDS)
       warm.set(model, Math.min(age, warm.get(model) ?? Infinity))
   }
+  const audit = record ? fallbackAuditOf(record) : undefined
   const detail: UpdateDetail = {
     kind,
+    write: record?.route_diagnostics?.stage_timings?.memory_update?.outcome,
+    anchor: audit?.anchor,
     instruction: utility?.instr,
     segment,
     segmentMove,
@@ -1087,7 +1176,15 @@ function updateStage(
       value: `${one.model} · served ${Math.round(one.ageSeconds)} s before`,
       mono: true,
     })
-  const ran = Boolean(utility) || kind === 'tool' || Boolean(record.session_policy)
+  if (detail.write) facts.push({ label: 'Memory write', value: words(detail.write) })
+  if (detail.anchor)
+    facts.push({
+      label: 'Anchor for the next instruction',
+      value: stepText(detail.anchor),
+      mono: true,
+    })
+  const ran =
+    Boolean(utility) || kind === 'tool' || Boolean(record.session_policy) || Boolean(detail.write)
   if (!ran) {
     return stage('update', record, {
       state: 'unrecorded',
@@ -1100,13 +1197,15 @@ function updateStage(
   }
   return stage('update', record, {
     state: 'ran',
-    tone: detail.failedOver ? 'warning' : 'neutral',
+    tone: detail.write === 'error' ? 'negative' : detail.failedOver ? 'warning' : 'neutral',
     headline:
-      segment !== undefined
-        ? `segment ${segment} · ${segmentMove}`
-        : kind === 'tool'
-          ? 'tool results counted'
-          : 'step served',
+      detail.write === 'error'
+        ? 'memory write failed'
+        : segment !== undefined
+          ? `segment ${segment} · ${segmentMove}`
+          : kind === 'tool'
+            ? 'tool results counted'
+            : 'step served',
     facts,
     detail,
   })

@@ -83,6 +83,14 @@ how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. A Codex request is named by its thread instead,
 its `thread-id` or the `thread_id` of its turn metadata, which outlives the
 compactions that rewrite how a conversation starts.
+OpenCode and OpenClaw name no conversation, so their compactions would start a
+new one. Instead, a main request that comes from a new start continues the
+session's conversation when it shows the client's sign of a compaction:
+OpenCode's prompt to continue after its summary, or OpenClaw's instruction in
+flight sent again. It must come within ten minutes of the session's last main
+request. It keeps the conversation's key, as the requests after it do, and its
+step is held (see [Hold the decision on tool turns](#hold-the-decision-on-tool-turns)).
+Any other new start is a new conversation.
 On `/v1/responses` a request that carries its whole conversation, with
 `store: false` and no `previous_response_id` as Codex sends it, is named
 either way. A request that continues stored state is named by the root of its
@@ -286,6 +294,12 @@ the last user message item.
   skip them.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
+- **A compaction's continuation is held too.** The first request of an
+  OpenCode or OpenClaw conversation that a compaction rewrote keeps the
+  decision and step the conversation was held on, whatever its turn, with no
+  routing question, so an escalated instruction keeps its model. Replay and
+  `x-vsr-trace` record `action=hold_decision` with the reason
+  `compaction_continuation`, and the ladder move is `keep`.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the
   reason `tool_loop_continuation`, and the route's selection method is
   `hold_decision`.

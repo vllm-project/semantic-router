@@ -26,6 +26,8 @@ const RECORD_FIELDS = [
   'timestamp',
   'request_id',
   'session_id',
+  'conversation_id',
+  'thread_id',
   'turn_index',
   'recipe',
   'decision',
@@ -74,6 +76,7 @@ const DIAGNOSTIC_FIELDS = [
   'memory_status',
   'memory_fail_open',
   'stage_timings',
+  'skipped_questions',
 ] as const
 
 const POLICY_FIELDS = [
@@ -180,15 +183,25 @@ export function leanReplayRecord(raw: unknown): ReplayRecord | undefined {
   if (Array.isArray(source.outcomes)) {
     const fallbacks = source.outcomes.flatMap((outcome) => {
       if (!isObject(outcome) || outcome.source !== 'fallback') return []
-      const execution = leanExecution(
-        isObject(outcome.metadata) ? outcome.metadata.execution_record : undefined,
-      )
+      const raw = isObject(outcome.metadata) ? outcome.metadata : {}
+      const metadata: Record<string, string> = {}
+      const execution = leanExecution(raw.execution_record)
+      if (execution) metadata.execution_record = execution
+      // the failover anchor's model names and the retry flag; never a reason or a reply
+      for (const key of [
+        'retry_same_model',
+        'anchor_model',
+        'anchor_effort',
+        'served_by_fallback',
+      ]) {
+        if (typeof raw[key] === 'string') metadata[key] = raw[key]
+      }
       return [
         {
           source: 'fallback',
           target: 'request',
           verdict: typeof outcome.verdict === 'string' ? outcome.verdict : '',
-          metadata: execution ? { execution_record: execution } : undefined,
+          metadata: Object.keys(metadata).length ? metadata : undefined,
         },
       ]
     })

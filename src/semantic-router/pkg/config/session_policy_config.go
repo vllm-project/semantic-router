@@ -69,14 +69,17 @@ type SessionFreshGate struct {
 }
 
 // SessionFailoverConfig is a session's failover after a vendor's server
-// error: the request's fallback tries the candidates on other vendors first,
+// error: the routed model is retried once when it failed before any answer
+// byte, the request's fallback tries the candidates on other vendors first,
 // nearest in rung to the step that failed, and the session keeps off the
 // vendor for a cool-down. A model's vendor is its primary backend. Unlike
 // the policy's observe mode, it routes.
 type SessionFailoverConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty"`
-	// CooldownSeconds is how long the session keeps off the vendor (default
-	// 600); 0 orders the request's fallback and keeps the session on.
+	// CooldownSeconds is how long the session keeps off a vendor that failed
+	// it again within ten minutes (default 600); after a first error it keeps
+	// off for at most a minute. 0 orders the request's fallback and keeps
+	// the session on.
 	CooldownSeconds *int `yaml:"cooldown_seconds,omitempty" jsonschema:"minimum=0,maximum=86400"`
 }
 
