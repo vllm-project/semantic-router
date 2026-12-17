@@ -34,10 +34,22 @@ class SignalThresholds:
                                 )
                             )
                             break
-                    for key in ("threshold", "bm25_threshold", "ngram_threshold", "min_coverage", "timeout_ms"):
-                        if key in s and isinstance(s[key], (int, float)) and not isinstance(s[key], bool):
-                            kind = "int" if isinstance(s[key], int) and "timeout" in key else (
-                                "int" if isinstance(s[key], int) else "float"
+                    for key in (
+                        "threshold",
+                        "bm25_threshold",
+                        "ngram_threshold",
+                        "min_coverage",
+                        "timeout_ms",
+                    ):
+                        if (
+                            key in s
+                            and isinstance(s[key], (int, float))
+                            and not isinstance(s[key], bool)
+                        ):
+                            kind = (
+                                "int"
+                                if isinstance(s[key], int) and "timeout" in key
+                                else ("int" if isinstance(s[key], int) else "float")
                             )
                             lo, hi = (50.0, 5000.0) if "timeout" in key else (0.0, 1.0)
                             out.append(

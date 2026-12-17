@@ -19,8 +19,9 @@ state file only lets the learning survive a restart.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 Item = tuple[str, str]  # (domain, kind)
 

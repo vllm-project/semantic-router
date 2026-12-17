@@ -50,10 +50,15 @@ def test_internal_recipe_shadows_other_models():
 
 def test_rank_internal_promotes_cheap_when_proven():
     def labeled(n, model, verdict="good_fit"):
-        return [{
-            "selected_model": model,
-            "outcomes": [{"target": "model", "target_ref": model, "verdict": verdict}],
-        } for _ in range(n)]
+        return [
+            {
+                "selected_model": model,
+                "outcomes": [
+                    {"target": "model", "target_ref": model, "verdict": verdict}
+                ],
+            }
+            for _ in range(n)
+        ]
 
     order = rank_internal(["cheap", "strong"], labeled(15, "cheap"))
     assert order[0] == "cheap"
@@ -63,7 +68,9 @@ def test_rank_internal_promotes_cheap_when_proven():
 
 def test_passed_ignores_inconclusive():
     vs = [
-        Verdict(id="a", candidate_id="c", tier="replay", result=VerdictResult.INCONCLUSIVE),
+        Verdict(
+            id="a", candidate_id="c", tier="replay", result=VerdictResult.INCONCLUSIVE
+        ),
         Verdict(id="b", candidate_id="c", tier="shadow", result=VerdictResult.PASS),
     ]
     assert _passed(vs)
@@ -87,7 +94,9 @@ def test_probe_labels_through_router_llm(tmp_path):
 
     intake = FakeIntake()
     llm = FakeLLM()
-    loop = InternalLoop(Orch(), S(), FakeStore(), bench=lambda *a: None, llm=llm, intake=intake)
+    loop = InternalLoop(
+        Orch(), S(), FakeStore(), bench=lambda *a: None, llm=llm, intake=intake
+    )
     out = loop.probe(n=1)
     assert out[0]["correct"] and intake.rows[0][:3] == ("rid1", "cheap", "good_fit")
     assert llm.calls == 1

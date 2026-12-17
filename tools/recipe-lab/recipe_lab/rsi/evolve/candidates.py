@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from recipe_lab.rsi.docdiff import diff_sites
 from recipe_lab.rsi.ids import new_id

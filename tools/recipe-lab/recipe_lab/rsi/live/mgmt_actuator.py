@@ -5,8 +5,9 @@ from __future__ import annotations
 import copy
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import yaml
 
@@ -15,6 +16,7 @@ def _ensure_vllm_sr_cli() -> None:
     """Put the in-tree vllm-sr CLI package on sys.path when needed."""
     try:
         import cli.router_management_client  # noqa: F401
+
         return
     except ImportError:
         pass
@@ -76,7 +78,9 @@ class ManagementActuator:
             return {"recipes": mine[:1]} if mine else {}
         return cfg
 
-    def apply(self, document: dict, *, mode: str = "full", traffic_percent: float = 100.0) -> dict:
+    def apply(
+        self, document: dict, *, mode: str = "full", traffic_percent: float = 100.0
+    ) -> dict:
         # Shadow/canary side files are not a management API concept: fall back to
         # embedding only on full traffic; non-full is recorded as a no-op apply of
         # the rendered hybrid only when mode == "full".
@@ -86,7 +90,11 @@ class ManagementActuator:
                 "mode": mode,
                 "traffic_percent": traffic_percent,
             }
-        full = self.render(copy.deepcopy(document)) if self.render else copy.deepcopy(document)
+        full = (
+            self.render(copy.deepcopy(document))
+            if self.render
+            else copy.deepcopy(document)
+        )
         if self._etag is None:
             self._pull()
         etag = self._etag or ""
@@ -114,4 +122,8 @@ class ManagementActuator:
         etag = self._etag or ""
         result = self.client.rollback_config(str(version_id), etag)
         self._etag = result.etag or etag
-        return {"status": "rolled_back", "version_id": version_id, "result": result.payload}
+        return {
+            "status": "rolled_back",
+            "version_id": version_id,
+            "result": result.payload,
+        }

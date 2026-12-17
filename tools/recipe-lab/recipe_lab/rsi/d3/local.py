@@ -12,8 +12,9 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from recipe_lab.rsi.d3.client import D3Client, D3Error
 
@@ -40,23 +41,38 @@ class LocalD3Client(D3Client):
         cache_dir: str | Path | None = None,
         timeout: float = 120.0,
     ) -> None:
-        super().__init__(model=f"local-d3:{version}", url=url, api_key="local", cache_dir=cache_dir, timeout=timeout, retries=3)
+        super().__init__(
+            model=f"local-d3:{version}",
+            url=url,
+            api_key="local",
+            cache_dir=cache_dir,
+            timeout=timeout,
+            retries=3,
+        )
         self.version = version
 
     def ask(self, state: str, questions: Mapping[str, Any]) -> dict[str, Any]:
-        body = {"model": self.model, "state": state, "questions": {k: to_package_question(q) for k, q in questions.items()}}
+        body = {
+            "model": self.model,
+            "state": state,
+            "questions": {k: to_package_question(q) for k, q in questions.items()},
+        }
         cp = self._cache_path(body)
         if cp is not None and cp.exists():
             self.cache_hits += 1
             return json.loads(cp.read_text())
         req = urllib.request.Request(
-            self.url, data=json.dumps(body).encode(), headers={"content-type": "application/json"}
+            self.url,
+            data=json.dumps(body).encode(),
+            headers={"content-type": "application/json"},
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 answers = json.loads(r.read())["answers"]
         except urllib.error.HTTPError as e:
-            raise D3Error(f"HTTP {e.code}: {e.read()[:300].decode('utf-8', 'replace')}") from None
+            raise D3Error(
+                f"HTTP {e.code}: {e.read()[:300].decode('utf-8', 'replace')}"
+            ) from None
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             raise D3Error(f"local d3 not reachable: {e}") from None
         bad = {k: a for k, a in answers.items() if a.get("error")}
@@ -74,7 +90,9 @@ class LocalD3Client(D3Client):
 
     def healthy(self) -> bool:
         try:
-            with urllib.request.urlopen(self.url.rsplit("/v1/", 1)[0] + "/health", timeout=5) as r:
+            with urllib.request.urlopen(
+                self.url.rsplit("/v1/", 1)[0] + "/health", timeout=5
+            ) as r:
                 return json.loads(r.read()).get("status") == "ready"
-        except Exception:  # noqa: BLE001
+        except Exception:
             return False

@@ -15,8 +15,8 @@ import json
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 MAX_OUTPUT_BYTES = 2_000_000
 MARK = "@@RSI_PLUGIN_RESULT@@"
@@ -40,13 +40,26 @@ def isolation_wrapper() -> list[str]:
     if _DETECTED is not None:
         return _DETECTED
     candidates = [
-        ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"],
+        [
+            "bwrap",
+            "--unshare-all",
+            "--die-with-parent",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+        ],
         ["unshare", "--net", "--pid", "--fork"],
         ["unshare", "--map-root-user", "--net", "--pid", "--fork"],
     ]
     for c in candidates:
         try:
-            r = subprocess.run([*c, "true"], capture_output=True, timeout=5)
+            r = subprocess.run(
+                [*c, "true"], capture_output=True, timeout=5, check=False
+            )
         except (OSError, subprocess.TimeoutExpired):
             continue
         if r.returncode == 0:
@@ -56,7 +69,7 @@ def isolation_wrapper() -> list[str]:
     return _DETECTED
 
 
-_RUNNER = r'''
+_RUNNER = r"""
 import json, os, resource, sys
 spec = json.loads(sys.stdin.readline())
 cpu, mem = spec["cpu"], spec["mem_mb"] * 1024 * 1024
@@ -92,7 +105,7 @@ if not callable(fn):
     raise RuntimeError("plugin defines no propose(request)")
 out = fn(spec["request"])
 sys.stdout.write("\n" + spec["mark"] + json.dumps(out) + "\n")
-'''
+"""
 
 
 def run_plugin(
@@ -108,14 +121,28 @@ def run_plugin(
     if wrapper is None:
         wrapper = isolation_wrapper()
     if require_isolation and not wrapper:
-        raise SandboxError("no kernel isolation available (bwrap or unshare); refusing untrusted code")
-    spec = {"source": source, "request": request, "cpu": int(timeout) + 1, "mem_mb": mem_mb, "mark": MARK}
+        raise SandboxError(
+            "no kernel isolation available (bwrap or unshare); refusing untrusted code"
+        )
+    spec = {
+        "source": source,
+        "request": request,
+        "cpu": int(timeout) + 1,
+        "mem_mb": mem_mb,
+        "mark": MARK,
+    }
     with tempfile.TemporaryDirectory(prefix="rsi-plugin-") as tmp:
         cmd = [*wrapper, sys.executable, "-I", "-S", "-c", _RUNNER]
         try:
             proc = subprocess.run(
-                cmd, input=json.dumps(spec) + "\n", capture_output=True, text=True,
-                timeout=timeout, cwd=tmp, env={"PYTHONHASHSEED": "0"},
+                cmd,
+                input=json.dumps(spec) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=tmp,
+                env={"PYTHONHASHSEED": "0"},
+                check=False,
             )
         except subprocess.TimeoutExpired as e:
             raise SandboxError(f"timeout after {timeout}s") from e
@@ -129,7 +156,7 @@ def run_plugin(
     if idx < 0:
         raise SandboxError("plugin produced no result")
     try:
-        res = json.loads(out[idx + len(MARK):].strip())
+        res = json.loads(out[idx + len(MARK) :].strip())
     except json.JSONDecodeError as e:
         raise SandboxError(f"result is not JSON: {e}") from e
     if not isinstance(res, list):

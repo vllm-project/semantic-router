@@ -7,8 +7,9 @@ key; ``mutate`` and ``evaluate`` are injected.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Generic, Sequence, TypeVar
+from typing import Generic, TypeVar
 
 G = TypeVar("G")
 

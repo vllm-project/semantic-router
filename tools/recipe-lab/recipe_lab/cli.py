@@ -4629,7 +4629,7 @@ def main(argv: list[str] | None = None) -> int:
         return dev_loop(argv[1:], prog="recipe-lab loop")
     # RSI control plane lives in recipe_lab.rsi; keep a single orchestrator.
     if argv and argv[0] == "rsi":
-        from recipe_lab.rsi.cli import main as rsi_main
+        from recipe_lab.rsi.cli import main as rsi_main  # noqa: PLC0415
 
         return rsi_main(argv[1:])
     parser = build_parser()

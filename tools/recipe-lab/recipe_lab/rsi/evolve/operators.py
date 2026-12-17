@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import copy
 import random
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from recipe_lab.rsi.evolve import recipe as R
 
@@ -54,7 +55,7 @@ class RecipeOperators:
         pool = [m for m in self.models if m not in cur]
         if not pool:
             return False
-        R.set_models(d, self._sorted(cur + [rng.choice(pool)]))
+        R.set_models(d, self._sorted([*cur, rng.choice(pool)]))
         return True
 
     def _op_drop_model(self, doc, decs, rng) -> bool:

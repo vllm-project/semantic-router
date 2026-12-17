@@ -8,7 +8,7 @@ posterior helper used by tests and diagnostics.
 from __future__ import annotations
 
 import random
-from typing import Sequence
+from collections.abc import Sequence
 
 from recipe_lab.rsi.models import CaseResult
 

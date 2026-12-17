@@ -17,13 +17,18 @@ domain probes the learner needs to see which kind of request it served.
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any
 
 MEASURABLE = frozenset({"decision", "model_ref", "algorithm"})
 SIGNAL_TYPE = {  # signals group -> rule leaf type
-    "domains": "domain", "complexity": "complexity", "keywords": "keyword",
-    "embeddings": "embedding", "jailbreak": "jailbreak", "pii": "pii",
+    "domains": "domain",
+    "complexity": "complexity",
+    "keywords": "keyword",
+    "embeddings": "embedding",
+    "jailbreak": "jailbreak",
+    "pii": "pii",
 }
 
 
@@ -74,14 +79,17 @@ def extract(doc: dict[str, Any]) -> list[Component]:
     for d in decs:
         n = str(d.get("name"))
         out.append(Component("decision", n))
-        refs = [r.get("model") if isinstance(r, dict) else str(r) for r in d.get("modelRefs") or []]
+        refs = [
+            r.get("model") if isinstance(r, dict) else str(r)
+            for r in d.get("modelRefs") or []
+        ]
         if len(refs) > 1:
             out += [Component("model_ref", f"{n}|{m}") for m in refs]
         if str((d.get("algorithm") or {}).get("type") or "static") != "static":
             out.append(Component("algorithm", n))
         for p in d.get("plugins") or []:
             out.append(Component("plugin", f"{n}|{p.get('type')}"))
-    used = referenced_signals(rec)
+    referenced_signals(rec)
     for g, items in (rec.get("signals") or {}).items():
         for s in items if isinstance(items, list) else []:
             if isinstance(s, dict) and s.get("name") is not None:
@@ -107,8 +115,13 @@ def dead_signals(doc: dict[str, Any]) -> list[Component]:
     return out
 
 
-def remove(doc: dict[str, Any], comps: Iterable[Component], *, gc_signals: bool = True,
-           keep_signals: Callable[[Component], bool] | None = None) -> dict[str, Any]:
+def remove(
+    doc: dict[str, Any],
+    comps: Iterable[Component],
+    *,
+    gc_signals: bool = True,
+    keep_signals: Callable[[Component], bool] | None = None,
+) -> dict[str, Any]:
     """The document without ``comps``; signals nothing references any more go too."""
     out = copy.deepcopy(doc)
     rec = _recipe(out)
@@ -119,18 +132,34 @@ def remove(doc: dict[str, Any], comps: Iterable[Component], *, gc_signals: bool 
     for d in decs:
         n = str(d.get("name"))
         refs = d.get("modelRefs") or []
-        dropped = {c.key.split("|", 1)[1] for c in comps if c.kind == "model_ref" and c.key.startswith(n + "|")}
+        dropped = {
+            c.key.split("|", 1)[1]
+            for c in comps
+            if c.kind == "model_ref" and c.key.startswith(n + "|")
+        }
         if dropped:
-            kept = [r for r in refs if (r.get("model") if isinstance(r, dict) else r) not in dropped]
+            kept = [
+                r
+                for r in refs
+                if (r.get("model") if isinstance(r, dict) else r) not in dropped
+            ]
             d["modelRefs"] = kept or refs[:1]
         if Component("algorithm", n) in comps:
             d["algorithm"] = {"type": "static"}
-        gone = {c.key.split("|", 1)[1] for c in comps if c.kind == "plugin" and c.key.startswith(n + "|")}
+        gone = {
+            c.key.split("|", 1)[1]
+            for c in comps
+            if c.kind == "plugin" and c.key.startswith(n + "|")
+        }
         if gone and d.get("plugins"):
             d["plugins"] = [p for p in d["plugins"] if p.get("type") not in gone]
     if "decisions" in rec or drop_dec:
         rec["decisions"] = decs
-    rgone = {c.key.split("|", 1)[1] for c in comps if c.kind == "plugin" and c.key.startswith("*|")}
+    rgone = {
+        c.key.split("|", 1)[1]
+        for c in comps
+        if c.kind == "plugin" and c.key.startswith("*|")
+    }
     if rgone and rec.get("plugins"):
         rec["plugins"] = [p for p in rec["plugins"] if p.get("type") not in rgone]
     sig_drop = {c.key for c in comps if c.kind == "signal"}
@@ -162,4 +191,8 @@ class Protection:
     predicates: list[Callable[[Component], bool]] = field(default_factory=list)
 
     def __call__(self, c: Component) -> bool:
-        return str(c) in self.names or c.key in self.names or any(p(c) for p in self.predicates)
+        return (
+            str(c) in self.names
+            or c.key in self.names
+            or any(p(c) for p in self.predicates)
+        )

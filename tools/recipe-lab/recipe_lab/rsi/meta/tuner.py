@@ -8,13 +8,12 @@ confidence interval above zero; otherwise the current policy stays.
 
 from __future__ import annotations
 
-import dataclasses
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from recipe_lab.rsi.evolve.stats import paired_diff_ci
-from recipe_lab.rsi.meta.policy import BOUNDS, ImproverPolicy, _INTS
+from recipe_lab.rsi.meta.policy import _INTS, BOUNDS, ImproverPolicy
 
 Trial = Callable[[ImproverPolicy, int], float]
 Batch = Callable[[ImproverPolicy, list[int]], list[float]]
@@ -52,7 +51,7 @@ class MetaTuner:
         for k in keys:
             lo, hi = BOUNDS[k]
             v = float(vals[k]) + self.rng.uniform(-self.step, self.step) * (hi - lo)
-            vals[k] = int(round(v)) if k in _INTS else v
+            vals[k] = round(v) if k in _INTS else v
         return ImproverPolicy.from_dict(vals)
 
     def tune(self, current: ImproverPolicy, *, round_id: int = 0) -> MetaResult:

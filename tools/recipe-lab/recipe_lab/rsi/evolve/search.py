@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from typing import Sequence
+from collections.abc import Sequence
 
 from recipe_lab.rsi.evolve.candidates import build_candidate
 from recipe_lab.rsi.evolve.engine import EvolutionEngine

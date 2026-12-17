@@ -8,8 +8,9 @@ slimmed to the fields learning uses, and returns the archive.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 
 def slim(rec: dict[str, Any]) -> dict[str, Any]:
@@ -21,7 +22,9 @@ def slim(rec: dict[str, Any]) -> dict[str, Any]:
         "timestamp": rec.get("timestamp"),
         "decision": route.get("decision") or rec.get("decision"),
         "category": rec.get("category"),
-        "signals": {"domain": sig.get("domain")} if sig.get("domain") is not None else {},
+        "signals": (
+            {"domain": sig.get("domain")} if sig.get("domain") is not None else {}
+        ),
         "selected_model": rec.get("selected_model"),
         "original_model": rec.get("original_model"),
         "actual_cost": rec.get("actual_cost"),

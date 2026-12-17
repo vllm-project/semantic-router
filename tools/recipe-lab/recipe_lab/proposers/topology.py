@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from typing import Sequence
+from collections.abc import Sequence
 
 from recipe_lab.rsi.ids import new_id
 from recipe_lab.rsi.models import (
@@ -30,7 +30,10 @@ class TopologyProposer:
         inventory: InventorySnapshot,
         intent: IntentSpec,
     ) -> list[Candidate]:
-        if not intent.long_loop.topology_enabled and "topology" not in intent.long_loop.proposers:
+        if (
+            not intent.long_loop.topology_enabled
+            and "topology" not in intent.long_loop.proposers
+        ):
             return []
         structural = [
             f
@@ -51,7 +54,8 @@ class TopologyProposer:
             return []
         base = decisions[0]
         refs = list(base.get("modelRefs") or [])
-        if len(refs) < 2:
+        min_split_models = 2
+        if len(refs) < min_split_models:
             return []
         mid = max(1, len(refs) // 2)
         general = copy.deepcopy(base)

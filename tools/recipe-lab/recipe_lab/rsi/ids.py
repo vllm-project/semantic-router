@@ -6,7 +6,8 @@ import hashlib
 import json
 import time
 import uuid
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 
 def new_id(prefix: str) -> str:

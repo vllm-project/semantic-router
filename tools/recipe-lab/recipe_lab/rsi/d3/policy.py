@@ -9,8 +9,9 @@ it is only the bridge between yes/no/choice answers and a recipe document.
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any
 
 DEFAULT = "*"  # pseudo-domain: the default decision (no domain rule matched)
 GATES = (0.5, 0.7, 0.85)
@@ -33,7 +34,7 @@ class Policy:
     doms: dict[str, DomPol] = field(default_factory=dict)
     weights: str | None = None  # key of WEIGHTS for the default decision
 
-    def copy(self) -> "Policy":
+    def copy(self) -> Policy:
         return Policy(dict(self.doms), self.weights)
 
     def key(self) -> tuple:
@@ -103,7 +104,9 @@ def policy_from_doc(doc: dict[str, Any]) -> Policy:
         else:
             pol.doms[dom] = DomPol(refs[0])
     for d in _recipe(doc).get("decisions") or []:
-        w = (((d.get("algorithm") or {}).get("multi_factor") or {}).get("weights")) or {}
+        w = (
+            ((d.get("algorithm") or {}).get("multi_factor") or {}).get("weights")
+        ) or {}
         if d.get("name") == "default" and w:
             pair = (float(w.get("quality", 0.5)), float(w.get("cost", 0.5)))
             for k, v in WEIGHTS.items():

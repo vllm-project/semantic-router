@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from recipe_lab.rsi.adapters_builtin import HeuristicDiagnoser, PassThroughEvaluator
-from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
-from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
 from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3.client import NullClient
+from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
+from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
 from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.models import IntentSpec
 from recipe_lab.rsi.orchestrator import RSIOrchestrator

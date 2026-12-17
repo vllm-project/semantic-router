@@ -4,7 +4,7 @@ Admission still has to pass: this only teaches the writer the shape of a
 working proposer. The host scores every draft on held-out replay.
 """
 
-SEED_PROPOSER = '''
+SEED_PROPOSER = """
 import copy
 
 def propose(request: dict) -> list[dict]:
@@ -42,4 +42,4 @@ def propose(request: dict) -> list[dict]:
     if not changed:
         return []
     return [{"document": doc, "summary": "prefer cheaper modelRefs / softer gates: " + ",".join(changed[:8])}]
-'''.lstrip()
+""".lstrip()

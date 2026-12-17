@@ -4,9 +4,14 @@ import math
 import random
 import zlib
 
-from recipe_lab.rsi.d3.dataset import ItemStore, is_holdout
+from recipe_lab.rsi.d3.dataset import ItemStore
 from recipe_lab.rsi.d3.local import to_package_question
-from recipe_lab.rsi.d3.retrain import Registry, RetrainConfig, RetrainController, learning_curve
+from recipe_lab.rsi.d3.retrain import (
+    Registry,
+    RetrainConfig,
+    RetrainController,
+    learning_curve,
+)
 
 
 class FakeTrainer:
@@ -45,17 +50,38 @@ def make(tmp_path, n=0, **cfg):
     reg = Registry(tmp_path / "reg.json")
     t = FakeTrainer()
     clock = {"t": 0.0}
-    c = RetrainController(store, reg, t, base_pkg="base", ckpt_dir=str(tmp_path / "ck"), cfg=RetrainConfig(**cfg), clock=lambda: clock["t"])
+    c = RetrainController(
+        store,
+        reg,
+        t,
+        base_pkg="base",
+        ckpt_dir=str(tmp_path / "ck"),
+        cfg=RetrainConfig(**cfg),
+        clock=lambda: clock["t"],
+    )
     return store, reg, t, c, clock
 
 
 def add(store, k, start=0):
-    store.add([{"id": f"i{start + j}", "state": "s", "question": {}, "label": "a"} for j in range(k)])
+    store.add(
+        [
+            {"id": f"i{start + j}", "state": "s", "question": {}, "label": "a"}
+            for j in range(k)
+        ]
+    )
 
 
 def test_to_package_question():
-    q = {"type": "choice", "instructions": "x", "choices": [{"key": "a", "description": "A"}, {"key": "b", "description": "B"}]}
-    assert to_package_question(q) == {"type": "choice", "instructions": "x", "criteria": {"a": "A", "b": "B"}}
+    q = {
+        "type": "choice",
+        "instructions": "x",
+        "choices": [{"key": "a", "description": "A"}, {"key": "b", "description": "B"}],
+    }
+    assert to_package_question(q) == {
+        "type": "choice",
+        "instructions": "x",
+        "criteria": {"a": "A", "b": "B"},
+    }
     n = {"type": "noul", "instructions": "x"}
     assert to_package_question(n) == n
 
@@ -148,10 +174,25 @@ def test_rejection_backs_off(tmp_path):
 
 
 def _rec(k, label="a"):
-    q = {"type": "choice", "instructions": f"q{k}", "choices": [{"key": "a", "description": "A"}, {"key": "b", "description": "B"}]}
+    q = {
+        "type": "choice",
+        "instructions": f"q{k}",
+        "choices": [{"key": "a", "description": "A"}, {"key": "b", "description": "B"}],
+    }
     meta = {"kind": "pick", "dom": "x"}
-    return {"state": f"s{k}", "questions": {"pick": q}, "meta": {"pick": meta},
-            "answers": {"pick": {"type": "choice", "choice": "b", "probabilities": {"a": 0.2, "b": 0.8}}}, "labels": {"pick": label}}
+    return {
+        "state": f"s{k}",
+        "questions": {"pick": q},
+        "meta": {"pick": meta},
+        "answers": {
+            "pick": {
+                "type": "choice",
+                "choice": "b",
+                "probabilities": {"a": 0.2, "b": 0.8},
+            }
+        },
+        "labels": {"pick": label},
+    }
 
 
 def test_lifecycle_intake_and_retrain(tmp_path):
@@ -176,4 +217,6 @@ def test_lifecycle_intake_and_retrain(tmp_path):
     assert reg.active == "v1" and cl.v == "v1" and t.served.endswith("v1")
     p.recorder += [_rec(k) for k in range(300, 303)]
     life()
-    assert len(store) == 303 and reg.active == "v1"  # three items: nothing worth training
+    assert (
+        len(store) == 303 and reg.active == "v1"
+    )  # three items: nothing worth training

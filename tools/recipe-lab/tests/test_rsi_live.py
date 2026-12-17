@@ -122,7 +122,9 @@ def test_file_actuator_applies_and_rolls_back(tmp_path):
     a.apply({"recipes": [{"name": "two"}]})
     assert a.current_config()["recipes"][0]["name"] == "two"
     a.apply({"recipes": [{"name": "canary"}]}, mode="canary", traffic_percent=5)
-    assert a.current_config()["recipes"][0]["name"] == "two"  # shadow/canary never touch live
+    assert (
+        a.current_config()["recipes"][0]["name"] == "two"
+    )  # shadow/canary never touch live
     assert (tmp_path / "cfg" / "active.yaml.canary").exists()
     a.rollback("v")
     assert a.current_config()["recipes"][0]["name"] == "one"
@@ -132,10 +134,28 @@ def test_one_intent_file_tunes_the_router_end_to_end(tmp_path):
     replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
     _write_replay(replay)
     intent = _intent(replay, config)
-    config.parent.mkdir(parents=True)  # the operator runs everything on the cheapest model today (quality too low)
-    config.write_text(yaml.safe_dump({"recipes": [{"name": "ops", "decisions": [{
-        "name": "default", "priority": 0, "modelRefs": [{"model": "cheap"}],
-        "algorithm": {"type": "static"}}]}]}))
+    config.parent.mkdir(
+        parents=True
+    )  # the operator runs everything on the cheapest model today (quality too low)
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "recipes": [
+                    {
+                        "name": "ops",
+                        "decisions": [
+                            {
+                                "name": "default",
+                                "priority": 0,
+                                "modelRefs": [{"model": "cheap"}],
+                                "algorithm": {"type": "static"},
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+    )
     orch = build_orchestrator(
         intent,
         tmp_path / "work",
@@ -180,7 +200,9 @@ def test_an_existing_router_config_is_adopted_as_version_zero(tmp_path):
         ]
     }
     config.write_text(yaml.safe_dump(doc))
-    orch = build_orchestrator(_intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted))
+    orch = build_orchestrator(
+        _intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted)
+    )
     orch.ensure_bootstrap()
     adopted = orch.versions.get_active().document
     decs = adopted["recipes"][0]["decisions"]
@@ -194,8 +216,21 @@ def test_an_existing_router_config_is_adopted_as_version_zero(tmp_path):
 def test_domain_coverage_does_not_change_routing_of_a_static_default():
     from recipe_lab.rsi.live.coverage import cover_domains
 
-    doc = {"recipes": [{"name": "r", "decisions": [
-        {"name": "default", "priority": 0, "modelRefs": [{"model": "a"}], "algorithm": {"type": "static"}}]}]}
+    doc = {
+        "recipes": [
+            {
+                "name": "r",
+                "decisions": [
+                    {
+                        "name": "default",
+                        "priority": 0,
+                        "modelRefs": [{"model": "a"}],
+                        "algorithm": {"type": "static"},
+                    }
+                ],
+            }
+        ]
+    }
     out = cover_domains(doc, ["x", "y"])
     assert real_schema_errors(out) == []
     assert cover_domains(out, ["x", "y"]) == out  # idempotent
@@ -204,11 +239,15 @@ def test_domain_coverage_does_not_change_routing_of_a_static_default():
 def test_graduation_progress_survives_a_restart(tmp_path):
     replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
     _write_replay(replay, n=300)
-    a = build_orchestrator(_intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted))
+    a = build_orchestrator(
+        _intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted)
+    )
     a.graduation_state.shadow_days = 3.5
     a.graduation_state.canary_successes = 2
     a.run_once()
-    b = build_orchestrator(_intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted))
+    b = build_orchestrator(
+        _intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted)
+    )
     assert b.graduation_state.shadow_days >= 3.5
     assert b.graduation_state.canary_successes >= 2
 
@@ -216,7 +255,14 @@ def test_graduation_progress_survives_a_restart(tmp_path):
 def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
     from recipe_lab.rsi.live.archive import ReplayArchive
 
-    window = [{"id": "a", "selected_model": "m", "signals": {"domain": ["x"]}, "junk": "y" * 100}]
+    window = [
+        {
+            "id": "a",
+            "selected_model": "m",
+            "signals": {"domain": ["x"]},
+            "junk": "y" * 100,
+        }
+    ]
     arc = ReplayArchive(lambda: window, tmp_path / "arc.jsonl")
     assert [r["id"] for r in arc.records()] == ["a"]
     window[:] = [{"id": "b", "selected_model": "m"}]  # a rolled out of the router store
@@ -244,11 +290,19 @@ def test_meta_tuner_adopts_only_a_significant_win():
     def noisy(p, s):  # best conf is 0.6
         return -abs(p.conf - 0.6) + random.Random(s).gauss(0, 0.002)
 
-    res = MetaTuner(noisy, seeds=8, proposals=30, step=0.3, rng=random.Random(2)).tune(ImproverPolicy())
+    res = MetaTuner(noisy, seeds=8, proposals=30, step=0.3, rng=random.Random(2)).tune(
+        ImproverPolicy()
+    )
     assert res.adopted and abs(res.policy.conf - 0.6) < abs(0.75 - 0.6)
-    flat = MetaTuner(lambda p, s: random.Random(s).gauss(0, 1), seeds=8, proposals=10,
-                     rng=random.Random(3)).tune(ImproverPolicy())
-    assert flat.tried > 0  # pure noise: an adoption here would be a false positive, rare at alpha=0.1
+    flat = MetaTuner(
+        lambda p, s: random.Random(s).gauss(0, 1),
+        seeds=8,
+        proposals=10,
+        rng=random.Random(3),
+    ).tune(ImproverPolicy())
+    assert (
+        flat.tried > 0
+    )  # pure noise: an adoption here would be a false positive, rare at alpha=0.1
 
 
 def test_meta_step_runs_on_live_loop_and_writes_ledger(tmp_path):
@@ -257,7 +311,9 @@ def test_meta_step_runs_on_live_loop_and_writes_ledger(tmp_path):
     replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
     _write_replay(replay)
     intent = _intent(replay, config)
-    orch = build_orchestrator(intent, tmp_path / "work", client=ScriptedClient(_scripted))
+    orch = build_orchestrator(
+        intent, tmp_path / "work", client=ScriptedClient(_scripted)
+    )
     out = meta_tune(orch, tmp_path / "work", seeds=3, proposals=2)
     assert out["status"] in ("adopted", "kept")
     assert any(e["kind"] == "policy.meta" for e in orch.ledger.top(limit=100))
@@ -266,16 +322,47 @@ def test_meta_step_runs_on_live_loop_and_writes_ledger(tmp_path):
 def test_exploration_declares_router_shadow_on_every_decision_and_passes_the_schema():
     from recipe_lab.rsi.live.exploration import ensure_exploration
 
-    doc = {"recipes": [{"name": "r", "decisions": [
-        {"name": "default", "priority": 0, "modelRefs": [{"model": "a"}], "algorithm": {"type": "static"},
-         "plugins": [{"type": "router_replay", "configuration": {"enabled": True}}]}]}]}
-    out = ensure_exploration(doc, ["a", "b", "c"], rate=0.2, max_cost=0.01, capture=True)
+    doc = {
+        "recipes": [
+            {
+                "name": "r",
+                "decisions": [
+                    {
+                        "name": "default",
+                        "priority": 0,
+                        "modelRefs": [{"model": "a"}],
+                        "algorithm": {"type": "static"},
+                        "plugins": [
+                            {
+                                "type": "router_replay",
+                                "configuration": {"enabled": True},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    out = ensure_exploration(
+        doc, ["a", "b", "c"], rate=0.2, max_cost=0.01, capture=True
+    )
     cfg = out["recipes"][0]["decisions"][0]["plugins"][0]["configuration"]
-    assert cfg["shadow"] == {"models": ["a", "b", "c"], "sample_rate": 0.2,
-                             "budget": {"max_estimated_cost": 0.01}, "capture": {"enabled": True}}
+    assert cfg["shadow"] == {
+        "models": ["a", "b", "c"],
+        "sample_rate": 0.2,
+        "budget": {"max_estimated_cost": 0.01},
+        "capture": {"enabled": True},
+    }
     assert real_schema_errors(out) == []
-    assert ensure_exploration(doc, ["a"], rate=0.2) == doc  # nothing to explore with one model
-    assert ensure_exploration(out, ["a", "b"], rate=0.2)["recipes"][0]["decisions"][0]["plugins"].__len__() == 1
+    assert (
+        ensure_exploration(doc, ["a"], rate=0.2) == doc
+    )  # nothing to explore with one model
+    assert (
+        ensure_exploration(out, ["a", "b"], rate=0.2)["recipes"][0]["decisions"][0][
+            "plugins"
+        ].__len__()
+        == 1
+    )
 
 
 def test_shrink_estimator_pulls_thin_cells_to_the_model_prior_not_to_zero():
@@ -283,16 +370,50 @@ def test_shrink_estimator_pulls_thin_cells_to_the_model_prior_not_to_zero():
 
     items = []
     for i in range(60):  # model m is right 80% of the time in domain x ...
-        items.append({"case_id": f"x{i}", "domain": "x", "model": "m", "correct": i % 5 != 0, "cost": 1.0})
+        items.append(
+            {
+                "case_id": f"x{i}",
+                "domain": "x",
+                "model": "m",
+                "correct": i % 5 != 0,
+                "cost": 1.0,
+            }
+        )
     for i in range(3):  # ... and was seen only 3 times in domain y
-        items.append({"case_id": f"y{i}", "domain": "y", "model": "m", "correct": True, "cost": 1.0})
-        items.append({"case_id": f"y{i}", "domain": "y", "model": "n", "correct": True, "cost": 1.0})
+        items.append(
+            {
+                "case_id": f"y{i}",
+                "domain": "y",
+                "model": "m",
+                "correct": True,
+                "cost": 1.0,
+            }
+        )
+        items.append(
+            {
+                "case_id": f"y{i}",
+                "domain": "y",
+                "model": "n",
+                "correct": True,
+                "cost": 1.0,
+            }
+        )
     for i in range(3, 20):
-        items.append({"case_id": f"y{i}", "domain": "y", "model": "n", "correct": True, "cost": 1.0})
+        items.append(
+            {
+                "case_id": f"y{i}",
+                "domain": "y",
+                "model": "n",
+                "correct": True,
+                "cost": 1.0,
+            }
+        )
     leg = build_records_universe(items, ["m", "n"], estimator="legacy")
     shr = build_records_universe(items, ["m", "n"], estimator="shrink")
     j = leg.models.index("m")
-    rows_y = [k for k in range(leg.n) if leg.domain[k] == list(leg.domains).index("y") and k]
+    rows_y = [
+        k for k in range(leg.n) if leg.domain[k] == list(leg.domains).index("y") and k
+    ]
     y_unseen = [k for k in rows_y if leg.correct[k, j] == 0.0]
     assert y_unseen  # legacy scores an unmeasured cell as always wrong
     assert shr.correct[y_unseen[0], j] > 0.5  # shrink uses the model's overall rate
@@ -304,33 +425,82 @@ def test_user_plugin_is_admitted_or_rejected_automatically(tmp_path):
     plugins = tmp_path / "plugins"
     plugins.mkdir()
     (plugins / "noop.py").write_text("def propose(request):\n    return []\n")
-    (plugins / "broken.py").write_text("def propose(request):\n    raise RuntimeError('x')\n")
+    (plugins / "broken.py").write_text(
+        "def propose(request):\n    raise RuntimeError('x')\n"
+    )
     intent = _intent(replay, config)
     settings = LiveSettings.from_intent(intent)
     settings.plugin_dir = str(plugins)
-    orch = build_orchestrator(intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted))
-    meta = lambda n: json.loads((tmp_path / "w" / "plugins" / n / "meta.json").read_text())
+    orch = build_orchestrator(
+        intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted)
+    )
+    meta = lambda n: json.loads(
+        (tmp_path / "w" / "plugins" / n / "meta.json").read_text()
+    )
     assert meta("noop")["admitted"] is False  # suggests nothing, helps nothing
     assert meta("broken")["admitted"] is False
     assert "noop" not in orch.registry and "broken" not in orch.registry
-    again = build_orchestrator(intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted))
+    again = build_orchestrator(
+        intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted)
+    )
     assert again.registry is not None  # known plugins are not re-benchmarked
 
 
 def test_feasible_best_ignores_inconclusive():
     from recipe_lab.rsi.models import (
-        AutonomyMode, Candidate, ResolvedGoal, Verdict, VerdictResult,
+        AutonomyMode,
+        Candidate,
+        ResolvedGoal,
+        Verdict,
+        VerdictResult,
     )
     from recipe_lab.rsi.registry import feasible_best
 
-    goal = ResolvedGoal(intent_name="t", profile="cost_saver", autonomy=AutonomyMode.AUTO,
-                        constraints={}, objectives={}, inventory_digest="")
-    c = Candidate(id="c1", parent_version="v0", proposer="x", change_summary="x", config_digest="d")
+    goal = ResolvedGoal(
+        intent_name="t",
+        profile="cost_saver",
+        autonomy=AutonomyMode.AUTO,
+        constraints={},
+        objectives={},
+        inventory_digest="",
+    )
+    c = Candidate(
+        id="c1",
+        parent_version="v0",
+        proposer="x",
+        change_summary="x",
+        config_digest="d",
+    )
     vs = [
-        Verdict(id="v1", candidate_id="c1", tier="replay", result=VerdictResult.INCONCLUSIVE, metrics={}),
-        Verdict(id="v2", candidate_id="c1", tier="shadow", result=VerdictResult.PASS,
-                metrics={"cost": 1.0, "quality": 0.9, "improvement": 1.0, "error_rate": 0.0}),
+        Verdict(
+            id="v1",
+            candidate_id="c1",
+            tier="replay",
+            result=VerdictResult.INCONCLUSIVE,
+            metrics={},
+        ),
+        Verdict(
+            id="v2",
+            candidate_id="c1",
+            tier="shadow",
+            result=VerdictResult.PASS,
+            metrics={
+                "cost": 1.0,
+                "quality": 0.9,
+                "improvement": 1.0,
+                "error_rate": 0.0,
+            },
+        ),
     ]
     assert feasible_best([c], vs, goal) is c
-    vs_fail = vs + [Verdict(id="v3", candidate_id="c1", tier="live", result=VerdictResult.FAIL, metrics={})]
+    vs_fail = [
+        *vs,
+        Verdict(
+            id="v3",
+            candidate_id="c1",
+            tier="live",
+            result=VerdictResult.FAIL,
+            metrics={},
+        ),
+    ]
     assert feasible_best([c], vs_fail, goal) is None

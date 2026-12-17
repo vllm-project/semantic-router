@@ -20,19 +20,27 @@ traffic seen so far"; the gate and the live canary still decide what ships.
 
 from __future__ import annotations
 
-import math
-import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Sequence
+from typing import Any
 
-from recipe_lab.rsi.prune.components import Component, Protection, dead_signals, extract, remove, size
+from recipe_lab.rsi.prune.components import (
+    Component,
+    Protection,
+    dead_signals,
+    extract,
+    remove,
+    size,
+)
 from recipe_lab.rsi.prune.eprocess import BettingTest, e_bh
 
 
 @dataclass
 class PruneConfig:
     alpha: float = 0.05
-    delta: float | None = None  # quality tolerance; default: the goal's non_inferior_delta
+    delta: float | None = (
+        None  # quality tolerance; default: the goal's non_inferior_delta
+    )
     cost_tol: float = 0.05  # removal may cost up to this fraction more per request
     max_epochs: int = 8  # fresh replay draws per test
     control: str = "fwer"  # or "fdr" (e-BH) for the screening stage
@@ -64,7 +72,9 @@ def _pair(base, cand):
 class _Compare:
     """Sequential comparison of ``doc_without`` against ``doc`` on shared draws."""
 
-    def __init__(self, delta: float, cost_tol: float, scale: float, mean_cost: float) -> None:
+    def __init__(
+        self, delta: float, cost_tol: float, scale: float, mean_cost: float
+    ) -> None:
         self.q = BettingTest(delta)
         eps = cost_tol * mean_cost / scale if scale > 0 else 0.0
         self.c = BettingTest(eps)
@@ -98,14 +108,22 @@ class Pruner:
     ) -> None:
         self.backend, self.goal = backend, goal
         self.cfg = cfg or PruneConfig()
-        self.delta = self.cfg.delta if self.cfg.delta is not None else float(goal.non_inferior_delta)
+        self.delta = (
+            self.cfg.delta
+            if self.cfg.delta is not None
+            else float(goal.non_inferior_delta)
+        )
         self.protected = protected or (lambda c: False)
         self.usage = usage
         self._epoch = epoch_base
 
     # ---- draws ---------------------------------------------------------
     def _draw(self, k: int, offset: int) -> tuple[str, int]:
-        return ("dev", 0) if (k == 0 and offset == 0) else ("live", self._epoch_id(offset, k))
+        return (
+            ("dev", 0)
+            if (k == 0 and offset == 0)
+            else ("live", self._epoch_id(offset, k))
+        )
 
     def _epoch_id(self, offset: int, k: int) -> int:
         return self._epoch + offset * 1000 + k
@@ -148,8 +166,13 @@ class Pruner:
                     done[c] = "harmful"
                     active.discard(c)
         for c, t in cmp.items():
-            res.evidence[str(c)] = {"log_e_q": t.q.log_e, "log_e_c": t.c.log_e, "n": float(t.q.n),
-                                    "dq": t.q.mean, "dcost": t.c.mean * t.scale}
+            res.evidence[str(c)] = {
+                "log_e_q": t.q.log_e,
+                "log_e_c": t.c.log_e,
+                "n": float(t.q.n),
+                "dq": t.q.mean,
+                "dcost": t.c.mean * t.scale,
+            }
         if self.cfg.control == "fdr":
             order = list(cmp)
             hit = e_bh([cmp[c].log_e() for c in order], self.cfg.alpha)
@@ -161,7 +184,9 @@ class Pruner:
         return removable
 
     # ---- stage 2: joint confirmation -----------------------------------
-    def _confirm(self, doc: dict[str, Any], removable: list[Component], res: PruneResult):
+    def _confirm(
+        self, doc: dict[str, Any], removable: list[Component], res: PruneResult
+    ):
         if not removable:
             return []
         n_tests = 2 * len(removable)
@@ -180,7 +205,7 @@ class Pruner:
                 accepted = trial
             elif len(chunk) > 1:
                 h = len(chunk) // 2
-                queue = [chunk[:h], chunk[h:]] + queue
+                queue = [chunk[:h], chunk[h:], *queue]
         return accepted
 
     def _sequential(self, doc, doc_wo, alpha, offset, res) -> bool:
@@ -208,8 +233,12 @@ class Pruner:
         removable = self._screen(doc, measurable, res)
         if n_dec - sum(1 for c in removable if c.kind == "decision") < 1:
             removable = [c for c in removable if c.kind != "decision"]
-        res.log.append(f"screen: {len(removable)}/{res.screened} individually removable")
-        accepted = self._confirm(doc, removable, res) if self.cfg.group_test else removable
+        res.log.append(
+            f"screen: {len(removable)}/{res.screened} individually removable"
+        )
+        accepted = (
+            self._confirm(doc, removable, res) if self.cfg.group_test else removable
+        )
         res.removed = accepted
         new = remove(doc, accepted, keep_signals=self.protected)
         free = [c for c in dead_signals(new) if not self.protected(c)]
@@ -222,5 +251,7 @@ class Pruner:
         new = remove(new, free, gc_signals=False, keep_signals=self.protected)
         res.free = free
         res.document = new
-        res.log.append(f"confirm: kept {len(accepted)} removals in {res.tests} joint tests; free {len(free)}; size {size(doc)} -> {size(new)}")
+        res.log.append(
+            f"confirm: kept {len(accepted)} removals in {res.tests} joint tests; free {len(free)}; size {size(doc)} -> {size(new)}"
+        )
         return res

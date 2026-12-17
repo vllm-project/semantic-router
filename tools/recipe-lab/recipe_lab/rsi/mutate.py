@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from recipe_lab.rsi.docpath import set_path
 from recipe_lab.rsi.models import CandidateSite

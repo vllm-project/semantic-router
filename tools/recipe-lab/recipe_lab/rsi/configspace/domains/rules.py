@@ -6,12 +6,12 @@ import copy
 import random
 from typing import Any
 
-from recipe_lab.rsi.configspace.space import pick_guided
 from recipe_lab.rsi.configspace.docutil import (
     conditions,
     domain_signals,
     recipes,
 )
+from recipe_lab.rsi.configspace.space import pick_guided
 
 
 def _rule(conds: list[dict[str, Any]]) -> dict[str, Any]:
@@ -90,7 +90,7 @@ class Rules:
             new["algorithm"] = {"type": "static"}
         new["name"] = name
         new["priority"] = int(base.get("priority", 0)) + 10
-        new["rules"] = _rule(conditions(base) + [cond])
+        new["rules"] = _rule([*conditions(base), cond])
         ds.append(new)
         return True
 
@@ -135,5 +135,5 @@ class Rules:
             )
         if not new_decs:
             return False
-        recipe["decisions"] = new_decs + [fb]
+        recipe["decisions"] = [*new_decs, fb]
         return True

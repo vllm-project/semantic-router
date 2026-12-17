@@ -16,16 +16,16 @@ PAGE = 100  # the API caps a page at 100 records
 
 def _auth_headers() -> dict[str, str]:
     token = (
-        os.environ.get("VSR_MGMT_TOKEN")
-        or os.environ.get("VLLM_SR_API_KEY")
-        or ""
+        os.environ.get("VSR_MGMT_TOKEN") or os.environ.get("VLLM_SR_API_KEY") or ""
     ).strip()
     if not token:
         return {"Accept": "application/json"}
     return {"Accept": "application/json", "Authorization": f"Bearer {token}"}
 
 
-def fetch_records(base_url: str, *, max_records: int = 20000, timeout: float = 20.0) -> list[dict[str, Any]]:
+def fetch_records(
+    base_url: str, *, max_records: int = 20000, timeout: float = 20.0
+) -> list[dict[str, Any]]:
     """Page through ``GET {base}/api/v1/observability/replays``."""
     root = base_url.rstrip("/")
     if root.endswith("/api/v1"):

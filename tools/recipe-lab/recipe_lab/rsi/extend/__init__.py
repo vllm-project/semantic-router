@@ -19,6 +19,12 @@ from recipe_lab.rsi.extend.store import PluginStore
 from recipe_lab.rsi.extend.writer import PluginWriter
 
 __all__ = [
-    "AdmissionReport", "PluginProposer", "PluginStore", "PluginWriter",
-    "SandboxError", "admit", "perturbed_scenarios", "run_plugin",
+    "AdmissionReport",
+    "PluginProposer",
+    "PluginStore",
+    "PluginWriter",
+    "SandboxError",
+    "admit",
+    "perturbed_scenarios",
+    "run_plugin",
 ]

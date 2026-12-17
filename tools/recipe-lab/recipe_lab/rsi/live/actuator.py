@@ -33,7 +33,11 @@ class FileActuator:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def _target(self, mode: str) -> Path:
-        return self.path if mode == "full" else self.path.with_name(f"{self.path.name}.{mode}")
+        return (
+            self.path
+            if mode == "full"
+            else self.path.with_name(f"{self.path.name}.{mode}")
+        )
 
     @staticmethod
     def _dump(path: Path, document: dict[str, Any]) -> None:
@@ -41,15 +45,34 @@ class FileActuator:
         tmp.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
         os.replace(tmp, path)
 
-    def apply(self, document: dict, *, mode: str = "full", traffic_percent: float = 100.0) -> dict:
+    def apply(
+        self, document: dict, *, mode: str = "full", traffic_percent: float = 100.0
+    ) -> dict:
         target = self._target(mode)
         if mode == "full" and target.exists():
             shutil.copyfile(target, target.with_name(target.name + ".prev"))
-        self._dump(target, self.render(copy.deepcopy(document)) if self.render else copy.deepcopy(document))
-        out: dict[str, Any] = {"status": "applied", "mode": mode, "path": str(target),
-                               "traffic_percent": traffic_percent}
+        self._dump(
+            target,
+            (
+                self.render(copy.deepcopy(document))
+                if self.render
+                else copy.deepcopy(document)
+            ),
+        )
+        out: dict[str, Any] = {
+            "status": "applied",
+            "mode": mode,
+            "path": str(target),
+            "traffic_percent": traffic_percent,
+        }
         if mode == "full" and self.reload_command:
-            r = subprocess.run(self.reload_command, shell=True, capture_output=True, text=True)
+            r = subprocess.run(
+                self.reload_command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             out["reload_exit"] = r.returncode
             if r.returncode != 0:
                 out["status"] = "applied_reload_failed"
@@ -61,7 +84,11 @@ class FileActuator:
         if not prev.exists():
             return {"status": "no_previous", "version_id": version_id}
         os.replace(prev, self.path)
-        return {"status": "rolled_back", "version_id": version_id, "path": str(self.path)}
+        return {
+            "status": "rolled_back",
+            "version_id": version_id,
+            "path": str(self.path),
+        }
 
     def current_config(self) -> dict:
         if not self.path.exists():
@@ -73,4 +100,3 @@ class FileActuator:
             mine = [r for r in cfg.get("recipes", []) if r.get("name") == RECIPE_NAME]
             return {"recipes": mine[:1]} if mine else {}
         return cfg
-

@@ -30,7 +30,7 @@ const (
 	// RouterLearningStrategyRoutingSampling is the default online model-choice algorithm.
 	RouterLearningStrategyRoutingSampling = "routing_sampling"
 	// RouterLearningStrategySuccessConstrained is the calibrated success/cost strategy.
-	// See website/docs/proposals/success-constrained-selection.md and issue #8428.
+	// See issue #8428 (success-constrained selection and RSI control plane).
 	RouterLearningStrategySuccessConstrained = "success_constrained"
 )
 

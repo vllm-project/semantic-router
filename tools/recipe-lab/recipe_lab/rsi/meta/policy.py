@@ -37,26 +37,26 @@ class ImproverPolicy:
     ga_offspring: int = 8
     top_k: int = 3
 
-    def clipped(self) -> "ImproverPolicy":
+    def clipped(self) -> ImproverPolicy:
         vals: dict[str, Any] = {}
         for k, (lo, hi) in BOUNDS.items():
             v = min(max(float(getattr(self, k)), lo), hi)
-            vals[k] = int(round(v)) if k in _INTS else v
+            vals[k] = round(v) if k in _INTS else v
         return ImproverPolicy(**vals)
 
     def max_ab(self, budget: int) -> int:
-        return max(2, int(round(budget * self.max_ab_frac)))
+        return max(2, round(budget * self.max_ab_frac))
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "ImproverPolicy":
+    def from_dict(cls, d: dict[str, Any]) -> ImproverPolicy:
         known = {f.name for f in dataclasses.fields(cls)}
         return cls(**{k: v for k, v in d.items() if k in known}).clipped()
 
     @classmethod
-    def load(cls, path: str | Path) -> "ImproverPolicy":
+    def load(cls, path: str | Path) -> ImproverPolicy:
         p = Path(path)
         if not p.exists():
             return cls()

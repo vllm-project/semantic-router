@@ -17,18 +17,18 @@ from recipe_lab.rsi.d3.trust import TrustBook
 
 __all__ = [
     "CountingBackend",
-    "RandomSpaceProposer",
     "D3Client",
     "D3Error",
+    "D3ItemProposer",
     "DecisionClient",
     "LLMDecisionClient",
-    "build_decision_client",
-    "D3ItemProposer",
-    "TrustBook",
-    "Policy",
     "NullClient",
+    "Policy",
     "RandomClient",
+    "RandomSpaceProposer",
     "ScriptedClient",
+    "TrustBook",
     "apply_policy",
+    "build_decision_client",
     "policy_from_doc",
 ]

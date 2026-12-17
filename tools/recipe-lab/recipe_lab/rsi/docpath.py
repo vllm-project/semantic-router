@@ -54,7 +54,7 @@ def parse_path(path: str) -> list[Segment]:
     return out
 
 
-def _select(container: Any, key: str, sel: "str | int | None") -> Any:
+def _select(container: Any, key: str, sel: str | int | None) -> Any:
     if not isinstance(container, dict) or key not in container:
         raise KeyError(key)
     node = container[key]

@@ -18,7 +18,7 @@ the non-inferiority margin; everything else is INCONCLUSIVE and never ships.
 from __future__ import annotations
 
 import random
-from typing import Sequence
+from collections.abc import Sequence
 
 from recipe_lab.rsi.evolve.objective import in_recovery, summarize
 from recipe_lab.rsi.evolve.stats import non_inferiority, paired_diff_ci
@@ -120,7 +120,11 @@ class StatisticalReplayEvaluator:
                 else None
             )
             result, metrics, detail = self._judge(
-                base, cand, goal, anchor, self._dsize(baseline.document, candidate.document)
+                base,
+                cand,
+                goal,
+                anchor,
+                self._dsize(baseline.document, candidate.document),
             )
             if tier == "canary":
                 self._last_baseline = summarize(base)
@@ -161,7 +165,8 @@ class StatisticalReplayEvaluator:
             lat_ci = paired_diff_ci(lat_gain, alpha=self.alpha, rng=self.rng)
             base_lat = max(float(base_sum.get("p95_ms", 0.0)), 1.0)
             gain_ok = lat_ci.lo > pen * base_lat or (
-                float(summarize(cand).get("p95_ms", 0.0)) + 1e-6 < float(base_sum.get("p95_ms", 0.0))
+                float(summarize(cand).get("p95_ms", 0.0)) + 1e-6
+                < float(base_sum.get("p95_ms", 0.0))
                 and q_ci.lo >= -goal.non_inferior_delta
             )
         else:
@@ -171,7 +176,9 @@ class StatisticalReplayEvaluator:
             } and not in_recovery(goal, base_q)
             gain_ok = (cost_ci.lo > pen * base_cost) if cost_first else (q_ci.lo > pen)
             if dsize < 0 and cost_ci.lo > -self.simplify_cost_tol * base_cost:
-                gain_ok = True  # fewer components at no meaningful cost is an improvement
+                gain_ok = (
+                    True  # fewer components at no meaningful cost is an improvement
+                )
         metrics = summarize(cand)
         metrics.update(
             {
@@ -193,7 +200,10 @@ class StatisticalReplayEvaluator:
             max_c = float(c_cfg["max_cost_per_1k"]) / 1000.0
         if max_c is not None:
             mc = float(max_c)
-            if float(base_sum["cost"]) <= mc + 1e-12 and float(metrics["cost"]) > mc + 1e-12:
+            if (
+                float(base_sum["cost"]) <= mc + 1e-12
+                and float(metrics["cost"]) > mc + 1e-12
+            ):
                 return (
                     VerdictResult.FAIL,
                     metrics,
@@ -203,7 +213,10 @@ class StatisticalReplayEvaluator:
         max_lat = l_cfg.get("max_p95_ms")
         if max_lat is not None and float(metrics.get("p95_ms", 0.0)) > 0.0:
             ml = float(max_lat)
-            if float(base_sum.get("p95_ms", 0.0)) <= ml + 1e-6 and float(metrics["p95_ms"]) > ml + 1e-6:
+            if (
+                float(base_sum.get("p95_ms", 0.0)) <= ml + 1e-6
+                and float(metrics["p95_ms"]) > ml + 1e-6
+            ):
                 return (
                     VerdictResult.FAIL,
                     metrics,

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from recipe_lab.rsi.adapters_builtin import (
     HeuristicDiagnoser,
@@ -14,7 +15,6 @@ from recipe_lab.rsi.adapters_builtin import (
     PassThroughEvaluator,
     StaticInventory,
 )
-from recipe_lab.rsi.mutate import apply_sites
 from recipe_lab.rsi.bootstrap import bootstrap_version
 from recipe_lab.rsi.graduation import GraduationState, check_graduation
 from recipe_lab.rsi.ids import new_id, utc_ts
@@ -29,10 +29,11 @@ from recipe_lab.rsi.models import (
     Version,
 )
 from recipe_lab.rsi.monitors import check_canary_monitors
+from recipe_lab.rsi.mutate import apply_sites
 from recipe_lab.rsi.registry import build_registry, collect_candidates, feasible_best
-from recipe_lab.rsi.validate import CandidateValidator
 from recipe_lab.rsi.resolve import resolve_goal
 from recipe_lab.rsi.store import FileLedger, FileVersionStore
+from recipe_lab.rsi.validate import CandidateValidator
 
 
 @dataclass
@@ -109,9 +110,18 @@ class RSIOrchestrator:
         rows = self.ledger.list(kind="graduation.state", limit=1)
         if rows:
             st = rows[-1]["payload"]
-            for k in ("shadow_days", "canary_successes", "rollback_rate_7d", "open_require_human"):
+            for k in (
+                "shadow_days",
+                "canary_successes",
+                "rollback_rate_7d",
+                "open_require_human",
+            ):
                 if k in st:
-                    setattr(self.graduation_state, k, type(getattr(self.graduation_state, k))(st[k]))
+                    setattr(
+                        self.graduation_state,
+                        k,
+                        type(getattr(self.graduation_state, k))(st[k]),
+                    )
 
     def _persist_graduation(self) -> None:
         self.ledger.append(

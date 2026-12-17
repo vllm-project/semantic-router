@@ -12,7 +12,7 @@ on the level (e-Bonferroni), or with e-BH when a false discovery rate is enough.
 from __future__ import annotations
 
 import math
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 
 class BettingTest:
@@ -21,7 +21,7 @@ class BettingTest:
     def __init__(self, tol: float, *, grid: int = 8) -> None:
         self.tol = max(0.0, float(tol))
         cap = 0.9 / (1.0 - self.tol) if self.tol < 1 else 0.9
-        self.lams = [cap * (0.5 ** k) for k in range(grid)]
+        self.lams = [cap * (0.5**k) for k in range(grid)]
         self.logs = [0.0] * grid
         self.n = 0
         self.sum = 0.0
@@ -49,7 +49,7 @@ class BettingTest:
     def se(self) -> float:
         if self.n < 2:
             return math.inf
-        var = max(self.sumsq / self.n - self.mean ** 2, 0.0) * self.n / (self.n - 1)
+        var = max(self.sumsq / self.n - self.mean**2, 0.0) * self.n / (self.n - 1)
         return math.sqrt(var / self.n)
 
     def rejects(self, alpha: float) -> bool:

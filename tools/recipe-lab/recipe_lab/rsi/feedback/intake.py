@@ -30,7 +30,13 @@ class FeedbackIntake:
                 for line in self.path.read_text(encoding="utf-8").splitlines():
                     if line.strip():
                         o = json.loads(line)
-                        self._seen.add((o["replay_id"], o.get("target_ref", ""), o.get("source", "")))
+                        self._seen.add(
+                            (
+                                o["replay_id"],
+                                o.get("target_ref", ""),
+                                o.get("source", ""),
+                            )
+                        )
         return self._seen
 
     def submit(
@@ -53,8 +59,13 @@ class FeedbackIntake:
             if key in seen:
                 return False
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            line = {"replay_id": replay_id, "target_ref": target_ref, "verdict": verdict,
-                    "source": source, **({"metadata": metadata} if metadata else {})}
+            line = {
+                "replay_id": replay_id,
+                "target_ref": target_ref,
+                "verdict": verdict,
+                "source": source,
+                **({"metadata": metadata} if metadata else {}),
+            }
             with self.path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(line) + "\n")
             seen.add(key)

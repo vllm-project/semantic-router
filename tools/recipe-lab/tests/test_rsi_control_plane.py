@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
 from recipe_lab.rsi.graduation import GraduationState, check_graduation
 from recipe_lab.rsi.models import AutonomyMode, IntentSpec
@@ -54,9 +52,7 @@ def test_resolve_and_plan(tmp_path: Path):
     orch = RSIOrchestrator(
         intent=_intent(),
         workdir=tmp_path,
-        inventory=StaticInventory(
-            ["qwen/3b", "qwen/7b", "qwen/14b", "qwen/32b"]
-        ),
+        inventory=StaticInventory(["qwen/3b", "qwen/7b", "qwen/14b", "qwen/32b"]),
     )
     plan = orch.plan()
     assert plan["resolved_goal"]["digest"].startswith("sha256:")
@@ -72,15 +68,19 @@ def test_bootstrap_and_shadow_loop(tmp_path: Path):
     orch = RSIOrchestrator(
         intent=_intent(),
         workdir=tmp_path,
-        inventory=StaticInventory(
-            ["qwen/3b", "qwen/7b", "qwen/14b", "qwen/32b"]
-        ),
+        inventory=StaticInventory(["qwen/3b", "qwen/7b", "qwen/14b", "qwen/32b"]),
         evidence=evidence,
     )
     boot = orch.ensure_bootstrap()
     assert boot["status"] == "bootstrapped"
     result = orch.run_once()
-    assert result.status in {"shadowed", "proposed", "observed", "no_feasible", "no_candidates"}
+    assert result.status in {
+        "shadowed",
+        "proposed",
+        "observed",
+        "no_feasible",
+        "no_candidates",
+    }
     assert result.findings
     assert any(f.class_name == "overprovisioned" for f in result.findings)
 

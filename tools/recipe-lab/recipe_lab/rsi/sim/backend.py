@@ -10,8 +10,8 @@ from recipe_lab.rsi.evolve.objective import summarize
 from recipe_lab.rsi.models import (
     CaseResult,
     EvidenceBundle,
-    InventorySnapshot,
     IntentSpec,
+    InventorySnapshot,
     ResolvedGoal,
 )
 from recipe_lab.rsi.sim.world import Case, SimWorld, compile_document, route

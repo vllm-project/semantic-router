@@ -20,12 +20,11 @@ from __future__ import annotations
 
 import dataclasses
 import os
-import json
-import urllib.request
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3 import CountingBackend
@@ -69,52 +68,78 @@ class LiveSettings:
     replay_path: str = ".vllm-sr/router-replay.jsonl"
     config_path: str = ".vllm-sr/rsi/active.yaml"
     reload_command: str | None = None
-    base_config: str | None = None  # the operator's router config; recipes are embedded in it
+    base_config: str | None = (
+        None  # the operator's router config; recipes are embedded in it
+    )
     router_mgmt_url: str | None = None  # set with evidence: replay_api
     outcomes_path: str | None = None  # graded verdicts joined to replay by id
-    domains: list[str] | None = None  # the router's domain labels; default: the standard set
+    domains: list[str] | None = (
+        None  # the router's domain labels; default: the standard set
+    )
     evidence: str = "replay_file"
     actuator: str = "file"
-    decision_backend: str = "auto"  # auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
+    decision_backend: str = (
+        "auto"  # auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
+    )
     decision_model: str | None = None
     decision_url: str | None = None
     d3_model: str = "vllm-sr/d3-flash"
     d3_url: str | None = None  # optional endpoint for remote d3
-    d3_local_url: str | None = None  # the real d3 served on this machine (no hosted key needed)
+    d3_local_url: str | None = (
+        None  # the real d3 served on this machine (no hosted key needed)
+    )
     d3_retrain: bool = False  # off: config search no longer uses d3 proposals
     d3_dir: str = "/mnt/scratch/ben"  # weights, checkpoints and training items
     d3_container: str = "d3-local"
     budget: int = 64
     seed: int = 0
-    prune: bool = True  # let the configuration earn its size: remove what is shown to be unneeded
+    prune: bool = (
+        True  # let the configuration earn its size: remove what is shown to be unneeded
+    )
     prune_every: int = 2
     prune_alpha: float = 0.05
     prune_cost_tol: float = 0.05
     complexity_penalty: float = 0.002
     protect: list[str] | None = None
-    live_canary: bool = False  # canary tier = real scoped canary on the router, not a replay draw
+    live_canary: bool = (
+        False  # canary tier = real scoped canary on the router, not a replay draw
+    )
     canary_min_n: int = 60
     canary_timeout_s: float = 1800.0
     canary_poll_s: float = 15.0
     mgmt_token_env: str = "VSR_MGMT_TOKEN"  # bearer for management / replay_api
-    agent_plugins: int = 1  # agent writes proposers via rsi-internal; admission still applies (0 disables)
-    agent_strict_isolation: bool = False  # True refuses agent code without bwrap/unshare
+    agent_plugins: int = (
+        1  # agent writes proposers via rsi-internal; admission still applies (0 disables)
+    )
+    agent_strict_isolation: bool = (
+        False  # True refuses agent code without bwrap/unshare
+    )
     router_url: str = "http://127.0.0.1:8899"
-    plugin_dir: str | None = None  # user-written proposer plugins, admitted automatically
-    internal_llm: bool = True  # RSI's own LLM calls go through this router (alias vllm-sr/rsi-internal)
+    plugin_dir: str | None = (
+        None  # user-written proposer plugins, admitted automatically
+    )
+    internal_llm: bool = (
+        True  # RSI's own LLM calls go through this router (alias vllm-sr/rsi-internal)
+    )
     internal_models: list[str] | None = None
-    internal_rank_min_n: int = 4  # labeled internal calls before a cheaper model may lead
-    internal_probes_per_round: int = 3  # known-answer probes each round for rank_internal
+    internal_rank_min_n: int = (
+        4  # labeled internal calls before a cheaper model may lead
+    )
+    internal_probes_per_round: int = (
+        3  # known-answer probes each round for rank_internal
+    )
     capture_answers: bool = False  # keep answer text in replay so graders can read it
     estimator: str = "legacy"  # legacy | shrink | dr: how unseen outcomes are estimated
     explore_rate: float = 0.3  # share of requests the router also runs on another model
-    explore_max_cost: float | None = None  # per-sampled-request budget for those extra runs
+    explore_max_cost: float | None = (
+        None  # per-sampled-request budget for those extra runs
+    )
     meta_every: int = 8  # rounds between meta tuning of the improver itself; 0 = off
     meta_seeds: int = 4
     meta_proposals: int = 4
 
     @classmethod
-    def from_intent(cls, intent: IntentSpec) -> "LiveSettings":
+    def from_intent(cls, intent: IntentSpec) -> LiveSettings:
         rb = dict(intent.runtime_bindings or {})
         known = {f.name for f in dataclasses.fields(cls)}
         return cls(**{k: v for k, v in rb.items() if k in known})
@@ -145,9 +170,16 @@ def _file_actuator(s: LiveSettings) -> FileActuator:
         )
 
     render = (
-        (lambda doc: render_router_config(
-            base, doc, internal_order if s.internal_llm else None, explore=s.explore_rate))
-        if base is not None else None
+        (
+            lambda doc: render_router_config(
+                base,
+                doc,
+                internal_order if s.internal_llm else None,
+                explore=s.explore_rate,
+            )
+        )
+        if base is not None
+        else None
     )
     return FileActuator(s.config_path, reload_command=s.reload_command, render=render)
 
@@ -168,9 +200,16 @@ def _mgmt_actuator(s: LiveSettings):
         )
 
     render = (
-        (lambda doc: render_router_config(
-            base, doc, internal_order if s.internal_llm else None, explore=s.explore_rate))
-        if base is not None else None
+        (
+            lambda doc: render_router_config(
+                base,
+                doc,
+                internal_order if s.internal_llm else None,
+                explore=s.explore_rate,
+            )
+        )
+        if base is not None
+        else None
     )
     token = os.environ.get(s.mgmt_token_env) or os.environ.get("VLLM_SR_API_KEY")
     return ManagementActuator(
@@ -180,9 +219,21 @@ def _mgmt_actuator(s: LiveSettings):
     )
 
 
-def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, workdir: Path, s: LiveSettings) -> None:
+def _attach_plugins(
+    orch: Any,
+    extra: dict[str, Any],
+    backend: Any,
+    space: Any,
+    workdir: Path,
+    s: LiveSettings,
+) -> None:
     """Admit user plugins, load the admitted ones, and track their gate record."""
-    from recipe_lab.rsi.extend import PluginProposer, PluginStore, admit, perturbed_scenarios
+    from recipe_lab.rsi.extend import (
+        PluginProposer,
+        PluginStore,
+        admit,
+        perturbed_scenarios,
+    )
 
     store = PluginStore(workdir / "plugins")
 
@@ -194,7 +245,9 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
         goal = resolve_goal(orch.intent, inv)
         active_v = orch.versions.get_active()
         ctx = build_context(inv, orch.intent, orch.evidence, goal, domain_labels=())
-        scen = perturbed_scenarios(active_v.document, space, ctx, random.Random(s.seed), n=6)
+        scen = perturbed_scenarios(
+            active_v.document, space, ctx, random.Random(s.seed), n=6
+        )
         use_strict = s.agent_strict_isolation if strict is None else strict
 
         def _stats(_doc: dict) -> dict:
@@ -203,16 +256,24 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
                 "never_route": list(orch.intent.redlines.never_route),
             }
 
-        return admit(src, backend, goal, scen, require_isolation=use_strict, stats=_stats)
+        return admit(
+            src, backend, goal, scen, require_isolation=use_strict, stats=_stats
+        )
 
-    if s.plugin_dir and Path(s.plugin_dir).is_dir() and orch.versions.get_active() is not None:
+    if (
+        s.plugin_dir
+        and Path(s.plugin_dir).is_dir()
+        and orch.versions.get_active() is not None
+    ):
         for f in sorted(Path(s.plugin_dir).glob("*.py")):
             src = f.read_text(encoding="utf-8")
             if not store.is_known(f.stem, src):
                 store.save(f.stem, src, bench(src).to_dict())
     active = store.active()
     for name, src in active:
-        extra[name] = PluginProposer(name, src, backend, require_isolation=name.startswith("agent_"))
+        extra[name] = PluginProposer(
+            name, src, backend, require_isolation=name.startswith("agent_")
+        )
     orch.registry.update({n: extra[n] for n, _ in active})
     for n, _ in active:
         if n not in orch.intent.long_loop.proposers:
@@ -248,11 +309,15 @@ ACTUATORS: dict[str, Callable[[LiveSettings], Any]] = {
 class ReplayInventory:
     """Models declared in the intent, cheapest first (observed cost, else cost class)."""
 
-    def __init__(self, models: list[str] | None, items: Callable[[], list[dict]]) -> None:
+    def __init__(
+        self, models: list[str] | None, items: Callable[[], list[dict]]
+    ) -> None:
         self._models, self._items = list(models or []), items
 
     def snapshot(self, intent: IntentSpec) -> InventorySnapshot:
-        declared = [m if isinstance(m, str) else str(m.get("name")) for m in intent.models]
+        declared = [
+            m if isinstance(m, str) else str(m.get("name")) for m in intent.models
+        ]
         classes = {
             str(m.get("name")): _COST_RANK.get(str(m.get("cost_class")), 2)
             for m in intent.models
@@ -269,17 +334,18 @@ class ReplayInventory:
         names.sort(key=lambda m: (m not in mean, mean.get(m, 0.0), classes.get(m, 2)))
         return InventorySnapshot(
             models=names,
-            providers=[{"name": p.name, "base_url": p.base_url} for p in intent.providers],
+            providers=[
+                {"name": p.name, "base_url": p.base_url} for p in intent.providers
+            ],
             cost_order=list(names),
         )
 
 
-
-
-
 def _proposer_names(intent: IntentSpec) -> list[str]:
     spec = (intent.raw.get("spec") if "spec" in intent.raw else intent.raw) or {}
-    given = (spec.get("long_loop") or {}).get("proposers") or list(intent.long_loop.proposers or ())
+    given = (spec.get("long_loop") or {}).get("proposers") or list(
+        intent.long_loop.proposers or ()
+    )
     names = [PROPOSER_ALIASES.get(n, n) for n in (given or list(LIVE_PROPOSERS))]
     collapsed: list[str] = []
     for n in names:
@@ -315,11 +381,17 @@ def build_orchestrator(
         from recipe_lab.rsi.live.renderer import load_base
 
         base = load_base(s.base_config) or {}
-        names = [m["name"] for m in (base.get("providers") or {}).get("models") or [] if m.get("name")]
+        names = [
+            m["name"]
+            for m in (base.get("providers") or {}).get("models") or []
+            if m.get("name")
+        ]
         if names:
             intent = dataclasses.replace(intent, models=[{"name": n} for n in names])
     if s.internal_llm and not s.internal_models:
-        s.internal_models = [m if isinstance(m, str) else str(m.get("name")) for m in intent.models]
+        s.internal_models = [
+            m if isinstance(m, str) else str(m.get("name")) for m in intent.models
+        ]
     evidence = EVIDENCE[s.evidence](s)
     from recipe_lab.rsi.live.archive import ReplayArchive
 
@@ -334,8 +406,10 @@ def build_orchestrator(
         orig = str(r.get("original_model") or r.get("requested_model") or "")
         return INTERNAL_ALIAS in orig or orig.endswith("rsi-internal")
 
-    evidence = ReplayEvidence(lambda: [r for r in archive.records() if not _is_internal(r)])
-    internal_records = lambda: [r for r in archive.records() if _is_internal(r)]  # noqa: E731
+    evidence = ReplayEvidence(
+        lambda: [r for r in archive.records() if not _is_internal(r)]
+    )
+    internal_records = lambda: [r for r in archive.records() if _is_internal(r)]
     s._internal_records = internal_records  # type: ignore[attr-defined]
     if s.outcomes_path:
         evidence = ReplayEvidence(join_outcomes(evidence.records, s.outcomes_path))
@@ -349,8 +423,13 @@ def build_orchestrator(
         return inventory.snapshot(intent).eligible(intent.redlines.never_route)
 
     backend = LiveReplayBackend(
-        items, eligible, seed=s.seed, estimator=s.estimator,
-        propensity=(s.explore_rate / max(len(eligible()) - 1, 1)) if s.explore_rate else None,
+        items,
+        eligible,
+        seed=s.seed,
+        estimator=s.estimator,
+        propensity=(
+            (s.explore_rate / max(len(eligible()) - 1, 1)) if s.explore_rate else None
+        ),
     )
     counted = CountingBackend(backend)
     space = default_space(
@@ -391,7 +470,9 @@ def build_orchestrator(
         evidence=evidence,
         diagnoser=OutcomeStatsDiagnoser(),
         evaluator=StatisticalReplayEvaluator(
-            backend, seed=s.seed, complexity_penalty=s.complexity_penalty if s.prune else 0.0
+            backend,
+            seed=s.seed,
+            complexity_penalty=s.complexity_penalty if s.prune else 0.0,
         ),
         actuator=ACTUATORS[s.actuator](s),
         registry=build_registry(extra),
@@ -412,7 +493,9 @@ def build_orchestrator(
         orch.evaluator = LiveCanaryEvaluator(
             orch.evaluator,
             ScopedCanary(
-                apply=lambda d: orch.actuator.apply(d, mode="full", traffic_percent=100),
+                apply=lambda d: orch.actuator.apply(
+                    d, mode="full", traffic_percent=100
+                ),
                 records=evidence.records,
                 tick=tick,
                 min_n=s.canary_min_n,
@@ -424,7 +507,9 @@ def build_orchestrator(
 
 
 def _adopt_existing_config(
-    orch: RSIOrchestrator, domains: list[str] | None = None, settings: LiveSettings | None = None
+    orch: RSIOrchestrator,
+    domains: list[str] | None = None,
+    settings: LiveSettings | None = None,
 ) -> None:
     """Start from the deployed recipe (or a fresh one), made to record domains."""
     if orch.versions.get_active() is not None:
@@ -445,8 +530,12 @@ def _adopt_existing_config(
         from recipe_lab.rsi.live.exploration import ensure_exploration
 
         covered = ensure_exploration(
-            covered, orch.inventory.snapshot(orch.intent).eligible(orch.intent.redlines.never_route),
-            rate=settings.explore_rate, max_cost=settings.explore_max_cost,
+            covered,
+            orch.inventory.snapshot(orch.intent).eligible(
+                orch.intent.redlines.never_route
+            ),
+            rate=settings.explore_rate,
+            max_cost=settings.explore_max_cost,
             capture=settings.capture_answers,
         )
     v.document, v.config_digest = covered, _stable_digest(covered)

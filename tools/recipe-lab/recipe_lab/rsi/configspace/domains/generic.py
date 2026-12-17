@@ -13,12 +13,36 @@ from recipe_lab.rsi.configspace.docutil import recipes
 from recipe_lab.rsi.configspace.params import Param
 
 # Paths we never auto-tune: identity / wiring / text blobs.
-_SKIP_KEYS = frozenset({
-    "name", "labels", "description", "type", "model", "provider", "endpoint",
-    "protocol", "currency", "address", "cert_file", "key_file", "apis",
-    "model_names", "recipe", "provider_model_id", "backend_refs",
-})
-_SKIP_PREFIX = ("listeners", "providers", "entrypoints", "global", "evaluation", "version", "tag")
+_SKIP_KEYS = frozenset(
+    {
+        "name",
+        "labels",
+        "description",
+        "type",
+        "model",
+        "provider",
+        "endpoint",
+        "protocol",
+        "currency",
+        "address",
+        "cert_file",
+        "key_file",
+        "apis",
+        "model_names",
+        "recipe",
+        "provider_model_id",
+        "backend_refs",
+    }
+)
+_SKIP_PREFIX = (
+    "listeners",
+    "providers",
+    "entrypoints",
+    "global",
+    "evaluation",
+    "version",
+    "tag",
+)
 
 
 def _bounds(key: str, val: float) -> tuple[float, float]:
@@ -27,7 +51,20 @@ def _bounds(key: str, val: float) -> tuple[float, float]:
         return (50.0, max(5000.0, float(val) * 4))
     if "priority" in k:
         return (0.0, 100.0)
-    if any(x in k for x in ("rate", "threshold", "gte", "gt", "lte", "lt", "weight", "coverage", "frac")):
+    if any(
+        x in k
+        for x in (
+            "rate",
+            "threshold",
+            "gte",
+            "gt",
+            "lte",
+            "lt",
+            "weight",
+            "coverage",
+            "frac",
+        )
+    ):
         return (0.0, 1.0)
     if "arity" in k or "n_" in k or k.endswith("_n"):
         return (1.0, max(16.0, float(val) * 4))

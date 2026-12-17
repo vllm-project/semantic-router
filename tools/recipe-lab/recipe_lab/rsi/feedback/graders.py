@@ -7,7 +7,8 @@ import json
 import re
 import urllib.parse
 import urllib.request
-from typing import Any, Callable, Iterable
+from collections.abc import Callable
+from typing import Any
 
 from recipe_lab.rsi.feedback.intake import FeedbackIntake
 
@@ -15,7 +16,11 @@ from recipe_lab.rsi.feedback.intake import FeedbackIntake
 class AnswerKeyGrader:
     """Exact-answer tasks: ``key(replay_record) -> expected`` and ``extract(text)``."""
 
-    def __init__(self, key: Callable[[dict[str, Any]], str | None], extract: Callable[[str], str | None]) -> None:
+    def __init__(
+        self,
+        key: Callable[[dict[str, Any]], str | None],
+        extract: Callable[[str], str | None],
+    ) -> None:
         self.key, self.extract = key, extract
 
     def grade(self, record: dict[str, Any], answer: str) -> str | None:
@@ -63,33 +68,57 @@ class PairwiseJudgeGrader:
 
     def _ask(self, task: dict[str, Any]) -> str:
         self._calls = getattr(self, "_calls", {})
-        text = self.llm.chat([
-            {"role": "system", "content": "You compare two answers to the same request. Reply with exactly one word: FIRST, SECOND or TIE."},
-            {"role": "user", "content": f"Request:\n{task['input']}\n\nFIRST answer:\n{task['first']['text']}\n\nSECOND answer:\n{task['second']['text']}\n\nWhich answer is more correct and helpful?"},
-        ], max_tokens=8)
-        self._calls[task["id"]] = (getattr(self.llm, "last_replay_id", None), getattr(self.llm, "last_model", None))
+        text = self.llm.chat(
+            [
+                {
+                    "role": "system",
+                    "content": "You compare two answers to the same request. Reply with exactly one word: FIRST, SECOND or TIE.",
+                },
+                {
+                    "role": "user",
+                    "content": f"Request:\n{task['input']}\n\nFIRST answer:\n{task['first']['text']}\n\nSECOND answer:\n{task['second']['text']}\n\nWhich answer is more correct and helpful?",
+                },
+            ],
+            max_tokens=8,
+        )
+        self._calls[task["id"]] = (
+            getattr(self.llm, "last_replay_id", None),
+            getattr(self.llm, "last_model", None),
+        )
         m = _PICK.search(text or "")
         return m.group(1).upper() if m else "TIE"
 
-    def run(self, *, seed: str = "rsi", split: str = "all:1", limit: int | None = None) -> dict[str, int]:
+    def run(
+        self, *, seed: str = "rsi", split: str = "all:1", limit: int | None = None
+    ) -> dict[str, int]:
         q = urllib.parse.urlencode({"seed": seed, "split": split})
         manifest = self._fetch(f"{self.base}?{q}")
-        tasks = self._fetch(f"{self.base}/judge-tasks?{q}&{urllib.parse.urlencode({'blinding_key': self.key})}")["tasks"]
+        tasks = self._fetch(
+            f"{self.base}/judge-tasks?{q}&{urllib.parse.urlencode({'blinding_key': self.key})}"
+        )["tasks"]
         arms: dict[str, tuple[str, str]] = {}  # arm -> (replay id, model)
         for ex in manifest.get("examples", []):
             for i, sh in enumerate(ex.get("shadows") or []):
-                arms[_opaque(self.key, "arm", ex["id"], str(i), "true")] = (ex["lineage"]["replay_id"], ex["primary"]["model"])
-                arms[_opaque(self.key, "arm", ex["id"], str(i), "false")] = (ex["lineage"]["replay_id"], sh["model"])
+                arms[_opaque(self.key, "arm", ex["id"], str(i), "true")] = (
+                    ex["lineage"]["replay_id"],
+                    ex["primary"]["model"],
+                )
+                arms[_opaque(self.key, "arm", ex["id"], str(i), "false")] = (
+                    ex["lineage"]["replay_id"],
+                    sh["model"],
+                )
         pairs: dict[str, list[str]] = {}
         if limit:
             keep = list(dict.fromkeys(t["pair"] for t in tasks))[:limit]
             tasks = [t for t in tasks if t["pair"] in set(keep)]
         for t in tasks:
             pick = self._ask(t)
-            arm = {"FIRST": t["first"]["arm"], "SECOND": t["second"]["arm"]}.get(pick, "TIE")
+            arm = {"FIRST": t["first"]["arm"], "SECOND": t["second"]["arm"]}.get(
+                pick, "TIE"
+            )
             pairs.setdefault(t["pair"], []).append((t, arm))  # type: ignore[arg-type]
         done = {"pairs": 0, "recorded": 0, "ties": 0, "disagree": 0}
-        for pair, votes in pairs.items():
+        for _pair, votes in pairs.items():
             if len(votes) != 2:
                 continue
             (t0, a0), (_, a1) = votes  # type: ignore[misc]
@@ -109,7 +138,9 @@ class PairwiseJudgeGrader:
             for arm, verdict in outcome:
                 if arm in arms:
                     rid, model = arms[arm]
-                    done["recorded"] += int(self.intake.submit(rid, model, verdict, source=self.source))
+                    done["recorded"] += int(
+                        self.intake.submit(rid, model, verdict, source=self.source)
+                    )
         return done
 
     def _label_judge_calls(self, v0: Any, v1: Any, verdict: str) -> None:

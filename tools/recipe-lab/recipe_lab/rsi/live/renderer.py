@@ -21,7 +21,11 @@ INTERNAL_ALIAS = "vllm-sr/rsi-internal"
 
 
 def rank_internal(
-    models: list[str], records: list[dict[str, Any]], *, min_n: int = 4, floor: float = 0.6
+    models: list[str],
+    records: list[dict[str, Any]],
+    *,
+    min_n: int = 4,
+    floor: float = 0.6,
 ) -> list[str]:
     """Preference order for the internal recipe, learned from its own labeled calls.
 
@@ -53,22 +57,28 @@ def internal_recipe(models: list[str], *, explore: float = 0.3) -> dict[str, Any
     preference order keeps getting labeled evidence.
     """
     models = list(models)
-    plugin: dict[str, Any] = {"type": "router_replay", "configuration": {"enabled": True}}
+    plugin: dict[str, Any] = {
+        "type": "router_replay",
+        "configuration": {"enabled": True},
+    }
     if len(models) > 1 and explore > 0:
         plugin["configuration"]["shadow"] = {
-            "models": models[1:1 + 8],
+            "models": models[1 : 1 + 8],
             "sample_rate": float(explore),
             "budget": {"max_estimated_tokens": 4000},
         }
     return {
         "name": INTERNAL_RECIPE,
-        "decisions": [{
-            "name": "default", "priority": 0,
-            # preference order, first wins; cold start is the strongest model
-            "modelRefs": [{"model": m} for m in models],
-            "algorithm": {"type": "static"},
-            "plugins": [plugin],
-        }],
+        "decisions": [
+            {
+                "name": "default",
+                "priority": 0,
+                # preference order, first wins; cold start is the strongest model
+                "modelRefs": [{"model": m} for m in models],
+                "algorithm": {"type": "static"},
+                "plugins": [plugin],
+            }
+        ],
     }
 
 
@@ -115,7 +125,11 @@ def _sanitize_live_recipe(recipe: dict[str, Any]) -> dict[str, Any]:
 
 
 def render_router_config(
-    base: dict[str, Any], document: dict[str, Any], internal_models: Any = None, *, explore: float = 0.3
+    base: dict[str, Any],
+    document: dict[str, Any],
+    internal_models: Any = None,
+    *,
+    explore: float = 0.3,
 ) -> dict[str, Any]:
     cfg = copy.deepcopy(base)
     src = (document.get("recipes") or [{}])[0]
@@ -124,18 +138,20 @@ def render_router_config(
     )
     recipe["name"] = RECIPE_NAME
     recipes = [r for r in cfg.get("recipes", []) if r.get("name") != RECIPE_NAME]
-    cfg["recipes"] = recipes + [recipe]
+    cfg["recipes"] = [*recipes, recipe]
     eps = cfg.setdefault("entrypoints", [])
     if not any(e.get("recipe") == RECIPE_NAME for e in eps):
-        eps.append({"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME, "default": True})
+        eps.append(
+            {"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME, "default": True}
+        )
     if callable(internal_models):
         internal_models = internal_models()
     elif internal_models:
         internal_models = list(reversed(internal_models))  # given cheapest first
     if internal_models:
-        cfg["recipes"] = [r for r in cfg["recipes"] if r.get("name") != INTERNAL_RECIPE] + [
-            internal_recipe(internal_models, explore=explore)
-        ]
+        cfg["recipes"] = [
+            r for r in cfg["recipes"] if r.get("name") != INTERNAL_RECIPE
+        ] + [internal_recipe(internal_models, explore=explore)]
         if not any(INTERNAL_ALIAS in (e.get("model_names") or []) for e in eps):
             eps.append({"model_names": [INTERNAL_ALIAS], "recipe": INTERNAL_RECIPE})
     return cfg

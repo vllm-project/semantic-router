@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
 
 from recipe_lab.rsi.live.records_universe import build_records_universe
 from recipe_lab.rsi.models import CaseResult
@@ -35,7 +36,12 @@ class LiveReplayBackend:
         propensity: float | None = None,
     ) -> None:
         self._items, self._models = items, models
-        self.min_obs, self.min_cases, self.seed, self.sample = min_obs, min_cases, seed, sample
+        self.min_obs, self.min_cases, self.seed, self.sample = (
+            min_obs,
+            min_cases,
+            seed,
+            sample,
+        )
         self.estimator, self.propensity = estimator, propensity
         self.refresh = refresh  # seconds a snapshot of the records stays in use
         self._read_at = 0.0
@@ -58,18 +64,30 @@ class LiveReplayBackend:
                 f"{len(ids)} replayed cases, need at least {self.min_cases}"
             )
         uni = build_records_universe(
-            items, models, min_obs=self.min_obs, seed=self.seed,
-            estimator=self.estimator, propensity=self.propensity,
+            items,
+            models,
+            min_obs=self.min_obs,
+            seed=self.seed,
+            estimator=self.estimator,
+            propensity=self.propensity,
         )
-        size = {s: max(10, min(self.sample, int((uni.fold == f).sum())))
-                for s, f in (("calib", 1), ("dev", 2), ("live", 3))}
+        size = {
+            s: max(10, min(self.sample, int((uni.fold == f).sum())))
+            for s, f in (("calib", 1), ("dev", 2), ("live", 3))
+        }
         self._inner = RouterBenchBackend(
-            uni, seed=self.seed, n_calib=size["calib"], n_dev=size["dev"], n_live=size["live"]
+            uni,
+            seed=self.seed,
+            n_calib=size["calib"],
+            n_dev=size["dev"],
+            n_live=size["live"],
         )
         self._sig, self._version, self.n_cases = sig, self._version + 1, len(ids)
         return self._inner
 
-    def run(self, document: dict[str, Any], split: str, *, epoch: int = 0) -> list[CaseResult]:
+    def run(
+        self, document: dict[str, Any], split: str, *, epoch: int = 0
+    ) -> list[CaseResult]:
         return self._sync().run(document, split, epoch=epoch)
 
     def models(self) -> list[str]:

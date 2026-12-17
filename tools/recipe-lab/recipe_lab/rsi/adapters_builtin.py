@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from recipe_lab.rsi.curriculum import recommend_proposer, score_finding
 from recipe_lab.rsi.ids import new_id
@@ -22,11 +23,11 @@ from recipe_lab.rsi.mutate import apply_sites
 
 # Re-export for callers that historically imported apply_sites here.
 __all__ = [
-    "StaticInventory",
-    "MemoryEvidence",
     "HeuristicDiagnoser",
     "MemoryActuator",
+    "MemoryEvidence",
     "PassThroughEvaluator",
+    "StaticInventory",
     "apply_sites",
     "redact_forbidden_models",
 ]

@@ -1,9 +1,9 @@
-"""Policy complexity curriculum (stages A–E)."""
+"""Policy complexity curriculum (stages A-E)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 from recipe_lab.rsi.models import Finding
 

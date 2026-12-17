@@ -11,9 +11,9 @@ from __future__ import annotations
 import glob
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 
@@ -143,7 +143,9 @@ def load_llmrouterbench(
         rows: dict[str, dict[str, dict]] = {}
         for m in models:
             for fp in sorted(glob.glob(str(path / ds / "*" / m / "*.json"))):
-                for r in json.load(open(fp))["records"]:
+                with open(fp) as fh:
+                    records = json.load(fh)["records"]
+                for r in records:
                     key = str(r.get("origin_query") or r.get("prompt"))
                     rows.setdefault(key, {}).setdefault(m, r)
         full = {k: v for k, v in rows.items() if len(v) == len(models)}
@@ -169,9 +171,7 @@ def load_llmrouterbench(
 
 
 def _finish(cache, models, correct, cost, groups, texts, seed) -> Universe:
-    dom = np.array(
-        [DOMAINS.index(domain_of_item(g, t)) for g, t in zip(groups, texts)]
-    )
+    dom = np.array([DOMAINS.index(domain_of_item(g, t)) for g, t in zip(groups, texts)])
     c = np.asarray(correct, dtype=np.float32)
     k = np.asarray(cost, dtype=np.float64)
     uni = build_universe(models, c, k, dom, texts, seed=seed)
@@ -221,9 +221,7 @@ def derive_world(uni: Universe) -> World:
     # degrade: two cost-efficient mid models lose quality
     ok = q >= 0.5 * q[order[0]]
     eff = [
-        j
-        for j in np.argsort(-(q / (c + 1e-9)))
-        if uni.models[j] != strongest and ok[j]
+        j for j in np.argsort(-(q / (c + 1e-9))) if uni.models[j] != strongest and ok[j]
     ]
     rest = [j for j in order if uni.models[j] != strongest and j not in eff]
     eff = (eff + rest)[:2]
@@ -282,7 +280,9 @@ def get_dataset(name: str, root: str | Path | None = None) -> DatasetSpec:
         p = base / "LLMRouterBench" / "bench-release"
         return DatasetSpec(
             name,
-            lambda seed: load_llmrouterbench(p, seed=seed, cache_dir=base / "_rsi_cache"),
+            lambda seed: load_llmrouterbench(
+                p, seed=seed, cache_dir=base / "_rsi_cache"
+            ),
             derive_world,
         )
     raise ValueError(f"unknown dataset {name!r}")

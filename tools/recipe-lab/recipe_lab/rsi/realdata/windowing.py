@@ -102,8 +102,8 @@ class AdaptiveWindowController:
         live = min(self.size, max(0, int(remaining_live)))
         if live < self.min_size and remaining_live > 0:
             live = int(remaining_live)
-        calib = max(self.min_size, int(round(live * self.calib_ratio)))
-        dev = max(self.min_size, int(round(live * self.dev_ratio)))
+        calib = max(self.min_size, round(live * self.calib_ratio))
+        dev = max(self.min_size, round(live * self.dev_ratio))
         return WindowDecision(
             live=live,
             calib=calib,
@@ -134,7 +134,9 @@ class AdaptiveWindowController:
                 # Keep the just-observed point so detection is continuous.
                 self.ph.update(err)
             reason = "recover_shrink" if recovering else "ph_drift_shrink"
-        elif self.last_quality is not None and quality + 1e-9 < self.last_quality - 0.02:
+        elif (
+            self.last_quality is not None and quality + 1e-9 < self.last_quality - 0.02
+        ):
             self.size = self._clip(int(self.size * self.shrink))
             self.stable = 0
             reason = "quality_drop_shrink"

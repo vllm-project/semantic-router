@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 
 def join_outcomes(
@@ -26,7 +27,8 @@ def join_outcomes(
                 if line.strip():
                     o = json.loads(line)
                     by_id[str(o.get("replay_id"))].append(
-                        {k: v for k, v in o.items() if k != "replay_id"} | {"target": o.get("target", "model")}
+                        {k: v for k, v in o.items() if k != "replay_id"}
+                        | {"target": o.get("target", "model")}
                     )
         out = []
         for rec in records():

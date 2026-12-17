@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import Any
 
 from recipe_lab.rsi.d3.local import to_package_question
 from recipe_lab.rsi.d3.proposer import D3ItemProposer
@@ -23,11 +24,21 @@ def questions_from_meta(meta: Mapping[str, Any]) -> dict[str, Any]:
     p = meta.get("pick")
     if p:
         rows = [tuple(r) for r in p["rows"]]
-        out["pick"] = D3ItemProposer._pick_q(None, p["dom"], rows, (p["best"], p["best_q"], p["best_c"]), p["floor"])
+        out["pick"] = D3ItemProposer._pick_q(
+            None, p["dom"], rows, (p["best"], p["best_q"], p["best_c"]), p["floor"]
+        )
     c = meta.get("casc")
     if c:
         rows = [tuple(r) for r in c["rows"]]
-        qs = D3ItemProposer._casc_qs(None, c["dom"], c["m1"], c["q1"], c["c1"], rows, (c["best"], c["best_q"], c["best_c"]))
+        qs = D3ItemProposer._casc_qs(
+            None,
+            c["dom"],
+            c["m1"],
+            c["q1"],
+            c["c1"],
+            rows,
+            (c["best"], c["best_q"], c["best_c"]),
+        )
         for k in ("casc", "gate", "fb"):
             if k in meta and k in qs:
                 out[k] = qs[k]
@@ -47,7 +58,9 @@ def label_key(question: Mapping[str, Any], label: str) -> str | None:
     return str(label) if str(label) in keys else None
 
 
-def items_from_records(records: Iterable[Mapping[str, Any]], *, group: str = "") -> Iterator[dict[str, Any]]:
+def items_from_records(
+    records: Iterable[Mapping[str, Any]], *, group: str = ""
+) -> Iterator[dict[str, Any]]:
     for rec in records:
         labels = rec.get("labels") or {}
         qs = rec.get("questions") or questions_from_meta(rec.get("meta") or {})
@@ -73,10 +86,16 @@ def items_from_records(records: Iterable[Mapping[str, Any]], *, group: str = "")
 
 
 def is_holdout(item_id_: str, frac: float = 0.2) -> bool:
-    return int(hashlib.sha256(("holdout" + item_id_).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF < frac
+    return (
+        int(hashlib.sha256(("holdout" + item_id_).encode()).hexdigest()[:8], 16)
+        / 0xFFFFFFFF
+        < frac
+    )
 
 
-def split(items: Sequence[Mapping[str, Any]], frac: float = 0.2) -> tuple[list[dict], list[dict]]:
+def split(
+    items: Sequence[Mapping[str, Any]], frac: float = 0.2
+) -> tuple[list[dict], list[dict]]:
     tr, ho, seen = [], [], set()
     for it in items:
         if it["id"] in seen:
@@ -113,4 +132,8 @@ class ItemStore:
         return n
 
     def all(self) -> list[dict]:
-        return [json.loads(l) for l in self.path.read_text().splitlines() if l.strip()] if self.path.exists() else []
+        return (
+            [json.loads(l) for l in self.path.read_text().splitlines() if l.strip()]
+            if self.path.exists()
+            else []
+        )

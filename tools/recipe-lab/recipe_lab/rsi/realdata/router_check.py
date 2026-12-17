@@ -93,6 +93,7 @@ def validate_in_docker(
             capture_output=True,
             text=True,
             timeout=180,
+            check=False,
         )
     out = proc.stdout.strip().splitlines()
     try:

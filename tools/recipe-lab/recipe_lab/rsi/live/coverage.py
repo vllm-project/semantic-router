@@ -9,12 +9,24 @@ decision behind a domain rule. Behavior is unchanged; the domain is recorded.
 from __future__ import annotations
 
 import copy
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 DEFAULT_DOMAINS = (
-    "math", "physics", "chemistry", "law", "engineering", "other", "economics",
-    "health", "psychology", "business", "biology", "philosophy",
-    "computer science", "history",
+    "math",
+    "physics",
+    "chemistry",
+    "law",
+    "engineering",
+    "other",
+    "economics",
+    "health",
+    "psychology",
+    "business",
+    "biology",
+    "philosophy",
+    "computer science",
+    "history",
 )
 
 
@@ -30,7 +42,9 @@ def _domain_of(rules: Any) -> str | None:
     return None
 
 
-def cover_domains(doc: dict[str, Any], labels: Iterable[str] = DEFAULT_DOMAINS) -> dict[str, Any]:
+def cover_domains(
+    doc: dict[str, Any], labels: Iterable[str] = DEFAULT_DOMAINS
+) -> dict[str, Any]:
     out = copy.deepcopy(doc)
     recs = out.get("recipes") or []
     if not recs:
@@ -45,13 +59,13 @@ def cover_domains(doc: dict[str, Any], labels: Iterable[str] = DEFAULT_DOMAINS) 
     for dom in labels:
         if dom in covered:
             continue
-        nd = copy.deepcopy(default)
-        nd.update(
+        new_dec = copy.deepcopy(default)
+        new_dec.update(
             name=dom,
             priority=10,
             rules={"operator": "AND", "conditions": [{"type": "domain", "name": dom}]},
         )
-        new.append(nd)
+        new.append(new_dec)
     rec["decisions"] = new + decs
     sig = rec.setdefault("signals", {})
     have = {s.get("name") for s in sig.get("domains") or [] if isinstance(s, dict)}

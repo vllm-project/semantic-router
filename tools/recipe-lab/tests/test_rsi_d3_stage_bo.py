@@ -59,7 +59,9 @@ def _synthetic_universe(n_per_domain: int = 120) -> Universe:
         for m in range(len(models)):
             correct[mask, m] = (rng.random(cnt) < q_table[d][m]).astype(np.float32)
             cost[mask, m] = c_table[m]
-            latency_ms[mask, m] = l_table[m] + rng.normal(0.0, 30.0, size=cnt).clip(-50.0, 120.0)
+            latency_ms[mask, m] = l_table[m] + rng.normal(0.0, 30.0, size=cnt).clip(
+                -50.0, 120.0
+            )
     p_domain = np.full((n, len(domains)), 0.05, dtype=np.float32)
     p_domain[np.arange(n), dom_idx] = 0.90
     p_complexity = np.full((n, 3), 1.0 / 3.0, dtype=np.float32)
@@ -142,7 +144,10 @@ def test_render_router_config_sanitizes_escalate_and_selection():
                     {
                         "name": "d_esc_two",
                         "priority": 100,
-                        "modelRefs": [{"model": "fast_cheap"}, {"model": "slow_strong"}],
+                        "modelRefs": [
+                            {"model": "fast_cheap"},
+                            {"model": "slow_strong"},
+                        ],
                         "algorithm": {
                             "type": "escalate",
                             "escalate": {
@@ -194,7 +199,9 @@ def test_live_factory_wires_d3_stage_bo(tmp_path: Path):
             "agent_plugins": 0,
         },
     )
-    orch = build_orchestrator(intent, tmp_path / "work", settings=LiveSettings.from_intent(intent))
+    orch = build_orchestrator(
+        intent, tmp_path / "work", settings=LiveSettings.from_intent(intent)
+    )
     assert "d3_stage_bo" in orch.registry
 
 
@@ -210,7 +217,9 @@ def test_d3_stage_bo_proposer_runs_all_presets_offline(monkeypatch):
         d["algorithm"] = {"type": "static"}
     inv = RouterBenchInventory(backend).snapshot(IntentSpec.from_preset("balanced"))
     evidence = RouterBenchEvidence(backend, lambda: base_doc)
-    space = default_space(capabilities=getattr(backend, "capabilities", ("single_turn",)))
+    space = default_space(
+        capabilities=getattr(backend, "capabilities", ("single_turn",))
+    )
     active = Version(
         id="v0",
         parent_id=None,
@@ -264,12 +273,25 @@ def test_llm_decision_client_reuses_router_llm_and_caches(tmp_path: Path):
         )
         return ({"choices": [{"message": {"content": reply}}]}, {})
 
-    llm = RouterLLM(base_url="http://127.0.0.1:8899", model="qwen-decision", transport=fake_transport)
+    llm = RouterLLM(
+        base_url="http://127.0.0.1:8899",
+        model="qwen-decision",
+        transport=fake_transport,
+    )
     client = LLMDecisionClient(llm, cache_dir=tmp_path / "cache")
     questions = {
-        "action": {"type": "choice", "choices": [{"key": "keep_static"}, {"key": "cascade"}]},
-        "pick": {"type": "choice", "choices": [{"key": "fast_cheap"}, {"key": "mid_bal"}]},
-        "strong": {"type": "choice", "choices": [{"key": "mid_bal"}, {"key": "slow_strong"}]},
+        "action": {
+            "type": "choice",
+            "choices": [{"key": "keep_static"}, {"key": "cascade"}],
+        },
+        "pick": {
+            "type": "choice",
+            "choices": [{"key": "fast_cheap"}, {"key": "mid_bal"}],
+        },
+        "strong": {
+            "type": "choice",
+            "choices": [{"key": "mid_bal"}, {"key": "slow_strong"}],
+        },
         "gate": {"type": "choice", "choices": [{"key": "0.65"}, {"key": "0.72"}]},
         "invalid": {"type": "choice", "choices": [{"key": "a"}, {"key": "b"}]},
     }
@@ -290,12 +312,24 @@ def test_llm_decision_client_reuses_router_llm_and_caches(tmp_path: Path):
 
 def test_build_decision_client_dispatches_all_backends():
     assert isinstance(build_decision_client("hosted_d3", api_key="k"), D3Client)
-    assert isinstance(build_decision_client("local_d3", local_url="http://127.0.0.1:8765/v1/systemone"), LocalD3Client)
-    assert isinstance(build_decision_client("auto", local_url="http://127.0.0.1:8765/v1/systemone"), LocalD3Client)
-    c_llm = build_decision_client("router_llm", model="qwen-72b", router_url="http://127.0.0.1:8899")
+    assert isinstance(
+        build_decision_client(
+            "local_d3", local_url="http://127.0.0.1:8765/v1/systemone"
+        ),
+        LocalD3Client,
+    )
+    assert isinstance(
+        build_decision_client("auto", local_url="http://127.0.0.1:8765/v1/systemone"),
+        LocalD3Client,
+    )
+    c_llm = build_decision_client(
+        "router_llm", model="qwen-72b", router_url="http://127.0.0.1:8899"
+    )
     assert isinstance(c_llm, LLMDecisionClient)
     assert c_llm.model == "qwen-72b"
-    c_oai = build_decision_client("openai_chat", model="gpt-4o-mini", url="https://api.example.com/v1/")
+    c_oai = build_decision_client(
+        "openai_chat", model="gpt-4o-mini", url="https://api.example.com/v1/"
+    )
     assert isinstance(c_oai, LLMDecisionClient)
     assert c_oai.llm.url == "https://api.example.com/v1/chat/completions"
     assert isinstance(build_decision_client("none"), NullClient)
@@ -321,11 +355,15 @@ def test_d3_stage_bo_accepts_swapped_llm_decision_client(tmp_path: Path):
     for d in base_doc["recipes"][0]["decisions"]:
         d["modelRefs"] = [{"model": "slow_strong"}]
         d["algorithm"] = {"type": "static"}
-    intent = IntentSpec.from_preset("balanced", models=list(uni.models), min_quality=0.65)
+    intent = IntentSpec.from_preset(
+        "balanced", models=list(uni.models), min_quality=0.65
+    )
     inv = RouterBenchInventory(backend).snapshot(intent)
     goal = resolve_goal(intent, inv)
     evidence = RouterBenchEvidence(backend, lambda: base_doc)
-    space = default_space(capabilities=getattr(backend, "capabilities", ("single_turn",)))
+    space = default_space(
+        capabilities=getattr(backend, "capabilities", ("single_turn",))
+    )
     active = Version(
         id="v0",
         parent_id=None,
@@ -373,7 +411,9 @@ def test_live_factory_configures_router_llm_decision_backend(tmp_path: Path):
             "decision_model": "qwen-2.5-72b",
         },
     )
-    orch = build_orchestrator(intent, tmp_path / "work", settings=LiveSettings.from_intent(intent))
+    orch = build_orchestrator(
+        intent, tmp_path / "work", settings=LiveSettings.from_intent(intent)
+    )
     prop = orch.registry["d3_stage_bo"]
     assert isinstance(prop.client, LLMDecisionClient)
     assert prop.client.model == "qwen-2.5-72b"

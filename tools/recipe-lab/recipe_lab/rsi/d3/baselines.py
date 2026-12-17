@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import random
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from recipe_lab.rsi.evolve.candidates import build_candidate
 from recipe_lab.rsi.evolve.objective import make_objective, summarize

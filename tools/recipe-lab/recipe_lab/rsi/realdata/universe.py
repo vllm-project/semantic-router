@@ -8,10 +8,9 @@ fit on the TRAIN fold only. Streams and the frozen test come from other folds.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
-
-import os
 
 import numpy as np
 
@@ -82,18 +81,17 @@ def load_routerbench(
             z = np.load(cache, allow_pickle=True)
         except Exception:  # a partial file from an interrupted writer: rebuild
             z = None
-    if z is not None:
-        if "cost" in z.files:
-            return Universe(
-                [str(m) for m in z["models"]],
-                z["correct"],
-                z["cost"],
-                z["domain"],
-                z["p_domain"],
-                z["p_complexity"],
-                z["p_success"],
-                z["fold"],
-            )
+    if z is not None and "cost" in z.files:
+        return Universe(
+            [str(m) for m in z["models"]],
+            z["correct"],
+            z["cost"],
+            z["domain"],
+            z["p_domain"],
+            z["p_complexity"],
+            z["p_success"],
+            z["fold"],
+        )
     df = pd.read_pickle(path)
     models = [c for c in df.columns if f"{c}|total_cost" in df.columns]
     correct = df[models].to_numpy(dtype=np.float32)
@@ -102,7 +100,9 @@ def load_routerbench(
     fold = _folds(len(df), seed)
     texts = [str(p) for p in df["prompt"]]
     p_dom, p_cx, p_ok = _fit_signals(texts, dom, correct, fold, seed)
-    tmp = cache.with_name(f"{cache.stem}.{os.getpid()}.tmp.npz")  # atomic: parallel workers share the cache
+    tmp = cache.with_name(
+        f"{cache.stem}.{os.getpid()}.tmp.npz"
+    )  # atomic: parallel workers share the cache
     np.savez_compressed(
         tmp,
         models=np.array(models),

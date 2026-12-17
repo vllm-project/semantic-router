@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Mapping, MutableMapping, Sequence
+from typing import Any
 
 API_VERSION = "rsi/v1alpha1"
 
@@ -46,7 +47,7 @@ class Redlines:
     persist_raw_request_text: bool = False
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any] | None) -> "Redlines":
+    def from_mapping(cls, data: Mapping[str, Any] | None) -> Redlines:
         data = data or {}
         policy = data.get("data_policy") or {}
         return cls(
@@ -66,7 +67,7 @@ class GraduationRequirements:
     max_rollback_rate_7d: float = 0.2
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any] | None) -> "GraduationRequirements":
+    def from_mapping(cls, data: Mapping[str, Any] | None) -> GraduationRequirements:
         data = data or {}
         return cls(
             require_shadow_days=int(data.get("require_shadow_days", 3)),
@@ -82,7 +83,7 @@ class ScheduleConfig:
     max_promotions_per_day: int = 4
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any] | None) -> "ScheduleConfig":
+    def from_mapping(cls, data: Mapping[str, Any] | None) -> ScheduleConfig:
         data = data or {}
         return cls(
             diagnose_every=str(data.get("diagnose_every", "1h")),
@@ -101,7 +102,7 @@ class ShortLoopConfig:
     seed_import_mode: str = "approved_async"
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any] | None) -> "ShortLoopConfig":
+    def from_mapping(cls, data: Mapping[str, Any] | None) -> ShortLoopConfig:
         data = data or {}
         experience = data.get("experience") or {}
         decay = experience.get("decay") or {}
@@ -119,9 +120,7 @@ class ShortLoopConfig:
 @dataclass
 class LongLoopConfig:
     enabled: bool = True
-    proposers: list[str] = field(
-        default_factory=lambda: ["d3_stage_bo"]
-    )
+    proposers: list[str] = field(default_factory=lambda: ["d3_stage_bo"])
     max_candidates_per_round: int = 32
     topology_enabled: bool = True
     # Bounded numeric parameters the long loop may tune on every decision:
@@ -129,7 +128,7 @@ class LongLoopConfig:
     tunables: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any] | None) -> "LongLoopConfig":
+    def from_mapping(cls, data: Mapping[str, Any] | None) -> LongLoopConfig:
         data = data or {}
         proposers = list(data.get("proposers") or ["d3_stage_bo"])
         return cls(
@@ -149,7 +148,7 @@ class ProviderRef:
     discovery: str = "openai_models"
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any]) -> "ProviderRef":
+    def from_mapping(cls, data: Mapping[str, Any]) -> ProviderRef:
         return cls(
             name=str(data["name"]),
             base_url=str(data["base_url"]),
@@ -178,7 +177,7 @@ class IntentSpec:
     raw: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any]) -> "IntentSpec":
+    def from_mapping(cls, data: Mapping[str, Any]) -> IntentSpec:
         spec = data.get("spec") if "spec" in data else data
         meta = data.get("metadata") or {}
         inventory = spec.get("inventory") or {}
@@ -222,7 +221,7 @@ class IntentSpec:
         proposers: list[str] | None = None,
         autonomy_mode: str = "auto",
         runtime_bindings: Mapping[str, Any] | None = None,
-    ) -> "IntentSpec":
+    ) -> IntentSpec:
         """Minimal preset builder: pick one profile and optional hard caps."""
         alias = {
             "省钱优先": "cost_saver",

@@ -9,7 +9,8 @@ Supported subset (everything else is treated as non-matching / static):
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 
@@ -143,7 +144,9 @@ class Router:
             if not hit.any():
                 continue
             sel = np.flatnonzero(hit)
-            self._serve(d, rows[sel], sel, served, spend, lat, cost_mat, lat_mat, fallback)
+            self._serve(
+                d, rows[sel], sel, served, spend, lat, cost_mat, lat_mat, fallback
+            )
             left[sel] = False
             dec[sel] = di
         if left.any():
@@ -154,7 +157,9 @@ class Router:
                 lat[sel] = lat_mat[rows[sel], fallback]
         return served, spend, dec, lat
 
-    def _serve(self, d, rows, sel, served, spend, lat, cost_mat, lat_mat, fallback) -> None:
+    def _serve(
+        self, d, rows, sel, served, spend, lat, cost_mat, lat_mat, fallback
+    ) -> None:
         cands = self._candidates(d) or [fallback]
         algo = d.get("algorithm") or {}
         kind = str(algo.get("type") or "static")
@@ -194,7 +199,9 @@ class Router:
         if lat_mat is not None:
             lat[sel] = lat_mat[rows, j]
 
-    def _escalate(self, cfg, cands, dom, rows, sel, served, spend, lat, cost_mat, lat_mat) -> None:
+    def _escalate(
+        self, cfg, cands, dom, rows, sel, served, spend, lat, cost_mat, lat_mat
+    ) -> None:
         if str(cfg.get("order", "cost")) == "cost":
             cands = sorted(cands, key=lambda j: self._prior(dom, j)[1])
         acc = cfg.get("accept") or {}

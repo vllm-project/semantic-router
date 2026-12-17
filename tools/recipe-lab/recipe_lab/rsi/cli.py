@@ -51,8 +51,12 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
     from recipe_lab.rsi.live.factory import LiveSettings
 
     st = LiveSettings.from_intent(orch.intent)
-    args._meta = {"every": st.meta_every, "seeds": st.meta_seeds,
-                  "proposals": st.meta_proposals, "dir": Path(args.workdir)}
+    args._meta = {
+        "every": st.meta_every,
+        "seeds": st.meta_seeds,
+        "proposals": st.meta_proposals,
+        "dir": Path(args.workdir),
+    }
     rounds = itertools.count() if args.forever else range(args.rounds)
     for i in rounds:
         try:
@@ -66,8 +70,17 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
             from recipe_lab.rsi.live.meta import meta_tune
 
             try:
-                _print({"meta": meta_tune(orch, meta["dir"], seeds=meta["seeds"],
-                                          proposals=meta["proposals"], round_id=i)})
+                _print(
+                    {
+                        "meta": meta_tune(
+                            orch,
+                            meta["dir"],
+                            seeds=meta["seeds"],
+                            proposals=meta["proposals"],
+                            round_id=i,
+                        )
+                    }
+                )
             except NotEnoughReplay as e:
                 _print({"meta": {"status": "waiting_for_replay", "detail": str(e)}})
         if args.every and (args.forever or i + 1 < args.rounds):
@@ -153,8 +166,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="served: evidence holds only the answering model plus exploration",
     )
     sp.add_argument("--explore", type=float, default=0.1)
-    sp.add_argument("--history", type=int, default=3, help="windows of replay to learn from")
-    sp.add_argument("--budget", type=int, default=0, help="calib evals per proposer call")
+    sp.add_argument(
+        "--history", type=int, default=3, help="windows of replay to learn from"
+    )
+    sp.add_argument(
+        "--budget", type=int, default=0, help="calib evals per proposer call"
+    )
     sp.add_argument("--d3-cache", default=None, help="disk cache for d3 answers")
     sp.add_argument("--seeds", type=int, default=5)
     sp.add_argument("--rounds", type=int, default=12)
@@ -168,13 +185,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--out", default=None)
 
-    sp = sub.add_parser("feedback", help="record a result signal, or judge shadow answers pairwise")
+    sp = sub.add_parser(
+        "feedback", help="record a result signal, or judge shadow answers pairwise"
+    )
     fb = sp.add_subparsers(dest="fb_cmd", required=True)
     f1 = fb.add_parser("submit")
     f1.add_argument("--outcomes", required=True)
     f1.add_argument("--replay-id", required=True)
     f1.add_argument("--model", required=True)
-    f1.add_argument("--verdict", required=True, choices=["good_fit", "overprovisioned", "underpowered", "failed"])
+    f1.add_argument(
+        "--verdict",
+        required=True,
+        choices=["good_fit", "overprovisioned", "underpowered", "failed"],
+    )
     f1.add_argument("--source", default="user")
     f2 = fb.add_parser("judge")
     f2.add_argument("--outcomes", required=True)
@@ -198,7 +221,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", "hosted_d3", "local_d3", "router_llm", "openai_chat", "none"),
         help="Decision model backend for d3_stage_bo semantic layer",
     )
-    sp.add_argument("--decision-model", default=None, help="Model name/alias for the decision backend")
+    sp.add_argument(
+        "--decision-model",
+        default=None,
+        help="Model name/alias for the decision backend",
+    )
     sp.add_argument("--min-quality", type=float, default=None)
     sp.add_argument("--max-cost-per-1k", type=float, default=None)
     sp.add_argument("--max-p95-ms", type=float, default=None)
@@ -232,7 +259,11 @@ def main(argv: list[str] | None = None) -> int:
                 "live_canary": True,
                 "explore_rate": 0.3,
                 "decision_backend": args.decision_backend,
-                **({"decision_model": args.decision_model} if args.decision_model else {}),
+                **(
+                    {"decision_model": args.decision_model}
+                    if args.decision_model
+                    else {}
+                ),
             },
         )
         doc = intent.to_dict()
@@ -248,19 +279,41 @@ def main(argv: list[str] | None = None) -> int:
         out.write_text(
             yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8"
         )
-        _print({"status": "ok", "path": str(out), "profile": intent.profile, "proposer": args.proposer})
+        _print(
+            {
+                "status": "ok",
+                "path": str(out),
+                "profile": intent.profile,
+                "proposer": args.proposer,
+            }
+        )
         return 0
 
     if args.cmd == "feedback":
-        from recipe_lab.rsi.feedback import FeedbackIntake, PairwiseJudgeGrader, RouterLLM
+        from recipe_lab.rsi.feedback import (
+            FeedbackIntake,
+            PairwiseJudgeGrader,
+            RouterLLM,
+        )
 
         intake = FeedbackIntake(args.outcomes)
         if args.fb_cmd == "submit":
-            _print({"recorded": intake.submit(args.replay_id, args.model, args.verdict, source=args.source)})
+            _print(
+                {
+                    "recorded": intake.submit(
+                        args.replay_id, args.model, args.verdict, source=args.source
+                    )
+                }
+            )
         else:
-            _print(PairwiseJudgeGrader(
-                args.mgmt_url, RouterLLM(args.router_url), intake, blinding_key=args.blinding_key
-            ).run(limit=args.limit))
+            _print(
+                PairwiseJudgeGrader(
+                    args.mgmt_url,
+                    RouterLLM(args.router_url),
+                    intake,
+                    blinding_key=args.blinding_key,
+                ).run(limit=args.limit)
+            )
         return 0
 
     if args.cmd == "sim":

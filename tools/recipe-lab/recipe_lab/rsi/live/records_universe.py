@@ -13,7 +13,8 @@ loop needs exploration traffic before it may use a new model.
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Iterable, Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -55,7 +56,8 @@ def build_records_universe(
         if "model" not in it or "correct" not in it:
             continue
         c = by_case.setdefault(
-            str(it["case_id"]), {"domain": str(it.get("domain") or "unknown"), "obs": {}}
+            str(it["case_id"]),
+            {"domain": str(it.get("domain") or "unknown"), "obs": {}},
         )
         if it.get("domain"):
             c["domain"] = str(it["domain"])
@@ -138,4 +140,6 @@ def build_records_universe(
                     correct[k, j] = r
                 cost[k, j] = cost_of(d, mod)
     p_cx = np.full((n, 3), 1.0 / 3.0, dtype=np.float32)
-    return Universe(names, correct, cost, dom_idx, p_dom, p_cx, p_ok, fold, domains=doms)
+    return Universe(
+        names, correct, cost, dom_idx, p_dom, p_cx, p_ok, fold, domains=doms
+    )

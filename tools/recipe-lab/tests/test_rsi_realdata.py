@@ -9,13 +9,13 @@ import pytest
 np = pytest.importorskip("numpy")
 
 from recipe_lab.rsi.configspace import default_space
-from recipe_lab.rsi.evolve.objective import summarize
 from recipe_lab.rsi.d3.client import NullClient
 from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
+from recipe_lab.rsi.evolve.objective import summarize
 from recipe_lab.rsi.models import (
     AutonomyMode,
-    InventorySnapshot,
     IntentSpec,
+    InventorySnapshot,
     ResolvedGoal,
     Version,
 )

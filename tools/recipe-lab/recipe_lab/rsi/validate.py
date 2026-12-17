@@ -104,9 +104,7 @@ def real_schema_errors(doc: dict[str, Any]) -> list[str]:
         group = _RULE_TYPE_TO_SIGNAL.get(t, t)
         names = named_by_group.get(group) or named_by_group.get(t) or set()
         known = (
-            t in _RULE_TYPE_TO_SIGNAL
-            or group in named_by_group
-            or t in named_by_group
+            t in _RULE_TYPE_TO_SIGNAL or group in named_by_group or t in named_by_group
         )
         if not known:
             errs.append(f"{where}: unsupported condition type {t!r}")

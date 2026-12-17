@@ -13,10 +13,12 @@ only once the local judge has earned it on held-out records.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 from scipy.optimize import minimize
@@ -33,7 +35,11 @@ def _lc(c: float, ref: float) -> float:
 def option_features(meta: Mapping[str, Any]) -> tuple[list[str], np.ndarray]:
     """Option keys and a feature matrix (options x features) for one question."""
     kind = meta["kind"]
-    floor, now_q, share = float(meta["floor"]), float(meta["now_q"]), float(meta["share"])
+    floor, now_q, share = (
+        float(meta["floor"]),
+        float(meta["now_q"]),
+        float(meta["share"]),
+    )
     below = 1.0 if now_q < floor else 0.0
     bq, bc = float(meta["best_q"]), float(meta["best_c"])
     if kind in ("pick", "fb"):
@@ -43,13 +49,21 @@ def option_features(meta: Mapping[str, Any]) -> tuple[list[str], np.ndarray]:
         for i, (m, q, c) in enumerate(rows):
             lc = _lc(c, cmin)
             f = [
-                q, bq - q, q - floor, lc, _lc(c, bc),
+                q,
+                bq - q,
+                q - floor,
+                lc,
+                _lc(c, bc),
                 1.0 if m == meta["best"] else 0.0,
                 1.0 if m == meta["cheapest"] else 0.0,
                 1.0 if m == meta.get("cur") else 0.0,
                 i / max(len(rows) - 1, 1),
-                (bq - q) * below, lc * below, (bq - q) * share, lc * share,
-                max(0.0, floor - q), max(0.0, q - floor) * lc,
+                (bq - q) * below,
+                lc * below,
+                (bq - q) * share,
+                lc * share,
+                max(0.0, floor - q),
+                max(0.0, q - floor) * lc,
             ]
             keys.append(str(m))
             feats.append(f)
@@ -63,7 +77,7 @@ def option_features(meta: Mapping[str, Any]) -> tuple[list[str], np.ndarray]:
     out = []
     for i in range(len(gates)):
         row = [0.0] * (len(ctx) * len(gates))
-        row[i * len(ctx):(i + 1) * len(ctx)] = ctx
+        row[i * len(ctx) : (i + 1) * len(ctx)] = ctx
         out.append(row)
     return [str(g) for g in gates], np.array(out, dtype=float)
 
@@ -78,7 +92,13 @@ class LocalJudge:
         self.n: dict[str, int] = {}
 
     # ---------------------------------------------------------- training
-    def fit(self, rows: Sequence[Mapping[str, Any]], *, l2: float = 1.0, teacher: float = 0.0) -> "LocalJudge":
+    def fit(
+        self,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        l2: float = 1.0,
+        teacher: float = 0.0,
+    ) -> LocalJudge:
         by_kind: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {k: [] for k in KINDS}
         for rec in rows:
             labels = rec.get("labels") or {}
@@ -91,13 +111,15 @@ class LocalJudge:
                     continue
                 y = np.zeros(len(keys))
                 y[keys.index(lab)] = 1.0 - teacher
-                ans = (rec.get("answers") or {}).get(name)
-                if teacher and ans:
-                    if ans.get("type") == "noul":
-                        p = float(ans["noul"])
+                reply = (rec.get("answers") or {}).get(name)
+                if teacher and reply:
+                    if reply.get("type") == "noul":
+                        p = float(reply["noul"])
                         pr = {"True": p, "False": 1 - p}
                     else:
-                        pr = {str(k): float(v) for k, v in ans["probabilities"].items()}
+                        pr = {
+                            str(k): float(v) for k, v in reply["probabilities"].items()
+                        }
                     y += teacher * np.array([pr.get(k, 0.0) for k in keys])
                 by_kind[meta["kind"]].append((X, y))
         for kind, data in by_kind.items():
@@ -108,16 +130,20 @@ class LocalJudge:
             self.mu[kind], self.sd[kind], self.n[kind] = mu, sd, len(data)
             Z = [((x - mu) / sd, y) for x, y in data]
 
-            def loss(w: np.ndarray) -> tuple[float, np.ndarray]:
+            def loss(
+                w: np.ndarray, samples: list[tuple[np.ndarray, np.ndarray]] = Z
+            ) -> tuple[float, np.ndarray]:
                 tot, g = 0.0, np.zeros_like(w)
-                for x, y in Z:
+                for x, y in samples:
                     s = x @ w
                     s = s - s.max()
                     p = np.exp(s)
                     p /= p.sum()
                     tot -= float((y * np.log(p + 1e-12)).sum())
                     g += x.T @ (p - y)
-                return tot / len(Z) + l2 * 0.5 * float(w @ w) / len(Z), g / len(Z) + l2 * w / len(Z)
+                return tot / len(samples) + l2 * 0.5 * float(w @ w) / len(
+                    samples
+                ), g / len(samples) + l2 * w / len(samples)
 
             w0 = np.zeros(allx.shape[1])
             self.w[kind] = minimize(loss, w0, jac=True, method="L-BFGS-B").x
@@ -140,17 +166,30 @@ class LocalJudge:
 
     # -------------------------------------------------------- persistence
     def save(self, path: str | Path) -> None:
-        d = {k: {"w": self.w[k].tolist(), "mu": self.mu[k].tolist(), "sd": self.sd[k].tolist(), "n": self.n[k]} for k in self.w}
+        d = {
+            k: {
+                "w": self.w[k].tolist(),
+                "mu": self.mu[k].tolist(),
+                "sd": self.sd[k].tolist(),
+                "n": self.n[k],
+            }
+            for k in self.w
+        }
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(json.dumps(d), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: str | Path) -> "LocalJudge":
+    def load(cls, path: str | Path) -> LocalJudge:
         j = cls()
         p = Path(path)
         if p.exists():
             for k, v in json.loads(p.read_text(encoding="utf-8")).items():
-                j.w[k], j.mu[k], j.sd[k], j.n[k] = (np.array(v["w"]), np.array(v["mu"]), np.array(v["sd"]), v["n"])
+                j.w[k], j.mu[k], j.sd[k], j.n[k] = (
+                    np.array(v["w"]),
+                    np.array(v["mu"]),
+                    np.array(v["sd"]),
+                    v["n"],
+                )
         return j
 
 
@@ -179,7 +218,12 @@ class LocalClient:
     def available(self) -> bool:
         return True
 
-    def ask(self, state: str, questions: Mapping[str, Any], meta: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    def ask(
+        self,
+        state: str,
+        questions: Mapping[str, Any],
+        meta: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         self.calls += 1
         out: dict[str, Any] = {}
         for name, q in questions.items():
@@ -201,7 +245,9 @@ class TeacherStudentClient:
 
     wants_meta = True
 
-    def __init__(self, local: LocalClient, hosted: Any, *, tau: float | None = 0.8) -> None:
+    def __init__(
+        self, local: LocalClient, hosted: Any, *, tau: float | None = 0.8
+    ) -> None:
         self.local, self.hosted, self.tau = local, hosted, tau
         self.model = f"student+{getattr(hosted, 'model', 'd3')}"
         self.calls = self.cache_hits = 0
@@ -211,15 +257,22 @@ class TeacherStudentClient:
     def available(self) -> bool:
         return True
 
-    def ask(self, state: str, questions: Mapping[str, Any], meta: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    def ask(
+        self,
+        state: str,
+        questions: Mapping[str, Any],
+        meta: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         self.calls += 1
         mine: dict[str, Any] = {}
         for name, q in questions.items():
-            try:
-                mine.update(self.local.ask(state, {name: q}, {name: (meta or {}).get(name)}))
-            except D3Error:
-                pass
-        need = {n: q for n, q in questions.items() if n not in mine or self._unsure(mine[n])}
+            with contextlib.suppress(D3Error):
+                mine.update(
+                    self.local.ask(state, {name: q}, {name: (meta or {}).get(name)})
+                )
+        need = {
+            n: q for n, q in questions.items() if n not in mine or self._unsure(mine[n])
+        }
         if self.tau is None:
             need = dict(questions)
         got = self.hosted.ask(state, need) if need else {}
@@ -242,5 +295,9 @@ class TeacherStudentClient:
         return str(a["choice"])
 
     def _unsure(self, a: Mapping[str, Any]) -> bool:
-        conf = max(float(a["noul"]), 1 - float(a["noul"])) if a.get("type") == "noul" else float(a["confidence"])
+        conf = (
+            max(float(a["noul"]), 1 - float(a["noul"]))
+            if a.get("type") == "noul"
+            else float(a["confidence"])
+        )
         return conf < (self.tau or 0.0)

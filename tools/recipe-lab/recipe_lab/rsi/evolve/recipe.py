@@ -14,8 +14,9 @@ reads and edits the document.
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
 
 from recipe_lab.rsi.docpath import get_path, set_path
 

@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from recipe_lab.proposers.modelrefs_ladder import ModelRefsLadderProposer
 from recipe_lab.proposers.topology import TopologyProposer
 from recipe_lab.rsi.curriculum import advise_stage, score_finding
-from recipe_lab.rsi.mutate import apply_sites
-from recipe_lab.rsi.ports import ProposePort
-from recipe_lab.rsi.validate import CandidateValidator
 from recipe_lab.rsi.ids import new_id
 from recipe_lab.rsi.models import (
     Candidate,
@@ -23,6 +20,9 @@ from recipe_lab.rsi.models import (
     Version,
     filter_sites_by_redlines,
 )
+from recipe_lab.rsi.mutate import apply_sites
+from recipe_lab.rsi.ports import ProposePort
+from recipe_lab.rsi.validate import CandidateValidator
 
 
 class FastStubProposer:
@@ -152,7 +152,7 @@ class RuleStubProposer(ThresholdStubProposer):
     name = "rule"
 
 
-def default_registry() -> dict[str, "ProposePort"]:
+def default_registry() -> dict[str, ProposePort]:
     """Proposers with no external dependencies. Evidence/backend-bound proposers
     (d3_stage_bo, d3_items, prune) are added by ``build_registry``."""
     return {
@@ -166,8 +166,8 @@ def default_registry() -> dict[str, "ProposePort"]:
 
 
 def build_registry(
-    extra: Mapping[str, "ProposePort"] | None = None,
-) -> dict[str, "ProposePort"]:
+    extra: Mapping[str, ProposePort] | None = None,
+) -> dict[str, ProposePort]:
     reg = default_registry()
     reg.update(extra or {})
     return reg
@@ -183,7 +183,7 @@ def collect_candidates(
     goal: ResolvedGoal,
     inventory: InventorySnapshot,
     intent: IntentSpec,
-    registry: Mapping[str, "ProposePort"] | None = None,
+    registry: Mapping[str, ProposePort] | None = None,
     validator: CandidateValidator | None = None,
 ) -> list[Candidate]:
     if not findings:

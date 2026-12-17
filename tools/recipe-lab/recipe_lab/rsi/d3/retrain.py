@@ -27,17 +27,22 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol, Sequence
+from typing import Any, Protocol
 
 from recipe_lab.rsi.d3.dataset import ItemStore, is_holdout
 from recipe_lab.rsi.prune.eprocess import BettingTest
 
 
 class Trainer(Protocol):
-    def train(self, base: str, items: Sequence[Mapping[str, Any]], out: str) -> dict[str, Any]: ...
-    def evaluate(self, pkg: str, items: Sequence[Mapping[str, Any]]) -> dict[str, tuple[float, int]]: ...
+    def train(
+        self, base: str, items: Sequence[Mapping[str, Any]], out: str
+    ) -> dict[str, Any]: ...
+    def evaluate(
+        self, pkg: str, items: Sequence[Mapping[str, Any]]
+    ) -> dict[str, tuple[float, int]]: ...
     def serve(self, pkg: str) -> None: ...
 
 
@@ -99,7 +104,13 @@ class Registry:
         self.path = Path(path)
         self.versions: list[Version] = []
         self.active: str | None = None
-        self.state: dict[str, Any] = {"rejects": 0, "last_end": 0.0, "last_seconds": 0.0, "history": [], "gate_sd": 1.0}
+        self.state: dict[str, Any] = {
+            "rejects": 0,
+            "last_end": 0.0,
+            "last_seconds": 0.0,
+            "history": [],
+            "gate_sd": 1.0,
+        }
         if self.path.exists():
             d = json.loads(self.path.read_text())
             self.versions = [Version(**v) for v in d["versions"]]
@@ -107,7 +118,16 @@ class Registry:
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"versions": [asdict(v) for v in self.versions], "active": self.active, "state": self.state}, indent=1))
+        self.path.write_text(
+            json.dumps(
+                {
+                    "versions": [asdict(v) for v in self.versions],
+                    "active": self.active,
+                    "state": self.state,
+                },
+                indent=1,
+            )
+        )
 
     def current(self) -> Version | None:
         return next((v for v in self.versions if v.id == self.active), None)
@@ -176,14 +196,28 @@ class RetrainController:
             return Decision(False, "no new items", n_new=n_new)
         mult = min(2 ** st["rejects"], self.cfg.backoff_cap)
         if self.drift.n >= 20 and self.drift.rejects(self.cfg.drift_alpha):
-            return Decision(True, "drift", n_new=n_new, detail={"log_e": self.drift.log_e, "mean_excess": self.drift.mean * self.cfg.loss_scale})
+            return Decision(
+                True,
+                "drift",
+                n_new=n_new,
+                detail={
+                    "log_e": self.drift.log_e,
+                    "mean_excess": self.drift.mean * self.cfg.loss_scale,
+                },
+            )
         if self.reg.current() is None and not st["history"]:
             return Decision(True, "first version", n_new=n_new)
         a, b = learning_curve([(n, l) for n, l in st["history"]])
         n0 = self._used() or int(st["history"][-1][0])
         gain = b / math.sqrt(n0) - b / math.sqrt(n0 + n_new)
         det = mult * self.cfg.z_gate * st["gate_sd"] / math.sqrt(len(ho))
-        d = Decision(gain >= det, "gain" if gain >= det else "gain below detectable", gain, det, n_new)
+        d = Decision(
+            gain >= det,
+            "gain" if gain >= det else "gain below detectable",
+            gain,
+            det,
+            n_new,
+        )
         return d
 
     # ------------------------------------------------------------------ cycle
@@ -202,7 +236,12 @@ class RetrainController:
         if not info.get("ok"):
             st["rejects"] += 1
             self.reg.save()
-            return {"trained": True, "promoted": False, "why": "trainer produced nothing", "decision": asdict(d)}
+            return {
+                "trained": True,
+                "promoted": False,
+                "why": "trainer produced nothing",
+                "decision": asdict(d),
+            }
         cur = self.reg.current()
         new_scores = self.trainer.evaluate(out, ho)
         old_scores = self.trainer.evaluate(cur.pkg if cur else self.base_pkg, ho)
@@ -217,10 +256,33 @@ class RetrainController:
         ok = lcb > 0 and acc_new >= acc_old - self.cfg.acc_slack
         st["gate_sd"] = max(sd, 1e-3)
         st["history"].append((len(tr), sum(new_scores[i][0] for i in ids) / n))
-        res = {"trained": True, "promoted": ok, "version": vid, "n_train": len(tr), "n_holdout": n, "loss_old": sum(old_scores[i][0] for i in ids) / n,
-               "loss_new": sum(new_scores[i][0] for i in ids) / n, "acc_old": acc_old, "acc_new": acc_new, "gain_lcb": lcb, "seconds": secs, "decision": asdict(d)}
+        res = {
+            "trained": True,
+            "promoted": ok,
+            "version": vid,
+            "n_train": len(tr),
+            "n_holdout": n,
+            "loss_old": sum(old_scores[i][0] for i in ids) / n,
+            "loss_new": sum(new_scores[i][0] for i in ids) / n,
+            "acc_old": acc_old,
+            "acc_new": acc_new,
+            "gain_lcb": lcb,
+            "seconds": secs,
+            "decision": asdict(d),
+        }
         if ok:
-            self.reg.versions.append(Version(vid, out, len(tr), res["loss_new"], acc_new, secs, self.clock(), cur.id if cur else None))
+            self.reg.versions.append(
+                Version(
+                    vid,
+                    out,
+                    len(tr),
+                    res["loss_new"],
+                    acc_new,
+                    secs,
+                    self.clock(),
+                    cur.id if cur else None,
+                )
+            )
             self.reg.active = vid
             st["rejects"] = 0
             self._ref = res["loss_new"]

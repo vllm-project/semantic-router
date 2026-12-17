@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
 from recipe_lab.rsi.adapters_builtin import HeuristicDiagnoser, PassThroughEvaluator
 from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3 import (
@@ -25,9 +24,9 @@ from recipe_lab.rsi.d3 import (
     D3Client,
     D3ItemProposer,
     NullClient,
-    TrustBook,
     RandomClient,
     RandomSpaceProposer,
+    TrustBook,
 )
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
@@ -43,7 +42,12 @@ from recipe_lab.rsi.realdata.backend import (
     static_document,
     v0_document,
 )
-from recipe_lab.rsi.realdata.matrix import DatasetSpec, World, get_dataset, routerbench_world
+from recipe_lab.rsi.realdata.matrix import (
+    DatasetSpec,
+    World,
+    get_dataset,
+    routerbench_world,
+)
 from recipe_lab.rsi.realdata.universe import Universe, load_routerbench
 from recipe_lab.rsi.registry import build_registry
 from recipe_lab.rsi.store import FileLedger
@@ -139,57 +143,111 @@ ARMS: tuple[Arm, ...] = (
     ),
     # --- strict-RSI ablation: equal evaluation budget per round ---------
     Arm(
-        "X0_random_space", "rsi", ("random_space",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="random ConfigSpace edits",
+        "X0_random_space",
+        "rsi",
+        ("random_space",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        note="random ConfigSpace edits",
     ),
     Arm(
-        "X1_d3_stage_bo", "rsi", ("d3_stage_bo",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET,
+        "X1_d3_stage_bo",
+        "rsi",
+        ("d3_stage_bo",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
         note="semantic decision model + local STAGE-BO",
     ),
     Arm(
-        "X2_random_items", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="random",
+        "X2_random_items",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="random",
         note="same items, random answers",
     ),
     Arm(
-        "X3_d3_zero", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="zero",
+        "X3_d3_zero",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="zero",
         note="d3 judges items",
     ),
     Arm(
-        "X5_sae_refine", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="null",
+        "X5_sae_refine",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="null",
         note="SAE refine path, no d3 answers",
     ),
     Arm(
-        "X7_hybrid_noparams", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid_np",
+        "X7_hybrid_noparams",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="hybrid_np",
         note="hybrid, d3 judges only the four policy items",
     ),
     Arm(
-        "X6_hybrid_learn", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="learn",
+        "X6_hybrid_learn",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="learn",
         note="hybrid, d3 trust learned from gate verdicts",
     ),
     Arm(
-        "X4_hybrid", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
+        "X4_hybrid",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="hybrid",
         note="d3 then SAE refine",
     ),
     Arm(
-        "X8_local", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="local",
+        "X8_local",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="local",
         note="local judge trained from replay (no hosted d3)",
     ),
     Arm(
-        "X9_student", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="student",
+        "X9_student",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="student",
         note="local judge answers when sure, hosted d3 otherwise",
     ),
     Arm(
-        "X10_collect", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
+        "X10_collect",
+        "rsi",
+        ("d3_items",),
+        topology=True,
+        domains=ALL_DOMAIN_NAMES,
+        budget=BUDGET,
+        d3="hybrid",
         note="X4 that also records questions and replay-truth labels",
     ),
 )
@@ -250,7 +308,9 @@ def _intent(arm: Arm, w: World, opts: dict[str, Any] | None = None) -> IntentSpe
                 "autonomy": {
                     "mode": "auto",
                     "schedule": {
-                        "max_promotions_per_day": int(opts.get("max_promotions_per_day", 8))
+                        "max_promotions_per_day": int(
+                            opts.get("max_promotions_per_day", 8)
+                        )
                     },
                     "graduation": {
                         "require_shadow_days": 0,
@@ -261,7 +321,9 @@ def _intent(arm: Arm, w: World, opts: dict[str, Any] | None = None) -> IntentSpe
                 "constraints": {
                     "quality": {
                         "min_quality": w.min_quality,
-                        "non_inferior_delta": float(opts.get("non_inferior_delta", 0.005)),
+                        "non_inferior_delta": float(
+                            opts.get("non_inferior_delta", 0.005)
+                        ),
                     }
                 },
                 "long_loop": {
@@ -337,8 +399,13 @@ def _build(
         ),
     }
     if arm.d3:
+
         def _judge_client():
-            from recipe_lab.rsi.d3.learn import LocalClient, LocalJudge, TeacherStudentClient
+            from recipe_lab.rsi.d3.learn import (
+                LocalClient,
+                LocalJudge,
+                TeacherStudentClient,
+            )
 
             local = LocalClient(LocalJudge.load(opts["judge_path"]))
             if arm.d3 == "local":
@@ -349,11 +416,11 @@ def _build(
         client = (
             _judge_client()
             if arm.d3 in ("local", "student")
-            else RandomClient(seed + 5)
-            if arm.d3 == "random"
-            else NullClient()
-            if arm.d3 == "null"
-            else _d3_client(opts)
+            else (
+                RandomClient(seed + 5)
+                if arm.d3 == "random"
+                else NullClient() if arm.d3 == "null" else _d3_client(opts)
+            )
         )
         extra["d3_items"] = D3ItemProposer(
             cb,
@@ -363,9 +430,14 @@ def _build(
             domain_labels=labels,
             budget=budget or BUDGET,
             max_ab=max(2, min(8, (budget or BUDGET) // 2)),
-            refine=arm.d3 in ("hybrid", "hybrid_np", "null", "learn", "local", "student"),
+            refine=arm.d3
+            in ("hybrid", "hybrid_np", "null", "learn", "local", "student"),
             params=arm.d3 != "hybrid_np",
-            ledger=FileLedger(Path(workdir) / "ledger.jsonl") if arm.d3 == "learn" else None,
+            ledger=(
+                FileLedger(Path(workdir) / "ledger.jsonl")
+                if arm.d3 == "learn"
+                else None
+            ),
             trust=(
                 TrustBook(state_path=Path(workdir) / "d3_trust.json")
                 if arm.d3 == "learn"
@@ -452,11 +524,10 @@ def domain_document(backend: RouterBenchBackend, slack: float = 0.1) -> dict[str
                         for d in uni.domains
                     ]
                 },
-                "decisions": decs + [fallback],
+                "decisions": [*decs, fallback],
             }
         ]
     }
-
 
 
 def rich_bootstrap_document(backend: RouterBenchBackend) -> dict[str, Any]:
@@ -466,7 +537,6 @@ def rich_bootstrap_document(backend: RouterBenchBackend) -> dict[str, Any]:
     doc = copy.deepcopy(domain_document(backend))
     uni, avail = backend.uni, backend.available
     names = [m for m in uni.models if m in avail]
-    strong = getattr(backend, "strongest", None)
     # Prefer strongest at head when present in world helpers via priors.
     if "gpt-4-1106-preview" in names:
         names = ["gpt-4-1106-preview"] + [m for m in names if m != "gpt-4-1106-preview"]
@@ -480,7 +550,12 @@ def rich_bootstrap_document(backend: RouterBenchBackend) -> dict[str, Any]:
         d.setdefault("selection", {"margin": 0.05})
         d.setdefault(
             "plugins",
-            [{"type": "latency_tracker", "configuration": {"sample_rate": 0.2, "timeout_ms": 200}}],
+            [
+                {
+                    "type": "latency_tracker",
+                    "configuration": {"sample_rate": 0.2, "timeout_ms": 200},
+                }
+            ],
         )
         if d.get("name") == "default" or not d.get("algorithm"):
             d["algorithm"] = {
@@ -506,11 +581,22 @@ def _struct_fingerprint(doc: dict[str, Any]) -> dict[str, int]:
     decs = rec.get("decisions") or []
     n_refs = sum(len(d.get("modelRefs") or []) for d in decs if isinstance(d, dict))
     n_rules = sum(1 for d in decs if isinstance(d, dict) and d.get("rules"))
-    n_algo = sum(1 for d in decs if isinstance(d, dict) and ((d.get("algorithm") or {}).get("type")))
-    return {"decisions": len(decs), "model_refs": n_refs, "rules": n_rules, "algorithms": n_algo}
+    n_algo = sum(
+        1
+        for d in decs
+        if isinstance(d, dict) and ((d.get("algorithm") or {}).get("type"))
+    )
+    return {
+        "decisions": len(decs),
+        "model_refs": n_refs,
+        "rules": n_rules,
+        "algorithms": n_algo,
+    }
 
 
-def _coverage_report(space, start_doc: dict[str, Any], end_doc: dict[str, Any], ctx) -> dict[str, Any]:
+def _coverage_report(
+    space, start_doc: dict[str, Any], end_doc: dict[str, Any], ctx
+) -> dict[str, Any]:
     start = _param_snapshot(space, start_doc, ctx)
     end = _param_snapshot(space, end_doc, ctx)
     paths = sorted(set(start) | set(end))
@@ -552,8 +638,14 @@ def _d3_client(opts: dict[str, Any]):
     if opts.get("d3_url"):
         from recipe_lab.rsi.d3.local import LocalD3Client
 
-        return LocalD3Client(opts.get("d3_version", "base"), url=opts["d3_url"], cache_dir=opts.get("d3_cache"))
-    return D3Client(opts.get("d3_model", "vllm-sr/d3-flash"), cache_dir=opts.get("d3_cache"))
+        return LocalD3Client(
+            opts.get("d3_version", "base"),
+            url=opts["d3_url"],
+            cache_dir=opts.get("d3_cache"),
+        )
+    return D3Client(
+        opts.get("d3_model", "vllm-sr/d3-flash"), cache_dir=opts.get("d3_cache")
+    )
 
 
 def run_trial(args: tuple) -> dict[str, Any]:
@@ -565,7 +657,7 @@ def run_trial(args: tuple) -> dict[str, Any]:
     uni = universe(seed, dataset)
     w = world_of(dataset, uni)
     dynamic = bool(opts.get("dynamic_window", False))
-    win_min = int(opts.get("win_min", 64 if dynamic else 64))
+    win_min = int(opts.get("win_min", 64))
     win_start = int(opts.get("win_start", 128 if dynamic else 1500))
     # Merge folds 0-3 into one without-replacement ops pool; fold 4 = holdout.
     ops_folds = opts.get("ops_folds", (0, 1, 2, 3) if dynamic else None)
@@ -618,7 +710,9 @@ def run_trial(args: tuple) -> dict[str, Any]:
     # soft: NSGA already gated; holdout only vetoes clear quality regressions.
     # strict: old dual gate (q+cost). off: trust orchestrator fully.
     holdout_gate = str(opts.get("holdout_gate", "soft"))
-    soft_delta = float(opts.get("holdout_soft_delta", opts.get("non_inferior_delta", 0.01)))
+    soft_delta = float(
+        opts.get("holdout_soft_delta", opts.get("non_inferior_delta", 0.01))
+    )
     doc: dict[str, Any]
 
     def maybe_drift() -> None:
@@ -658,9 +752,7 @@ def run_trial(args: tuple) -> dict[str, Any]:
         # Long-horizon scoring needs live requests; stop when live is exhausted.
         if backend.remaining("live") <= 0 and sizes.get("live", 0) <= 0:
             return True
-        if sizes.get("live", 0) <= 0:
-            return True
-        return False
+        return sizes.get("live", 0) <= 0
 
     def gate_holdout_promote(
         orch: RSIOrchestrator,
@@ -689,9 +781,10 @@ def run_trial(args: tuple) -> dict[str, Any]:
                 return True, "promoted"
             orch.rollback()
             holdout_rejects += 1
-            if regressed or broke_slo:
-                if after["quality"] < min(before["quality"], w.min_quality) - 0.01:
-                    harmful += 1
+            if (regressed or broke_slo) and after["quality"] < min(
+                before["quality"], w.min_quality
+            ) - 0.01:
+                harmful += 1
             return False, "holdout_reject"
         # Strict legacy: require non-worse quality and non-worse cost on holdout.
         q_ok = after["quality"] + 1e-12 >= before["quality"]
@@ -808,7 +901,9 @@ def run_trial(args: tuple) -> dict[str, Any]:
                     "win_reason": reason,
                 }
             )
-        out = _pack(scenario, arm, seed, traj, promotions, harmful, doc, backend, w, dataset)
+        out = _pack(
+            scenario, arm, seed, traj, promotions, harmful, doc, backend, w, dataset
+        )
         out["trajectory"] = traj
         out["dynamic_window"] = dynamic
         out["holdout_rejects"] = holdout_rejects
@@ -853,7 +948,10 @@ def run_trial(args: tuple) -> dict[str, Any]:
                         fh.write(_json.dumps(e) + "\n")
             cl = d3p.client
             if hasattr(cl, "local_answers"):
-                out["student"] = {"local": cl.local_answers, "hosted": cl.hosted_answers}
+                out["student"] = {
+                    "local": cl.local_answers,
+                    "hosted": cl.hosted_answers,
+                }
         return out
 
 
@@ -943,7 +1041,16 @@ def summarize_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
                     "cost_per_1k": _mean_ci(cs) if cs else None,
                 }
 
-            n_rounds = max((max((x.get("round", 0) for x in (t.get("trajectory") or [])), default=0) for t in ts), default=0)
+            n_rounds = max(
+                (
+                    max(
+                        (x.get("round", 0) for x in (t.get("trajectory") or [])),
+                        default=0,
+                    )
+                    for t in ts
+                ),
+                default=0,
+            )
             third = max(1, n_rounds // 3)
             arms[name] = {
                 "n": len(ts),
@@ -955,9 +1062,15 @@ def summarize_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
                 "harmful_per_run": sum(t["harmful"] for t in ts) / len(ts),
                 "decisions": sum(t["n_decisions"] for t in ts) / len(ts),
                 "evals": sum(t.get("proposer_evals", 0) for t in ts) / len(ts),
-                "n_params_end": _mean_ci([float(c.get("n_params_end", 0)) for c in covs]),
-                "param_change_rate": _mean_ci([float(c.get("param_change_rate", 0)) for c in covs]),
-                "domain_coverage": _mean_ci([float(c.get("domain_coverage", 0)) for c in covs]),
+                "n_params_end": _mean_ci(
+                    [float(c.get("n_params_end", 0)) for c in covs]
+                ),
+                "param_change_rate": _mean_ci(
+                    [float(c.get("param_change_rate", 0)) for c in covs]
+                ),
+                "domain_coverage": _mean_ci(
+                    [float(c.get("domain_coverage", 0)) for c in covs]
+                ),
                 "early": _window(ts, 1, third),
                 "mid": _window(ts, third + 1, 2 * third),
                 "late": _window(ts, 2 * third + 1, n_rounds),
@@ -1053,7 +1166,9 @@ def validate_with_router(
             continue
         key = _stable_digest(doc) + str(t["seed"]) + t.get("dataset", "")
         if key not in seen:
-            cfg = build_router_config(doc, universe(t["seed"], t.get("dataset", "routerbench")))
+            cfg = build_router_config(
+                doc, universe(t["seed"], t.get("dataset", "routerbench"))
+            )
             seen[key] = validate_in_docker(cfg, image=image or IMAGE)
         per_arm.setdefault(t["arm"], []).append(1 if seen[key].get("valid") else 0)
     errors = sorted(

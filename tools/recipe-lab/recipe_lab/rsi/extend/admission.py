@@ -12,14 +12,26 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Sequence
+from typing import Any
 
 from recipe_lab.rsi.evolve.objective import make_objective, summarize
 from recipe_lab.rsi.extend.proposer import vet
 from recipe_lab.rsi.extend.sandbox import SandboxError, run_plugin
 
-_T95 = {1: 6.31, 2: 2.92, 3: 2.35, 4: 2.13, 5: 2.02, 6: 1.94, 7: 1.89, 8: 1.86, 9: 1.83, 10: 1.81}
+_T95 = {
+    1: 6.31,
+    2: 2.92,
+    3: 2.35,
+    4: 2.13,
+    5: 2.02,
+    6: 1.94,
+    7: 1.89,
+    8: 1.86,
+    9: 1.83,
+    10: 1.81,
+}
 
 
 @dataclass
@@ -39,7 +51,12 @@ class AdmissionReport:
 
 
 def perturbed_scenarios(
-    document: dict[str, Any], space: Any, ctx: Any, rng: random.Random, n: int = 6, knobs: int = 3
+    document: dict[str, Any],
+    space: Any,
+    ctx: Any,
+    rng: random.Random,
+    n: int = 6,
+    knobs: int = 3,
 ) -> list[dict[str, Any]]:
     """Starting points with headroom: the incumbent with a few random knobs moved."""
     params = space.params(document, ctx)
@@ -79,9 +96,19 @@ def admit(
         ref_calib = summarize(backend.run(doc, "calib"))
         ref_dev = summarize(backend.run(doc, "dev"))
         obj = make_objective(goal, ref_calib)
-        req = {"document": doc, "stats": stats(doc) if stats else {}, "max_candidates": 4}
+        req = {
+            "document": doc,
+            "stats": stats(doc) if stats else {},
+            "max_candidates": 4,
+        }
         try:
-            raw = run_plugin(source, req, timeout=timeout, wrapper=wrapper, require_isolation=require_isolation)
+            raw = run_plugin(
+                source,
+                req,
+                timeout=timeout,
+                wrapper=wrapper,
+                require_isolation=require_isolation,
+            )
         except SandboxError:
             crashes += 1
             continue
@@ -95,18 +122,43 @@ def admit(
         best = max(good, key=lambda t: obj(summarize(backend.run(t[0], "calib"))))[0]
         calib_gains.append(obj(summarize(backend.run(best, "calib"))) - obj(ref_calib))
         obj_dev = make_objective(goal, ref_dev)
-        dev_gains.append(obj_dev(summarize(backend.run(best, "dev"))) - obj_dev(ref_dev))
+        dev_gains.append(
+            obj_dev(summarize(backend.run(best, "dev"))) - obj_dev(ref_dev)
+        )
     n = len(scenarios)
     if crashes / n > max_crash_frac:
-        return AdmissionReport(False, f"crashed on {crashes}/{n} scenarios", n, crashes, dev_gains, calib_gains, invalid_docs=invalid)
+        return AdmissionReport(
+            False,
+            f"crashed on {crashes}/{n} scenarios",
+            n,
+            crashes,
+            dev_gains,
+            calib_gains,
+            invalid_docs=invalid,
+        )
     if len(dev_gains) < min_scenarios:
-        return AdmissionReport(False, "too few completed scenarios", n, crashes, dev_gains, calib_gains, invalid_docs=invalid)
+        return AdmissionReport(
+            False,
+            "too few completed scenarios",
+            n,
+            crashes,
+            dev_gains,
+            calib_gains,
+            invalid_docs=invalid,
+        )
     m = sum(dev_gains) / len(dev_gains)
     var = sum((g - m) ** 2 for g in dev_gains) / max(len(dev_gains) - 1, 1)
     t = _T95.get(len(dev_gains) - 1, 1.7)
     lb = m - t * math.sqrt(var / len(dev_gains))
     ok = lb > min_gain
     return AdmissionReport(
-        ok, "admitted" if ok else f"dev gain lower bound {lb:+.4f} not above {min_gain}",
-        n, crashes, dev_gains, calib_gains, m, lb, invalid,
+        ok,
+        "admitted" if ok else f"dev gain lower bound {lb:+.4f} not above {min_gain}",
+        n,
+        crashes,
+        dev_gains,
+        calib_gains,
+        m,
+        lb,
+        invalid,
     )

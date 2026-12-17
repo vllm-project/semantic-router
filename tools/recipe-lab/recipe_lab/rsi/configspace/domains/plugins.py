@@ -14,14 +14,20 @@ def _collect(conf: dict[str, Any], base: str, out: list[Param], domain: str) -> 
         if isinstance(v, bool):
             out.append(Param(p, "bool", domain, v))
         elif isinstance(v, int) and not isinstance(v, bool):
-            lo, hi = (0, max(100, v * 4)) if "timeout" not in k else (50, max(5000, v * 4))
+            lo, hi = (
+                (0, max(100, v * 4)) if "timeout" not in k else (50, max(5000, v * 4))
+            )
             if "rate" in k or "frac" in k:
                 lo, hi = 0, 1
             out.append(Param(p, "int", domain, v, float(lo), float(hi)))
         elif isinstance(v, float):
-            lo, hi = (0.0, 1.0) if any(x in k for x in ("rate", "threshold", "frac", "gte")) else (
-                min(v * 0.25, v - 1) if v else 0.0,
-                max(v * 4, 1.0),
+            lo, hi = (
+                (0.0, 1.0)
+                if any(x in k for x in ("rate", "threshold", "frac", "gte"))
+                else (
+                    min(v * 0.25, v - 1) if v else 0.0,
+                    max(v * 4, 1.0),
+                )
             )
             out.append(Param(p, "float", domain, v, float(lo), float(hi)))
         elif isinstance(v, dict):
@@ -46,6 +52,13 @@ class Plugins:
             for dp, d in decisions(r, rp):
                 if "priority" in d and isinstance(d["priority"], int):
                     out.append(
-                        Param(f"{dp}.priority", "int", self.name, int(d["priority"]), 0.0, 100.0)
+                        Param(
+                            f"{dp}.priority",
+                            "int",
+                            self.name,
+                            int(d["priority"]),
+                            0.0,
+                            100.0,
+                        )
                     )
         return out

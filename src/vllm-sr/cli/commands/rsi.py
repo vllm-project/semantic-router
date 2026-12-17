@@ -7,16 +7,14 @@ orchestration.
 
 from __future__ import annotations
 
-import json
 import sys
-from pathlib import Path
 
 import click
 
 
 def _delegate(argv: list[str]) -> None:
     try:
-        from recipe_lab.rsi.cli import main as rsi_main
+        from recipe_lab.rsi.cli import main as rsi_main  # noqa: PLC0415
     except ImportError as exc:  # pragma: no cover - env dependent
         raise click.ClickException(
             "recipe-lab is required for `vllm-sr rsi`. "
@@ -61,7 +59,9 @@ def rsi() -> None:
 
 
 @rsi.command("init")
-@click.option("--output", required=True, type=click.Path(), help="Write IntentSpec YAML")
+@click.option(
+    "--output", required=True, type=click.Path(), help="Write IntentSpec YAML"
+)
 @click.option("--name", default="default")
 @click.option("--provider-name", default="local")
 @click.option("--base-url", default="http://127.0.0.1:8000/v1")
@@ -146,7 +146,9 @@ def rsi_ledger(intent, workdir, model, evidence) -> None:
 
 
 @rsi.command("set-autonomy")
-@click.argument("mode", type=click.Choice(["observe", "propose", "shadow", "canary", "auto"]))
+@click.argument(
+    "mode", type=click.Choice(["observe", "propose", "shadow", "canary", "auto"])
+)
 @_common_options
 def rsi_set_autonomy(mode, intent, workdir, model, evidence) -> None:
     """Set autonomy mode (auto/canary fail closed on graduation)."""

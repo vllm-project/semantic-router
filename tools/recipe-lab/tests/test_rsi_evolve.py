@@ -5,29 +5,28 @@ from __future__ import annotations
 import random
 
 import pytest
-
+from recipe_lab.rsi.configspace import default_space
+from recipe_lab.rsi.d3.client import NullClient
 from recipe_lab.rsi.docdiff import diff_sites
 from recipe_lab.rsi.docpath import get_path, parse_path, set_path
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
 from recipe_lab.rsi.evolve import recipe as R
+from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.engine import (
     EvolutionEngine,
     Scored,
     dominates,
     non_dominated_sort,
 )
-from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.evolve.ladder import posterior_deltas
-from recipe_lab.rsi.d3.client import NullClient
-from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.stats import non_inferiority, paired_diff_ci
 from recipe_lab.rsi.models import (
     AutonomyMode,
     Candidate,
     CandidateSite,
     CaseResult,
-    InventorySnapshot,
     IntentSpec,
+    InventorySnapshot,
     ResolvedGoal,
     Version,
 )

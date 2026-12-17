@@ -12,7 +12,8 @@ the configured slots each round.
 from __future__ import annotations
 
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from recipe_lab.rsi.extend import PluginWriter
 from recipe_lab.rsi.feedback import FeedbackIntake, RouterLLM
@@ -21,10 +22,16 @@ from recipe_lab.rsi.models import VerdictResult
 # Cheap known-answer probes: enough to label whatever the router picked.
 _PROBES = [
     ("What is 2+2? Reply with only the number.", re.compile(r"\b4\b")),
-    ("Spell the word cat backwards. Reply with only that word.", re.compile(r"\btac\b", re.I)),
+    (
+        "Spell the word cat backwards. Reply with only that word.",
+        re.compile(r"\btac\b", re.I),
+    ),
     ("Is 9 a prime number? Reply yes or no.", re.compile(r"\bno\b", re.I)),
     ("What is 10-7? Reply with only the number.", re.compile(r"\b3\b")),
-    ("Is water a liquid at room temperature? Reply yes or no.", re.compile(r"\byes\b", re.I)),
+    (
+        "Is water a liquid at room temperature? Reply yes or no.",
+        re.compile(r"\byes\b", re.I),
+    ),
     ("How many days in a week? Reply with only the number.", re.compile(r"\b7\b")),
 ]
 
@@ -52,7 +59,9 @@ class InternalLoop:
     ) -> None:
         self.orch, self.settings, self.store, self.bench = orch, settings, store, bench
         path = settings.outcomes_path
-        self.intake = intake if intake is not None else (FeedbackIntake(path) if path else None)
+        self.intake = (
+            intake if intake is not None else (FeedbackIntake(path) if path else None)
+        )
         self.llm = llm or RouterLLM(settings.router_url)
         self.probe_i = 0
         self.log: list[dict[str, Any]] = []
@@ -68,8 +77,12 @@ class InternalLoop:
         from recipe_lab.rsi.extend.sandbox import isolation_wrapper
         from recipe_lab.rsi.extend.seed_plugin import SEED_PROPOSER
 
-        strict = bool(getattr(self.settings, "agent_strict_isolation", False)) and bool(isolation_wrapper())
-        writer = PluginWriter(self.llm, lambda src: self.bench(src, strict), intake=self.intake)
+        strict = bool(getattr(self.settings, "agent_strict_isolation", False)) and bool(
+            isolation_wrapper()
+        )
+        writer = PluginWriter(
+            self.llm, lambda src: self.bench(src, strict), intake=self.intake
+        )
         brief = (
             "Write a proposer for an LLM router. Goal: cut cost while keeping answer quality; "
             "the document lists decisions with modelRefs, signal thresholds, algorithm weights, "
@@ -78,21 +91,35 @@ class InternalLoop:
         )
         try:
             src, hist = writer.write(brief, seed_example=SEED_PROPOSER)
-        except Exception as e:  # noqa: BLE001 - optional LLM writer must never break the evolution round
-            src, hist = None, [{"round": "writer", "error": f"{type(e).__name__}: {e}"[:160]}]
+        except Exception as e:
+            src, hist = None, [
+                {"round": "writer", "error": f"{type(e).__name__}: {e}"[:160]}
+            ]
         # If the LLM drafts fail admission, try the seed itself once (still gated).
         if not src:
             seed_rep = self.bench(SEED_PROPOSER, strict)
-            hist.append({"round": "seed", "admitted": seed_rep.admitted, "report": seed_rep.to_dict()})
+            hist.append(
+                {
+                    "round": "seed",
+                    "admitted": seed_rep.admitted,
+                    "report": seed_rep.to_dict(),
+                }
+            )
             if seed_rep.admitted:
                 src = SEED_PROPOSER
-        out: dict[str, Any] = {"wrote": bool(src), "history": hist, "selected_model": self.llm.last_model}
+        out: dict[str, Any] = {
+            "wrote": bool(src),
+            "history": hist,
+            "selected_model": self.llm.last_model,
+        }
         if src:
             name = f"agent_{len(have)}"
             self.store.save(name, src, self.bench(src, strict).to_dict())
             from recipe_lab.rsi.extend import PluginProposer
 
-            prop = PluginProposer(name, src, self.orch.telemetry["backend"], require_isolation=strict)
+            prop = PluginProposer(
+                name, src, self.orch.telemetry["backend"], require_isolation=strict
+            )
             self.orch.registry.update({name: prop})
             if name not in self.orch.intent.long_loop.proposers:
                 self.orch.intent.long_loop.proposers.append(name)
@@ -103,20 +130,29 @@ class InternalLoop:
     # --------------------------------------------------------------- probes
     def probe(self, n: int | None = None) -> list[dict[str, Any]]:
         """Known-answer calls through the alias; label the served model."""
-        n = int(n if n is not None else getattr(self.settings, "internal_probes_per_round", 3) or 3)
+        n = int(
+            n
+            if n is not None
+            else getattr(self.settings, "internal_probes_per_round", 3) or 3
+        )
         outs: list[dict[str, Any]] = []
         for _ in range(max(1, n)):
             q, pat = _PROBES[self.probe_i % len(_PROBES)]
             self.probe_i += 1
             try:
                 text = self.llm.chat([{"role": "user", "content": q}], max_tokens=16)
-            except Exception as e:  # noqa: BLE001 - a probe must never break the round
+            except Exception as e:
                 outs.append({"ok": False, "error": f"{type(e).__name__}: {e}"[:160]})
                 continue
             rid, model = self.llm.last_replay_id, self.llm.last_model
             ok = bool(pat.search(text or ""))
             if self.intake and rid and model:
-                self.intake.submit(rid, model, "good_fit" if ok else "underpowered", source="internal_probe")
+                self.intake.submit(
+                    rid,
+                    model,
+                    "good_fit" if ok else "underpowered",
+                    source="internal_probe",
+                )
             out = {"ok": True, "correct": ok, "model": model, "replay_id": rid}
             self.log.append({"kind": "probe", **out})
             outs.append(out)
@@ -132,7 +168,7 @@ class InternalLoop:
             return None
         try:
             self.orch.actuator.apply(active.document, mode="full")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"[:160]}
         return {"ok": True}
 
@@ -152,7 +188,9 @@ class InternalLoop:
         for name, (proposed, passed) in count.items():
             self.store.record(name, proposed, passed)
 
-    def __call__(self, candidates: Any = None, verdicts: Any = None, picked: Any = None) -> None:
+    def __call__(
+        self, candidates: Any = None, verdicts: Any = None, picked: Any = None
+    ) -> None:
         self.track_plugins(candidates or [], verdicts or [])
         self.fill_agents()
         self.probe()

@@ -6,6 +6,7 @@ written to disk, logged, or put in a cache key.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -14,8 +15,9 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 DEFAULT_URL = "https://app.vllm-sr.ai/v1/systemone"
 DEFAULT_MODEL = "vllm-sr/d3-flash"
@@ -249,18 +251,14 @@ def _normalize_llm_answers(
                 for k, p in raw_probs.items():
                     ks = str(k)
                     if ks in keys:
-                        try:
+                        with contextlib.suppress(TypeError, ValueError):
                             probs[ks] = max(0.0, float(p))
-                        except (TypeError, ValueError):
-                            pass
             c_raw = val.get("choice", val.get("key", val.get("answer")))
             if c_raw is not None and str(c_raw) in keys:
                 chosen = str(c_raw)
             if "confidence" in val:
-                try:
+                with contextlib.suppress(TypeError, ValueError):
                     conf = max(0.05, min(0.99, float(val["confidence"])))
-                except (TypeError, ValueError):
-                    pass
         elif val is not None and str(val) in keys:
             chosen = str(val)
 
@@ -411,7 +409,11 @@ def build_decision_client(
     if kind in {"router_llm", "openai_chat", "chat_llm", "llm"}:
         from recipe_lab.rsi.feedback.llm import ALIAS
 
-        base = (router_url or url or "http://127.0.0.1:8899") if kind == "router_llm" else (url or router_url or "http://127.0.0.1:8000/v1")
+        base = (
+            (router_url or url or "http://127.0.0.1:8899")
+            if kind == "router_llm"
+            else (url or router_url or "http://127.0.0.1:8000/v1")
+        )
         base = base.rstrip("/")
         if base.endswith("/v1"):
             base = base[:-3]

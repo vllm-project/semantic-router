@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import math
 import threading
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from recipe_lab.rsi.d3.dataset import ItemStore, items_from_records
 from recipe_lab.rsi.d3.retrain import RetrainController
@@ -39,7 +40,12 @@ class D3Lifecycle:
         busy: Callable[[], bool] = lambda: False,
         background: bool = True,
     ) -> None:
-        self.ctl, self.store, self.proposer, self.client = controller, store, proposer, client
+        self.ctl, self.store, self.proposer, self.client = (
+            controller,
+            store,
+            proposer,
+            client,
+        )
         self.busy, self.background = busy, background
         self._cursor = 0
         self._thread: threading.Thread | None = None
@@ -49,7 +55,7 @@ class D3Lifecycle:
     # ------------------------------------------------------------- intake
     def intake(self) -> int:
         rec = getattr(self.proposer, "recorder", None) or []
-        fresh, self._cursor = rec[self._cursor:], len(rec)
+        fresh, self._cursor = rec[self._cursor :], len(rec)
         n = 0
         for r in fresh:
             for it in items_from_records([r]):
@@ -60,7 +66,9 @@ class D3Lifecycle:
         return n
 
     # --------------------------------------------------------------- hook
-    def __call__(self, candidates: Any = None, verdicts: Any = None, picked: Any = None) -> None:
+    def __call__(
+        self, candidates: Any = None, verdicts: Any = None, picked: Any = None
+    ) -> None:
         self.intake()
         self.step()
 

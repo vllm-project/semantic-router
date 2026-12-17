@@ -19,14 +19,16 @@ Two-layer architecture for rich vllm-sr routing configs:
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import os
 import random
 import sys
 import warnings
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from recipe_lab.rsi.configspace import ConfigSpace, SpaceContext
 from recipe_lab.rsi.d3.client import DecisionClient, build_decision_client
@@ -62,6 +64,8 @@ def _ensure_stage_bo_imports() -> dict[str, Any]:
     import torch
 
     torch.set_num_threads(1)
+    from algorithms.constrained_stage_bo import ConstrainedStageBO
+    from algorithms.constraint_selection import select_constraint_via_maxmin
     from botorch.acquisition import qLogNoisyExpectedImprovement
     from botorch.acquisition.objective import GenericMCObjective
     from botorch.fit import fit_gpytorch_mll
@@ -72,9 +76,6 @@ def _ensure_stage_bo_imports() -> dict[str, Any]:
     from botorch.sampling.normal import SobolQMCNormalSampler
     from botorch.utils.multi_objective.pareto import is_non_dominated
     from gpytorch.mlls import ExactMarginalLogLikelihood
-
-    from algorithms.constrained_stage_bo import ConstrainedStageBO
-    from algorithms.constraint_selection import select_constraint_via_maxmin
 
     _MODS_CACHE = {
         "torch": torch,
@@ -134,18 +135,22 @@ def _usd(c: float) -> str:
     return f"${c * 1000:.3g}/1k"
 
 
-def _parse_choice(ans: dict[str, Any] | None) -> tuple[str | None, str | None, float]:
-    if not isinstance(ans, dict):
+def _parse_choice(reply: dict[str, Any] | None) -> tuple[str | None, str | None, float]:
+    if not isinstance(reply, dict):
         return None, None, 0.0
-    probs = ans.get("probabilities")
+    probs = reply.get("probabilities")
     if isinstance(probs, dict) and probs:
         order = sorted(probs.items(), key=lambda kv: -float(kv[1]))
         top = str(order[0][0])
         second = str(order[1][0]) if len(order) > 1 else None
-        conf = float(ans.get("confidence", order[0][1]))
+        conf = float(reply.get("confidence", order[0][1]))
         return top, second, conf
-    ch = ans.get("choice")
-    return (str(ch) if ch is not None else None), None, float(ans.get("confidence", 0.5))
+    ch = reply.get("choice")
+    return (
+        (str(ch) if ch is not None else None),
+        None,
+        float(reply.get("confidence", 0.5)),
+    )
 
 
 def _decision_domain(d: dict[str, Any]) -> str | None:
@@ -177,7 +182,11 @@ def _has_complexity(d: dict[str, Any]) -> bool:
 
 
 def _summarize_dom_current(doc: dict[str, Any], dom: str) -> str:
-    matched = [d for d in R.decisions(doc) if isinstance(d, dict) and _decision_domain(d) == dom]
+    matched = [
+        d
+        for d in R.decisions(doc)
+        if isinstance(d, dict) and _decision_domain(d) == dom
+    ]
     if not matched:
         return "no dedicated rule (handled by default fallback)"
     parts = []
@@ -186,7 +195,11 @@ def _summarize_dom_current(doc: dict[str, Any], dom: str) -> str:
         ms = R.model_names(d)
         cx = "+complexity" if _has_complexity(d) else ""
         if algo == "escalate":
-            gte = (((d.get("algorithm") or {}).get("escalate") or {}).get("accept") or {}).get("systemone", {}).get("gte", 0.7)
+            gte = (
+                (((d.get("algorithm") or {}).get("escalate") or {}).get("accept") or {})
+                .get("systemone", {})
+                .get("gte", 0.7)
+            )
             parts.append(f"escalate({','.join(ms)}, gate={gte:.2f}{cx})")
         else:
             parts.append(f"{algo}({','.join(ms)}{cx})")
@@ -206,7 +219,9 @@ class _SubspaceHandle:
             if (not d.get("rules") or d.get("name") == "default") and (
                 (d.get("algorithm") or {}).get("type") == "multi_factor"
             ):
-                self.slots.append(("default_wq", str(d.get("name", "default")), 0.05, 0.95))
+                self.slots.append(
+                    ("default_wq", str(d.get("name", "default")), 0.05, 0.95)
+                )
                 break
 
         # 2. Active escalate acceptance thresholds (up to 6).
@@ -220,9 +235,7 @@ class _SubspaceHandle:
 
         # 3. Active complexity predicate thresholds (up to 3).
         cx_names = [
-            str(d.get("name"))
-            for d in decs
-            if _has_complexity(d) and d.get("name")
+            str(d.get("name")) for d in decs if _has_complexity(d) and d.get("name")
         ]
         for nm in cx_names[:3]:
             self.slots.append(("cx_gte", nm, 0.25, 0.85))
@@ -262,18 +275,31 @@ class _SubspaceHandle:
                 d = decs_by.get(nm)
                 if d:
                     val = float(
-                        (((d.get("algorithm") or {}).get("multi_factor") or {}).get("weights") or {}).get("quality", 0.5)
+                        (
+                            ((d.get("algorithm") or {}).get("multi_factor") or {}).get(
+                                "weights"
+                            )
+                            or {}
+                        ).get("quality", 0.5)
                     )
             elif kind == "esc_gte":
                 d = decs_by.get(nm)
                 if d:
                     val = float(
-                        ((((d.get("algorithm") or {}).get("escalate") or {}).get("accept") or {}).get("systemone") or {}).get("gte", 0.72)
+                        (
+                            (
+                                ((d.get("algorithm") or {}).get("escalate") or {}).get(
+                                    "accept"
+                                )
+                                or {}
+                            ).get("systemone")
+                            or {}
+                        ).get("gte", 0.72)
                     )
             elif kind == "cx_gte":
                 d = decs_by.get(nm)
                 if d:
-                    for c in ((d.get("rules") or {}).get("conditions") or []):
+                    for c in (d.get("rules") or {}).get("conditions") or []:
                         if isinstance(c, dict) and c.get("type") == "complexity":
                             val = float((c.get("predicate") or {}).get("gte", 0.50))
                             break
@@ -312,25 +338,31 @@ class _SubspaceHandle:
                 if d is not None:
                     d["algorithm"] = {
                         "type": "multi_factor",
-                        "multi_factor": {"weights": {"quality": val, "cost": round(1.0 - val, 4)}},
+                        "multi_factor": {
+                            "weights": {"quality": val, "cost": round(1.0 - val, 4)}
+                        },
                     }
             elif kind == "esc_gte":
                 d = decs_by.get(nm)
                 if d is not None:
                     esc = (d.setdefault("algorithm", {})).setdefault("escalate", {})
                     esc.setdefault("order", "cost")
-                    esc.setdefault("accept", {}).setdefault("systemone", {})["gte"] = val
+                    esc.setdefault("accept", {}).setdefault("systemone", {})[
+                        "gte"
+                    ] = val
             elif kind == "cx_gte":
                 d = decs_by.get(nm)
                 if d is not None:
-                    for c in ((d.get("rules") or {}).get("conditions") or []):
+                    for c in (d.get("rules") or {}).get("conditions") or []:
                         if isinstance(c, dict) and c.get("type") == "complexity":
                             c.setdefault("predicate", {})["gte"] = val
             elif kind == "dom_gte":
                 s = sigs_by.get(nm)
                 if s is not None:
                     s.setdefault("predicate", {})["gte"] = val
-        out, _ = ensure_decision_models(out, models, never_route=set(ctx.never_route or ()))
+        out, _ = ensure_decision_models(
+            out, models, never_route=set(ctx.never_route or ())
+        )
         if doc_validation_errors(out):
             return None
         return out
@@ -384,7 +416,9 @@ class D3StageBOProposer:
         if client is not None:
             self.client: DecisionClient = client
         else:
-            cache_dir = d3_cache_dir if d3_cache_dir is not None else _default_cache_dir()
+            cache_dir = (
+                d3_cache_dir if d3_cache_dir is not None else _default_cache_dir()
+            )
             self.client = build_decision_client(
                 decision_backend,
                 model=d3_model,
@@ -436,7 +470,9 @@ class D3StageBOProposer:
         return {
             "max_cost": float(max_cost) if max_cost is not None else None,
             "max_p95_ms": float(max_p95) if max_p95 is not None else None,
-            "max_error_rate": float(goal.max_error_rate) if goal.max_error_rate is not None else 0.02,
+            "max_error_rate": (
+                float(goal.max_error_rate) if goal.max_error_rate is not None else 0.02
+            ),
         }
 
     def _eval(self, doc: dict[str, Any]) -> tuple[float, float, float, float]:
@@ -454,7 +490,9 @@ class D3StageBOProposer:
         )
 
     @staticmethod
-    def _model_latencies(items: Sequence[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    def _model_latencies(
+        items: Sequence[dict[str, Any]],
+    ) -> dict[str, dict[str, float]]:
         """Observed per-(domain, model) and global ('*', model) P95 latency in ms."""
         buckets: dict[tuple[str, str], list[float]] = {}
         for it in items:
@@ -532,7 +570,10 @@ class D3StageBOProposer:
         fastest_m = min(rows, key=lambda r: r[3])[0] if has_lat else None
 
         shown = list(rows[:8])
-        extras = sorted(rows[8:], key=lambda r: r[3] if (profile == "latency_first" and has_lat) else r[2])[:3]
+        extras = sorted(
+            rows[8:],
+            key=lambda r: r[3] if (profile == "latency_first" and has_lat) else r[2],
+        )[:3]
         shown.extend(extras)
 
         if profile == "quality_first":
@@ -556,10 +597,18 @@ class D3StageBOProposer:
         lines = [
             "You are optimizing a semantic LLM router configuration.",
             goal_line,
-            (f"Hard caps: {', '.join(cap_parts)}." if cap_parts else "No extra hard caps beyond quality floor."),
+            (
+                f"Hard caps: {', '.join(cap_parts)}."
+                if cap_parts
+                else "No extra hard caps beyond quality floor."
+            ),
             f"Current overall metrics: quality {parent_q:.1%}, cost {_usd(parent_c)}"
             + (f", P95 {parent_p95:.0f}ms" if parent_p95 > 0 else "")
-            + (" (VIOLATING constraints: prioritize restoring feasibility!)" if recovering else " (feasible)."),
+            + (
+                " (VIOLATING constraints: prioritize restoring feasibility!)"
+                if recovering
+                else " (feasible)."
+            ),
             f"Domain: '{dom}' ({share:.1%} of traffic).",
             f"Current rule for '{dom}': {cur_desc}.",
             "Observed per-model performance on this domain:",
@@ -580,12 +629,18 @@ class D3StageBOProposer:
                 tags.append("fastest")
             tag_s = f" ({', '.join(tags)})" if tags else ""
             lat_s = f", P95 {lat:.0f}ms" if lat > 0 else ""
-            pick_choices.append({"key": m, "description": f"quality {q:.1%}, cost {_usd(c)}{lat_s}{tag_s}"})
+            pick_choices.append(
+                {
+                    "key": m,
+                    "description": f"quality {q:.1%}, cost {_usd(c)}{lat_s}{tag_s}",
+                }
+            )
 
         strong_choices = [
             {
                 "key": m,
-                "description": f"quality {q:.1%}, cost {_usd(c)}" + (f", P95 {lat:.0f}ms" if lat > 0 else ""),
+                "description": f"quality {q:.1%}, cost {_usd(c)}"
+                + (f", P95 {lat:.0f}ms" if lat > 0 else ""),
             }
             for m, q, c, lat in sorted(rows, key=lambda r: (-r[1], r[2]))[:6]
         ]
@@ -600,10 +655,22 @@ class D3StageBOProposer:
                     "Use split_complexity when hard requests need a strong model while easy requests can use a cheap/fast model."
                 ),
                 "choices": [
-                    {"key": "keep_static", "description": "Single static model rule for this domain"},
-                    {"key": "cascade", "description": "Cheap->strong escalate cascade with answer check"},
-                    {"key": "split_complexity", "description": "Two rules: domain AND hard -> strong, else cheap"},
-                    {"key": "drop_to_default", "description": "Remove dedicated rule and fall back to default"},
+                    {
+                        "key": "keep_static",
+                        "description": "Single static model rule for this domain",
+                    },
+                    {
+                        "key": "cascade",
+                        "description": "Cheap->strong escalate cascade with answer check",
+                    },
+                    {
+                        "key": "split_complexity",
+                        "description": "Two rules: domain AND hard -> strong, else cheap",
+                    },
+                    {
+                        "key": "drop_to_default",
+                        "description": "Remove dedicated rule and fall back to default",
+                    },
                 ],
             },
             "pick": {
@@ -622,23 +689,26 @@ class D3StageBOProposer:
                 "type": "choice",
                 "instructions": "If using cascade escalation, which answer-check acceptance threshold (gte) is best?",
                 "choices": [
-                    {"key": f"{g:.2f}", "description": f"accept cheap answer if confidence >= {g:.2f}"}
+                    {
+                        "key": f"{g:.2f}",
+                        "description": f"accept cheap answer if confidence >= {g:.2f}",
+                    }
                     for g in GATES
                 ],
             },
         }
         try:
-            ans = self.client.ask(state, questions)
+            reply = self.client.ask(state, questions)
             self.d3_calls = self.client.calls
             self.d3_cache_hits = self.client.cache_hits
         except Exception as e:
             self.d3_errors.append(str(e)[:120])
             return {}
 
-        act1, act2, act_c = _parse_choice(ans.get("action"))
-        p1, p2, p_c = _parse_choice(ans.get("pick"))
-        s1, s2, s_c = _parse_choice(ans.get("strong"))
-        g1, g2, g_c = _parse_choice(ans.get("gate"))
+        act1, act2, act_c = _parse_choice(reply.get("action"))
+        p1, p2, p_c = _parse_choice(reply.get("pick"))
+        s1, s2, s_c = _parse_choice(reply.get("strong"))
+        g1, g2, g_c = _parse_choice(reply.get("gate"))
         return {
             "dom": dom,
             "share": share,
@@ -688,7 +758,11 @@ class D3StageBOProposer:
         plugs = (
             copy.deepcopy(orig_for_dom[0]["plugins"])
             if orig_for_dom and "plugins" in orig_for_dom[0]
-            else (copy.deepcopy(default_tpl["plugins"]) if "plugins" in default_tpl else None)
+            else (
+                copy.deepcopy(default_tpl["plugins"])
+                if "plugins" in default_tpl
+                else None
+            )
         )
         cx_sigs = [
             str(s.get("name"))
@@ -709,11 +783,17 @@ class D3StageBOProposer:
                 new_d = {
                     "name": dom,
                     "priority": base_prio + 2,
-                    "rules": {"operator": "AND", "conditions": [{"type": "domain", "name": dom}]},
+                    "rules": {
+                        "operator": "AND",
+                        "conditions": [{"type": "domain", "name": dom}],
+                    },
                     "modelRefs": [{"model": primary}, {"model": fb}],
                     "algorithm": {
                         "type": "escalate",
-                        "escalate": {"order": "cost", "accept": {"systemone": {"gte": round(gate, 3)}}},
+                        "escalate": {
+                            "order": "cost",
+                            "accept": {"systemone": {"gte": round(gate, 3)}},
+                        },
                     },
                 }
                 if plugs:
@@ -736,7 +816,10 @@ class D3StageBOProposer:
                 d_base = {
                     "name": dom,
                     "priority": base_prio,
-                    "rules": {"operator": "AND", "conditions": [{"type": "domain", "name": dom}]},
+                    "rules": {
+                        "operator": "AND",
+                        "conditions": [{"type": "domain", "name": dom}],
+                    },
                     "modelRefs": [{"model": primary}],
                     "algorithm": {"type": "static"},
                 }
@@ -749,7 +832,10 @@ class D3StageBOProposer:
                 new_d = {
                     "name": dom,
                     "priority": base_prio,
-                    "rules": {"operator": "AND", "conditions": [{"type": "domain", "name": dom}]},
+                    "rules": {
+                        "operator": "AND",
+                        "conditions": [{"type": "domain", "name": dom}],
+                    },
                     "modelRefs": [{"model": primary}],
                     "algorithm": {"type": "static"},
                 }
@@ -759,7 +845,9 @@ class D3StageBOProposer:
 
         # Ensure default stays at lowest priority.
         rec["decisions"] = kept
-        out, _ = ensure_decision_models(out, models, never_route=set(ctx.never_route or ()))
+        out, _ = ensure_decision_models(
+            out, models, never_route=set(ctx.never_route or ())
+        )
         if doc_validation_errors(out):
             return None
         return out
@@ -795,7 +883,10 @@ class D3StageBOProposer:
                 continue
             d_lat = lat_map.get(dom) or glob_lat
             rows = sorted(
-                [(m, float(q), float(c), float(d_lat.get(m, glob_lat.get(m, 0.0)))) for m, (q, c) in st.items()],
+                [
+                    (m, float(q), float(c), float(d_lat.get(m, glob_lat.get(m, 0.0))))
+                    for m, (q, c) in st.items()
+                ],
                 key=lambda r: (-r[1], r[2]),
             )
             cur_desc = _summarize_dom_current(parent, dom)
@@ -810,9 +901,12 @@ class D3StageBOProposer:
         max_c_cap = caps.get("max_cost")
         max_l_cap = caps.get("max_p95_ms")
 
-        def _eligible_rows(rows: list[tuple[str, float, float, float]]) -> list[tuple[str, float, float, float]]:
+        def _eligible_rows(
+            rows: list[tuple[str, float, float, float]],
+        ) -> list[tuple[str, float, float, float]]:
             out = [
-                r for r in rows
+                r
+                for r in rows
                 if (max_l_cap is None or r[3] <= 0.0 or r[3] <= max_l_cap * 0.92)
             ]
             return out or rows
@@ -825,7 +919,10 @@ class D3StageBOProposer:
             for m, (q, c) in glob_raw.items()
             if m in models
         ]
-        def _set_default_model(doc: dict[str, Any], pick_models: Sequence[str], mf: bool = False) -> dict[str, Any]:
+
+        def _set_default_model(
+            doc: dict[str, Any], pick_models: Sequence[str], mf: bool = False
+        ) -> dict[str, Any]:
             if not pick_models:
                 return doc
             rec = (doc.get("recipes") or [{}])[0]
@@ -889,8 +986,13 @@ class D3StageBOProposer:
                         under = [r for r in er if r[2] <= max_c_cap * 1.5]
                         er = under or er
                     best_q = max(r[1] for r in er)
-                    pick = min((r for r in er if r[1] >= best_q - slack), key=lambda r: (r[2], r[3]))[0]
-                    nxt = self._apply_domain_spec(seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx)
+                    pick = min(
+                        (r for r in er if r[1] >= best_q - slack),
+                        key=lambda r: (r[2], r[3]),
+                    )[0]
+                    nxt = self._apply_domain_spec(
+                        seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx
+                    )
                     if nxt is not None:
                         seed_doc = nxt
                 cands.append((seed_doc, tag))
@@ -901,8 +1003,12 @@ class D3StageBOProposer:
                     er = _eligible_rows(rows)
                     best_q = max(r[1] for r in er)
                     pool = [r for r in er if r[1] >= best_q - slack] or er
-                    pick = min(pool, key=lambda r: (r[3] if r[3] > 0 else r[2], r[2], -r[1]))[0]
-                    nxt = self._apply_domain_spec(seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx)
+                    pick = min(
+                        pool, key=lambda r: (r[3] if r[3] > 0 else r[2], r[2], -r[1])
+                    )[0]
+                    nxt = self._apply_domain_spec(
+                        seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx
+                    )
                     if nxt is not None:
                         seed_doc = nxt
                 cands.append((seed_doc, tag))
@@ -914,7 +1020,9 @@ class D3StageBOProposer:
                     best_q = max(r[1] for r in er)
                     pool = [r for r in er if r[1] >= best_q - slack] or er
                     pick = min(pool, key=lambda r: (r[2], -r[1]))[0]
-                    nxt = self._apply_domain_spec(seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx)
+                    nxt = self._apply_domain_spec(
+                        seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx
+                    )
                     if nxt is not None:
                         seed_doc = nxt
                 cands.append((seed_doc, tag))
@@ -926,12 +1034,18 @@ class D3StageBOProposer:
                 best_q = max(r[1] for r in er)
                 pool = [r for r in er if r[1] >= best_q - 0.06] or er
                 pick = min(pool, key=lambda r: (r[2], -r[1]))[0]
-                nxt = self._apply_domain_spec(seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx)
+                nxt = self._apply_domain_spec(
+                    seed_doc, dom, "keep_static", pick, pick, 0.72, models, ctx
+                )
                 if nxt is not None:
                     seed_doc = nxt
             cands.append((seed_doc, "profile:bal_seed"))
 
-        if self.client is None or not self.client.available() or getattr(self.client, "model", None) == "none":
+        if (
+            self.client is None
+            or not self.client.available()
+            or getattr(self.client, "model", None) == "none"
+        ):
             return cands
 
         judgments: list[dict[str, Any]] = []
@@ -965,7 +1079,9 @@ class D3StageBOProposer:
             p1 = j["pick"][0]
             s1 = j["strong"][0] or j["best"]
             g1 = j["gate"][0]
-            nxt = self._apply_domain_spec(full_doc, j["dom"], act, p1, s1, g1, models, ctx)
+            nxt = self._apply_domain_spec(
+                full_doc, j["dom"], act, p1, s1, g1, models, ctx
+            )
             if nxt is not None:
                 full_doc = nxt
         cands.append((full_doc, "d3:full_top1"))
@@ -979,7 +1095,9 @@ class D3StageBOProposer:
                 p1 = j["pick"][0]
                 s1 = j["strong"][0] or j["best"]
                 g1 = j["gate"][0]
-                nxt = self._apply_domain_spec(conf_doc, j["dom"], act, p1, s1, g1, models, ctx)
+                nxt = self._apply_domain_spec(
+                    conf_doc, j["dom"], act, p1, s1, g1, models, ctx
+                )
                 if nxt is not None:
                     conf_doc = nxt
                     changed_conf = True
@@ -998,7 +1116,9 @@ class D3StageBOProposer:
             s1 = j["strong"][0] or j["best"]
             g1 = j["gate"][0]
             act1, act2, _ = j["action"]
-            d1 = self._apply_domain_spec(parent, dom, act1 or "keep_static", p1, s1, g1, models, ctx)
+            d1 = self._apply_domain_spec(
+                parent, dom, act1 or "keep_static", p1, s1, g1, models, ctx
+            )
             if d1 is not None:
                 cands.append((d1, f"d3:dom:{dom}:{act1}"))
             if act2 and act2 != act1:
@@ -1006,11 +1126,22 @@ class D3StageBOProposer:
                 if d2 is not None:
                     cands.append((d2, f"d3:alt_act:{dom}:{act2}"))
             if p2 and p2 != p1:
-                d3 = self._apply_domain_spec(parent, dom, act1 or "keep_static", p2, s1, g1, models, ctx)
+                d3 = self._apply_domain_spec(
+                    parent, dom, act1 or "keep_static", p2, s1, g1, models, ctx
+                )
                 if d3 is not None:
                     cands.append((d3, f"d3:alt_pick:{dom}"))
-            if profile != "latency_first" and j in ranked[:3] and p1 and s1 and p1 != s1 and act1 != "cascade":
-                dc = self._apply_domain_spec(parent, dom, "cascade", p1, s1, g1, models, ctx)
+            if (
+                profile != "latency_first"
+                and j in ranked[:3]
+                and p1
+                and s1
+                and p1 != s1
+                and act1 != "cascade"
+            ):
+                dc = self._apply_domain_spec(
+                    parent, dom, "cascade", p1, s1, g1, models, ctx
+                )
                 if dc is not None:
                     cands.append((dc, f"d3:probe_casc:{dom}"))
         return cands
@@ -1061,11 +1192,13 @@ class D3StageBOProposer:
         if feas_idx:
             if profile == "latency_first":
                 Y = torch_mod.tensor(
-                    [[rows[i]["q"], -rows[i]["p95"]] for i in feas_idx], dtype=torch_mod.double
+                    [[rows[i]["q"], -rows[i]["p95"]] for i in feas_idx],
+                    dtype=torch_mod.double,
                 )
             else:
                 Y = torch_mod.tensor(
-                    [[rows[i]["q"], -rows[i]["c"]] for i in feas_idx], dtype=torch_mod.double
+                    [[rows[i]["q"], -rows[i]["c"]] for i in feas_idx],
+                    dtype=torch_mod.double,
                 )
             mask = is_non_dominated(Y).tolist()
             for idx, ok in zip(feas_idx, mask):
@@ -1078,7 +1211,9 @@ class D3StageBOProposer:
             keep.add(k)
         self._archive = {k: self._archive[k] for k in keep}
 
-    def _fit_model_list_fast(self, mods: dict[str, Any], train_x: Any, train_y: Any) -> Any:
+    def _fit_model_list_fast(
+        self, mods: dict[str, Any], train_x: Any, train_y: Any
+    ) -> Any:
         SingleTaskGP = mods["SingleTaskGP"]
         ModelListGP = mods["ModelListGP"]
         Standardize = mods["Standardize"]
@@ -1094,12 +1229,12 @@ class D3StageBOProposer:
         )
         gp_list = []
         for col in (0, 1):
-            gp = SingleTaskGP(train_x, train_y[..., col : col + 1], outcome_transform=Standardize(m=1))
+            gp = SingleTaskGP(
+                train_x, train_y[..., col : col + 1], outcome_transform=Standardize(m=1)
+            )
             if self._gp_states[col] is not None:
-                try:
+                with contextlib.suppress(Exception):
                     gp.load_state_dict(self._gp_states[col], strict=False)
-                except Exception:
-                    pass
             if do_fit:
                 mll = ExactMLL(gp.likelihood, gp)
                 with gpytorch.settings.cholesky_jitter(1e-3):
@@ -1114,13 +1249,13 @@ class D3StageBOProposer:
             self._last_fit_round = self._round
 
         for col in range(2, n_cols):
-            gp_con = SingleTaskGP(train_x, train_y[..., col : col + 1], outcome_transform=Standardize(m=1))
+            gp_con = SingleTaskGP(
+                train_x, train_y[..., col : col + 1], outcome_transform=Standardize(m=1)
+            )
             src = 0 if col == 2 else 1
             if self._gp_states[src] is not None:
-                try:
+                with contextlib.suppress(Exception):
                     gp_con.load_state_dict(self._gp_states[src], strict=False)
-                except Exception:
-                    pass
             gp_list.append(gp_con)
         return ModelListGP(*gp_list)
 
@@ -1148,7 +1283,9 @@ class D3StageBOProposer:
     ) -> list[tuple[list[float], str]]:
         torch = mods["torch"]
         rows = list(self._archive.values())
-        train_x = torch.tensor([r["x"] for r in rows], dtype=torch.double).clamp(0.0, 1.0)
+        train_x = torch.tensor([r["x"] for r in rows], dtype=torch.double).clamp(
+            0.0, 1.0
+        )
         use_lat_obj = profile == "latency_first" and lat_scale > 1.0
         if use_lat_obj:
             train_obj = torch.tensor(
@@ -1209,7 +1346,9 @@ class D3StageBOProposer:
             )
             obj_mask = torch.arange(2, dtype=torch.long) != obj_idx
             aux_targets = torch.cat([train_obj[:, obj_mask], train_con], dim=-1)
-            full_bounds = torch.cat([constraint_values, torch.zeros(n_con, dtype=torch.double)])
+            full_bounds = torch.cat(
+                [constraint_values, torch.zeros(n_con, dtype=torch.double)]
+            )
             full_bounds = self._relax_bounds(aux_targets, full_bounds)
 
             keep_indices = [i for i in range(2 + n_con) if i != obj_idx]
@@ -1285,11 +1424,12 @@ class D3StageBOProposer:
                     or (p95 <= rp95 + 1e-6 and q > rq + 1e-12)
                     or (p95 <= rp95 + 1e-6 and q + 1e-12 >= rq and c + 1e-12 < rc)
                 )
-            return (q + 1e-12 >= rq and c + 1e-12 < rc) or (q > rq + 1e-12 and c <= rc + 1e-12)
+            return (q + 1e-12 >= rq and c + 1e-12 < rc) or (
+                q > rq + 1e-12 and c <= rc + 1e-12
+            )
         if profile == "cost_saver":
-            return (
-                (c + 1e-12 < rc and q + 1e-12 >= max(floor, rq - delta))
-                or (c <= rc + 1e-12 and q > rq + 1e-12)
+            return (c + 1e-12 < rc and q + 1e-12 >= max(floor, rq - delta)) or (
+                c <= rc + 1e-12 and q > rq + 1e-12
             )
         q_ok = q + 1e-12 >= rq
         c_ok = c <= rc + 1e-12
@@ -1329,7 +1469,9 @@ class D3StageBOProposer:
         )
         models = _eligible_models(ctx)
         parent = copy.deepcopy(version.document)
-        parent, _ = ensure_decision_models(parent, models, never_route=set(ctx.never_route or ()))
+        parent, _ = ensure_decision_models(
+            parent, models, never_route=set(ctx.never_route or ())
+        )
         parent_dig = _stable_digest(parent)
         parent_m = self._eval(parent)
         parent_q, parent_c, parent_p95, parent_err = parent_m
@@ -1341,9 +1483,12 @@ class D3StageBOProposer:
         drifted = False
         if self._last_parent_qc is not None and self._last_parent_qc[0] == parent_dig:
             dq = abs(parent_q - self._last_parent_qc[1])
-            dc = abs(parent_c - self._last_parent_qc[2]) / max(self._last_parent_qc[2], 1e-9)
+            dc = abs(parent_c - self._last_parent_qc[2]) / max(
+                self._last_parent_qc[2], 1e-9
+            )
             dl = (
-                abs(parent_p95 - self._last_parent_qc[3]) / max(self._last_parent_qc[3], 1.0)
+                abs(parent_p95 - self._last_parent_qc[3])
+                / max(self._last_parent_qc[3], 1.0)
                 if self._last_parent_qc[3] > 0
                 else 0.0
             )
@@ -1352,16 +1497,25 @@ class D3StageBOProposer:
         self._last_parent_qc = (parent_dig, parent_q, parent_c, parent_p95)
         if self._cost_scale is None or parent_c > self._cost_scale:
             self._cost_scale = max(parent_c, 1e-6)
-        if parent_p95 > 0.0 and (self._lat_scale is None or parent_p95 > self._lat_scale):
+        if parent_p95 > 0.0 and (
+            self._lat_scale is None or parent_p95 > self._lat_scale
+        ):
             self._lat_scale = max(parent_p95, 1.0)
         cost_scale = float(self._cost_scale or 1.0)
         lat_scale = float(self._lat_scale or 0.0)
 
         bank_n = int(getattr(self.backend, "bank_size", lambda: 0)())
-        live_n = int(getattr(self.backend, "n_cases", 0) or getattr(getattr(self.backend, "inner", None), "n_cases", 0))
+        live_n = int(
+            getattr(self.backend, "n_cases", 0)
+            or getattr(getattr(self.backend, "inner", None), "n_cases", 0)
+        )
         has_bank = hasattr(self.backend, "run_bank")
-        large_bank = (bank_n >= self.min_bank) if has_bank else (live_n >= 120 or not has_bank)
-        eff_budget = self.max_evaluations if large_bank else min(self.max_evaluations, 16)
+        large_bank = (
+            (bank_n >= self.min_bank) if has_bank else (live_n >= 120 or not has_bank)
+        )
+        eff_budget = (
+            self.max_evaluations if large_bank else min(self.max_evaluations, 16)
+        )
 
         delta = float(goal.non_inferior_delta)
         rel_floor = parent_q - delta
@@ -1373,13 +1527,24 @@ class D3StageBOProposer:
         else:
             floor = abs_floor
         parent_viol = self._violation(
-            parent_q, parent_c, parent_p95, parent_err, floor, caps, cost_scale, lat_scale
+            parent_q,
+            parent_c,
+            parent_p95,
+            parent_err,
+            floor,
+            caps,
+            cost_scale,
+            lat_scale,
         )
         recovering = in_recovery(goal, parent_q) or (parent_viol > 1e-12)
 
-        round_evals: dict[str, tuple[float, float, float, float, dict[str, Any], str]] = {}
+        round_evals: dict[
+            str, tuple[float, float, float, float, dict[str, Any], str]
+        ] = {}
 
-        def _eval_doc(doc: dict[str, Any], origin: str) -> tuple[str, float, float, float, float] | None:
+        def _eval_doc(
+            doc: dict[str, Any], origin: str
+        ) -> tuple[str, float, float, float, float] | None:
             nonlocal used, cost_scale, lat_scale
             if used >= eff_budget:
                 return None
@@ -1437,13 +1602,24 @@ class D3StageBOProposer:
                 _, q, c, p95, err = res
                 cand_m = (q, c, p95, err)
                 if self._is_better_for_profile(
-                    cand_m, best_struct_m, profile, floor, caps, cost_scale, lat_scale, delta
+                    cand_m,
+                    best_struct_m,
+                    profile,
+                    floor,
+                    caps,
+                    cost_scale,
+                    lat_scale,
+                    delta,
                 ):
                     best_struct_doc, best_struct_m = doc, cand_m
 
         sub = _SubspaceHandle(best_struct_doc, top_domains)
         if sub.dim >= 1 and used < eff_budget:
-            if drifted or self._sub_sig != sub.signature or best_struct_doc is not parent:
+            if (
+                drifted
+                or self._sub_sig != sub.signature
+                or best_struct_doc is not parent
+            ):
                 self._archive.clear()
                 self._gp_states = [None, None]
                 self._last_fit_round = -999
@@ -1455,7 +1631,11 @@ class D3StageBOProposer:
 
             min_init = min(8, max(4, sub.dim + 2))
             attempts = 0
-            while len(self._archive) < min_init and used < eff_budget and attempts < min_init * 3:
+            while (
+                len(self._archive) < min_init
+                and used < eff_budget
+                and attempts < min_init * 3
+            ):
                 attempts += 1
                 xp = list(x0)
                 k = self.rng.randint(1, min(2, sub.dim))
@@ -1492,7 +1672,12 @@ class D3StageBOProposer:
                     rem = max(0, min(6, eff_budget - used))
                     for _ in range(rem):
                         xp = [
-                            min(1.0, max(0.0, v + self.rng.gauss(0.0, self._tr_radius * 0.5)))
+                            min(
+                                1.0,
+                                max(
+                                    0.0, v + self.rng.gauss(0.0, self._tr_radius * 0.5)
+                                ),
+                            )
                             for v in x0
                         ]
                         sub_cands.append((xp, "sub_sbo:fallback_tr"))
@@ -1506,8 +1691,10 @@ class D3StageBOProposer:
                     if res is not None:
                         self._record_sub(res[0], xv, res[1], res[2], res[3], res[4])
 
-        incumbents: list[tuple[tuple[float, float, float, float], dict[str, Any], str]] = []
-        for dig, (q, c, p95, err, doc, origin) in round_evals.items():
+        incumbents: list[
+            tuple[tuple[float, float, float, float], dict[str, Any], str]
+        ] = []
+        for _dig, (q, c, p95, err, doc, origin) in round_evals.items():
             cand_m = (q, c, p95, err)
             if not self._is_better_for_profile(
                 cand_m, parent_m, profile, floor, caps, cost_scale, lat_scale, delta
@@ -1529,8 +1716,12 @@ class D3StageBOProposer:
         )
 
         out: list[Candidate] = []
-        for (q, c, p95, err), doc, origin in incumbents[: self.top_k]:
-            lat_msg = f", p95 {parent_p95:.0f}->{p95:.0f}ms" if (parent_p95 > 0 or p95 > 0) else ""
+        for (q, c, p95, _err), doc, origin in incumbents[: self.top_k]:
+            lat_msg = (
+                f", p95 {parent_p95:.0f}->{p95:.0f}ms"
+                if (parent_p95 > 0 or p95 > 0)
+                else ""
+            )
             cand = build_candidate(
                 self.name,
                 version,

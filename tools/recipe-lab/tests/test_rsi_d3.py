@@ -78,7 +78,9 @@ def _scripted(state, qs, tol=5):
         opts = []
         for c in q["choices"]:
             m = re.search(r"quality (\d+)%, cost \$([0-9.e+-]+)/1k", c["description"])
-            opts.append((c["key"], int(m.group(1)) if m else 0, float(m.group(2)) if m else 0))
+            opts.append(
+                (c["key"], int(m.group(1)) if m else 0, float(m.group(2)) if m else 0)
+            )
         if opts and opts[0][1]:
             best = max(o[1] for o in opts)
             key = min((o for o in opts if o[1] >= best - tol), key=lambda o: o[2])[0]
@@ -100,8 +102,21 @@ def world():
 
 
 def test_policy_roundtrip_is_schema_valid():
-    base = {"recipes": [{"name": "r", "decisions": [{"name": "default", "priority": 0,
-            "modelRefs": [{"model": "a"}], "algorithm": {"type": "static"}}]}]}
+    base = {
+        "recipes": [
+            {
+                "name": "r",
+                "decisions": [
+                    {
+                        "name": "default",
+                        "priority": 0,
+                        "modelRefs": [{"model": "a"}],
+                        "algorithm": {"type": "static"},
+                    }
+                ],
+            }
+        ]
+    }
     pol = Policy(
         {
             "math": DomPol("a", "b", 0.85),
@@ -130,7 +145,10 @@ def test_domain_mapping_parses_mmlupro_category_and_keywords():
     assert domain_of_item("mmlupro", p) == "economics"
     assert domain_of_item("livecodebench", "") == "computer science"
     assert domain_of_item("aime", "") == "math"
-    assert keyword_domain("The court held the contract void; the plaintiff appealed.") == "law"
+    assert (
+        keyword_domain("The court held the contract void; the plaintiff appealed.")
+        == "law"
+    )
     assert keyword_domain("hello there") == "other"
 
 
@@ -175,15 +193,23 @@ def test_hybrid_refines_within_budget(world):
     b, doc, ev = world
     cb = CountingBackend(b)
     prop = D3ItemProposer(
-        cb, default_space(), ev, ScriptedClient(_scripted),
-        domain_labels=LABELS, budget=64, min_share=0.05, refine=True,
+        cb,
+        default_space(),
+        ev,
+        ScriptedClient(_scripted),
+        domain_labels=LABELS,
+        budget=64,
+        min_share=0.05,
+        refine=True,
     )
     inv = RouterBenchInventory(b).snapshot(INTENT)
     cands = prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
     assert cands
     assert all(real_schema_errors(c.document) == [] for c in cands)
     assert cb.count <= 64 + 12  # engines may finish a generation past the cap
-    assert any("refined" in c.change_summary or "d3 items" in c.change_summary for c in cands)
+    assert any(
+        "refined" in c.change_summary or "d3 items" in c.change_summary for c in cands
+    )
 
 
 def test_null_client_runs_bo_and_evolution_from_the_parent(world):
@@ -191,8 +217,16 @@ def test_null_client_runs_bo_and_evolution_from_the_parent(world):
 
     b, doc, ev = world
     cb = CountingBackend(b)
-    prop = D3ItemProposer(cb, default_space(), ev, NullClient(), domain_labels=LABELS,
-                          budget=48, refine=True, min_share=0.05)
+    prop = D3ItemProposer(
+        cb,
+        default_space(),
+        ev,
+        NullClient(),
+        domain_labels=LABELS,
+        budget=48,
+        refine=True,
+        min_share=0.05,
+    )
     inv = RouterBenchInventory(b).snapshot(INTENT)
     prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
     assert cb.count > 0
@@ -206,7 +240,9 @@ def test_d3_failure_is_not_fatal(world):
     def boom(state, qs):
         raise D3Error("down")
 
-    prop = D3ItemProposer(b, default_space(), ev, ScriptedClient(boom), domain_labels=LABELS)
+    prop = D3ItemProposer(
+        b, default_space(), ev, ScriptedClient(boom), domain_labels=LABELS
+    )
     inv = RouterBenchInventory(b).snapshot(INTENT)
     assert prop.propose([], _version(doc), _goal(), inv, INTENT) == []
     assert prop.errors
@@ -219,10 +255,20 @@ def test_random_client_and_random_space_are_budgeted(world):
     inv = RouterBenchInventory(b).snapshot(INTENT)
     rs.propose([], _version(doc), _goal(), inv, INTENT)
     assert cb.count <= 17
-    ans = RandomClient(1).ask("s", {"q": {"type": "choice", "instructions": "i",
-                                         "choices": [{"key": "a", "description": "x"},
-                                                     {"key": "b", "description": "y"}]}})
-    assert abs(sum(ans["q"]["probabilities"].values()) - 1) < 1e-9
+    reply = RandomClient(1).ask(
+        "s",
+        {
+            "q": {
+                "type": "choice",
+                "instructions": "i",
+                "choices": [
+                    {"key": "a", "description": "x"},
+                    {"key": "b", "description": "y"},
+                ],
+            }
+        },
+    )
+    assert abs(sum(reply["q"]["probabilities"].values()) - 1) < 1e-9
 
 
 def test_replay_records_become_evidence_items(tmp_path):
@@ -247,8 +293,12 @@ def test_replay_records_become_evidence_items(tmp_path):
                 {"target": "route", "verdict": "good_fit"},
             ],
         },
-        {"id": "r2", "selected_model": "small", "actual_cost": 0.001,
-         "outcomes": [{"target": "model", "verdict": "underpowered"}]},
+        {
+            "id": "r2",
+            "selected_model": "small",
+            "actual_cost": 0.001,
+            "outcomes": [{"target": "model", "verdict": "underpowered"}],
+        },
         {"id": "r3", "selected_model": "small", "outcomes": []},
     ]
     p = tmp_path / "replay.json"
@@ -263,13 +313,27 @@ def test_replay_records_become_evidence_items(tmp_path):
 
 
 def test_served_visibility_hides_unserved_models():
-    b = RouterBenchBackend(make_universe(), seed=1, n_calib=300, n_dev=300, n_live=300,
-                           visibility="served", explore=0.0)
+    b = RouterBenchBackend(
+        make_universe(),
+        seed=1,
+        n_calib=300,
+        n_dev=300,
+        n_live=300,
+        visibility="served",
+        explore=0.0,
+    )
     b.advance_window()
     items = b.evidence_items(v0_document(b))
     assert items and all(i["served"] for i in items)
-    b2 = RouterBenchBackend(make_universe(), seed=1, n_calib=300, n_dev=300, n_live=300,
-                            visibility="served", explore=1.0)
+    b2 = RouterBenchBackend(
+        make_universe(),
+        seed=1,
+        n_calib=300,
+        n_dev=300,
+        n_live=300,
+        visibility="served",
+        explore=1.0,
+    )
     b2.advance_window()
     items2 = b2.evidence_items(v0_document(b2))
     assert any(not i["served"] for i in items2)
@@ -280,8 +344,15 @@ def test_orchestrator_loop_with_d3_proposer_promotes_valid_config(tmp_path):
     from recipe_lab.rsi.realdata.matrix import World
 
     uni = make_universe()
-    w = World("strong", "mid", ("strong", "mid"), {"strong": 0.2}, {"mid": 0.5},
-              ("math",), 0.7)
+    w = World(
+        "strong",
+        "mid",
+        ("strong", "mid"),
+        {"strong": 0.2},
+        {"mid": 0.5},
+        ("math",),
+        0.7,
+    )
     b = RouterBenchBackend(uni, seed=2, n_calib=400, n_dev=600, n_live=400)
     arm = next(a for a in rb.ARMS if a.name == "X3_d3_zero")
     orch = rb._build(arm, b, tmp_path, 2, w, {"d3_cache": None, "dataset": "t"}, "t")
@@ -352,8 +423,15 @@ def test_proposer_closes_the_loop_through_the_ledger(world):
     led, tb = _FakeLedger(), TrustBook()
     inv = RouterBenchInventory(b).snapshot(INTENT)
     prop = D3ItemProposer(
-        CountingBackend(b), default_space(), ev, ScriptedClient(_scripted),
-        domain_labels=LABELS, budget=24, min_share=0.05, ledger=led, trust=tb,
+        CountingBackend(b),
+        default_space(),
+        ev,
+        ScriptedClient(_scripted),
+        domain_labels=LABELS,
+        budget=24,
+        min_share=0.05,
+        ledger=led,
+        trust=tb,
     )
     cands = prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
     assert cands and tb.prov  # provenance recorded for what it emitted
@@ -377,8 +455,13 @@ def test_generic_settings_are_asked_and_applied_with_valid_configs(world):
 
     cb = CountingBackend(b)
     prop = D3ItemProposer(
-        cb, default_space(), ev, ScriptedClient(fn),
-        domain_labels=LABELS, budget=48, min_share=0.05,
+        cb,
+        default_space(),
+        ev,
+        ScriptedClient(fn),
+        domain_labels=LABELS,
+        budget=48,
+        min_share=0.05,
     )
     inv = RouterBenchInventory(b).snapshot(INTENT)
     cands = prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
@@ -396,8 +479,14 @@ def test_param_stage_can_be_switched_off(world):
         return _scripted(state, qs)
 
     prop = D3ItemProposer(
-        CountingBackend(b), default_space(), ev, ScriptedClient(fn),
-        domain_labels=LABELS, budget=32, min_share=0.05, params=False,
+        CountingBackend(b),
+        default_space(),
+        ev,
+        ScriptedClient(fn),
+        domain_labels=LABELS,
+        budget=32,
+        min_share=0.05,
+        params=False,
     )
     inv = RouterBenchInventory(b).snapshot(INTENT)
     prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
@@ -411,9 +500,17 @@ def _pick_meta(rng, n=5):
     )
     best = rows[0]
     return {
-        "kind": "pick", "dom": "x", "share": 0.2, "floor": 0.6, "now_q": 0.7, "cur": None,
-        "best": best[0], "best_q": best[1], "best_c": best[2],
-        "cheapest": min(rows, key=lambda r: r[2])[0], "rows": rows,
+        "kind": "pick",
+        "dom": "x",
+        "share": 0.2,
+        "floor": 0.6,
+        "now_q": 0.7,
+        "cur": None,
+        "best": best[0],
+        "best_q": best[1],
+        "best_c": best[2],
+        "cheapest": min(rows, key=lambda r: r[2])[0],
+        "rows": rows,
     }
 
 
@@ -431,27 +528,49 @@ def test_local_judge_learns_a_rule_from_labels_and_speaks_the_d3_interface():
     train = []
     for _ in range(300):
         m = _pick_meta(rng)
-        train.append({"meta": {"pick": m}, "labels": {"pick": _truth(m)}, "answers": {}})
+        train.append(
+            {"meta": {"pick": m}, "labels": {"pick": _truth(m)}, "answers": {}}
+        )
     judge = LocalJudge().fit(train, l2=1.0)
     test = [_pick_meta(rng) for _ in range(100)]
     hit = sum(max(judge.proba(m), key=judge.proba(m).get) == _truth(m) for m in test)
     assert hit >= 60  # chance is 20
 
     m = test[0]
-    q = {"pick": {"type": "choice", "choices": [{"key": r[0], "description": ""} for r in m["rows"]]}}
-    ans = LocalClient(judge).ask("", q, meta={"pick": m})["pick"]
-    assert ans["choice"] in {r[0] for r in m["rows"]} and abs(sum(ans["probabilities"].values()) - 1) < 1e-6
+    q = {
+        "pick": {
+            "type": "choice",
+            "choices": [{"key": r[0], "description": ""} for r in m["rows"]],
+        }
+    }
+    reply = LocalClient(judge).ask("", q, meta={"pick": m})["pick"]
+    assert (
+        reply["choice"] in {r[0] for r in m["rows"]}
+        and abs(sum(reply["probabilities"].values()) - 1) < 1e-6
+    )
 
     calls = []
 
     class Hosted:
         def ask(self, state, qs):
             calls.append(list(qs))
-            return {n: {"type": "choice", "choice": "m0", "probabilities": {"m0": 1.0}, "confidence": 1.0} for n in qs}
+            return {
+                n: {
+                    "type": "choice",
+                    "choice": "m0",
+                    "probabilities": {"m0": 1.0},
+                    "confidence": 1.0,
+                }
+                for n in qs
+            }
 
-    ts = TeacherStudentClient(LocalClient(judge), Hosted(), tau=0.0)  # always trust the local judge
+    ts = TeacherStudentClient(
+        LocalClient(judge), Hosted(), tau=0.0
+    )  # always trust the local judge
     ts.ask("", q, meta={"pick": m})
     assert calls == [] and ts.local_answers == 1
-    ts_unknown = TeacherStudentClient(LocalClient(LocalJudge()), Hosted(), tau=0.0)  # untrained: asks the hosted d3
+    ts_unknown = TeacherStudentClient(
+        LocalClient(LocalJudge()), Hosted(), tau=0.0
+    )  # untrained: asks the hosted d3
     ts_unknown.ask("", q, meta={"pick": m})
     assert calls == [["pick"]]

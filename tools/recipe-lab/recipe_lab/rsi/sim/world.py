@@ -24,8 +24,9 @@ from __future__ import annotations
 import copy
 import math
 import random
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 
 @dataclass
@@ -186,7 +187,7 @@ def compile_document(doc: Mapping[str, Any], world: SimWorld) -> list[CompiledDe
                 key=lambda m: world.model(m).cost,
             )
         )
-        margin = float(((d.get("selection") or {}).get("margin", 0.0)))
+        margin = float((d.get("selection") or {}).get("margin", 0.0))
         out.append(CompiledDecision(d["name"], doms, not doms, models, margin))
     return out
 

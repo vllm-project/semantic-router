@@ -1,12 +1,29 @@
 import random
 
 from recipe_lab.rsi.models import AutonomyMode, CaseResult, ResolvedGoal
-from recipe_lab.rsi.prune import BettingTest, Component, Protection, Pruner, PruneConfig, e_bh, extract, remove, size
+from recipe_lab.rsi.prune import (
+    BettingTest,
+    Component,
+    Protection,
+    PruneConfig,
+    Pruner,
+    e_bh,
+    extract,
+    remove,
+    size,
+)
 
 
 def goal(delta=0.02):
-    return ResolvedGoal(intent_name="t", profile="cost_saver", autonomy=AutonomyMode.AUTO, constraints={},
-                        objectives={}, inventory_digest="", non_inferior_delta=delta)
+    return ResolvedGoal(
+        intent_name="t",
+        profile="cost_saver",
+        autonomy=AutonomyMode.AUTO,
+        constraints={},
+        objectives={},
+        inventory_digest="",
+        non_inferior_delta=delta,
+    )
 
 
 def test_betting_test_controls_false_rejections_and_detects_true_effects():
@@ -38,23 +55,58 @@ def test_e_bh_selects_the_strongest_evidence():
 
 def doc():
     mk = lambda n, dom, model, prio=10, algo=None: {
-        "name": n, "priority": prio, "rules": {"operator": "AND", "conditions": [{"type": "domain", "name": dom}]},
-        "modelRefs": [{"model": m} for m in (model if isinstance(model, list) else [model])],
-        "algorithm": algo or {"type": "static"}}
-    return {"recipes": [{"name": "r",
-        "signals": {"domains": [{"name": d, "labels": [d]} for d in ("a", "b", "c", "z")]},
-        "decisions": [mk("a", "a", "strong"), mk("b", "b", "cheap"), mk("c", "c", ["cheap", "strong"]),
-                      {"name": "default", "priority": 0, "modelRefs": [{"model": "cheap"}], "algorithm": {"type": "static"}}]}]}
+        "name": n,
+        "priority": prio,
+        "rules": {"operator": "AND", "conditions": [{"type": "domain", "name": dom}]},
+        "modelRefs": [
+            {"model": m} for m in (model if isinstance(model, list) else [model])
+        ],
+        "algorithm": algo or {"type": "static"},
+    }
+    return {
+        "recipes": [
+            {
+                "name": "r",
+                "signals": {
+                    "domains": [
+                        {"name": d, "labels": [d]} for d in ("a", "b", "c", "z")
+                    ]
+                },
+                "decisions": [
+                    mk("a", "a", "strong"),
+                    mk("b", "b", "cheap"),
+                    mk("c", "c", ["cheap", "strong"]),
+                    {
+                        "name": "default",
+                        "priority": 0,
+                        "modelRefs": [{"model": "cheap"}],
+                        "algorithm": {"type": "static"},
+                    },
+                ],
+            }
+        ]
+    }
 
 
 def test_components_extract_and_remove_with_signal_gc():
     d = doc()
-    assert {str(c) for c in extract(d) if c.kind == "decision"} == {"decision:a", "decision:b", "decision:c", "decision:default"}
+    assert {str(c) for c in extract(d) if c.kind == "decision"} == {
+        "decision:a",
+        "decision:b",
+        "decision:c",
+        "decision:default",
+    }
     out = remove(d, [Component("decision", "b")])
     names = {x["name"] for x in out["recipes"][0]["decisions"]}
     sigs = {s["name"] for s in out["recipes"][0]["signals"]["domains"]}
-    assert names == {"a", "c", "default"} and sigs == {"a", "c", "z"}  # b's signal goes; unrelated dead z stays
-    assert size(remove(d, [Component("model_ref", "c|cheap")])) == size(d) - 2  # ref gone, and the pair marker with it
+    assert names == {"a", "c", "default"} and sigs == {
+        "a",
+        "c",
+        "z",
+    }  # b's signal goes; unrelated dead z stays
+    assert (
+        size(remove(d, [Component("model_ref", "c|cheap")])) == size(d) - 2
+    )  # ref gone, and the pair marker with it
 
 
 class World:
@@ -64,7 +116,9 @@ class World:
 
     def run(self, document, split, *, epoch=0):
         rng = random.Random(hash((split, epoch)) % 10**9 if split == "live" else 12345)
-        decs = sorted(document["recipes"][0]["decisions"], key=lambda d: -d.get("priority", 0))
+        decs = sorted(
+            document["recipes"][0]["decisions"], key=lambda d: -d.get("priority", 0)
+        )
         out = []
         for i in range(1500):
             dom = rng.choice("abcd")
@@ -76,7 +130,13 @@ class World:
                     model = d["modelRefs"][0]["model"]
                     break
             p = self.P.get((model, dom), 0.7)
-            out.append(CaseResult(f"{split}{epoch}-{i}", float(u[model] < p), 1.0 if model == "cheap" else 4.0))
+            out.append(
+                CaseResult(
+                    f"{split}{epoch}-{i}",
+                    float(u[model] < p),
+                    1.0 if model == "cheap" else 4.0,
+                )
+            )
         return out
 
 

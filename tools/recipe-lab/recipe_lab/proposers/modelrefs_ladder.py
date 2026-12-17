@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from recipe_lab.rsi.ids import new_id
-from recipe_lab.rsi.mutate import apply_sites
 from recipe_lab.rsi.models import (
     Candidate,
     CandidateSite,
@@ -16,6 +15,7 @@ from recipe_lab.rsi.models import (
     Version,
     filter_sites_by_redlines,
 )
+from recipe_lab.rsi.mutate import apply_sites
 
 
 def _model_names(version: Version) -> list[str]:
@@ -52,14 +52,18 @@ class ModelRefsLadderProposer:
             current = list(eligible)
 
         candidates: list[Candidate] = []
-        under = sum(f.support for f in findings if f.class_name in {"underpowered", "failed", "E3_capability"})
+        under = sum(
+            f.support
+            for f in findings
+            if f.class_name in {"underpowered", "failed", "E3_capability"}
+        )
         over = sum(f.support for f in findings if f.class_name == "overprovisioned")
 
         if under > 0:
             # Promote next stronger model (later in cost_order if order is cheap->strong).
             stronger = [m for m in order if m not in current]
             if stronger:
-                new_refs = current + [stronger[-1]]
+                new_refs = [*current, stronger[-1]]
                 sites = [
                     CandidateSite(
                         path="recipes[name=rsi_bootstrap].decisions[name=default].modelRefs",
@@ -77,7 +81,12 @@ class ModelRefsLadderProposer:
                         change_summary=f"ladder promote {stronger[-1]} for underpowered/failed",
                         sites=sites,
                         document=doc,
-                        finding_refs=[f.id for f in findings if f.class_name in {"underpowered", "failed", "E3_capability"}],
+                        finding_refs=[
+                            f.id
+                            for f in findings
+                            if f.class_name
+                            in {"underpowered", "failed", "E3_capability"}
+                        ],
                     )
                     cand.compute_digest()
                     candidates.append(cand)
@@ -96,7 +105,9 @@ class ModelRefsLadderProposer:
                             to_value=new_refs,
                         )
                     ]
-                    sites = filter_sites_by_redlines(sites, intent.redlines.never_change)
+                    sites = filter_sites_by_redlines(
+                        sites, intent.redlines.never_change
+                    )
                     if sites:
                         doc = apply_sites(version.document, sites)
                         cand = Candidate(
@@ -106,7 +117,11 @@ class ModelRefsLadderProposer:
                             change_summary=f"ladder demote {demote} for overprovisioned",
                             sites=sites,
                             document=doc,
-                            finding_refs=[f.id for f in findings if f.class_name == "overprovisioned"],
+                            finding_refs=[
+                                f.id
+                                for f in findings
+                                if f.class_name == "overprovisioned"
+                            ],
                         )
                         cand.compute_digest()
                         candidates.append(cand)

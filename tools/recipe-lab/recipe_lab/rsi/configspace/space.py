@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import copy
 import random
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Protocol, Sequence
+from typing import Any, Protocol
 
 from recipe_lab.rsi.configspace.params import Param
 
@@ -40,7 +41,7 @@ class SpaceContext:
 
 
 def pick_guided(
-    ctx: "SpaceContext", domain: str | None, rng: random.Random
+    ctx: SpaceContext, domain: str | None, rng: random.Random
 ) -> str | None:
     """Cheapest model within a random quality slack of the best, from evidence stats."""
     table = ctx.stats.get(domain or "*") or ctx.stats.get("*")

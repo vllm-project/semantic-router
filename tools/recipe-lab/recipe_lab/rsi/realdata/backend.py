@@ -10,7 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import OrderedDict
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 
@@ -66,7 +67,9 @@ class RouterBenchBackend:
         self.n = {"calib": int(n_calib), "dev": int(n_dev), "live": int(n_live)}
         # Merge train/calib/dev/live folds into one ops pool (frozen fold 4 stays
         # out). Split once into non-overlapping calib/dev/live streams.
-        self.ops_folds = tuple(int(x) for x in ops_folds) if ops_folds is not None else None
+        self.ops_folds = (
+            tuple(int(x) for x in ops_folds) if ops_folds is not None else None
+        )
         self.ops_split = ops_split  # (calib, dev, live) fractions; None => legacy
         self.priors = uni.priors()
         self.window = 0
@@ -148,8 +151,8 @@ class RouterBenchBackend:
             frac = self.ops_split or (0.25, 0.25, 0.50)
             c_frac, d_frac, _ = frac
             n = len(order)
-            n_c = int(round(n * float(c_frac)))
-            n_d = int(round(n * float(d_frac)))
+            n_c = round(n * float(c_frac))
+            n_d = round(n * float(d_frac))
             # Keep at least one row in live when possible.
             if n >= 3:
                 n_c = min(max(1, n_c), n - 2)
@@ -163,17 +166,17 @@ class RouterBenchBackend:
                 "calib": int(n_c),
                 "dev": int(n_d),
                 "live": int(n_l),
-                "holdout": int(len(self.uni.rows(4))),
+                "holdout": len(self.uni.rows(4)),
             }
             return
         for split, fold in _POOL.items():
             self._order[split] = self._shuffle_pool(self.uni.rows(fold), salt=fold)
         self.pool_sizes = {
             "ops_total": int(sum(len(self._order[s]) for s in _POOL)),
-            "calib": int(len(self._order["calib"])),
-            "dev": int(len(self._order["dev"])),
-            "live": int(len(self._order["live"])),
-            "holdout": int(len(self.uni.rows(4))),
+            "calib": len(self._order["calib"]),
+            "dev": len(self._order["dev"]),
+            "live": len(self._order["live"]),
+            "holdout": len(self.uni.rows(4)),
         }
 
     def remaining(self, split: str) -> int:
@@ -247,7 +250,9 @@ class RouterBenchBackend:
         _, idx = np.unique(cat, return_index=True)
         return cat[np.sort(idx)]
 
-    def run_on_rows(self, document: dict[str, Any], rows: np.ndarray) -> list[CaseResult]:
+    def run_on_rows(
+        self, document: dict[str, Any], rows: np.ndarray
+    ) -> list[CaseResult]:
         rows = np.asarray(rows, dtype=int)
         if len(rows) == 0:
             return []
@@ -264,7 +269,9 @@ class RouterBenchBackend:
                 names[int(j)],
                 doms[int(d)],
             )
-            for k, (r, j, s, c, d, lt) in enumerate(zip(rows, served, spend, corr, dom, lat))
+            for k, (r, j, s, c, d, lt) in enumerate(
+                zip(rows, served, spend, corr, dom, lat)
+            )
         ]
 
     def run_bank(self, document: dict[str, Any]) -> list[CaseResult]:
@@ -302,7 +309,9 @@ class RouterBenchBackend:
     ) -> list[CaseResult]:
         # Stream mode: one without-replacement slice per window for every split.
         # (Fresh live epochs would otherwise re-consume the stream.)
-        tag = self.window if self.stream else (epoch if split == "live" else self.window)
+        tag = (
+            self.window if self.stream else (epoch if split == "live" else self.window)
+        )
         ck = (self._version, split, tag, _doc_key(document))
         if ck in self._cache:
             self._cache.move_to_end(ck)
@@ -324,7 +333,9 @@ class RouterBenchBackend:
                     names[int(j)],
                     doms[int(d)],
                 )
-                for k, (r, j, s, c, d, lt) in enumerate(zip(rows, served, spend, corr, dom, lat))
+                for k, (r, j, s, c, d, lt) in enumerate(
+                    zip(rows, served, spend, corr, dom, lat)
+                )
             ]
             while len(self._cache) > self.cache_size:
                 self._cache.popitem(last=False)
@@ -419,7 +430,10 @@ class RouterBenchBackend:
             sv = next((x for x in rec if x["served"]), None)
             if sv is not None:
                 full = [
-                    {"correct": bool(self.eff[r, j] >= 0.5), "cost": float(self.cost_mat[r, j])}
+                    {
+                        "correct": bool(self.eff[r, j] >= 0.5),
+                        "cost": float(self.cost_mat[r, j]),
+                    }
                     for j in avail
                     if j != int(served[k])
                 ]

@@ -15,8 +15,9 @@ when it carries its ``estimated_cost``.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from recipe_lab.rsi.models import EvidenceBundle, ResolvedGoal
 
@@ -74,7 +75,11 @@ def load_records(path: str | Path) -> list[dict[str, Any]]:
         return []
     text = p.read_text(encoding="utf-8")
     if p.suffix == ".jsonl" or "\n{" in text.strip()[:2000]:
-        return [r for r in (json.loads(x) for x in text.splitlines() if x.strip()) if isinstance(r, dict)]
+        return [
+            r
+            for r in (json.loads(x) for x in text.splitlines() if x.strip())
+            if isinstance(r, dict)
+        ]
     payload = json.loads(text)
     if isinstance(payload, dict):
         payload = payload.get("data") or payload.get("records") or [payload]
@@ -88,7 +93,7 @@ class ReplayEvidence:
         self.records = records
 
     @classmethod
-    def from_file(cls, path: str | Path) -> "ReplayEvidence":
+    def from_file(cls, path: str | Path) -> ReplayEvidence:
         return cls(lambda: load_records(path))
 
     def query(self, window: str, goal: ResolvedGoal) -> EvidenceBundle:

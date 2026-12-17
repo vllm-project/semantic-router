@@ -6,7 +6,7 @@ only builds the ``SpaceContext`` that domains need.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from recipe_lab.rsi.configspace import SpaceContext
 from recipe_lab.rsi.models import IntentSpec, InventorySnapshot, ResolvedGoal

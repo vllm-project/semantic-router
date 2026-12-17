@@ -10,7 +10,8 @@ within its own concurrency, token and cost budgets.
 from __future__ import annotations
 
 import copy
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 
 def ensure_exploration(
@@ -50,12 +51,22 @@ def ensure_exploration(
         atype = str(algo.get("type") or "")
         if atype and atype not in _SHADOW_OK:
             # Drop any prior incompatible shadow so management validation passes.
-            dec["plugins"] = [p for p in dec.get("plugins") or [] if p.get("type") != "router_replay"]
+            dec["plugins"] = [
+                p for p in dec.get("plugins") or [] if p.get("type") != "router_replay"
+            ]
             continue
-        plugins = [p for p in dec.get("plugins") or [] if p.get("type") != "router_replay"]
+        plugins = [
+            p for p in dec.get("plugins") or [] if p.get("type") != "router_replay"
+        ]
         cfg: dict[str, Any] = {"enabled": True, "shadow": shadow}
         if capture:
-            cfg.update({"prompt_capture": "raw", "capture_request_body": True, "capture_response_body": True})
+            cfg.update(
+                {
+                    "prompt_capture": "raw",
+                    "capture_request_body": True,
+                    "capture_response_body": True,
+                }
+            )
         plugins.append({"type": "router_replay", "configuration": cfg})
         dec["plugins"] = plugins
     return out

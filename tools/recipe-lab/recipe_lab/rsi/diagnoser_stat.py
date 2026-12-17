@@ -15,7 +15,7 @@ the same decision, which a flat policy cannot fix.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from recipe_lab.rsi.curriculum import recommend_proposer
 from recipe_lab.rsi.ids import new_id

@@ -41,7 +41,7 @@ class Param:
     def clamp(self, value: Any) -> Any:
         if self.kind in ("float", "int"):
             v = min(self.hi, max(self.lo, float(value)))  # type: ignore[arg-type]
-            return int(round(v)) if self.kind == "int" else round(v, 4)
+            return round(v) if self.kind == "int" else round(v, 4)
         return value
 
     def perturb(self, current: Any, rng: random.Random) -> Any:
