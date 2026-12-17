@@ -3,6 +3,7 @@ package llmprotocol
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -11,11 +12,13 @@ func serverToolResultBlock() Content {
 	return Content{Kind: ContentServerTool, Raw: raw}
 }
 
-// Codex sends its developer items after an assistant turn, where a Messages
-// backend refuses a system message. Each becomes user text opening the next
-// user turn, or a user turn of its own before an assistant turn or at the
-// end; one after a user turn, tool results or a server tool's result stays a
-// system message, and one after such a system message joins it.
+// Codex sends its developer items after an assistant turn, and between two
+// user turns after it compacts, where a Messages backend refuses a system
+// message. Each becomes user text opening the next user turn, or a user turn
+// of its own before an assistant turn or at the end. Instructions in a row
+// after a user turn, tool results or a server tool's result, and before an
+// assistant turn or at the end, stay one system message with the effort the
+// last of them sets.
 func TestProjectSystemMessagesPlacesInstructionsWhereAMessagesBackendTakesThem(t *testing.T) {
 	call := Content{Kind: ContentToolCall, ToolCall: &ToolCall{ID: "call_1", Name: "exec_command", Arguments: "{}"}}
 	result := Content{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: "call_1", Content: systemProjectionText("ok")}}
@@ -96,10 +99,66 @@ func TestProjectSystemMessagesPlacesInstructionsWhereAMessagesBackendTakesThem(t
 			{Role: RoleUser, Content: append(text("date"), text("next")...)},
 		},
 		reason: "1 system messages after an assistant turn sent as user text in place",
+	}, {
+		name: "between two user turns, as Codex sends after it compacts",
+		messages: []Message{
+			{Role: RoleUser, Content: text("<environment_context>")},
+			{Role: RoleUser, Content: text("# AGENTS.md")},
+			{Role: RoleDeveloper, Content: text("<permissions instructions>")},
+			{Role: RoleUser, Content: text("first")},
+			{Role: RoleUser, Content: text("second")},
+			{Role: RoleUser, Content: text("summary")},
+			{Role: RoleUser, Content: text("next")},
+		},
+		want: []Message{
+			{Role: RoleUser, Content: text("<environment_context>")},
+			{Role: RoleUser, Content: text("# AGENTS.md")},
+			{Role: RoleUser, Content: append(text("<permissions instructions>"), text("first")...)},
+			{Role: RoleUser, Content: text("second")},
+			{Role: RoleUser, Content: text("summary")},
+			{Role: RoleUser, Content: text("next")},
+		},
+		reason: "1 system messages before a user turn sent as user text in place",
+	}, {
+		name: "after tool results, before the next user turn",
+		messages: []Message{
+			{Role: RoleUser, Content: text("first")},
+			{Role: RoleAssistant, Content: []Content{call}},
+			{Role: RoleUser, WithToolResults: true, Content: []Content{result}},
+			{Role: RoleSystem, Content: text("a")},
+			{Role: RoleDeveloper, Content: text("b")},
+			{Role: RoleUser, Content: text("next")},
+		},
+		want: []Message{
+			{Role: RoleUser, Content: text("first")},
+			{Role: RoleAssistant, Content: []Content{call}},
+			{Role: RoleUser, WithToolResults: true, Content: []Content{result}},
+			{Role: RoleUser, Content: append(text("a\n\nb"), text("next")...)},
+		},
+		reason: "2 system messages before a user turn sent as user text in place",
+	}, {
+		name: "in a row before an assistant turn, with the effort the last of them sets",
+		messages: []Message{
+			{Role: RoleUser, Content: text("first")},
+			{Role: RoleSystem, ReasoningEffort: "low"},
+			{Role: RoleSystem, Content: text("a")},
+			{Role: RoleDeveloper, Content: text("b"), ReasoningEffort: "high"},
+			{Role: RoleAssistant, Content: text("done")},
+		},
+		want: []Message{
+			{Role: RoleUser, Content: text("first")},
+			{Role: RoleSystem, Content: text("a\n\nb"), ReasoningEffort: "high"},
+			{Role: RoleAssistant, Content: text("done")},
+		},
+		reason: "1 joined to the system message before them",
 	}} {
 		t.Run(test.name, func(t *testing.T) {
 			request := Request{Trusted: TrustedMetadata{SourceFormat: OpenAIResponsesV1}, Messages: test.messages}
-			before := len(test.messages[0].Content)
+			sent := make([]Message, len(test.messages))
+			for index, message := range test.messages {
+				sent[index] = message
+				sent[index].Content = slices.Clone(message.Content)
+			}
 			projected, diagnostics := ProjectSystemMessages(request, AnthropicMessagesV1)
 			if !reflect.DeepEqual(projected.Messages, test.want) {
 				t.Fatalf("conversation = %+v", projected.Messages)
@@ -111,7 +170,7 @@ func TestProjectSystemMessagesPlacesInstructionsWhereAMessagesBackendTakesThem(t
 			if projected.Generation != request.Generation+1 {
 				t.Fatal("the source envelope was not retired")
 			}
-			if len(request.Messages[0].Content) != before || request.Messages[2].Role == RoleUser {
+			if !reflect.DeepEqual(request.Messages, sent) {
 				t.Fatal("the projection rewrote the caller's request")
 			}
 		})
