@@ -5,8 +5,10 @@ from __future__ import annotations
 import random
 from pathlib import Path
 
-import numpy as np
+import pytest
 import yaml
+
+np = pytest.importorskip("numpy")
 
 from recipe_lab.rsi.cli import main as cli_main
 from recipe_lab.rsi.configspace import default_space

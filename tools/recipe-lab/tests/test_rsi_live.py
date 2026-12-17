@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 
-import numpy as np
 import pytest
 import yaml
+
+np = pytest.importorskip("numpy")
 
 from recipe_lab.rsi.d3 import ScriptedClient
 from recipe_lab.rsi.live import LiveSettings, build_orchestrator

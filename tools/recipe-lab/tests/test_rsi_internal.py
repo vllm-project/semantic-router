@@ -88,8 +88,8 @@ def test_probe_labels_through_router_llm(tmp_path):
     intake = FakeIntake()
     llm = FakeLLM()
     loop = InternalLoop(Orch(), S(), FakeStore(), bench=lambda *a: None, llm=llm, intake=intake)
-    out = loop.probe()
-    assert out["correct"] and intake.rows[0][:3] == ("rid1", "cheap", "good_fit")
+    out = loop.probe(n=1)
+    assert out[0]["correct"] and intake.rows[0][:3] == ("rid1", "cheap", "good_fit")
     assert llm.calls == 1
 
 

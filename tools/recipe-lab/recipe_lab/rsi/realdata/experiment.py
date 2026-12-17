@@ -49,12 +49,9 @@ from recipe_lab.rsi.registry import build_registry
 from recipe_lab.rsi.store import FileLedger
 from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
 
-DATA = Path(
-    os.environ.get(
-        "RSI_ROUTERBENCH",
-        str(Path(os.environ.get("RSI_DATA_ROOT", ".")) / "routerbench" / "routerbench_0shot.pkl"),
-    )
-)
+_DATA_ROOT = os.getenv("RSI_DATA_ROOT", ".")
+_DEFAULT_ROUTERBENCH = Path(_DATA_ROOT) / "routerbench" / "routerbench_0shot.pkl"
+DATA = Path(os.getenv("RSI_ROUTERBENCH") or _DEFAULT_ROUTERBENCH)
 STRONGEST = "gpt-4-1106-preview"
 MIN_QUALITY = 0.72
 BUDGET = 64

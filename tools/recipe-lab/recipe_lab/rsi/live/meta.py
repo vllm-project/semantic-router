@@ -19,8 +19,12 @@ from recipe_lab.rsi.resolve import resolve_goal
 
 
 def meta_tune(orch: Any, workdir: Path, *, seeds: int = 4, proposals: int = 4, round_id: int = 0) -> dict[str, Any]:
+    from recipe_lab.rsi.configspace import default_space
+
     tel = orch.telemetry
-    base_prop: D3ItemProposer = tel["d3"]
+    base_prop = tel.get("d3") or orch.registry.get("d3_stage_bo")
+    if base_prop is None:
+        return {"status": "no_proposer"}
     backend = getattr(tel["backend"], "_b", tel["backend"])
     active = orch.versions.get_active()
     inv = orch.inventory.snapshot(orch.intent)
@@ -31,11 +35,13 @@ def meta_tune(orch: Any, workdir: Path, *, seeds: int = 4, proposals: int = 4, r
     ref = summarize(backend.run(active.document, "dev"))
     objective = make_objective(goal, ref)
     floor = objective(ref)
+    space = getattr(base_prop, "space", None) or default_space()
+    budget = getattr(base_prop, "budget", None) or getattr(base_prop, "max_evaluations", 24)
 
     def trial(policy: ImproverPolicy, seed: int) -> float:
         prop = D3ItemProposer(
-            CountingBackend(backend), base_prop.space, base_prop.evidence, base_prop.client,
-            domain_labels=base_prop.domain_labels, budget=base_prop.budget, refine=True,
+            CountingBackend(backend), space, base_prop.evidence, base_prop.client,
+            domain_labels=base_prop.domain_labels, budget=budget, refine=True,
             policy=policy, rng=random.Random(seed),
         )
         best = floor

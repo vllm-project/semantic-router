@@ -65,12 +65,12 @@ type RSILoopState struct {
 
 // RSIActiveVersion summarizes the currently active evolved version if present.
 type RSIActiveVersion struct {
-	ID            string `json:"id"`
-	ParentID      string `json:"parent_id,omitempty"`
-	CandidateID   string `json:"candidate_id,omitempty"`
-	ConfigDigest  string `json:"config_digest,omitempty"`
-	TrafficMode   string `json:"traffic_mode,omitempty"`
-	Decisions     int    `json:"decisions,omitempty"`
+	ID           string `json:"id"`
+	ParentID     string `json:"parent_id,omitempty"`
+	CandidateID  string `json:"candidate_id,omitempty"`
+	ConfigDigest string `json:"config_digest,omitempty"`
+	TrafficMode  string `json:"traffic_mode,omitempty"`
+	Decisions    int    `json:"decisions,omitempty"`
 }
 
 // RSILedgerEntry is one parsed row from <workdir>/ledger.jsonl.
@@ -362,7 +362,8 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 		"--every", fmt.Sprintf("%d", every),
 		"--forever",
 	}
-	cmd := exec.CommandContext(ctx, h.opts.PythonBin, args...)
+	// #nosec G204 -- PythonBin is configured at Dashboard startup and CLI module/flags are fixed.
+	cmd := exec.CommandContext(ctx, h.opts.PythonBin, args...) //nolint:gosec
 	cmd.Env = h.buildEnv()
 	var buf cappedBuffer
 	buf.limit = rsiMaxOutputBytes
@@ -527,7 +528,8 @@ func (h *RSIHandler) execCLI(ctx context.Context, args []string) ([]byte, error)
 	if h.opts.CommandRunner != nil {
 		return h.opts.CommandRunner(ctx, h.opts.PythonBin, args, env)
 	}
-	cmd := exec.CommandContext(ctx, h.opts.PythonBin, args...)
+	// #nosec G204 -- PythonBin is configured at Dashboard startup and CLI module/flags are fixed.
+	cmd := exec.CommandContext(ctx, h.opts.PythonBin, args...) //nolint:gosec
 	cmd.Env = env
 	return cmd.CombinedOutput()
 }
@@ -653,8 +655,8 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 			"name": intent.Name,
 		},
 		"spec": map[string]any{
-			"profile":          intent.Preset,
-			"autonomy":         autonomyBlock,
+			"profile":  intent.Preset,
+			"autonomy": autonomyBlock,
 			"long_loop": map[string]any{
 				"enabled":          true,
 				"proposers":        []string{rsiDefaultProposer},

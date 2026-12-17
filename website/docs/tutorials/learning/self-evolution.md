@@ -6,11 +6,23 @@ description: Automatically evolve Semantic Router recipes under quality, cost, a
 
 # Configuration Self-Evolution (RSI)
 
+## Overview
+
 Router Self-Improvement (RSI) is a closed-loop control plane that continuously evolves your Semantic Router `recipes[]` without hand-editing thresholds or per-domain rules:
 
 ```text
 observe (replay & feedback) -> diagnose -> propose (Decision Model + STAGE-BO) -> statistical gate -> promote / rollback
 ```
+
+## What Problem Does It Solve?
+
+Production routing recipes often grow to thousands of lines across domains, signals, complexity tiers, and model ladders. Hand-tuning those thresholds and `modelRefs` does not keep up when model prices, latency profiles, or traffic mixes drift. RSI automates recipe evolution under explicit quality, cost, latency, and error-rate guardrails while preserving user-locked routes (`redlines.never_change`).
+
+## When to Use
+
+- Use RSI when serving multiple candidate models and you want automated Pareto optimization across quality, token cost, and P95 latency.
+- Use `shadow` or `propose` mode first to validate candidates on replay logs before enabling `canary` or `auto` closed-loop promotion.
+- Skip or pause RSI when routing is strictly static and fixed to a single model.
 
 ## Two-Layer Search Algorithm (`d3_stage_bo`)
 
@@ -19,7 +31,7 @@ RSI uses a single unified search algorithm (`d3_stage_bo`) combining two complem
 1. **Structural Semantic Layer (Pluggable `DecisionClient`)**: Reads per-domain quality, cost, P95 latency, and traffic share to choose structural edits (`keep_static`, `cascade`, `split_complexity`, `drop_to_default`), primary models, and fallback models.
 2. **Continuous Refinement Layer (Multi-Constraint STAGE-BO)**: Extracts the active continuous subspace (default `multi_factor` weights, domain signal `gte` thresholds, cascade acceptance gates, complexity cutoffs) and optimizes it under hard SLO constraints with paired statistical gating. If optional `STAGE_BO_SRC` / BoTorch dependencies are absent, RSI automatically falls back to local trust-region refinement.
 
-## Strategy Presets & Hard Constraints
+## Configuration
 
 Choose one of four presets and optional hard caps—no manual recipe editing required:
 

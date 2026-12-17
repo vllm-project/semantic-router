@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -251,7 +252,7 @@ def test_replay_records_become_evidence_items(tmp_path):
         {"id": "r3", "selected_model": "small", "outcomes": []},
     ]
     p = tmp_path / "replay.json"
-    p.write_text(__import__("json").dumps({"data": recs}))
+    p.write_text(json.dumps({"data": recs}))
     items = ReplayEvidence.from_file(p).query("latest", _goal()).items
     by = {(i["case_id"], i["model"]): i for i in items}
     assert by[("r1", "small")]["served"] and by[("r1", "small")]["correct"]

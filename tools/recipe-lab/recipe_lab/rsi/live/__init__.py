@@ -5,6 +5,16 @@ intent, picks adapters by kind from small registries, and returns a ready
 orchestrator whose proposers include the d3 + BO + evolution hybrid.
 """
 
-from recipe_lab.rsi.live.factory import LiveSettings, build_orchestrator
+from __future__ import annotations
+
+from typing import Any
 
 __all__ = ["LiveSettings", "build_orchestrator"]
+
+
+def __getattr__(name: str) -> Any:
+    if name in __all__:
+        from recipe_lab.rsi.live import factory
+
+        return getattr(factory, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

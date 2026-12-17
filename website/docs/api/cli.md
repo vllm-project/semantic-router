@@ -100,6 +100,15 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr route`](#vllm-sr-route) | Preview routing decisions or probe the routed inference path. |
 | [`vllm-sr route preview`](#vllm-sr-route-preview) | Preview signals and model selection without generating an answer. |
 | [`vllm-sr route probe`](#vllm-sr-route-probe) | Probe a real route and assert complete assistant delivery for expected 2xx. |
+| [`vllm-sr rsi`](#vllm-sr-rsi) | Router Self-Improvement control plane (see issue #8428). |
+| [`vllm-sr rsi bootstrap`](#vllm-sr-rsi-bootstrap) | Create Version 0 BootstrapRecipe if missing. |
+| [`vllm-sr rsi init`](#vllm-sr-rsi-init) | Write a minimal IntentSpec. |
+| [`vllm-sr rsi ledger`](#vllm-sr-rsi-ledger) | Show recent RSI ledger events. |
+| [`vllm-sr rsi plan`](#vllm-sr-rsi-plan) | Resolve IntentSpec and print effective RSI plan. |
+| [`vllm-sr rsi rollback`](#vllm-sr-rsi-rollback) | Rollback to a prior Version. |
+| [`vllm-sr rsi run`](#vllm-sr-rsi-run) | Run one RSI long-loop iteration. |
+| [`vllm-sr rsi set-autonomy`](#vllm-sr-rsi-set-autonomy) | Set autonomy mode (auto/canary fail closed on graduation). |
+| [`vllm-sr rsi status`](#vllm-sr-rsi-status) | Show active version, graduation, and ledger tail. |
 | [`vllm-sr serve`](#vllm-sr-serve) | Start vLLM Semantic Router. |
 | [`vllm-sr status`](#vllm-sr-status) | Show status of vLLM Semantic Router services. |
 | [`vllm-sr stop`](#vllm-sr-stop) | Stop vLLM Semantic Router. |
@@ -1557,6 +1566,149 @@ Probe a real route and assert complete assistant delivery for expected 2xx.
 | `--expect-algorithm TEXT` | — |
 | `--expect-selected-model TEXT` | Assert the Router's x-vsr-selected-model receipt header. |
 | `--expect-response-model TEXT` | Assert the upstream OpenAI response body's top-level model field. |
+| `--help` | Show this message and exit. Default: false. |
+
+## `vllm-sr rsi` {#vllm-sr-rsi}
+
+```text
+Usage: vllm-sr rsi [OPTIONS] COMMAND [ARGS]...
+```
+
+Router Self-Improvement control plane (see issue #8428).
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi bootstrap` {#vllm-sr-rsi-bootstrap}
+
+```text
+Usage: vllm-sr rsi bootstrap [OPTIONS]
+```
+
+Create Version 0 BootstrapRecipe if missing.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi init` {#vllm-sr-rsi-init}
+
+```text
+Usage: vllm-sr rsi init [OPTIONS]
+```
+
+Write a minimal IntentSpec.
+
+| Parameter | Description |
+| --- | --- |
+| `--output PATH` | Write IntentSpec YAML  [required] |
+| `--name TEXT` | Default: default. |
+| `--provider-name TEXT` | Default: local. |
+| `--base-url TEXT` | Default: http://127.0.0.1:8000/v1. |
+| `--autonomy TEXT` | Default: shadow. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi ledger` {#vllm-sr-rsi-ledger}
+
+```text
+Usage: vllm-sr rsi ledger [OPTIONS]
+```
+
+Show recent RSI ledger events.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi plan` {#vllm-sr-rsi-plan}
+
+```text
+Usage: vllm-sr rsi plan [OPTIONS]
+```
+
+Resolve IntentSpec and print effective RSI plan.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi rollback` {#vllm-sr-rsi-rollback}
+
+```text
+Usage: vllm-sr rsi rollback [OPTIONS]
+```
+
+Rollback to a prior Version.
+
+| Parameter | Description |
+| --- | --- |
+| `--to TEXT` | — |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi run` {#vllm-sr-rsi-run}
+
+```text
+Usage: vllm-sr rsi run [OPTIONS]
+```
+
+Run one RSI long-loop iteration.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi set-autonomy` {#vllm-sr-rsi-set-autonomy}
+
+```text
+Usage: vllm-sr rsi set-autonomy [OPTIONS] {observe|propose|shadow|canary|auto}
+```
+
+Set autonomy mode (auto/canary fail closed on graduation).
+
+| Parameter | Description |
+| --- | --- |
+| `MODE` | Required argument. Type: choice. Choices: observe, propose, shadow, canary, auto. |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi status` {#vllm-sr-rsi-status}
+
+```text
+Usage: vllm-sr rsi status [OPTIONS]
+```
+
+Show active version, graduation, and ledger tail.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr serve` {#vllm-sr-serve}

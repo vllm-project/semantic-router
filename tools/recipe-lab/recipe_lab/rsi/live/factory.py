@@ -399,6 +399,7 @@ def build_orchestrator(
     )
     orch.telemetry = {
         "backend": counted,
+        "d3": extra["d3_stage_bo"],
         "d3_enabled": bool(dec_client.available()),
         "search": "d3_stage_bo",
     }  # type: ignore[attr-defined]

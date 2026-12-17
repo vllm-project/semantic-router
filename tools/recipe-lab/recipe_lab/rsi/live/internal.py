@@ -76,7 +76,10 @@ class InternalLoop:
             "and plugin configuration. Prefer small local changes the admission benchmark can measure. "
             "Use copy.deepcopy; return [] if nothing useful."
         )
-        src, hist = writer.write(brief, seed_example=SEED_PROPOSER)
+        try:
+            src, hist = writer.write(brief, seed_example=SEED_PROPOSER)
+        except Exception as e:  # noqa: BLE001 - optional LLM writer must never break the evolution round
+            src, hist = None, [{"round": "writer", "error": f"{type(e).__name__}: {e}"[:160]}]
         # If the LLM drafts fail admission, try the seed itself once (still gated).
         if not src:
             seed_rep = self.bench(SEED_PROPOSER, strict)
