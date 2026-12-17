@@ -52,13 +52,15 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 		if mapped := s.config.RuntimeModelIDs[id]; mapped != "" {
 			id = mapped
 		}
-		if model, ok := snapshot.Models[id]; ok && model.HealthyReplicas > 0 {
+		if model, ok := snapshot.Models[id]; ok && (model.HealthyReplicas > 0 || model.HealthyPool) {
 			// Keep immediate feedback for this SR process between fleet refreshes.
 			// Local and fleet counters overlap, so summing would double-count.
 			// Their maximum is a lower bound on the combined outstanding demand.
 			local := s.getInflight(candidate.Model)
 			model.Inflight = max(model.Inflight, local)
-			model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
+			if model.HealthyReplicas > 0 {
+				model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
+			}
 			models[candidate.Model] = model
 			filtered.CandidateModels = append(filtered.CandidateModels, candidate)
 		}
@@ -67,7 +69,6 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 		// Do not let cheapest/first resurrect a model with no healthy replica.
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics report no available candidates", ErrNoEligibleCandidates)
 	}
-
 	demand := requestDemand(input, s.config.ExpectedOutputTokens)
 	admitted, admitDiag := admitCandidates(filtered.CandidateModels, models, demand)
 	if len(admitted) == 0 {
@@ -77,10 +78,50 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 
 	view.getInflight = func(model string) int { return models[model].Inflight }
 	view.getLoad = func(model string) float64 { return models[model].Load }
+	view.runtimeLoadUnknown = func(model string) bool {
+		observed := models[model]
+		return observed.HealthyPool && observed.HealthyReplicas == 0
+	}
 	// getPressure intentionally unset: scoring must not read capacity evidence.
 	diag := fmt.Sprintf("runtime_metrics=external snapshot_age_ms=%d demand_tokens=%d %s",
 		time.Since(snapshot.ObservedAt).Milliseconds(), demand.TokensNeeded, admitDiag)
 	return view, &filtered, diag, nil
+}
+
+func (s *MultiFactorSelector) applyRuntimeLoadRanking(candidates []config.ModelRef) func() {
+	if s.runtimeLoadUnknown == nil {
+		return func() {}
+	}
+	s.runtimeLoadRankingDisabled = false
+	for _, candidate := range candidates {
+		if !s.runtimeLoadUnknown(candidate.Model) {
+			continue
+		}
+		weights := s.config.Weights
+		priorities := append([]MultiFactorPriority(nil), s.config.Objective.Priorities...)
+		disableRuntimeLoadRanking(s.config)
+		s.runtimeLoadRankingDisabled = true
+		return func() {
+			s.config.Weights = weights
+			s.config.Objective.Priorities = priorities
+		}
+	}
+	return func() {}
+}
+
+func disableRuntimeLoadRanking(cfg *MultiFactorConfig) {
+	cfg.Weights.Load = 0
+	if cfg.Objective.Strategy != config.MultiFactorObjectiveLexicographic {
+		return
+	}
+	priorities := append([]MultiFactorPriority(nil), cfg.Objective.Priorities...)
+	filtered := priorities[:0]
+	for _, priority := range priorities {
+		if priority.Factor != config.MultiFactorFactorLoad {
+			filtered = append(filtered, priority)
+		}
+	}
+	cfg.Objective.Priorities = filtered
 }
 
 func requestDemand(input *SelectionContext, expected *int) runtimemetrics.Demand {
@@ -158,6 +199,9 @@ func (s *MultiFactorSelector) selectWithRuntimeMetrics(ctx context.Context, inpu
 	result, err := view.Select(ctx, filtered)
 	if err != nil {
 		return nil, err
+	}
+	if view.runtimeLoadRankingDisabled {
+		diagnostic += " load=unknown_pd"
 	}
 	result.Reasoning += "; " + diagnostic
 	if result.EligibleModels == nil && filtered != input {

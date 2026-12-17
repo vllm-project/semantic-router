@@ -11,13 +11,15 @@ import (
 	"time"
 )
 
-// Model describes regular replicas of one exact served model. Inflight is the
-// fleet total; Load is inflight per healthy replica, so adding replicas does
-// not make a model appear more expensive to serve. Neither is token pricing.
+// Model describes one exact served model. HealthyReplicas, Inflight and Load
+// describe regular replicas. HealthyPool records a complete healthy serving
+// pool whose load cannot be represented as regular replicas, such as one
+// healthy Prefill and one healthy Decode worker. Neither is token pricing.
 type Model struct {
 	HealthyReplicas int
 	Inflight        int
 	Load            float64
+	HealthyPool     bool
 	Pressure        Pressure
 }
 
