@@ -561,4 +561,3 @@ python -m recipe_lab.rsi.cli rollback --intent .vllm-sr/rsi/intent.yaml --workdi
 ```
 
 Supported `--decision-backend` values: `auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`. See `website/docs/tutorials/learning/self-evolution.md` and `examples/rsi-live/README.md` for full details.
-
