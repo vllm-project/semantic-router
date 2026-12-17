@@ -213,8 +213,10 @@ same start another id. Without the secret it is a plain SHA-256.
 
 Two conversations that start the same way, with the same instructions and
 first message in the same tenant, share that id. Their Replay, telemetry and
-previous-model lookups then merge; protection, sticky tool state and KV
-placement do not, because a derived fingerprint never enables them. Derived
+previous-model lookups then merge; protection, sticky tool state, KV
+placement and the session's
+[context window](../installation/model-configuration#keep-a-session-on-its-context-window)
+do not, because a derived fingerprint never enables them. Derived
 fingerprints are not durable application identifiers either: a client that
 rewrites the start of its history, for example by compacting it, starts a new
 one.

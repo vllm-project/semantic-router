@@ -425,7 +425,15 @@ global:
   request is refused only if it is still beyond the band without them.
 - **The output limit.** The check after the decision holds the input beside
   the request's output limit (`max_tokens`, `max_completion_tokens` or
-  `max_output_tokens`). A request it refuses for that limit goes to a
+  `max_output_tokens`, after the decision's `request_params`). Before the
+  decision's algorithm chooses, it leaves out the candidates it would refuse
+  for that limit, when enough others remain for `minimum_candidates`: a
+  17,916-token prompt with a 128,000-token limit goes to a 1M window rather
+  than a 135,168-token one, in a tool loop too, and the log says
+  `decision_models_output_reserve_filtered`. A request without a count, such
+  as one with media, is judged by its token estimate, and a model without
+  `context_window_size` is never left out. When too few candidates hold the
+  limit, they all stay: a request the check refuses for that limit goes to a
   candidate with a wider window, as above. On a request it sends on, a limit
   the window cannot hold beside the counted input is lowered to what it
   holds: the window, less `margin` of it, less the count. Each backend gets
@@ -482,6 +490,47 @@ access, then ship it:
    tokenizer and its vocabulary size, and `tokenizer_pending` names one whose
    file is missing, whose models then count with the proxy and its wider
    band.
+
+### Keep a session on its context window
+
+A session the client names, by a session header such as `x-vsr-session-id`,
+a stored Responses chain or an agent harness's own session, keeps the widest
+context window that has served it. When a later turn's selection falls on a
+model with a smaller window, the Router moves the turn to the candidate the
+decision's algorithm ranks first among those at least as wide. A session
+whose turn needed a 1M window is not moved to a 131K one on its next turn
+because that turn is short. The trace names `session_context_tier` as the
+algorithm, and the log records `session_context_tier_held`.
+
+- **What it reads.** The window comes from the routing memory the Router
+  keeps for every named session, under a key scoped by the recipe and the
+  authenticated user: at most 50,000 sessions, each forgotten 24 hours after
+  its last request. A conversation the Router names only by how it starts,
+  or by `x-request-id`, has no tier (see
+  [Session identification](../api/session-identification)).
+- **What still decides.** A turn moves only to a candidate the decision
+  already left eligible: the window and output-limit checks, capabilities
+  and policies come first. Wider windows stay open, so a turn that needs one
+  moves the session up. When no eligible candidate is wide enough, the turn
+  is routed among those it has.
+- **Failures.** Fallback, vendor failover and the final check keep every
+  eligible candidate, so a turn whose wide model fails can still be served by
+  a narrower one. That turn does not lower the session's window: the next
+  turn goes back to a wide model when one is eligible.
+- **What overrides it.** A decision's fresh gate and session policy, and a
+  vendor's failover cool-down, apply after it; Router Learning's held tool
+  turns and retention moves name their own model. Router Learning protection
+  keeps a session's model through a tool loop: a tool turn that model cannot
+  hold is refused with `503` and `no_eligible_model`. That was already so for
+  its prompt; for its output limit it was `400` and `context_length_exceeded`
+  before. A protection release
+  (`x-vsr-protection-release`) releases the window too, for that turn. A
+  decision whose algorithm runs several models, such as `remom` or `fusion`,
+  is not held.
+- **Limits.** The window is each model's configured `context_window_size`,
+  so the Router cannot keep a session on a window its models do not declare.
+  It keeps a session on a window, not a model, and a client can still compact
+  its history for reasons of its own.
 
 ## Fall back to another model
 
