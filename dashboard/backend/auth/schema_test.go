@@ -46,6 +46,9 @@ func TestAllRolesHaveFeedbackSubmitAndReplayRead(t *testing.T) {
 	t.Parallel()
 
 	for _, role := range SupportedRoles {
+		if role == RoleViewer {
+			continue
+		}
 		perms := DefaultRolePermissions[role]
 		hasFeedback := false
 		hasReplay := false
@@ -81,6 +84,27 @@ func TestConfigSecretViewIsAdminOnlyByDefault(t *testing.T) {
 	for _, role := range SupportedRoles {
 		if got, want := containsPermission(DefaultRolePermissions[role], "config.secrets.read"), role == RoleAdmin; got != want {
 			t.Errorf("role %s secret view = %v, want %v", role, got, want)
+		}
+	}
+}
+
+// A viewer reads Replay's structure but submits nothing, runs nothing and
+// sees no request content.
+func TestViewerOnlyLooks(t *testing.T) {
+	t.Parallel()
+
+	perms := DefaultRolePermissions[RoleViewer]
+	if !containsPermission(perms, PermReplayRead) || !containsPermission(perms, PermConfigRead) {
+		t.Fatalf("viewer permissions = %v", perms)
+	}
+	for _, denied := range []string{PermFeedbackSubmit, PermInferenceRun, PermToolsUse, PermRequestContentRead, PermEvalRead, PermLogsRead, PermMcpRead, PermConfigWrite} {
+		if containsPermission(perms, denied) {
+			t.Errorf("viewer holds %s", denied)
+		}
+	}
+	for _, role := range SupportedRoles {
+		if got, want := containsPermission(DefaultRolePermissions[role], PermRequestContentRead), role == RoleAdmin || role == RoleWrite; got != want {
+			t.Errorf("role %s holds %s = %v, want %v", role, PermRequestContentRead, got, want)
 		}
 	}
 }

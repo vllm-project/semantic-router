@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import {
   callCostText,
+  callsHint,
   callSpan,
   countVerdicts,
   filterRunCalls,
   formatRunCost,
   formatRunDuration,
+  getRoutingMemoryPath,
   getRunPath,
   oneLine,
   orderRunAgents,
@@ -73,6 +75,17 @@ describe('run labels', () => {
       }),
     ).toBe('$0.0123')
     expect(formatRunCost({ ...cost, unpriced_records: 2 })).toBe('no price')
+    // One call whose classifier call has no price counts once.
+    expect(
+      unpricedText(
+        runCostView({
+          ...cost,
+          by_currency: [{ currency: 'USD', total: 0.1031, router_call_spend: 0 }],
+          unpriced_records: 1,
+          unpriced_router_calls: 1,
+        }),
+      ),
+    ).toBe('1 unpriced')
   })
 
   it('reads a run in one currency and counts, never adds, what another unit priced', () => {
@@ -147,6 +160,17 @@ describe('run labels', () => {
       '/observe/runs?session=tenant%3Aa%2Fb&step=rec-1',
     )
   })
+
+  it('links a run to its Memory view in a window that lists it, once the Router names it', () => {
+    expect(getRoutingMemoryPath(summary)).toBeUndefined()
+    const named = { ...summary, routing_memory_ref: '5be0c3d1a2b4c6d8' }
+    expect(getRoutingMemoryPath(named, START + 3_600_000)).toBe(
+      '/observe/routing-memory?session=5be0c3d1a2b4c6d8',
+    )
+    expect(getRoutingMemoryPath(named, START + 3 * 86_400_000)).toBe(
+      '/observe/routing-memory?session=5be0c3d1a2b4c6d8&range=7d',
+    )
+  })
 })
 
 describe('run agents and calls', () => {
@@ -172,6 +196,15 @@ describe('run agents and calls', () => {
     expect(ids(['main'], [])).toEqual(['main-0', 'main-2'])
     expect(ids([], ['failure', 'tool_failure'])).toEqual(['subagent 1-1', 'main-2'])
     expect(ids(['main'], ['failure'])).toEqual([])
+  })
+
+  it('names a failed side request the run does not count', () => {
+    const quota = call('main', 0, { request_kind: 'auxiliary', markers: ['failure'] })
+    const failedHop = call('main', 9, { hops: [call('main', 8, { markers: ['failure'] })] })
+    expect(callsHint({}, [call('main', 1)])).toBe('None failed')
+    expect(callsHint({}, [quota, call('main', 1)])).toBe('Only 1 side request failed')
+    expect(callsHint({ events: { failure: 1 } }, [quota, failedHop])).toBe('1 failed or blocked')
+    expect(callsHint({ events: { block: 2 } }, [quota])).toBe('2 failed or blocked')
   })
 
   it('spans the hops a Looper call made before its record started', () => {

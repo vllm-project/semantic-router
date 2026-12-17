@@ -6,6 +6,14 @@ import (
 )
 
 var (
+	// systemOneSignalBreakerSkipsTotal counts one denied fused exchange per
+	// deployment during cooldown or while a probe is in flight. A batch that
+	// carries several states still counts once, and a skip never becomes a
+	// logical failover attempt.
+	systemOneSignalBreakerSkipsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sr_systemone_signal_breaker_skips_total",
+		Help: "Fused custom System One signal exchanges skipped at circuit breaker admission.",
+	}, []string{"deployment"})
 	replicaReadyGauge        = promauto.NewGaugeVec(prometheus.GaugeOpts{Name: "vsr_model_runtime_replica_ready", Help: "Physical worker health readiness; pool compatibility is reported by deployment inventory."}, []string{"deployment", "replica"})
 	replicaInflightGauge     = promauto.NewGaugeVec(prometheus.GaugeOpts{Name: "vsr_model_runtime_replica_inflight", Help: "Locally admitted fused exchanges awaiting complete responses."}, []string{"deployment", "replica"})
 	replicaWorkGauge         = promauto.NewGaugeVec(prometheus.GaugeOpts{Name: "vsr_model_runtime_replica_admitted_bytes", Help: "Bytes in locally admitted outstanding requests; not runtime queue telemetry."}, []string{"deployment", "replica"})

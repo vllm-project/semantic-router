@@ -294,13 +294,15 @@ plugins:
 | `budget.max_response_bytes` | `N × 1048576` | 整组的响应字节预算，在派发前分配给有效候选。最小值为 `2 × N`：每个候选预留一个字节，用于检测超大响应。 |
 | `budget.max_estimated_tokens` | — | 可选。单次抽样的 Shadow 候选组的预估输入与预留输出 token 总量上限。 |
 | `budget.max_estimated_cost` | — | 可选。单次抽样的 Shadow 候选组最高预估费用，币种使用 `global.services.budgets.currency`（默认 USD）。 |
-| `capture.enabled` | `false` | 仅在 `prompt_capture: raw` 下保存候选文本的有上限摘录。关闭时只保留大小、token 用量和 SHA-256。 |
+| `capture.enabled` | `false` | 仅在 `prompt_capture: raw` 且 `capture_response_body: true` 时保存候选文本的有上限摘录。关闭时只保留大小、token 用量和 SHA-256。 |
 | `forward_headers` | `[]` | 允许复制的决策请求头，不区分大小写。凭据头不会转发。 |
 | `capture.max_bytes` | `N × 4096` | 整组的摘录字节上限，分配给有效候选。 |
 
 配置任一上限后，Router 会估算各候选的输入 token，并按发往后端的输出上限预留输出 token。如果出站请求未指定输出上限，依次使用模型的 `max_output_tokens`、`global.services.budgets.output_reserve_tokens`（默认 4096）。Token 上限比较所有候选的预估输入与预留输出之和。费用上限按各模型费率估价。只配置 token 上限时无需费率。
 
-预估 token 或费用超限、启用费用上限且有候选缺少同币种价格，或请求一次生成多个答案时，Router 跳过整组并在 Replay 记录原因。配置费用上限后，Replay 会记录已尝试派发的调用的预估费用，有后端用量时按用量计价。实际费用可能有差异。主请求仍按自己的会话和用户预算规则执行。
+预估 token 或费用超限、启用费用上限且有候选缺少同币种价格，或请求一次生成多个答案时，Router 跳过整组并在 Replay 记录原因。无法准备的候选单独记为失败，上限只作用于其余候选。配置费用上限后，Replay 会记录已尝试派发的调用的预估费用，有后端用量时按用量计价。实际费用可能有差异。主请求仍按自己的会话和用户预算规则执行。
+
+Responses shadow 以 `store: false` 发送，因此 provider 不保留被 shadow 的提示的副本。
 
 旧的扁平影子字段会被拒绝，请使用上面的嵌套结构。
 
@@ -451,9 +453,18 @@ make run-shadow-dataset GO_TOOL_ARGS="--dest /mnt/shadow-datasets \
 | `decision_ranking` | 每条记录都有：策略、胜出者的层级、候选池是否按置信度排序以及由哪个决策终止、`runner_up` 及区分两者的键，以及列出比较值的 `reason`。它与 eval API 的报告一致。 |
 | `prepared_dispatch` | 仅在详情响应中：主请求派发时发往提供方的确切请求体的带版本回执，包含其线格式、SHA-256 摘要和字节长度，但不含请求体副本。执行器调用和回退尝试不属于它。 |
 | `looper` | 保留执行轨迹的执行器请求，例如 `escalate`：有上限的尝试、token 和成本统计、耗时、处置原因和最终尝试。 |
+| `signal_deployments` | 对于启用了[部署故障切换](../../system-one/reference/configuration#decision-deployment-fallbacks)且已收到答案的请求阶段自定义 System One 信号，将 `systemone:<rule>` 映射到实际应答的部署。 |
+| `stage_timings` | 请求经过的各个阶段，每个阶段有其 `start_ms`（距记录 `timestamp` 的毫秒数）和 `duration_ms`：`memory_load`、`signals`、`decision`、`session_policy`、`selection`、`upstream` 和 `memory_update`。请求未经过的阶段不出现。 |
+| `skipped_questions` | 配方中请求阶段的 System One 问题（`systemone` 规则）里该请求没有问的那些，按规则列出原因：`not_needed` 表示没有任何决策、也没有会话策略读取该规则；`tool_turn` 表示工具轮次沿用了其决策，没有问任何问题；`no_input` 表示该规则没有可读的内容。 |
 
 - `prepared_dispatch` 来源于内容，因此没有 `replay.detail` 的响应会省略它。
+- 记录的 `timestamp` 在写入记录时取得，即在路由之后，因此各路由阶段的起点是负偏移。`upstream` 和 `memory_update` 在请求结束时补入。
+  - `upstream` 从请求派发起，到响应结束为止，包括回退的各次尝试（回退结果记录每次尝试的耗时）。它带有 `first_byte_ms`（第一个响应的响应头返回的时间），流式响应还带有 `first_token_ms`，两者都从记录的 `timestamp` 起算。
+  - 只有会话策略为其保存路由记忆的会话才有 `memory_load` 和 `memory_update`。它们的 `outcome` 表示记忆如何读取（`hit`、`miss` 或 `error`），以及响应之后如何写回（`stored`；另一个 Router 已保存了更晚一条指令的记忆时为 `newer_kept`；或 `error`）。
+  - 对于 apply 模式的决策，`session_policy` 在 `selection` 之内运行；在 observe 模式下则在其之后。
+  - 时间取自单调时钟，精确到微秒。
 - `looper` 不包含提示词、工具参数、凭据和原始错误。它的尝试详情需要 `replay.detail`，任何截断都会被标注。
+- 响应阶段 System One 信号的应答部署记录在该信号结果的 `metadata.deployment` 中。查看部署详情需要 `replay.detail`。
 
 完整的决策片段见
 [`config/fragments/plugin/router-replay/debug.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/router-replay/debug.yaml)。

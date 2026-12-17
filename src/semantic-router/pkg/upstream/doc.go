@@ -11,10 +11,11 @@
 // in-flight requests when it is closed.
 //
 // Set.Do returns once the response is ready to commit to the client: the
-// response headers have arrived, and the first body byte too when the
-// first-byte timeout is set. Every attempt before that point is recorded on
-// the response. The body then streams without read-ahead, so a slow client
-// slows the upstream instead of growing a buffer.
+// response headers have arrived, and when the first-byte timeout is set, the
+// first body byte too, or the start of a streamed answer for a request with a
+// Started check. Every attempt before that point is recorded on the response.
+// The body then streams without read-ahead, so a slow client slows the
+// upstream instead of growing a buffer.
 //
 // The package never imports Envoy types or the ext_proc pipeline: the native
 // frontend and the request-graph executor call it directly.

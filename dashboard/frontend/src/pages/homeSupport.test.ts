@@ -76,17 +76,29 @@ describe('home traffic helpers', () => {
       record(5.5, { duration_ms: 100, lifecycle_state: 'failed' }),
       record(30),
     ]
-    const view = trafficFromWindow(records, '24h', records.length, now)
+    const view = trafficFromWindow(records, '24h', records.length, now, 'USD')
     expect(view?.coversRange).toBe(true)
     expect(view?.points).toHaveLength(24)
     expect(view?.points[23]).toMatchObject({ requests: 2, cached: 1, p95: 400 })
-    expect(view?.points[23].cost).toBeCloseTo(0.03)
-    expect(view?.points[23].baseline).toBeCloseTo(0.07)
+    // a record without a currency is not in the Spend figure's currency
+    expect(view?.points[23].cost).toBeCloseTo(0.01)
+    expect(view?.points[23].baseline).toBeCloseTo(0.05)
+    expect(view?.currency).toBe('USD')
     expect(view?.points[18]).toMatchObject({ requests: 1, failed: 1 })
     expect(view?.points.reduce((sum, point) => sum + point.requests, 0)).toBe(3)
     expect(view?.hasBaseline).toBe(true)
     expect(carriedP95(view?.points ?? []).slice(17, 20)).toEqual([0, 100, 100])
     expect(carriedP95(view?.points ?? [])[23]).toBe(400)
+  })
+
+  it("charts cost in the Spend figure's currency, not the first record's", () => {
+    const records = [
+      record(0.5, { actual_cost: 5, currency: 'XXX' }),
+      record(0.6, { actual_cost: 0.02, currency: 'USD' }),
+    ]
+    const view = trafficFromWindow(records, '1h', records.length, now, 'USD')
+    expect(view.currency).toBe('USD')
+    expect(view.points.reduce((sum, point) => sum + point.cost, 0)).toBeCloseTo(0.02)
   })
 
   it('draws an empty range when the newest records hold none', () => {
@@ -259,8 +271,12 @@ describe('home traffic helpers', () => {
     })
     expect(unpricedHint(mixed)).toBe('56,490 calls unpriced')
     expect(unpricedNote(mixed)).toBe(
-      'The total is in USD only. Not added: 56,397 calls priced in plain units, by rates set without a currency; 93 without a price (no usage or not completed).',
+      'The total is in USD only. Not added: 56,397 calls priced in plain units, by rates set without a currency; 93 without a price.',
     )
+    // the reasons are the aggregate's, most common first
+    expect(
+      unpricedNote({ ...mixed, noPriceReasons: { not_completed: 3, pricing_not_configured: 90 } }),
+    ).toContain('93 without a price (no price configured, not completed).')
     expect(
       spendSummary(aggregate(group('USD', 1), group('EUR', 3), group('XXX', 0))),
     ).toMatchObject({ currency: 'EUR', otherCurrencies: [{ currency: 'USD', calls: 1 }] })

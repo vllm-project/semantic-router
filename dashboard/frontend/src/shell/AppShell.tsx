@@ -7,10 +7,27 @@ import {
   type ShellAccount,
   type ShellInstance,
 } from './AppSidebar'
-import { CommandMenu, type CommandSection } from './CommandMenu'
+import type { CommandSection } from './CommandMenu'
 import type { NavItem } from './navigation'
 import { NAVIGATION_TRIGGER_ID, Topbar, type ShellNotification, type TopbarStatus } from './Topbar'
 import { useShell } from './shell-context'
+
+const CommandMenu = React.lazy(() =>
+  import('./CommandMenu').then((module) => ({ default: module.CommandMenu })),
+)
+
+/** The command menu loads on first use (⌘K or the search field), not with the first page. */
+function LazyCommandMenu(props: React.ComponentProps<typeof CommandMenu>) {
+  const { commandOpen } = useShell()
+  const [wanted, setWanted] = React.useState(commandOpen)
+  if (commandOpen && !wanted) setWanted(true)
+  if (!wanted) return null
+  return (
+    <React.Suspense fallback={null}>
+      <CommandMenu {...props} />
+    </React.Suspense>
+  )
+}
 
 export interface AppShellProps {
   account: ShellAccount
@@ -83,7 +100,7 @@ export function AppShell({
           </div>
         </div>
       </div>
-      <CommandMenu sections={commandSections} isItemVisible={isItemVisible} />
+      <LazyCommandMenu sections={commandSections} isItemVisible={isItemVisible} />
     </TooltipProvider>
   )
 }
