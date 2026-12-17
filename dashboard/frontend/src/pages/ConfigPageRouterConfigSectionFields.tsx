@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useReadonly } from '../contexts/ReadonlyContext'
 import { ChevronRight, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react'
 import {
   Badge,
@@ -105,6 +106,7 @@ export function PathField(props: PathFieldProps) {
 }
 
 function ScalarField({ schema, path, keyName, percent, disabled: blocked }: PathFieldProps) {
+  const { gateway } = useReadonly()
   const editor = useRouterSettingsEditor()
   const id = domId(path)
   const kind = effectiveKind(schema)
@@ -236,7 +238,7 @@ function ScalarField({ schema, path, keyName, percent, disabled: blocked }: Path
       label={label}
       inherited={!explicit}
       edited={edited}
-      restart={restartReason(path)}
+      restart={restartReason(path, gateway)}
       hint={schema.description}
       error={error}
       actions={
@@ -336,6 +338,7 @@ function GroupSummary({ explicit, edited }: { explicit: number; edited: number }
 }
 
 function GroupField({ schema, path, keyName, disabled }: PathFieldProps) {
+  const { gateway } = useReadonly()
   const editor = useRouterSettingsEditor()
   const forced = editor.query !== '' || editor.show !== 'all'
   const [open, setOpen] = React.useState(false)
@@ -378,7 +381,7 @@ function GroupField({ schema, path, keyName, disabled }: PathFieldProps) {
                   />
                 ) : null}
                 <span className="truncate">{label}</span>
-                {restartReason(path) ? (
+                {restartReason(path, gateway) ? (
                   <Badge size="sm" tone="outline" className="font-normal">
                     restart
                   </Badge>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import time
 from dataclasses import replace
 
@@ -145,6 +146,29 @@ def test_native_reranker_serves_every_trained_exit(reranker):
     assert default["meta"]["pair_scorer"] == {"layer": 2, "dimension": 32}
     with pytest.raises(PackageError, match="pair_scorer"):
         load(reranker, pair_scorer=[{"layer": 2}])
+
+
+def test_a_reranker_saved_without_special_tokens_map_loads(reranker, tmp_path):
+    bare = tmp_path / "bare"
+    shutil.copytree(reranker, bare)
+    (bare / "special_tokens_map.json").unlink()
+    _, package, model = load(bare)
+    _, shipped, reference = load(reranker)
+    assert "special_tokens_map.json" not in package.details["files"]
+    assert "special_tokens_map.json" in shipped.details["files"]
+    body = {
+        "query": "how do i reset my password",
+        "documents": ["open settings security", "offices are closed"],
+    }
+    _, response = serve(model, "rerank", body)
+    _, expected = serve(reference, "rerank", body)
+    assert [r["index"] for r in response["results"]] == [
+        r["index"] for r in expected["results"]
+    ]
+    torch.testing.assert_close(
+        torch.tensor([r["logit"] for r in response["results"]]),
+        torch.tensor([r["logit"] for r in expected["results"]]),
+    )
 
 
 def test_native_cpu_embedders_and_rerankers_merge_exactly_where_the_probe_holds(

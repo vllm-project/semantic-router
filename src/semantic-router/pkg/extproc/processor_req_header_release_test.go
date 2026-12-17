@@ -14,6 +14,7 @@ func TestRequestHeadersStripProtectionReleaseHeader(t *testing.T) {
 		header     *string
 		disabled   bool
 		protection bool
+		value      string
 		want       string
 	}{
 		{name: "normal_path", skip: "false", protection: true, want: "x-vsr-protection-release"},
@@ -21,6 +22,7 @@ func TestRequestHeadersStripProtectionReleaseHeader(t *testing.T) {
 		{name: "release_disabled", skip: "false", protection: true, disabled: true, want: "x-vsr-protection-release"},
 		{name: "protection_disabled", skip: "false", want: "x-vsr-protection-release"},
 		{name: "custom_header", skip: "false", protection: true, header: stringPtr("X-My-Release"), want: "x-my-release"},
+		{name: "ignored_value", skip: "false", protection: true, value: "false", want: "x-vsr-protection-release"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := newRouterWithSkipProcessingGate(true)
@@ -29,9 +31,13 @@ func TestRequestHeadersStripProtectionReleaseHeader(t *testing.T) {
 			if tc.disabled {
 				router.Config.RouterLearning.Protection.Release.Enabled = extprocBoolPtr(false)
 			}
+			value := tc.value
+			if value == "" {
+				value = "1"
+			}
 			request := newSkipProcessingRequestHeaders("POST", "/v1/chat/completions", tc.skip)
 			request.RequestHeaders.Headers.Headers = append(request.RequestHeaders.Headers.Headers,
-				&core.HeaderValue{Key: tc.want, Value: "1"})
+				&core.HeaderValue{Key: tc.want, Value: value})
 
 			response, err := router.handleRequestHeaders(request, &RequestContext{Headers: make(map[string]string)})
 			if err != nil {

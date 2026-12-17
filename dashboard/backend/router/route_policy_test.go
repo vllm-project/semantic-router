@@ -241,7 +241,8 @@ func setupRouteInventoryServerWithConfig(t *testing.T, options ...func(*config.C
 	if err := os.MkdirAll(staticDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("ok"), 0o644); err != nil {
+	shell := `<!doctype html><html><head><link rel="stylesheet" href="./assets/index.css"></head><body><script type="module" src="./assets/index.js"></script></body></html>`
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte(shell), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(dir, "config.yaml")

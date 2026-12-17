@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -56,9 +57,11 @@ func TestRecordSessionTurnUsesDispatchOwner(t *testing.T) {
 						t.Fatal(err)
 					}
 					ctx.RequestModel = selected.Model
-					owner := sessiontelemetry.RoutingSessionKey(recipe, sid)
+					// The authenticated user's namespace ends the canonical key.
+					principal := cache.UserScopeNamespace("authenticated-user")
+					owner := sessiontelemetry.RoutingSessionKey(recipe, sid, "principal", principal)
 					if scope == config.RouterLearningScopeConversation {
-						owner = sessiontelemetry.RoutingSessionKey(recipe, sid, cid)
+						owner = sessiontelemetry.RoutingSessionKey(recipe, sid, cid, "principal", principal)
 					}
 					if protectionSessionStateKey(ctx) != owner {
 						t.Fatalf("protection owner=%q, want canonical key %q", protectionSessionStateKey(ctx), owner)
@@ -76,13 +79,13 @@ func TestRecordSessionTurnUsesDispatchOwner(t *testing.T) {
 							t.Errorf("response changed decision ownership: %+v", snapshot)
 						}
 					}
-					assertUsageIdentityTotals(t, sessiontelemetry.RoutingSessionKey(recipe, sid), i+1, usage, pricing)
+					assertUsageIdentityTotals(t, sessiontelemetry.RoutingSessionKey(recipe, sid, "principal", principal), i+1, usage, pricing)
 					assertUsageProtocolIdentity(t, ctx, sid, cid)
 					publicID := deriveSessionIDFromSemanticMessages(ctx.SemanticRequest.Messages, "authenticated-user")
 					if ctx.ResponseObjectState != nil {
 						publicID = ctx.ResponseObjectState.SessionTrackingID
 					}
-					if extra, found := sessiontelemetry.GetRouterSessionSnapshot(sessiontelemetry.RoutingSessionKey(recipe, publicID), time.Now()); found {
+					if extra, found := sessiontelemetry.GetRouterSessionSnapshot(sessiontelemetry.RoutingSessionKey(recipe, publicID, "principal", principal), time.Now()); found {
 						t.Errorf("protocol telemetry created an unrelated routing owner: %+v", extra)
 					}
 				}

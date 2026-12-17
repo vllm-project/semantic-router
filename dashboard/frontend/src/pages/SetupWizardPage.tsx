@@ -13,6 +13,7 @@ import {
   importRemoteSetupConfig,
   validateSetupConfig,
 } from '../utils/setupApi'
+import type { RouterConfigWarning } from '../utils/configSaveWarnings'
 import { ModelStepPanel, RoutingStarterPanel, SetupWizardStepRail } from './SetupWizardPanels'
 import {
   ReviewActivatePanel,
@@ -33,6 +34,7 @@ import {
   fetchPresetDelta,
   fetchPresets,
   getStepOneErrors,
+  hostMemoryGiB,
   isCpuOnlyPlatform,
   maskedSetupYaml,
   recommendedDecisionModels,
@@ -79,7 +81,7 @@ function namesDecisionModel(config: Record<string, unknown> | null): boolean {
 const SetupWizardPage: React.FC = () => {
   const navigate = useNavigate()
   const { setupState, refreshSetupState } = useSetup()
-  const { isReadonly, isLoading: readonlyLoading, platform } = useReadonly()
+  const { isReadonly, isLoading: readonlyLoading, platform, hostMemoryBytes } = useReadonly()
   const { isLoading: capabilitiesLoading, error: capabilitiesError } = useCapabilities()
   const setupCapability = useCapability('setup')
   const activationBlockedReason = capabilitiesLoading
@@ -122,6 +124,8 @@ const SetupWizardPage: React.FC = () => {
   const [validatedCounts, setValidatedCounts] = useState(createSetupConfigCounts())
   const [activationState, setActivationState] = useState<SetupActivationState>('idle')
   const [activationError, setActivationError] = useState<string | null>(null)
+  const [activationWarnings, setActivationWarnings] = useState<RouterConfigWarning[]>([])
+  const [pendingConfigHash, setPendingConfigHash] = useState<string | null>(null)
   const [removedModel, setRemovedModel] = useState<RemovedModelSnapshot | null>(null)
   const presetCatalogGuardRef = useRef(createSetupRequestGuard())
   const presetRequestGuardRef = useRef(createSetupRequestGuard())
@@ -220,12 +224,15 @@ const SetupWizardPage: React.FC = () => {
         : scratchConfig
 
   // On a CPU-only deployment the small Vela 3.1 models are preferred when the
-  // catalog has them; a route that names its own decision model keeps it.
+  // catalog has them, largest first among those that fit the container
+  // runtime's memory; a route that names its own decision model keeps it.
   const cpuOnly = isCpuOnlyPlatform(platform)
+  const memoryGiB = cpuOnly ? hostMemoryGiB(hostMemoryBytes) : null
   const recommendedModels = recommendedDecisionModels(
     DECISION_MODEL_OPTIONS,
     cpuOnly,
     DEFAULT_DECISION_MODEL,
+    memoryGiB,
   )
   const upcomingModels = cpuOnly ? upcomingCpuDecisionModels(DECISION_CATALOG_MODELS) : []
   const routeDecisionModel = configuredDecisionModel(routeConfig)
@@ -559,12 +566,18 @@ const SetupWizardPage: React.FC = () => {
     if (!draftConfig || validationState !== 'valid' || activateDisabled) return
     setActivationState('activating')
     setActivationError(null)
+    setActivationWarnings([])
+    setPendingConfigHash(null)
     try {
       const payload = validatedConfig ?? draftConfig
       const response = await activateSetupConfig(payload)
+      setActivationWarnings(response.warnings ?? [])
       if (response.status === 'persisted') {
         setActivationState('persisted')
         return
+      }
+      if (response.status === 'pending' && response.generated_runtime_hash) {
+        setPendingConfigHash(response.generated_runtime_hash)
       }
       setActivationState('idle')
       setActivationMessage(response.message ?? null)
@@ -624,9 +637,11 @@ const SetupWizardPage: React.FC = () => {
   const finished = phase === 'done'
   // Activation saves the config for `vllm-sr serve`; the Router is live only
   // once the status reports it ready.
-  const routerReadiness = useSetupRouterReadiness(finished)
+  const routerReadiness = useSetupRouterReadiness(finished, pendingConfigHash)
   const live = finished && routerReadiness.state === 'ready'
   const routerStopped = finished && routerReadiness.state === 'stopped'
+  const routerSyncing = finished && routerReadiness.state === 'syncing'
+  const routerSuperseded = finished && routerReadiness.state === 'superseded'
   const activating = activationState === 'activating'
   const percent = finished ? 100 : activating ? 90 : (currentStep / SETUP_STEP_LABELS.length) * 100
   const summaries = [
@@ -636,10 +651,14 @@ const SetupWizardPage: React.FC = () => {
     currentRouteLabel,
     decisionModelLabel,
     finished
-      ? 'Activated'
+      ? routerSuperseded
+        ? 'Superseded'
+        : routerSyncing
+          ? 'Waiting for ConfigMap sync'
+          : 'Activated'
       : validationState === 'valid'
         ? 'Ready to activate'
-        : 'Writes config.yaml',
+        : 'Writes runtime config',
   ]
   const modelNames =
     routingMode === 'scratch'
@@ -680,11 +699,15 @@ const SetupWizardPage: React.FC = () => {
           <div className="mt-5 px-1">
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <span className="text-muted-foreground">
-                {finished
+                {finished && !routerSyncing && !routerSuperseded
                   ? 'Complete'
-                  : activating
-                    ? 'Activating'
-                    : `Step ${currentStep + 1} of ${SETUP_STEP_LABELS.length}`}
+                  : routerSuperseded
+                    ? 'Superseded'
+                    : routerSyncing
+                      ? 'Syncing'
+                      : activating
+                        ? 'Activating'
+                        : `Step ${currentStep + 1} of ${SETUP_STEP_LABELS.length}`}
               </span>
               <span className="font-medium tabular text-foreground/80">{Math.round(percent)}%</span>
             </div>
@@ -712,16 +735,24 @@ const SetupWizardPage: React.FC = () => {
                 ? 'Routing live traffic'
                 : routerStopped
                   ? 'Router not running'
-                  : finished
-                    ? 'Router starting'
-                    : 'Setup mode'}
+                  : routerSuperseded
+                    ? 'Setup superseded'
+                    : routerSyncing
+                      ? 'Waiting for ConfigMap sync'
+                      : finished
+                        ? 'Router starting'
+                        : 'Setup mode'}
             </span>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               {live
                 ? 'Change anything later in Settings.'
-                : finished
-                  ? 'Setup is saved. The router serves traffic once it is ready.'
-                  : 'The router serves no traffic until you activate a configuration.'}
+                : routerSuperseded
+                  ? 'A later save replaced this setup; review the current configuration.'
+                  : routerSyncing
+                    ? 'Saved. The Router serves the new config once the kubelet sync lands.'
+                    : finished
+                      ? 'Setup is saved. The router serves traffic once it is ready.'
+                      : 'The router serves no traffic until you activate a configuration.'}
             </p>
           </div>
         </aside>
@@ -749,6 +780,7 @@ const SetupWizardPage: React.FC = () => {
               leaving={leaving}
               readiness={routerReadiness}
               activationMessage={activationMessage}
+              warnings={activationWarnings}
               onTest={() => void leaveSetup('/get-started')}
               onDashboard={() => void leaveSetup('/')}
             />
@@ -827,6 +859,7 @@ const SetupWizardPage: React.FC = () => {
                           recommended={recommendedModels}
                           upcoming={upcomingModels.map((option) => option.label)}
                           cpuOnly={cpuOnly}
+                          memoryGiB={memoryGiB}
                           onChange={(name) => {
                             setDecisionModelChoice(name)
                             resetReviewState()
@@ -843,6 +876,7 @@ const SetupWizardPage: React.FC = () => {
                           validationError={validationError}
                           activationState={activationState}
                           activationError={activationError}
+                          activationWarnings={activationWarnings}
                           validatedCounts={validatedCounts}
                           modelsCount={generatedCounts.models}
                           generatedDecisions={generatedCounts.decisions}

@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
         'installation/agent',
         'installation/agent-skills',
         'installation/shell-completion',
+        'installation/jev-duo-desktop-client',
         {
           type: 'category',
           label: 'Plan a Deployment',
@@ -175,9 +176,11 @@ const sidebars: SidebarsConfig = {
             'tutorials/learning/overview',
             'tutorials/learning/adaptations',
             'tutorials/learning/protection',
+            'tutorials/learning/session-memory',
             'tutorials/learning/memory-and-replay',
             'tutorials/learning/decision-adaptations',
             'tutorials/learning/experience',
+            'tutorials/learning/self-evolution',
           ],
         },
         {
@@ -348,6 +351,7 @@ const sidebars: SidebarsConfig = {
               type: 'category',
               label: 'Hardware',
               items: [
+                'installation/amd-ai-pc',
                 'installation/amd-rocm',
                 'installation/nvidia-cuda',
                 'installation/ascend-npu',

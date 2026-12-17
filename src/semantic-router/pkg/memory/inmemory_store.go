@@ -236,35 +236,11 @@ func (s *InMemoryStore) Update(ctx context.Context, id string, memory *Memory) e
 		return fmt.Errorf("memory not found: %s", id)
 	}
 
-	// Regenerate embedding before overwriting Content so the comparison is valid.
-	if existing.Content != memory.Content {
-		embedding, err := embedForWrite(ctx, memory.Content, s.embeddingConfig)
-		if err != nil {
-			return err
-		}
-		existing.Embedding = embedding
+	merged, err := mergeMemoryUpdate(ctx, existing, memory, s.embeddingConfig)
+	if err != nil {
+		return err
 	}
-
-	// Update fields.
-	existing.Content = memory.Content
-	existing.Type = memory.Type
-	existing.UpdatedAt = time.Now()
-	if memory.ProjectID != "" {
-		existing.ProjectID = memory.ProjectID
-	}
-	if memory.Source != "" {
-		existing.Source = memory.Source
-	}
-
-	if memory.CreatedByUserID != "" {
-		existing.CreatedByUserID = memory.CreatedByUserID
-	}
-	if memory.ConversationID != "" {
-		existing.ConversationID = memory.ConversationID
-	}
-	if memory.CreatedVia != "" {
-		existing.CreatedVia = memory.CreatedVia
-	}
+	*existing = *merged
 
 	logging.Debugf("InMemoryStore: updated memory id=%s", id)
 	return nil

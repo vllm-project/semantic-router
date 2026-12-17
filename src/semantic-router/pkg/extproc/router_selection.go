@@ -84,16 +84,21 @@ func buildMultiFactorSelectionConfig(decisionCfg *config.MultiFactorSelectionCon
 	result.ExpectedOutputTokens = decisionCfg.ExpectedOutputTokens
 	if decisionCfg.Weights != nil {
 		result.Weights = selection.MultiFactorWeights{
-			Quality: decisionCfg.Weights.Quality,
-			Latency: decisionCfg.Weights.Latency,
-			Cost:    decisionCfg.Weights.Cost,
-			Load:    decisionCfg.Weights.Load,
+			Quality:       decisionCfg.Weights.Quality,
+			Latency:       decisionCfg.Weights.Latency,
+			Cost:          decisionCfg.Weights.Cost,
+			Load:          decisionCfg.Weights.Load,
+			KVPressure:    decisionCfg.Weights.KVPressure,
+			Headroom:      decisionCfg.Weights.Headroom,
+			Queue:         decisionCfg.Weights.Queue,
+			CacheAffinity: decisionCfg.Weights.CacheAffinity,
 		}
 	}
 	if decisionCfg.Objective != nil {
 		result.Objective = selection.MultiFactorObjective{
-			Strategy:   decisionCfg.Objective.Strategy,
-			Priorities: make([]selection.MultiFactorPriority, 0, len(decisionCfg.Objective.Priorities)),
+			Strategy:        decisionCfg.Objective.Strategy,
+			Priorities:      make([]selection.MultiFactorPriority, 0, len(decisionCfg.Objective.Priorities)),
+			ValuePerSuccess: decisionCfg.Objective.ValuePerSuccess,
 		}
 		for _, priority := range decisionCfg.Objective.Priorities {
 			result.Objective.Priorities = append(result.Objective.Priorities, selection.MultiFactorPriority{
@@ -103,10 +108,11 @@ func buildMultiFactorSelectionConfig(decisionCfg *config.MultiFactorSelectionCon
 	}
 	if decisionCfg.SLO != nil {
 		result.SLO = selection.MultiFactorSLO{
-			MaxTPOTMs:    decisionCfg.SLO.MaxTPOTMs,
-			MaxTTFTMs:    decisionCfg.SLO.MaxTTFTMs,
-			MaxCostPer1M: decisionCfg.SLO.MaxCostPer1M,
-			MaxInflight:  decisionCfg.SLO.MaxInflight,
+			MaxTPOTMs:        decisionCfg.SLO.MaxTPOTMs,
+			MaxTTFTMs:        decisionCfg.SLO.MaxTTFTMs,
+			MaxCostPer1M:     decisionCfg.SLO.MaxCostPer1M,
+			MaxInflight:      decisionCfg.SLO.MaxInflight,
+			MaxEstimatedCost: decisionCfg.SLO.MaxEstimatedCost,
 		}
 	}
 	if decisionCfg.Quality != nil {
