@@ -693,13 +693,10 @@ def _post_messages(
     """Send one recorded request through the router, identity headers on.
 
     The route-replay tier replays a conversation in order, so every request
-    carries the conversation's `x-session-id` and `x-conversation-id`
-    (conversation-scoped protection binds to both, see AG1/W1) plus the
-    candidate-scoped `x-request-id` the replay store keeps verbatim. A case
-    with `session_only_identity` replays a client that sends only the
-    session header (Z7: the missing-conversation-header scenario - the
-    protection's conversation identity resolves missing and the protection
-    skips the request entirely).
+    normally carries `x-session-id` and `x-conversation-id` plus the
+    candidate-scoped `x-request-id` the replay store keeps verbatim.
+    `session_only_identity` omits the conversation header. With a recognized
+    session, conversation scope can derive the conversation from its start.
     """
     body = json.dumps({"model": model, "max_tokens": 64, "messages": messages}).encode(
         "utf-8"
