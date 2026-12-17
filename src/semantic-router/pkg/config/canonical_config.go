@@ -505,6 +505,12 @@ func validateCanonicalDecisions(path string, decisions []Decision, aliases map[s
 		if err := validateCanonicalDecisionModelRefs(path, decision, aliases, cards); err != nil {
 			return err
 		}
+		if decision.HostedToolExecutors != nil {
+			at := fmt.Sprintf("%s.decisions[%s].hosted_tool_executors", path, decision.Name)
+			if err := validateHostedToolExecutors(at, *decision.HostedToolExecutors, aliases); err != nil {
+				return err
+			}
+		}
 		effective, err := effectiveDecisionPlugins(defaults, decision)
 		if err != nil {
 			return fmt.Errorf("%s.decisions[%s].plugins: %w", path, decision.Name, err)
@@ -696,6 +702,7 @@ func copyDecisions(input []Decision) []Decision {
 	copy(output, input)
 	for index := range output {
 		output[index].Algorithm = cloneNativeAlgorithm(input[index].Algorithm)
+		output[index].HostedToolExecutors = cloneStringListPtr(input[index].HostedToolExecutors)
 	}
 	return output
 }

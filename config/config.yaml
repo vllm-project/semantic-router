@@ -392,6 +392,8 @@ entrypoints:
 recipes:
   - name: default
     strategy: priority
+    # Replaces global.router.hosted_tool_executors for this recipe's decisions.
+    hosted_tool_executors: [qwen3-32b]
 
     signals:
       keywords:
@@ -2002,6 +2004,9 @@ recipes:
       - name: content_privacy_route
         description: Route requests the content-risk question marks as a privacy risk.
         priority: 126
+        # No hosted tool executor: a search call this route's models cannot
+        # run is answered as unavailable, so its query stays on the route.
+        hosted_tool_executors: []
         rules:
           operator: AND
           on_unknown: fail_request
@@ -2558,6 +2563,12 @@ global:
     # failing closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
+    # The models, in order of preference, that answer a request made for a
+    # hosted tool, such as Claude Code's WebSearch call, when no candidate of
+    # its decision runs the tool: the first that runs it, as written or as the
+    # other vendor's web search. A recipe's or a decision's list replaces it;
+    # an empty one names none, and a search is then answered as unavailable.
+    hosted_tool_executors: [qwen3-32b]
     # The most tools a request may declare; one that declares more is refused
     # before routing with the count and the limit. Defaults to 512, the fewest
     # a major provider takes (Gemini on Vertex AI); at most 4096.

@@ -660,18 +660,52 @@ only tools are hosted, as in Claude Code's WebSearch call, or its
   and the Replay record lists them in `route_diagnostics.passed_over`. No
   model is called for a candidate passed over, so it counts as no failure for
   its backend's circuit breaker or the session's failover.
-- **Answered as unavailable when none runs it.** The Router calls no model
-  and answers with a successful response in the client's own protocol, as a
-  search that ran and failed: for a Messages client, a `server_tool_use`
-  block and a `web_search_tool_result` whose content is a
-  `web_search_tool_result_error` with `error_code` `unavailable`; for a
-  Responses client, a `web_search_call` whose `status` is `failed`; then a
-  short text saying web search isn't available, buffered or streamed.
-  `x-vsr-response-path` is `search_unavailable`, and `x-vsr-warnings` names
-  the reason in a `search_unavailable` member, beside each `passed_over`
-  candidate. Claude Code 2.1.341 reports such a result to its model as
+- **A hosted tool executor when none runs it.** The request goes to the
+  first model of the decision's `hosted_tool_executors` that runs the tool,
+  as written or as the other vendor's web search, and passes the checks a
+  candidate passes. The executors after it are its fallback chain, when the
+  decision's fallback is on. Its answer reaches the client in the client's
+  own protocol, as a candidate's would. `x-vsr-warnings` names the executor
+  and why in a `hosted_tool_executor` member, for example
+  `hosted_tool_executor;model="claude-haiku-5-5";reason="no model of decision \"gemini-only\" runs the request's web search (web_search_20250305)"`,
+  beside each `passed_over` candidate. The Replay record has the same in
+  `route_diagnostics.hosted_tool_executor`, and its selected model is the
+  one that answered. The executor answers the call, not the session: it
+  never becomes the session's model.
+- **Answered as unavailable when nothing runs it.** With no executor that
+  runs it either, the Router calls no model and answers with a successful
+  response in the client's own protocol, as a search that ran and failed:
+  for a Messages client, a `server_tool_use` block and a
+  `web_search_tool_result` whose content is a `web_search_tool_result_error`
+  with `error_code` `unavailable`; for a Responses client, a
+  `web_search_call` whose `status` is `failed`; then a short text saying web
+  search isn't available, buffered or streamed. `x-vsr-response-path` is
+  `search_unavailable`, and `x-vsr-warnings` names the reason in a
+  `search_unavailable` member, beside each `passed_over` candidate. Claude
+  Code 2.1.341 reports such a result to its model as
   `Web search error: unavailable` and carries on. A request made for another
-  server tool, such as `web_fetch`, is still refused with HTTP 400.
+  server tool, such as `web_fetch`, goes to an executor that runs it too,
+  and is refused with HTTP 400 when none does.
+
+`global.router.hosted_tool_executors` names the executors by
+`providers.models[].name`, in order of preference. A recipe's
+`hosted_tool_executors` replaces the list for its decisions, and a
+decision's replaces its recipe's. An empty list names none, for a decision
+whose queries must stay with its own models:
+
+```yaml
+global:
+  router:
+    hosted_tool_executors: [claude-haiku-5-5, gpt-6-luna]
+recipes:
+  - name: agent
+    decisions:
+      - name: private
+        hosted_tool_executors: []   # answered as unavailable
+```
+
+A turn that merely carries a hosted tool, as every Codex call carries web
+search, never goes to an executor.
 
 ### Web search across vendors
 
