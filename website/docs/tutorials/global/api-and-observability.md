@@ -353,14 +353,11 @@ write costs within each currency.
 sum by (model, retention, currency) (increase(llm_provider_cache_write_cost_total[1h]))
 ```
 
-The `llm_usage` and `session_turn_tokens` events include `cache_write_5m_tokens`
-and `cache_write_1h_tokens` for known tiers. With pricing, the corresponding
-`cache_write_5m_cost` and `cache_write_1h_cost` fields use the model rates
-captured in [Replay](../../api/router#provider-prompt-cache-breakdown).
-These are components of the write estimate. The request records each tier
-once, even when it also emits a session event. An unknown price contributes
-tokens only. Aggregate-only writes and Router response-cache hits contribute
-no tier samples.
+Each request contributes its known tiers once, using the same breakdown as
+[Replay](../../api/router#provider-prompt-cache-breakdown). An unpriced tier
+contributes tokens only. Aggregate-only writes and Router response-cache hits
+contribute no tier samples. A streaming Looper request also omits tier samples
+because the final call only describes part of the request.
 
 Router Memory counters use bounded labels only. See the [Router Memory Prometheus label release note](../../release-notes/router-memory-prometheus-labels).
 

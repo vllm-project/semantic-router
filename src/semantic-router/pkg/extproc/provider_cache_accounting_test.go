@@ -100,7 +100,7 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 		if previous != nil && !reflect.DeepEqual(previous, accounting) {
 			t.Fatal("streaming and buffered accounting differ")
 		}
-		assertProviderCacheReporting(t, router, ctx, i == 1)
+		assertProviderCacheMetrics(t, router, ctx, i == 1)
 		previous = accounting
 	}
 }
@@ -211,10 +211,8 @@ func TestProviderCacheAccountingOmittedForRouterCacheHit(t *testing.T) {
 	assertApproxFloat64(t, snapshot.ActualCost, 0)
 }
 
-func assertProviderCacheReporting(t *testing.T, router *OpenAIRouter, ctx *RequestContext, streaming bool) {
+func assertProviderCacheMetrics(t *testing.T, router *OpenAIRouter, ctx *RequestContext, streaming bool) {
 	t.Helper()
-	logs := observeRouterEvents(t)
-	ctx.ResponseObjectState = &ResponseObjectState{SessionTrackingID: t.Name()}
 	tokens := func(tier string) float64 {
 		return testutil.ToFloat64(metrics.ProviderCacheWriteTokens.WithLabelValues(ctx.RequestModel, tier))
 	}
@@ -233,35 +231,32 @@ func assertProviderCacheReporting(t *testing.T, router *OpenAIRouter, ctx *Reque
 	require.Equal(t, 50.0, tokens("1h")-before1h)
 	require.InDelta(t, .00012, cost("5m")-cost5m, 1e-12)
 	require.InDelta(t, .0004, cost("1h")-cost1h, 1e-12)
-	for _, event := range []string{"llm_usage", "session_turn_tokens"} {
-		entries := logs.FilterMessage(event).All()
-		require.Len(t, entries, 1, event)
-		fields := entries[0].ContextMap()
-		require.EqualValues(t, 80, fields["cache_write_tokens"])
-		require.EqualValues(t, 30, fields["cache_write_5m_tokens"])
-		require.EqualValues(t, 50, fields["cache_write_1h_tokens"])
-		require.InDelta(t, .00012, fields["cache_write_5m_cost"], 1e-12)
-		require.InDelta(t, .0004, fields["cache_write_1h_cost"], 1e-12)
-	}
 }
 
 func TestProviderCacheWriteTierEvidence(t *testing.T) {
-	count, free := 10, 0.0
-	cache := &store.ProviderCacheAccounting{State: "complete", CacheWrite: store.TokenCostComponent{Tokens: &count, Provenance: "authoritative"}}
-	require.Empty(t, providerCacheWriteTiers(cache))
+	count := 10
+	cache := &store.ProviderCacheAccounting{
+		State:      "complete",
+		CacheWrite: store.TokenCostComponent{Tokens: &count, Provenance: "authoritative"},
+	}
+	usage := store.UsageCost{ProviderCache: cache}
+	short := metrics.ProviderCacheWriteTokens.WithLabelValues(t.Name(), "5m")
+	long := metrics.ProviderCacheWriteTokens.WithLabelValues(t.Name(), "1h")
+	before5m, before1h := testutil.ToFloat64(short), testutil.ToFloat64(long)
+	recordProviderCacheWriteMetrics(t.Name(), usage)
+	require.Equal(t, before5m, testutil.ToFloat64(short))
+	require.Equal(t, before1h, testutil.ToFloat64(long))
+
 	cache.State = "partial"
 	cache.CacheWrite5m = store.TokenCostComponent{Tokens: &count, Provenance: "derived"}
 	cache.CacheWrite1h = store.TokenCostComponent{Tokens: &count, Provenance: "estimated"}
-	tiers := providerCacheWriteTiers(cache)
-	require.Len(t, tiers, 1)
-	fields := map[string]any{}
-	tiers[0].AddLogFields(fields)
-	require.Equal(t, map[string]any{"cache_write_5m_tokens": count}, fields)
-	cache.CacheWrite5m.Cost = &free
-	providerCacheWriteTiers(cache)[0].AddLogFields(fields)
-	require.Equal(t, 0.0, fields["cache_write_5m_cost"])
+	recordProviderCacheWriteMetrics(t.Name(), usage)
+	require.Equal(t, float64(count), testutil.ToFloat64(short)-before5m)
+	require.Equal(t, before1h, testutil.ToFloat64(long))
+
 	cache.State = "invalid"
-	require.Empty(t, providerCacheWriteTiers(cache))
+	recordProviderCacheWriteMetrics(t.Name(), usage)
+	require.Equal(t, float64(count), testutil.ToFloat64(short)-before5m)
 }
 
 func TestProviderCacheStreamingLooperDoesNotReportSynthesisAsParent(t *testing.T) {
@@ -276,12 +271,10 @@ func TestProviderCacheStreamingLooperDoesNotReportSynthesisAsParent(t *testing.T
 		LooperStreamingActive: true,
 		LooperTargetModel:     "claude",
 		SemanticResponse:      &synthesis,
-		ResponseObjectState:   &ResponseObjectState{SessionTrackingID: t.Name()},
 	}
 	ctx.LooperIntermediateUsage.PromptTokens = 40
 	ctx.LooperIntermediateUsage.TotalTokens = 40
 
-	logs := observeRouterEvents(t)
 	writes := func(tier string) float64 {
 		return testutil.ToFloat64(metrics.ProviderCacheWriteTokens.WithLabelValues(ctx.RequestModel, tier))
 	}
@@ -297,13 +290,4 @@ func TestProviderCacheStreamingLooperDoesNotReportSynthesisAsParent(t *testing.T
 	require.Nil(t, record.ProviderCache, "the last call only accounts for 102 of the parent's 142 tokens")
 	require.Equal(t, before5m, writes("5m"))
 	require.Equal(t, before1h, writes("1h"))
-	for _, event := range []string{"llm_usage", "session_turn_tokens"} {
-		entries := logs.FilterMessage(event).All()
-		require.Len(t, entries, 1, event)
-		fields := entries[0].ContextMap()
-		for _, tier := range []string{"5m", "1h"} {
-			require.NotContains(t, fields, "cache_write_"+tier+"_tokens")
-			require.NotContains(t, fields, "cache_write_"+tier+"_cost")
-		}
-	}
 }

@@ -126,22 +126,6 @@ type ChatInput struct {
 // TurnPricing carries the active per-1M token prices stamped onto a dispatch log entry.
 type TurnPricing = modelpricing.Rates
 
-// CacheWriteTier is a recorded part of the aggregate write count. Its
-// optional price is a component of the model estimate, even on billed turns.
-type CacheWriteTier struct {
-	Retention string
-	Tokens    int
-	Cost      *float64
-}
-
-func (tier CacheWriteTier) AddLogFields(fields map[string]any) {
-	prefix := "cache_write_" + tier.Retention
-	fields[prefix+"_tokens"] = tier.Tokens
-	if tier.Cost != nil {
-		fields[prefix+"_cost"] = *tier.Cost
-	}
-}
-
 // TurnParams carries usage and routing context for one completed LLM round-trip.
 type TurnParams struct {
 	RequestID string
@@ -156,7 +140,6 @@ type TurnParams struct {
 	CachedPromptTokens          int
 	CacheWriteTokens            int
 	CacheWrite1hTokens          int
-	CacheWriteTiers             []CacheWriteTier
 	EstimatedCachedPromptTokens int
 	CompletionTokens            int
 	EstimatedCacheSavings       float64
@@ -375,9 +358,6 @@ func logSessionTurn(
 		if p.BilledCost != nil {
 			fields["cost_source"] = "billed"
 		}
-	}
-	for _, tier := range p.CacheWriteTiers {
-		tier.AddLogFields(fields)
 	}
 	logging.LogEvent("session_turn_tokens", fields)
 }

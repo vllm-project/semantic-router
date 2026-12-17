@@ -4,8 +4,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPricing) *store.ProviderCacheAccounting {
@@ -116,18 +116,22 @@ func priceableProviderComponent(component store.TokenCostComponent) bool {
 		(component.Provenance == string(llmprotocol.UsageAuthoritative) || component.Provenance == string(llmprotocol.UsageDerived))
 }
 
-// Keep missing tiers absent. An aggregate alone says nothing about retention.
-func providerCacheWriteTiers(cache *store.ProviderCacheAccounting) []sessiontelemetry.CacheWriteTier {
+// Count only the tiers recorded in Replay. An aggregate alone says
+// nothing about retention.
+func recordProviderCacheWriteMetrics(model string, usage store.UsageCost) {
+	cache := usage.ProviderCache
 	if cache == nil || (cache.State != "complete" && cache.State != "partial") {
-		return nil
+		return
 	}
-	var tiers []sessiontelemetry.CacheWriteTier
-	add := func(retention string, component store.TokenCostComponent) {
+	currency := ""
+	if usage.Currency != nil {
+		currency = *usage.Currency
+	}
+	record := func(retention string, component store.TokenCostComponent) {
 		if priceableProviderComponent(component) {
-			tiers = append(tiers, sessiontelemetry.CacheWriteTier{Retention: retention, Tokens: *component.Tokens, Cost: component.Cost})
+			metrics.RecordProviderCacheWrite(model, retention, *component.Tokens, currency, component.Cost)
 		}
 	}
-	add("5m", cache.CacheWrite5m)
-	add("1h", cache.CacheWrite1h)
-	return tiers
+	record("5m", cache.CacheWrite5m)
+	record("1h", cache.CacheWrite1h)
 }

@@ -66,15 +66,6 @@ func recordSessionLastModel(ctx *RequestContext) {
 }
 
 func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) {
-	recordSessionTurnWithTiers(ctx, usage, pricing, nil)
-}
-
-func recordSessionTurnWithTiers(
-	ctx *RequestContext,
-	usage responseUsageMetrics,
-	pricing sessiontelemetry.TurnPricing,
-	tiers []sessiontelemetry.CacheWriteTier,
-) {
 	recordSessionTurnOutcome(ctx, usage, pricing)
 	if ctx == nil {
 		return
@@ -107,7 +98,6 @@ func recordSessionTurnWithTiers(
 		CachedPromptTokens:          usage.cachedPromptTokens,
 		CacheWriteTokens:            usage.cacheWriteTokens,
 		CacheWrite1hTokens:          usage.cacheWrite1hTokens,
-		CacheWriteTiers:             tiers,
 		EstimatedCachedPromptTokens: accounting.estimatedCachedTokens,
 		CompletionTokens:            usage.completionTokens,
 		EstimatedCacheSavings:       accounting.estimatedSavings,

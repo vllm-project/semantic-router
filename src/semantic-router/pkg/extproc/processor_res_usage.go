@@ -11,7 +11,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 type responseUsageMetrics struct {
@@ -84,8 +83,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	completionLatency time.Duration,
 	usage responseUsageMetrics,
 ) {
-	pricing := r.sessionTurnPricing(ctx.RequestModel)
-	recordSessionTurnOutcome(ctx, usage, pricing)
+	recordSessionTurnOutcome(ctx, usage, r.sessionTurnPricing(ctx.RequestModel))
 	if usage.invalid {
 		usage = responseUsageMetrics{}
 	}
@@ -99,7 +97,9 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 		})
 	}
 
-	replayUsage := r.recordProviderUsage(ctx, completionLatency, usage, pricing)
+	if totalTokens > 0 {
+		recordSessionTurn(ctx, usage, r.sessionTurnPricing(ctx.RequestModel))
+	}
 
 	if ctx.RequestModel == "" {
 		return
@@ -123,6 +123,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 		int64(usage.promptTokens),
 		int64(usage.completionTokens),
 	)
+	replayUsage := r.recordResponseCost(ctx, completionLatency, usage)
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
 	r.observeRouterLearningUsageTelemetry(ctx, completionLatency, usage, replayUsage)
@@ -262,36 +263,14 @@ func tokenCalibrationCategory(ctx *RequestContext) string {
 	return ctx.VSRSelectedDecisionName
 }
 
-// Both response paths use the same settled components for Replay, logs and
-// counters. A Router response-cache hit never enters this path.
-func (r *OpenAIRouter) recordProviderUsage(
-	ctx *RequestContext,
-	completionLatency time.Duration,
-	usage responseUsageMetrics,
-	pricing sessiontelemetry.TurnPricing,
-) routerreplay.UsageCost {
-	var replayUsage routerreplay.UsageCost
-	if ctx.RequestModel != "" {
-		replayUsage = r.buildReplayUsageCost(ctx, usage)
-	}
-	tiers := providerCacheWriteTiers(replayUsage.ProviderCache)
-	if responseUsageTotal(usage) > 0 {
-		recordSessionTurnWithTiers(ctx, usage, pricing, tiers)
-	}
-	if ctx.RequestModel != "" {
-		r.recordResponseCost(ctx, completionLatency, usage, replayUsage.Currency, tiers)
-	}
-	return replayUsage
-}
-
 func (r *OpenAIRouter) recordResponseCost(
 	ctx *RequestContext,
 	completionLatency time.Duration,
 	usage responseUsageMetrics,
-	priceCurrency *string,
-	tiers []sessiontelemetry.CacheWriteTier,
-) {
+) routerreplay.UsageCost {
 	totalTokens := responseUsageTotal(usage)
+	replayUsage := r.buildReplayUsageCost(ctx, usage)
+	recordProviderCacheWriteMetrics(ctx.RequestModel, replayUsage)
 	ctx.reasoningTokens = usage.reasoningTokens
 	eventFields := map[string]interface{}{
 		"request_id":            ctx.RequestID,
@@ -303,15 +282,6 @@ func (r *OpenAIRouter) recordResponseCost(
 		"reasoning_tokens":      usage.reasoningTokens,
 		"total_tokens":          totalTokens,
 		"completion_latency_ms": completionLatency.Milliseconds(),
-	}
-	currency := ""
-	if len(tiers) > 0 && priceCurrency != nil {
-		currency = *priceCurrency
-		eventFields["currency"] = currency
-	}
-	for _, tier := range tiers {
-		tier.AddLogFields(eventFields)
-		metrics.RecordProviderCacheWrite(ctx.RequestModel, tier.Retention, tier.Tokens, currency, tier.Cost)
 	}
 	if ctx.LooperStreamingActive {
 		eventFields["target_model"] = firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel)
@@ -328,7 +298,7 @@ func (r *OpenAIRouter) recordResponseCost(
 		eventFields["currency"] = "unknown"
 		eventFields["pricing"] = "looper_cascade_unpriced"
 		logging.LogEvent("llm_usage", eventFields)
-		return
+		return replayUsage
 	}
 
 	var pricing config.ModelPricing
@@ -342,7 +312,7 @@ func (r *OpenAIRouter) recordResponseCost(
 	if rates != nil && usage.billedCost == nil && !responseUsageHasPricableBreakdown(usage) {
 		eventFields["pricing"] = "usage_breakdown_unavailable"
 		logging.LogEvent("llm_usage", eventFields)
-		return
+		return replayUsage
 	}
 	if costAmount, currency, source, ok := responseCost(usage, rates); ok {
 		metrics.RecordModelCost(ctx.RequestModel, currency, costAmount)
@@ -361,13 +331,14 @@ func (r *OpenAIRouter) recordResponseCost(
 			eventFields["pricing_completion_per_1m"] = pricing.CompletionPer1M
 		}
 		logging.LogEvent("llm_usage", eventFields)
-		return
+		return replayUsage
 	}
 
 	eventFields["cost"] = 0.0
 	eventFields["currency"] = "unknown"
 	eventFields["pricing"] = "not_configured"
 	logging.LogEvent("llm_usage", eventFields)
+	return replayUsage
 }
 
 func clampCachedPromptTokensInt(promptTokens, cachedPromptTokens int) int {

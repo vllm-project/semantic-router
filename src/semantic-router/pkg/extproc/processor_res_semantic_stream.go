@@ -1044,7 +1044,9 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 			TotalTokens:  totalTokens,
 		})
 	}
-	replayUsage := r.recordProviderUsage(ctx, completionLatency, usage, pricing)
+	if totalTokens > 0 {
+		recordSessionTurn(ctx, usage, pricing)
+	}
 	if ctx.RequestModel == "" {
 		return
 	}
@@ -1062,6 +1064,7 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 			latency.UpdateTPOT(ctx.RequestModel, timePerToken)
 		}
 	}
+	replayUsage := r.recordResponseCost(ctx, completionLatency, usage)
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
 	r.observeRouterLearningUsageTelemetry(ctx, completionLatency, usage, replayUsage)
