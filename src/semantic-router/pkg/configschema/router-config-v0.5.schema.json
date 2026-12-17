@@ -6588,6 +6588,9 @@
         },
         "redis": {
           "$ref": "#/$defs/RouterLearningRedisStateStoreConfig"
+        },
+        "experience_share": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,

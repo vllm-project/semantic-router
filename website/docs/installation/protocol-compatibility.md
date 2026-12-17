@@ -840,15 +840,18 @@ global:
   them in `system`.
 - **Messages backends take later instructions where Anthropic does.** A
   later instruction reaches a Messages backend as a system message inside
-  the conversation, right after a user turn or tool results, or after an
-  assistant turn that ends in a server tool's result. Codex sends developer
-  items right after an assistant turn, where Anthropic refuses a system
-  message. With the opt-in, such an instruction becomes user text opening the
-  next user turn, or a user turn of its own before an assistant turn or at
-  the end, and one right after a system message in place joins it. Earlier
-  turns are rewritten the same way on every turn, so the cached prefix holds.
-  Without the opt-in, it reaches the backend where the client put it, and
-  Anthropic refuses the request.
+  the conversation where Anthropic takes one: right after a user turn or tool
+  results, or after an assistant turn that ends in a server tool's result,
+  and right before an assistant turn or at the end. A system message that
+  only sets effort goes anywhere. Codex sends developer items right after an
+  assistant turn, and between two user turns after it compacts, where
+  Anthropic refuses a system message. With the opt-in, such an instruction
+  becomes user text opening the next user turn, or a user turn of its own
+  before an assistant turn or at the end. Instructions in a row are placed
+  together: where Anthropic takes them, they become one system message, with
+  the effort the last of them sets. Earlier turns are rewritten the same way
+  on every turn, so the cached prefix holds. Without the opt-in, it reaches
+  the backend where the client put it, and Anthropic refuses the request.
 
 Without the opt-in, Chat and Responses backends receive each system and
 developer message in its own role and position, except for instructions moved

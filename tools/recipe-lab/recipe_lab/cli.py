@@ -4777,7 +4777,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "suggest-depth":
         # the depth proposal owns its own argparse surface and receipt policy
         from recipe_lab.eval.bench_depth import main as suggest_depth  # noqa: PLC0415
@@ -4793,6 +4793,11 @@ def main(argv: list[str] | None = None) -> int:
         from recipe_lab.loop import main as dev_loop  # noqa: PLC0415
 
         return dev_loop(argv[1:], prog="recipe-lab loop")
+    # RSI control plane lives in recipe_lab.rsi; keep a single orchestrator.
+    if argv and argv[0] == "rsi":
+        from recipe_lab.rsi.cli import main as rsi_main  # noqa: PLC0415
+
+        return rsi_main(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
