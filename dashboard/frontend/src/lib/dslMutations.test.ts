@@ -3,12 +3,26 @@ import { describe, expect, it } from 'vitest'
 import type { BoolExprNode } from '@/types/dsl'
 
 import {
+  addModel,
+  addPlugin,
+  addProjection,
+  addProjectionPartition,
+  addRoute,
+  addSignal,
+  deleteModel,
+  deletePlugin,
+  deleteProjection,
+  deleteProjectionPartition,
   deleteRoute,
   deleteSignal,
+  findBlock,
+  renameSignal,
   serializeBoolExpr,
   serializeFields,
   updateModel,
   updatePlugin,
+  updateProjection,
+  updateProjectionPartition,
   updateRoute,
   updateSignal,
 } from './dslMutations'
@@ -127,6 +141,211 @@ describe('Builder mutations of blocks whose headers contain DSL strings', () => 
     ).toBe('SIGNAL keyword urgent-requests {\n  keywords: ["urgent"]\n}\n')
     expect(updateModel('MODEL qwen3-8b {\n}\n', 'qwen3-8b', { param_size: '8B' })).toBe(
       'MODEL qwen3-8b {\n  param_size: "8B"\n}\n',
+    )
+  })
+})
+
+// As in the DSL lexer (pkg/dsl/parser.go), braces in strings and # comments are not structural.
+describe('Builder mutations of blocks whose strings or comments contain braces', () => {
+  const ROUTE_AFTER = 'ROUTE other {\n  PRIORITY 2\n}\n'
+  const MODEL_AFTER = 'MODEL other {\n  param_size: "8B"\n}\n'
+  const signal = (line: string) => `SIGNAL keyword k {\n  ${line}\n}\n`
+
+  // One line of a block body, as DSL source.
+  const lines: Array<[string, string]> = [
+    ['an unmatched closing brace in a string', 'description: "close } here"'],
+    ['an unmatched opening brace in a string', 'description: "open { here"'],
+    ['a closing brace before an opening brace in a string', 'description: "first } then {"'],
+    ['balanced braces in a string', 'description: "balanced {x}"'],
+    ['a closing brace between escaped quotes', String.raw`description: "say \"}\" now"`],
+    ['a closing brace after an escaped backslash', String.raw`description: "path\\}"`],
+    ['a string that ends in an escaped backslash', String.raw`keywords: ["dir\\", "}"]`],
+    ['a closing brace in a string that spans lines', 'description: "first line\n} second"'],
+    ['a # in a string in a nested block', 'labels: { tag: "#1" }'],
+    ['a closing brace in a string in a nested block', 'nested: {\n    inner: "close } here"\n  }'],
+    ['an unmatched closing brace in a comment', '# close } here'],
+    ['an unmatched opening brace in a comment', '# open { here'],
+    ['a closing brace in a comment after a field', 'operator: "OR" # close } here'],
+    ['a quote in a comment', '# say "hi'],
+  ]
+
+  it.each(lines)('findBlock ends a block with %s at its own closing brace', (_, line) => {
+    expect(findBlock(signal(line) + ROUTE_AFTER, 'SIGNAL', 'keyword', 'k')?.body).toBe(signal(line))
+  })
+
+  it.each(lines)('addSignal inserts after a last signal with %s', (_, line) => {
+    expect(addSignal(signal(line) + ROUTE_AFTER, 'keyword', 'added', { operator: 'OR' })).toBe(
+      `${signal(line)}\nSIGNAL keyword added {\n  operator: "OR"\n}\n${ROUTE_AFTER}`,
+    )
+  })
+
+  it('saves a route whose plugin system_prompt holds an unmatched closing brace', () => {
+    const source =
+      'ROUTE r {\n  PRIORITY 1\n  PLUGIN system_prompt {\n    system_prompt: "close } here"\n  }\n}\n\n' +
+      ROUTE_AFTER
+    const plugins = [{ name: 'system_prompt', fields: { system_prompt: 'close } here' } }]
+
+    expect(updateRoute(source, 'r', { priority: 5, models: [], plugins })).toBe(
+      'ROUTE r {\n  PRIORITY 5\n\n  PLUGIN system_prompt {\n    system_prompt: "close } here"\n  }\n}\n' +
+        ROUTE_AFTER,
+    )
+  })
+
+  it('saves a keyword signal whose keyword holds an unmatched opening brace', () => {
+    const source = `${signal('operator: "OR"\n  keywords: ["{"]')}${ROUTE_AFTER}`
+
+    expect(updateSignal(source, 'keyword', 'k', { operator: 'AND', keywords: ['{'] })).toBe(
+      `${signal('operator: "AND"\n  keywords: ["{"]')}${ROUTE_AFTER}`,
+    )
+  })
+
+  // Each Builder mutation finds its block with findBlock or, to insert after it, findBlockFromIndex.
+  type Operation = [string, string, (source: string) => string, (block: string) => string]
+  const fields = { description: 'saved' }
+  const saved = (header: string) => `${header} {\n  description: "saved"\n}\n`
+  const blockOperations: Operation[] = [
+    ['updateModel', 'MODEL m', (s) => updateModel(s, 'm', fields), () => saved('MODEL m')],
+    ['deleteModel', 'MODEL m', (s) => deleteModel(s, 'm'), () => ''],
+    ['addModel', 'MODEL m', (s) => addModel(s, 'n', fields), (b) => `${b}\n${saved('MODEL n')}`],
+    [
+      'updateSignal',
+      'SIGNAL keyword k',
+      (s) => updateSignal(s, 'keyword', 'k', fields),
+      () => saved('SIGNAL keyword k'),
+    ],
+    ['deleteSignal', 'SIGNAL keyword k', (s) => deleteSignal(s, 'keyword', 'k'), () => ''],
+    [
+      'addSignal',
+      'SIGNAL keyword k',
+      (s) => addSignal(s, 'keyword', 'n', fields),
+      (b) => `${b}\n${saved('SIGNAL keyword n')}`,
+    ],
+    [
+      'renameSignal',
+      'SIGNAL keyword k',
+      (s) => renameSignal(s, 'keyword', 'k', 'n'),
+      (b) => b.replace('SIGNAL keyword k', 'SIGNAL keyword n'),
+    ],
+    ...(['partition', 'score', 'mapping'] as const).flatMap((kind): Operation[] => [
+      [
+        `updateProjection (${kind})`,
+        `PROJECTION ${kind} p`,
+        (s) => updateProjection(s, kind, 'p', fields),
+        () => saved(`PROJECTION ${kind} p`),
+      ],
+      [
+        `deleteProjection (${kind})`,
+        `PROJECTION ${kind} p`,
+        (s) => deleteProjection(s, kind, 'p'),
+        () => '',
+      ],
+      [
+        `addProjection (${kind})`,
+        `PROJECTION ${kind} p`,
+        (s) => addProjection(s, kind, 'n', fields),
+        (b) => `${b}\n${saved(`PROJECTION ${kind} n`)}`,
+      ],
+    ]),
+    [
+      'updateProjectionPartition',
+      'PROJECTION partition p',
+      (s) => updateProjectionPartition(s, 'p', fields),
+      () => saved('PROJECTION partition p'),
+    ],
+    [
+      'deleteProjectionPartition',
+      'PROJECTION partition p',
+      (s) => deleteProjectionPartition(s, 'p'),
+      () => '',
+    ],
+    [
+      'addProjectionPartition',
+      'PROJECTION partition p',
+      (s) => addProjectionPartition(s, 'n', fields),
+      (b) => `${b}\n${saved('PROJECTION partition n')}`,
+    ],
+    [
+      'updatePlugin',
+      'PLUGIN p system_prompt',
+      (s) => updatePlugin(s, 'p', 'system_prompt', fields),
+      () => saved('PLUGIN p system_prompt'),
+    ],
+    [
+      'deletePlugin',
+      'PLUGIN p system_prompt',
+      (s) => deletePlugin(s, 'p', 'system_prompt'),
+      () => '',
+    ],
+    [
+      'addPlugin',
+      'PLUGIN p system_prompt',
+      (s) => addPlugin(s, 'n', 'system_prompt', fields),
+      (b) => `${b}\n${saved('PLUGIN n system_prompt')}`,
+    ],
+  ]
+  const routeInput = { priority: 5, models: [], plugins: [] }
+  const savedRoute = (name: string) => `ROUTE ${name} {\n  PRIORITY 5\n\n}\n`
+  const routeOperations: Operation[] = [
+    ['updateRoute', 'ROUTE r', (s) => updateRoute(s, 'r', routeInput), () => savedRoute('r')],
+    ['deleteRoute', 'ROUTE r', (s) => deleteRoute(s, 'r'), () => ''],
+    ['addRoute', 'ROUTE r', (s) => addRoute(s, 'n', routeInput), (b) => `${b}\n${savedRoute('n')}`],
+  ]
+
+  describe.each([
+    [
+      'an unmatched closing brace in a string',
+      'description: "close } here"',
+      'PLUGIN system_prompt {\n    system_prompt: "close } here"\n  }',
+    ],
+    ['an unmatched opening brace in a comment', '# open { here', '# open { here'],
+  ])('a block with %s', (_, line, routeLine) => {
+    it.each(blockOperations)('%s', (_, header, mutate, expected) => {
+      const block = `${header} {\n  ${line}\n}\n`
+      expect(mutate(block + ROUTE_AFTER)).toBe(expected(block) + ROUTE_AFTER)
+    })
+
+    it.each(routeOperations)('%s', (_, header, mutate, expected) => {
+      const block = `${header} {\n  PRIORITY 1\n  ${routeLine}\n}\n`
+      expect(mutate(block + MODEL_AFTER)).toBe(expected(block) + MODEL_AFTER)
+    })
+  })
+
+  // findBlockFromIndex scans from the start of the header, not from its opening brace.
+  it.each(['close } here', 'open { here'])(
+    'inserts a route after a last route whose description is "%s"',
+    (description) => {
+      const route = `ROUTE r (description = "${description}") {\n  PRIORITY 1\n}\n`
+
+      expect(addRoute(route + MODEL_AFTER, 'n', routeInput)).toBe(
+        `${route}\n${savedRoute('n')}${MODEL_AFTER}`,
+      )
+    },
+  )
+
+  it('leaves a block that does not close as written', () => {
+    const source = 'SIGNAL keyword k {\n  operator: "OR"\n'
+
+    expect(findBlock(source, 'SIGNAL', 'keyword', 'k')).toBeNull()
+    expect(updateSignal(source, 'keyword', 'k', fields)).toBe(source)
+    expect(addSignal(source, 'keyword', 'n', fields)).toBe(
+      `${saved('SIGNAL keyword n')}\n${source}`,
+    )
+  })
+
+  // The lexer rejects an unterminated string; like pkg/dsl's block splitter, the scan takes it
+  // to run to the end of the source, so the block it is in does not close.
+  it('leaves a block with an unterminated string as written', () => {
+    const source = signal('description: "unterminated }') + ROUTE_AFTER
+
+    expect(findBlock(source, 'SIGNAL', 'keyword', 'k')).toBeNull()
+    expect(updateSignal(source, 'keyword', 'k', fields)).toBe(source)
+  })
+
+  it('edits a block that comes before a malformed one', () => {
+    const malformed = 'SIGNAL keyword broken {\n  description: "unterminated }\n}\n'
+
+    expect(updateSignal(signal('operator: "OR"') + malformed, 'keyword', 'k', fields)).toBe(
+      saved('SIGNAL keyword k') + malformed,
     )
   })
 })

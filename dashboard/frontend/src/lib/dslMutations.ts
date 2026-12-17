@@ -3,8 +3,8 @@
  *
  * Pure functions that operate on DSL source text to add, update, and delete
  * entities (models, signals, routes, plugins). These work by finding
- * the relevant block in the DSL text using regex-based matching and brace counting,
- * then performing surgical string replacements.
+ * the relevant block in the DSL text using regex-based matching and brace counting
+ * outside strings and comments, then performing surgical string replacements.
  *
  * After each mutation, the caller should call parseAST() to refresh the AST.
  */
@@ -19,6 +19,44 @@ interface BlockSpan {
   start: number  // char index of block start (e.g., "SIGNAL keyword ...")
   end: number    // char index after closing brace + newline
   body: string   // the full block text
+}
+
+/**
+ * Index of the `}` that closes the first `{` at or after `from`, or -1 when that block does not
+ * close. As in the DSL lexer (pkg/dsl/parser.go), braces in strings and # line comments are not
+ * structural. A backslash in a string escapes the next character; an unterminated string runs to
+ * the end of the source.
+ */
+export function findBlockClose(src: string, from: number): number {
+  let depth = 0
+  for (let i = from; i < src.length; i++) {
+    switch (src[i]) {
+      case '"':
+        for (i++; i < src.length && src[i] !== '"'; i++) {
+          if (src[i] === '\\') i++
+        }
+        break
+      case '#':
+        while (i < src.length && src[i] !== '\n') i++
+        break
+      case '{':
+        depth++
+        break
+      case '}':
+        depth--
+        if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+// The block from start through its closing brace at close, with the line breaks after it.
+function blockSpan(src: string, start: number, close: number): BlockSpan {
+  let end = close + 1
+  while (end < src.length && (src[end] === '\n' || src[end] === '\r')) {
+    end++
+  }
+  return { start, end, body: src.slice(start, end) }
 }
 
 /**
@@ -58,37 +96,9 @@ export function findBlock(
   const match = regex.exec(src)
   if (!match) return null
 
-  // Now find the matching closing brace via brace counting
-  const blockStart = match.index
-  let braceCount = 0
-  let blockEnd = blockStart
-  let foundOpenBrace = false
-
   // Start at the header's own brace: header strings may contain braces.
-  for (let i = match.index + match[0].length - 1; i < src.length; i++) {
-    if (src[i] === '{') {
-      braceCount++
-      foundOpenBrace = true
-    } else if (src[i] === '}') {
-      braceCount--
-      if (foundOpenBrace && braceCount === 0) {
-        blockEnd = i + 1
-        // Include trailing newline(s)
-        while (blockEnd < src.length && (src[blockEnd] === '\n' || src[blockEnd] === '\r')) {
-          blockEnd++
-        }
-        break
-      }
-    }
-  }
-
-  if (!foundOpenBrace || braceCount !== 0) return null
-
-  return {
-    start: blockStart,
-    end: blockEnd,
-    body: src.slice(blockStart, blockEnd),
-  }
+  const close = findBlockClose(src, match.index + match[0].length - 1)
+  return close < 0 ? null : blockSpan(src, match.index, close)
 }
 
 // ---------- Model mutations ----------
@@ -750,26 +760,8 @@ export function formatDslName(name: string): string {
 }
 
 function findBlockFromIndex(src: string, startIndex: number): BlockSpan | null {
-  let braceCount = 0
-  let blockEnd = startIndex
-  let foundOpenBrace = false
-
-  for (let i = startIndex; i < src.length; i++) {
-    if (src[i] === '{') {
-      braceCount++
-      foundOpenBrace = true
-    } else if (src[i] === '}') {
-      braceCount--
-      if (foundOpenBrace && braceCount === 0) {
-        blockEnd = i + 1
-        while (blockEnd < src.length && (src[blockEnd] === '\n' || src[blockEnd] === '\r')) {
-          blockEnd++
-        }
-        return { start: startIndex, end: blockEnd, body: src.slice(startIndex, blockEnd) }
-      }
-    }
-  }
-  return null
+  const close = findBlockClose(src, startIndex)
+  return close < 0 ? null : blockSpan(src, startIndex, close)
 }
 
 function findFirstNonCommentLine(src: string): number {
