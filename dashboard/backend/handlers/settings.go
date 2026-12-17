@@ -28,7 +28,12 @@ type SettingsResponse struct {
 	SetupMode             bool   `json:"setupMode"`
 	Platform              string `json:"platform"`
 	EnvoyURL              string `json:"envoyUrl"` // Envoy proxy URL for evaluation endpoint
-	RouterEvalURL         string `json:"routerEvalEndpoint"`
+	// Gateway is "standalone" when the Router serves the listeners itself, else "envoy".
+	Gateway       string `json:"gateway"`
+	RouterEvalURL string `json:"routerEvalEndpoint"`
+	// HostMemoryBytes is the memory the container runtime gives the dashboard,
+	// or 0 when it cannot be read. Setup compares decision models against it.
+	HostMemoryBytes int64 `json:"hostMemoryBytes"`
 }
 
 // SettingsHandler returns dashboard settings for frontend consumption.
@@ -58,7 +63,9 @@ func SettingsHandler(cfg *config.Config, setupResolver *setupmode.Resolver) http
 			SetupMode:             setupResolver.Active(),
 			Platform:              cfg.Platform,
 			EnvoyURL:              cfg.EnvoyURL,
+			Gateway:               gatewayMode(),
 			RouterEvalURL:         defaultRouterEvalEndpoint(cfg.RouterAPIURL),
+			HostMemoryBytes:       hostMemoryBytes(),
 		}
 
 		w.Header().Set("Content-Type", "application/json")

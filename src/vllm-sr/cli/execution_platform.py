@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,9 +12,16 @@ from pathlib import Path
 
 from cli.container_gpu_isolation import AMD_ROUTER_VISIBLE_DEVICES_ENV
 from cli.container_runtime import get_container_runtime
+from cli.utils import get_logger
+
+log = get_logger(__name__)
 
 PLATFORMS = ("auto", "cpu", "cuda", "rocm")
-RENDER_NODE_GLOB = "renderD*/device/vendor"  # codespell:ignore renderd
+KFD_DEVICE = Path("/dev/kfd")
+KFD_TOPOLOGY_NODES = Path("/sys/class/kfd/kfd/topology/nodes")
+# The GPUs the vllm-sr-rocm image carries code for: ROCM_GPU_ARCHS in
+# tools/docker/Dockerfile.extproc, which a test keeps equal to this list.
+ROCM_IMAGE_GPU_ARCHS = ("gfx90a", "gfx942", "gfx950", "gfx1151")
 GPU_RESOURCES = {"cuda": "nvidia.com/gpu", "rocm": "amd.com/gpu"}
 
 
@@ -100,14 +108,40 @@ def _host_devices():
             )
         except ValueError:
             pass
-    if Path("/dev/kfd").exists():
-        cards = [
-            path
-            for path in Path("/sys/class/drm").glob(RENDER_NODE_GLOB)
-            if path.read_text().strip().lower() == "0x1002"
-        ]
-        devices["rocm"] = tuple(range(len(cards)))
+    if KFD_DEVICE.exists():
+        archs = _amd_gpu_archs()
+        devices["rocm"] = tuple(
+            index for index, arch in enumerate(archs) if arch in ROCM_IMAGE_GPU_ARCHS
+        )
+        unserved = sorted(set(archs) - set(ROCM_IMAGE_GPU_ARCHS))
+        if unserved:
+            log.info(
+                f"AMD GPU {', '.join(unserved)} is not one the ROCm image serves "
+                f"({', '.join(ROCM_IMAGE_GPU_ARCHS)}); automatic detection leaves it out"
+            )
     return devices
+
+
+def _amd_gpu_archs():
+    """The gfx target of each AMD GPU in ROCm device order: the KFD topology's GPU nodes."""
+    nodes = sorted(
+        (node for node in KFD_TOPOLOGY_NODES.glob("*") if node.name.isdecimal()),
+        key=lambda node: int(node.name),
+    )
+    archs = []
+    for node in nodes:
+        found = re.search(
+            r"^gfx_target_version (\d+)$", (node / "properties").read_text(), re.M
+        )
+        version = int(found.group(1)) if found else 0
+        if version:  # CPU nodes report 0
+            major, minor, stepping = (
+                version // 10000,
+                version // 100 % 100,
+                version % 100,
+            )
+            archs.append(f"gfx{major}{minor:x}{stepping:x}")
+    return archs
 
 
 def visible_device_ids(platform, available):

@@ -16,12 +16,14 @@ start those inference backends.
 | --- | --- |
 | [Accuracy](accuracy/README.md) | Direct answers by default, with bounded workflow or fusion when accuracy benefits from orchestration. |
 | [Agent](agent/README.md) | Coding, research, specialist, privacy, and security work across local and frontier lanes. |
+| [AMD AI PC](amd-ai-pc/README.md) | CPU-only local-first text routing on an AMD AI PC, with explicit opt-in for an external model. |
 | [Balanced](balance/README.md) | General-purpose quality, latency, cost, and answer-recovery trade-offs, routed on four named decision-model questions. |
 | [Feedback Recovery](feedback/README.md) | Corrections, repeated dissatisfaction, failed code, and verification requests. |
 | [Knowledge](knowledge/README.md) | Evidence-based escalation from a small local model to a stronger model. |
 | [Multi-Objective](multi-objective/README.md) | Five request-facing balance, speed, cost, accuracy, and privacy profiles over one shared pool. |
 | [Vela AMD](vela-amd/README.md) | Explicit AMD execution of the Vela decision model and Vela 1.0 Embedding, with semantic routing and document retrieval. |
 | [Privacy-First](privacy/README.md) | Local containment for sensitive and suspicious requests. |
+| [Standalone Greeting](standalone-greetings/README.md) | Opt-in deterministic routing of initial greeting-only requests to a lightweight model. |
 
 The [built-in virtual model catalog](built-in/README.md) is a separate
 distribution surface. Its [MoM V1 Model

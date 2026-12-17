@@ -15,10 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/serving"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice/runtimetest"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 )
 
 const decisionFailoverRouteConfig = `version: v0.5
@@ -60,6 +63,7 @@ global:
         fallbacks: [spare, cpu-backup]
       spare:
         provider: systemone
+        schema: vllm-sr/5.0
         endpoint: %s/v1/systemone
         model: spare-model
         auth: {api_key_env: TEST_FAILOVER_SPARE_KEY}
@@ -125,7 +129,6 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	})
-	classifier := newFailoverTestClassifier(t, primary.URL, spare.URL, cpu.URL)
 	for _, test := range []struct {
 		name, route, signalError, state string
 		status, backupStatus            int32
@@ -143,6 +146,8 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 		{name: "malformed answer", status: -1, route: "ordinary", signalError: "systemone_failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			classifier := newFailoverTestClassifier(t, primary.URL, spare.URL, cpu.URL)
+			unknownBefore := systemOneFailoverUnknownCounts(t)
 			mu.Lock()
 			order = nil
 			mu.Unlock()
@@ -165,6 +170,23 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 			if got := signals.SignalErrors["systemone:needs_tools"]; got != test.signalError {
 				t.Fatalf("signal error = %q, want %q", got, test.signalError)
 			}
+			wantDeployment := "primary"
+			switch {
+			case test.signalError != "":
+				wantDeployment = ""
+			case test.failover:
+				wantDeployment = "cpu-backup"
+			}
+			if got := signals.SignalDeployments["systemone:needs_tools"]; got != wantDeployment {
+				t.Fatalf("answer deployment = %q, want %q", got, wantDeployment)
+			}
+			var wantUnknown map[systemOneUnknownLabels]float64
+			if test.signalError != "" {
+				wantUnknown = map[systemOneUnknownLabels]float64{
+					{deployment: "primary", reason: strings.TrimPrefix(test.signalError, systemOneSignalErrorPrefix)}: 1,
+				}
+			}
+			assertSystemOneFailoverUnknownDelta(t, unknownBefore, wantUnknown)
 			mu.Lock()
 			asks := slices.Clone(order)
 			view := primaryView
@@ -176,7 +198,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 			if !slices.Equal(asks, want) {
 				t.Fatalf("attempts = %v, want %v", asks, want)
 			}
-			wantPrimaryView := routingView(state, 256*routingViewBytesPerToken, config.DefaultRoutingViewHeadShare)
+			wantPrimaryView := routingView(state, int(256*bytesPerToken(state)), config.DefaultRoutingViewHeadShare)
 			if view != wantPrimaryView {
 				t.Fatalf("primary view = %d bytes, want its own %d-byte view of the original state", len(view), len(wantPrimaryView))
 			}
@@ -186,7 +208,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 				if last.Model == nil || *last.Model != "backup-model" || len(last.Questions) != 1 {
 					t.Fatalf("backup received the wrong model or questions: %+v", last)
 				}
-				wantBackupView := routingView(state, 512*routingViewBytesPerToken, config.DefaultRoutingViewHeadShare)
+				wantBackupView := routingView(state, int(512*bytesPerToken(state)), config.DefaultRoutingViewHeadShare)
 				if got, ok := last.State.(string); !ok || got != wantBackupView {
 					t.Fatalf("backup view = %d bytes (%T), want its own %d-byte view of the original state", len(got), last.State, len(wantBackupView))
 				}
@@ -232,7 +254,12 @@ func writeFailoverTestAnswer(w http.ResponseWriter, r *http.Request, status int)
 
 func newFailoverTestClassifier(t *testing.T, primary, spare, cpu string) *Classifier {
 	t.Helper()
-	cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(decisionFailoverRouteConfig, primary, spare, cpu)))
+	return newFailoverClassifierFromConfig(t, fmt.Sprintf(decisionFailoverRouteConfig, primary, spare, cpu))
+}
+
+func newFailoverClassifierFromConfig(t *testing.T, document string, opts ...modelservice.RemoteSystemOneOption) *Classifier {
+	t.Helper()
+	cfg, err := config.ParseYAMLBytes([]byte(document))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,10 +270,12 @@ func newFailoverTestClassifier(t *testing.T, primary, spare, cpu string) *Classi
 	t.Cleanup(func() { _ = lease.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if _, cardErr := lease.Card(ctx, "cpu-backup"); cardErr != nil {
-		t.Fatalf("backup not in the runtime plan or not ready: %v", cardErr)
+	if _, attached := cfg.ModelDeployments["cpu-backup"]; attached {
+		if _, cardErr := lease.Card(ctx, "cpu-backup"); cardErr != nil {
+			t.Fatalf("backup not in the runtime plan or not ready: %v", cardErr)
+		}
 	}
-	remote, err := modelservice.NewRemoteSystemOne(cfg)
+	remote, err := modelservice.NewRemoteSystemOne(cfg, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +322,7 @@ func TestSystemOneSignalFailoverSharesCallerDeadline(t *testing.T) {
 				if !bounded || !cutoff.Equal(deadline) {
 					t.Fatalf("backup attempt deadline = %v, want original deadline %v", cutoff, deadline)
 				}
-				return modelservice.Response{Model: "backup"}, nil
+				return modelservice.Response{Model: "backup-model"}, nil
 			}))
 			call := &systemOneCall{fallbackChain: []string{"primary", "backup"}, rules: []askedRule{systemOneAsked(config.SystemOneRule{})}}
 			answer, err := c.sendSystemOneFailover(ctx, call, modelservice.Request{State: "x"})
@@ -301,8 +330,94 @@ func TestSystemOneSignalFailoverSharesCallerDeadline(t *testing.T) {
 				if !errors.Is(err, context.Canceled) || !slices.Equal(calls, []string{"primary"}) {
 					t.Fatalf("cancelled caller tried %v and returned %v", calls, err)
 				}
-			} else if err != nil || answer.Model != "backup" || !slices.Equal(calls, []string{"primary", "backup"}) {
+			} else if err != nil || answer.response.Model != "backup-model" || answer.answeredBy != "backup" || !slices.Equal(calls, []string{"primary", "backup"}) {
 				t.Fatalf("attempt timeout should try backup: tried %v, answer %+v, err %v", calls, answer, err)
+			}
+		})
+	}
+}
+
+// localFailoverConfig is a chain of two workers the Router starts, each
+// with its own attempt timeout, under a rule's chain timeout.
+const localFailoverConfig = `version: v0.5
+providers:
+  defaults: {model: general}
+  models:
+    - name: general
+      backend_refs: [{name: general, endpoint: "127.0.0.1:8000", protocol: http}]
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: needs_tools
+          deployment: local
+          timeout_ms: 2000
+          question: {type: noul, instructions: "Does this request need tools?"}
+    decisions:
+      - name: tools
+        rules: {type: systemone, name: needs_tools}
+        modelRefs: [{model: general}]
+global:
+  model_catalog:
+    deployments:
+      local: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, fallbacks: [backup]%s}
+      backup: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, timeout_ms: 5000}
+`
+
+func TestSystemOneSignalFailoverOnLocalWorkersUsesTheirTimeouts(t *testing.T) {
+	for _, test := range []struct {
+		name, timeout string
+		stage         string
+		// within is the time the local attempt has.
+		within      time.Duration
+		hangs       bool
+		calls       []string
+		answeredBy  string
+		localResult string
+	}{
+		{name: "own timeout", timeout: ", timeout_ms: 1500", stage: config.SystemOneStageRequest, within: 1500 * time.Millisecond, calls: []string{"local"}, answeredBy: "local", localResult: "ok"},
+		{name: "default timeout", stage: config.SystemOneStageRequest, within: time.Duration(config.DefaultSystemOneTimeoutMs) * time.Millisecond, calls: []string{"local"}, answeredBy: "local", localResult: "ok"},
+		{name: "fails over", timeout: ", timeout_ms: 50", stage: config.SystemOneStageResponse, within: 50 * time.Millisecond, hangs: true, calls: []string{"local", "backup"}, answeredBy: "backup", localResult: "timeout"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(localFailoverConfig, test.timeout)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rule := cfg.SystemOneRules[0]
+			rule.Stage = test.stage
+			c := &Classifier{Config: cfg}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			var calls []string
+			c.SetDecisionDecider(failoverTestDecider(func(attempt context.Context, deployment string, _ modelservice.Request) (modelservice.Response, error) {
+				calls = append(calls, deployment)
+				cutoff, _ := attempt.Deadline()
+				if deployment == "backup" {
+					// The rule's 2 s bounds the chain before the backup's 5 s.
+					if left := time.Until(cutoff); left > 2*time.Second {
+						t.Fatalf("backup has %v, past the chain's 2s", left)
+					}
+					return modelservice.Response{Model: "backup-model"}, nil
+				}
+				if left := time.Until(cutoff); left > test.within || left < test.within/2 {
+					t.Fatalf("local attempt deadline = %v after start, want about %v", left, test.within)
+				}
+				if test.hangs {
+					<-attempt.Done()
+					return modelservice.Response{}, attempt.Err()
+				}
+				return modelservice.Response{Model: "local-model"}, nil
+			}))
+			localAttempts := metrics.SystemOneSignalFailoverAttempts.WithLabelValues("local", test.stage, "primary", test.localResult)
+			before := testutil.ToFloat64(localAttempts)
+			call := &systemOneCall{fallbackChain: cfg.DecisionDeploymentChain("local"), rules: []askedRule{systemOneAsked(rule)}}
+			answer, err := c.sendSystemOneFailover(ctx, call, modelservice.Request{State: "x"})
+			if err != nil || answer.answeredBy != test.answeredBy || !slices.Equal(calls, test.calls) {
+				t.Fatalf("tried %v, answered by %q, err %v", calls, answer.answeredBy, err)
+			}
+			if got := testutil.ToFloat64(localAttempts) - before; got != 1 {
+				t.Fatalf("local %s attempts = %v, want 1", test.localResult, got)
 			}
 		})
 	}

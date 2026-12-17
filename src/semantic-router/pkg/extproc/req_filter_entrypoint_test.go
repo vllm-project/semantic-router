@@ -316,10 +316,7 @@ func TestPerformDecisionEvaluationSelectsRecipeByEntrypoint(t *testing.T) {
 func TestModelsListingIncludesEntrypointNames(t *testing.T) {
 	router := newEntrypointTestRouter(t)
 
-	response, err := router.handleModelsRequest("/v1/models", nil)
-	if err != nil {
-		t.Fatalf("handleModelsRequest failed: %v", err)
-	}
+	response := router.handleModelsRequest("/v1/models", &RequestContext{})
 	immediateResp := response.GetImmediateResponse()
 	if immediateResp == nil {
 		t.Fatal("expected an immediate response")
@@ -362,10 +359,7 @@ func TestModelsListingUsesExplicitRoutingMetadata(t *testing.T) {
 		},
 	}
 
-	response, err := router.handleModelsRequest("/v1/models", nil)
-	if err != nil {
-		t.Fatalf("handleModelsRequest failed: %v", err)
-	}
+	response := router.handleModelsRequest("/v1/models", &RequestContext{})
 	var modelList OpenAIModelList
 	if err := json.Unmarshal(response.GetImmediateResponse().Body, &modelList); err != nil {
 		t.Fatalf("failed to parse response body: %v", err)
@@ -631,10 +625,7 @@ func TestModelsListingGivesCodexAnEmptyCatalogOfItsOwn(t *testing.T) {
 		"/v1/models?client_version=0.166.0": true,
 		"/v1/models":                        false,
 	} {
-		response, err := router.handleModelsRequest(path, nil)
-		if err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
+		response := router.handleModelsRequest(path, &RequestContext{})
 		var listed map[string]json.RawMessage
 		if err := json.Unmarshal(response.GetImmediateResponse().Body, &listed); err != nil {
 			t.Fatalf("%s: %v", path, err)
