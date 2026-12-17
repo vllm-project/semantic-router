@@ -61,6 +61,9 @@ ISSUE_DELIVERY_STATE_LABELS = frozenset(
     }
 )
 
+ASSIGN_COMMANDS = ("/assign", "/unassign")
+ASSIGNMENT_COMMAND_EVENT = "assignment-command"
+
 PRIORITY_LABELS = ("priority/P0", "priority/P1", "priority/P2")
 PROTECTED_ISSUE_LABELS = {
     ACCEPTED,
@@ -70,6 +73,8 @@ PROTECTED_ISSUE_LABELS = {
     RELEASE_BLOCKER,
     BACKLOG,
     CLOSE_CANDIDATE,
+    *OWNER_LABELS,
+    *PRIORITY_LABELS,
 }
 MAINTAINER_PERMISSIONS = {"admin", "maintain", "write"}
 API_PAGE_SIZE = 100
@@ -113,6 +118,16 @@ def label_names(item: dict[str, Any]) -> set[str]:
         label["name"] if isinstance(label, dict) else str(label)
         for label in item.get("labels", [])
     }
+
+
+def assignment_command(body: str | None) -> str | None:
+    """Return the first assignment command that starts a comment line, if any."""
+
+    for line in (body or "").splitlines():
+        tokens = line.split()
+        if tokens and tokens[0] in ASSIGN_COMMANDS:
+            return tokens[0]
+    return None
 
 
 def parse_form_field(body: str | None, heading: str) -> str | None:
@@ -215,8 +230,7 @@ def guard_protected_label(
     event_label: str | None,
     actor_can_manage: bool,
 ) -> None:
-    protected_labels = PROTECTED_ISSUE_LABELS.union(OWNER_LABELS, PRIORITY_LABELS)
-    if actor_can_manage or event_label not in protected_labels:
+    if actor_can_manage or event_label not in PROTECTED_ISSUE_LABELS:
         return
     if event_action == "labeled":
         plan.remove_labels.add(event_label)
@@ -255,8 +269,11 @@ def normalize_proposed_workgroup(
 
     # A Workgroup selected in the issue form is only the initial proposal. If a
     # Maintainer removes that owner while reclassifying the issue, do not race
-    # the following label addition by restoring the stale form choice.
-    if actor_can_manage and event_action == "unlabeled" and event_label in OWNER_LABELS:
+    # the following label addition by restoring the stale form choice. Assignment
+    # commands reconcile delivery state and must not re-seed ownership either.
+    if event_action == ASSIGNMENT_COMMAND_EVENT or (
+        actor_can_manage and event_action == "unlabeled" and event_label in OWNER_LABELS
+    ):
         return workgroups
 
     plan.add_labels.add(form_workgroup)

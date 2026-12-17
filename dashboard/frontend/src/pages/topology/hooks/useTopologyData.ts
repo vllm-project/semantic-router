@@ -1,6 +1,6 @@
 // topology/hooks/useTopologyData.ts - Data fetching and parsing hook
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { ParsedTopology, ConfigData } from '../types'
 import { parseConfigToTopology } from '../utils/topologyParser'
 import { fetchTopologyConfig } from '../utils/api'
@@ -76,10 +76,22 @@ export function useTopologyData(): UseTopologyDataResult {
     }
   }, [fetchData])
 
+  const routingScopes = useMemo(() => {
+    const scopes = listRoutingScopes(rawConfig as RoutingScopedConfigLike | null)
+    const defaultRecipe = scopes.find((scope) => scope.id === rawConfig?.default_recipe?.name)
+    // A top-level scope represents the configured default recipe. Keep its
+    // authored bindings instead of the editor's synthetic model.
+    return scopes.map((scope) =>
+      scope.source === 'routing' && defaultRecipe && defaultRecipe !== scope
+        ? { ...scope, entrypointModelNames: defaultRecipe.entrypointModelNames }
+        : scope,
+    )
+  }, [rawConfig])
+
   return {
     data,
     rawConfig,
-    routingScopes: listRoutingScopes(rawConfig as RoutingScopedConfigLike | null),
+    routingScopes,
     selectedScopeId,
     setSelectedScopeId,
     loading,

@@ -31,7 +31,10 @@ func attachRouterReplayResponseRedaction(proxy *httputil.ReverseProxy) {
 			}
 		}
 
-		return redactRouterReplayResponse(resp)
+		if err := redactRouterReplayResponse(resp); err != nil {
+			return err
+		}
+		return compressRouterReplayResponse(resp)
 	}
 }
 
@@ -81,7 +84,7 @@ func requestCanViewReplayFlowDetails(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	return ac.Perms[auth.PermConfigWrite]
+	return ac.Perms[auth.PermRequestContentRead]
 }
 
 func redactReplayResponseBody(body []byte) ([]byte, bool, error) {

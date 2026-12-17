@@ -43,7 +43,21 @@ func sendLocalChatConversation(
 	ctx context.Context,
 	localPort string,
 	model string,
-	messages []map[string]string,
+	messages any,
+	timeout time.Duration,
+) (*localChatCompletionResponse, error) {
+	return sendLocalChatConversationWithHeaders(ctx, localPort, model, messages, nil, timeout)
+}
+
+// sendLocalChatConversationWithHeaders is sendLocalChatConversation with extra
+// request headers, for signals that read caller headers (e.g. agent). The
+// extra headers never replace Content-Type or x-vsr-debug.
+func sendLocalChatConversationWithHeaders(
+	ctx context.Context,
+	localPort string,
+	model string,
+	messages any,
+	extraHeaders map[string]string,
 	timeout time.Duration,
 ) (*localChatCompletionResponse, error) {
 	requestBody := map[string]interface{}{
@@ -60,6 +74,9 @@ func sendLocalChatConversation(
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer(jsonData))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	for name, value := range extraHeaders {
+		req.Header.Set(name, value)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-vsr-debug", "true")

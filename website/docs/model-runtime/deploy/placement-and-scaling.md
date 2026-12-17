@@ -104,8 +104,9 @@ worker's load accounting.
 
 A worker whose forward hangs can keep answering `/health`, so readiness alone
 does not take it out of dispatch. The pool counts, per replica, the exchanges
-in a row that run out of their caller's deadline, and ejects a replica that
-reaches `consecutive_timeouts`. Each field is optional:
+in a row that run out of their deadline, the caller's or the deployment's
+`timeout_ms`, and ejects a replica that reaches `consecutive_timeouts`. Each
+field is optional:
 
 ```yaml
 global:
@@ -125,7 +126,11 @@ global:
 ```
 
 - A cancellation, a refused request or a failure neither counts nor resets the
-  count; a successful answer starts it again.
+  count; a successful answer starts it again. An exchange past `timeout_ms`
+  counts, and like a failure it also takes the replica out of dispatch for a
+  short backoff (0.1 s, doubling to 3.2 s) and probes its `/health`, so a hung
+  replica stays mostly out of dispatch even while ejection is off or held
+  back.
 - An ejected replica leaves dispatch for `base_ejection_ms`, and the Router
   probes its `/health` at once. When the cool-down ends the replica returns; its
   next timeout ejects it again for twice as long, up to `max_ejection_ms`. A
@@ -140,6 +145,32 @@ global:
   `replica_ejected`, `replica_readmitted` and, when a rule above holds an
   ejection back, `replica_ejection_withheld`, and counts ejections and
   readmissions in its [metrics](../reference/metrics.md).
+
+## Split one worker across GPUs
+
+A model too large for one GPU can run as one worker on several GPUs of one
+accelerator. Set its `device` to a list, and the runtime splits the model's
+decoder layers into contiguous stages, one per GPU:
+
+```yaml title="config.yaml"
+global:
+  model_catalog:
+    deployments:
+      primary:
+        provider: model_runtime
+        artifact: vllm-sr/Decision-2.0-Vega-27B
+        device: cuda:0,cuda:1
+```
+
+- A list names two or more distinct GPUs of one accelerator, each with its
+  index. `auto` never splits a model.
+- The split is by layers, not tensor parallelism: each layer runs whole on one
+  GPU and hands its hidden states to the next stage.
+- Only CUDA and models on Qwen3.5 backbones split; the runtime refuses a list
+  for any other model at startup.
+- Each replica may name its own list, such as `cuda:0,cuda:1` and
+  `cuda:2,cuda:3`. `vllm-sr serve --target kubernetes` requests every GPU the
+  lists name.
 
 ## CPU threads
 

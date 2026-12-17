@@ -56,6 +56,8 @@ global:
 
 此示例使用 Postgres 做持久化。默认 `memory` 后端会在配置重载或重启时丢失记录，即使重载没有重启路由器进程也一样。调优配方时，使用持久化存储可让会话轨迹继续在 API 和 Dashboard 中查看。
 
+Postgres Replay 以 UTC 写入时间，也只与 UTC 时间比较，因此即使数据库会话默认使用其他时区，它的时间窗口和 `ttl_seconds` 保留期保留的记录也不变。
+
 启用回放时，学习诊断会写入回放记录：
 
 ```json
@@ -108,6 +110,8 @@ POST /api/v1/observability/outcomes
 ```
 
 `target: model` 结果会更新在线模型经验。`target: route`、`target: policy`、`target: stability`、`target: provider` 和 `target: router` 结果会保留给回放和离线配方学习，除非存在类型化的在线消费者。
+
+模型结果记在实际作答的模型上。fallback 候选模型的回答送达客户端时，该模型是响应头 `x-vsr-selected-model` 中给出的候选模型，而不是请求最初路由到的模型。回答被响应策略拦截的候选模型不算作答。`target_ref` 指向其他模型时返回 `409`。
 
 ## 配方学习命令 {#recipe-learning-command}
 

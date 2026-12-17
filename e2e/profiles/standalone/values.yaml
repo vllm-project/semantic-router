@@ -11,6 +11,25 @@ configOverride:
       address: 0.0.0.0
       port: 8899
       timeout: 300s
+    # The vSR agent plugins' listener: its listing names the rules guard and
+    # redact enforce, and POST /v1/systemone/rules evaluates them
+    # (standalone-listener-rules).
+    - name: agents
+      address: 0.0.0.0
+      port: 8898
+      timeout: 300s
+      api_keys: [e2e-rules-key]
+      apis:
+        systemone:
+          models: [vllm-sr/Vela-2.0-0.3B]
+          vsr:
+            rules:
+              recipe: default
+              guard:
+                - {type: keyword, name: prod_database, enforce: required}
+              redact:
+                - {type: keyword, name: employee_id}
+                - {type: keyword, name: long_number}
   providers:
     # Positive requests use explicit decisions below. Keep the global fallback
     # unset so the isolated, decisionless error fixture can exercise no_route.
@@ -31,6 +50,16 @@ configOverride:
           - name: provider-mocker
             endpoint: provider-mocker.default.svc.cluster.local:8000
             provider: vllm
+      # provider-mocker opens this model's stream with a role chunk and then
+      # stalls; the first-byte timeout lasts until the answer's first content.
+      - name: stalling-model
+        provider_model_id: mock-stall-after-role
+        reliability:
+          first_byte_timeout: 3s
+        backend_refs:
+          - name: provider-mocker
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            provider: vllm
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: default
@@ -45,6 +74,27 @@ configOverride:
             operator: OR
             keywords:
               - standalonefailover
+          - name: stall_marker
+            operator: OR
+            keywords:
+              - standalonestall
+          # Bound to the agents listener's guard and redact; no decision
+          # reads them.
+          - name: prod_database
+            description: Touches the production database.
+            operator: OR
+            method: regex
+            keywords: ['prod-db\.internal']
+          - name: employee_id
+            description: An employee ID.
+            operator: OR
+            method: regex
+            keywords: ['\bE-\d{6}\b']
+          - name: long_number
+            description: A number of four digits or more.
+            operator: OR
+            method: regex
+            keywords: ['\d{4,}']
       decisions:
         - name: standalone_failover
           description: The first candidate's backend refuses connections; the second serves.
@@ -61,6 +111,21 @@ configOverride:
               use_reasoning: false
             - model: fallback-model
               use_reasoning: false
+        - name: standalone_first_content_failover
+          description: The first candidate's stream opens with its role and stalls; the second serves.
+          priority: 200
+          rules:
+            operator: AND
+            conditions:
+              - type: keyword
+                name: stall_marker
+          algorithm:
+            type: static
+          modelRefs:
+            - model: stalling-model
+              use_reasoning: false
+            - model: fallback-model
+              use_reasoning: false
         - name: standalone_default
           description: Every other request.
           priority: 100
@@ -73,6 +138,13 @@ configOverride:
     - name: no-route
       decisions: []
   global:
+    services:
+      management_api:
+        auth:
+          mode: bearer
+          tokens:
+            - env: VSR_E2E_STANDALONE_MANAGEMENT_TOKEN
+              role: viewer
     model_catalog:
       deployments:
         primary:
@@ -91,3 +163,6 @@ configOverride:
           - 502
           - 503
           - 504
+extraEnv:
+  - name: VSR_E2E_STANDALONE_MANAGEMENT_TOKEN
+    value: standalone-e2e-management-token

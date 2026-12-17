@@ -41,6 +41,17 @@
   default: xhigh
   modes: [enabled]
   default_mode: enabled
+# Chat Completions reasoning_effort plus top-level enable_thinking.
+# Model Studio maps minimal to low, medium to high, and max to xhigh; those
+# aliases are not selectable levels. Disabled sends enable_thinking: false.
+- id: qwen4
+  type: reasoning_effort
+  parameter: reasoning_effort
+  activation_parameter: enable_thinking
+  levels: [low, high, xhigh]
+  default: high
+  modes: [enabled, disabled]
+  default_mode: enabled
 - id: glm
   type: chat_template_kwargs
   parameter: enable_thinking
@@ -170,6 +181,13 @@
   default: high
   modes: [adaptive, disabled]
   default_mode: disabled
+- id: claude-effort-adaptive-medium
+  type: reasoning_effort
+  parameter: effort
+  levels: [low, medium, high, xhigh, max]
+  default: medium
+  modes: [adaptive, disabled]
+  default_mode: adaptive
 - id: kimi-k3
   type: reasoning_effort
   parameter: reasoning_effort
@@ -221,6 +239,13 @@
   disabled: none
   modes: [enabled, disabled]
   default_mode: disabled
+- id: mistral-large-4
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, medium, high]
+  default: high
+  modes: [enabled]
+  default_mode: enabled
 - id: mimo
   type: chat_template_kwargs
   parameter: enable_thinking
@@ -234,6 +259,13 @@
   disabled: none
   modes: [enabled, disabled]
   default_mode: enabled
+- id: muse-spark-open
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, medium, high, xhigh]
+  default: xhigh
+  modes: [enabled]
+  default_mode: enabled
 - id: muse-spark
   type: reasoning_effort
   parameter: reasoning_effort
@@ -246,6 +278,23 @@
   levels: [minimal, low, medium, high, xhigh, max]
   modes: [enabled]
   default_mode: enabled
+- id: muse-max-default
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [minimal, low, medium, high, xhigh, max]
+  default: max
+  modes: [enabled]
+  default_mode: enabled
+- id: longcat-2.0
+  type: chat_template_kwargs
+  parameter: enable_thinking
+  modes: [enabled, disabled]
+  default_mode: enabled
+- id: longcat-2.5
+  type: chat_template_kwargs
+  parameter: enable_thinking
+  modes: [enabled, disabled]
+  default_mode: disabled
 - id: gemma4
   type: chat_template_kwargs
   parameter: enable_thinking
@@ -283,10 +332,35 @@
   default: medium
   modes: [enabled]
   default_mode: enabled
+- id: gemini-flash-four-level-minimal
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [minimal, low, medium, high]
+  default: minimal
+  modes: [enabled]
+  default_mode: enabled
 - id: gemini-flash-three-level-medium
   type: reasoning_effort
   parameter: reasoning_effort
   levels: [low, medium, high]
   default: medium
+  modes: [enabled]
+  default_mode: enabled
+- id: reflection-beam
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, medium, high, xhigh, max]
+  modes: [enabled]
+  default_mode: enabled
+- id: ling
+  type: chat_template_kwargs
+  parameter: enable_thinking
+  modes: [enabled, disabled]
+  default_mode: enabled
+- id: gemini-4-four-level-high
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, medium, high, xhigh]
+  default: high
   modes: [enabled]
   default_mode: enabled

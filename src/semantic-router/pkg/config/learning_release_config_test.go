@@ -30,6 +30,7 @@ func TestValidateProtectionReleaseConfig(t *testing.T) {
 		name    string
 		release RouterLearningProtectionReleaseConfig
 		agent   *string
+		authz   IdentityConfig
 		wantErr string
 	}{
 		{name: "defaults"},
@@ -39,6 +40,8 @@ func TestValidateProtectionReleaseConfig(t *testing.T) {
 		{name: "session_header", release: RouterLearningProtectionReleaseConfig{Header: str("X-Session-Id")}, wantErr: "must differ from identity"},
 		{name: "conversation_header", release: RouterLearningProtectionReleaseConfig{Header: str("x-conversation-id")}, wantErr: "must differ from identity"},
 		{name: "agent_header", release: RouterLearningProtectionReleaseConfig{Header: str("x-agent")}, agent: str("x-agent"), wantErr: "must differ from identity"},
+		{name: "default_agent_header", release: RouterLearningProtectionReleaseConfig{Header: str("X-Claude-Code-Agent-Id")}, wantErr: "must differ from identity"},
+		{name: "default_agent_header_replaced", release: RouterLearningProtectionReleaseConfig{Header: str("x-claude-code-agent-id")}, agent: str("x-agent")},
 		{name: "authorization_header", release: RouterLearningProtectionReleaseConfig{Header: str("Authorization")}, wantErr: "is reserved"},
 		{name: "api_key_header", release: RouterLearningProtectionReleaseConfig{Header: str("x-api-key")}, wantErr: "is reserved"},
 		{name: "non_x_header", release: RouterLearningProtectionReleaseConfig{Header: str("anthropic-beta")}, wantErr: "is reserved"},
@@ -54,11 +57,16 @@ func TestValidateProtectionReleaseConfig(t *testing.T) {
 		{name: "default_header_explicit", release: RouterLearningProtectionReleaseConfig{Header: str("x-vsr-protection-release")}},
 		{name: "negative_interval", release: RouterLearningProtectionReleaseConfig{MinUserTurnsBetween: num(-1)}, wantErr: "must be >= 0"},
 		{name: "zero_interval", release: RouterLearningProtectionReleaseConfig{MinUserTurnsBetween: num(0)}},
+		{name: "authz_user_id_header", release: RouterLearningProtectionReleaseConfig{Header: str("X-User-Id")}, authz: IdentityConfig{UserIDHeader: "x-user-id"}, wantErr: "must differ from authz identity header"},
+		{name: "authz_user_groups_header", release: RouterLearningProtectionReleaseConfig{Header: str("x-user-groups")}, authz: IdentityConfig{UserGroupsHeader: "X-User-Groups"}, wantErr: "must differ from authz identity header"},
+		{name: "authz_identity_elsewhere", release: RouterLearningProtectionReleaseConfig{Header: str("x-my-release")}, authz: IdentityConfig{UserIDHeader: "x-user-id", UserGroupsHeader: "x-user-groups"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := RouterLearningProtectionConfig{Release: tc.release}
-			cfg.Identity.Headers.Agent = tc.agent
-			err := validateRouterLearningProtectionConfig(cfg, RouterHeadersConfig{}.SessionIDHeaderNames())
+			cfg := &RouterConfig{}
+			cfg.RouterLearning.Protection.Release = tc.release
+			cfg.RouterLearning.Protection.Identity.Headers.Agent = tc.agent
+			cfg.Authz.Identity = tc.authz
+			err := validateGlobalRouterLearningConfig(cfg)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -118,5 +126,21 @@ func TestParseYAMLBytesRejectsUnknownProtectionReleaseField(t *testing.T) {
 `))
 	if err == nil || !strings.Contains(err.Error(), "global.router.learning.protection.release.typo") {
 		t.Fatalf("expected unknown release field in error, got %v", err)
+	}
+}
+
+// A release header the authenticator sets would ask for a release on every
+// authenticated request.
+func TestParseYAMLBytesRejectsReleaseHeaderMatchingAuthzIdentity(t *testing.T) {
+	for _, tc := range []struct{ identity, header string }{
+		{identity: "user_id_header: x-user-id", header: "X-User-Id"},
+		{identity: "user_groups_header: x-user-groups", header: "x-user-groups"},
+	} {
+		document := strings.Replace(protectionReleaseYAMLPrefix, "global:\n", "global:\n  services:\n    authz:\n      identity: {"+tc.identity+"}\n", 1)
+		_, err := ParseYAMLBytes([]byte(document + "          header: " + tc.header + "\n"))
+		if err == nil || !strings.Contains(err.Error(), "must differ from authz identity header") ||
+			!strings.Contains(err.Error(), "global.services.authz.identity") {
+			t.Errorf("%s with release header %s: got %v", tc.identity, tc.header, err)
+		}
 	}
 }

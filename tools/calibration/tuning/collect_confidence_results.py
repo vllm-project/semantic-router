@@ -27,13 +27,21 @@ SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPT_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPT_ROOT))
 
-from tuning.confidence_calibration import build_artifact, write_artifact  # noqa: E402
+from tuning.confidence_calibration import (  # noqa: E402
+    METHODS_WITH_MARGIN,
+    SUPPORTED_METHODS,
+    build_artifact,
+    runtime_normalization,
+    write_artifact,
+)
 
 ANSWER_PATTERN = re.compile(
     r"(?:answer|答案)\s*[:\uFF1A]?\s*\[?\s*([A-J])\s*\]?",
     re.IGNORECASE,
 )
 SPLITS = ("train", "calibration", "held_out")
+# A margin compares the first two alternatives of each token.
+MARGIN_TOP_LOGPROBS = 2
 ERROR_SNIPPET_HALF = 120
 ERROR_SNIPPET_LIMIT = ERROR_SNIPPET_HALF * 2
 
@@ -119,6 +127,7 @@ def _call_model(
     max_tokens: int,
     timeout: float,
     retries: int,
+    include_margin: bool = False,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "model": model,
@@ -137,13 +146,18 @@ def _call_model(
         "enable_thinking": False,
     }
     if include_logprobs:
-        payload.update({"logprobs": True, "top_logprobs": 0})
+        # The margin methods compare each token with its nearest alternative,
+        # so they need the top two candidates, as the runtime requests.
+        top_logprobs = MARGIN_TOP_LOGPROBS if include_margin else 0
+        payload.update({"logprobs": True, "top_logprobs": top_logprobs})
 
     last_error: Exception | None = None
     for attempt in range(retries + 1):
         try:
             response = _request_json(endpoint, api_key, payload, timeout)
-            return _result_from_response(response, item, model, include_logprobs)
+            return _result_from_response(
+                response, item, model, include_logprobs, include_margin
+            )
         except (RuntimeError, ValueError) as error:
             last_error = error
             if attempt < retries:
@@ -160,6 +174,7 @@ def _result_from_response(
     item: Mapping[str, Any],
     model: str,
     include_logprobs: bool,
+    include_margin: bool = False,
 ) -> dict[str, Any]:
     choices = response.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
@@ -188,6 +203,8 @@ def _result_from_response(
         average, token_count = _extract_avg_logprob(choice, message)
         result["avg_logprob"] = average
         result["logprob_token_count"] = token_count
+        if include_margin:
+            result["avg_margin"] = _extract_avg_margin(choice, message)
     return result
 
 
@@ -229,6 +246,46 @@ def _extract_avg_logprob(
     raise ValueError("model response does not contain content token logprobs")
 
 
+def _extract_avg_margin(choice: Mapping[str, Any], message: Mapping[str, Any]) -> float:
+    """Average top1 - top2 logprob over content tokens, as the runtime computes it.
+
+    Mirrors extractLogprobs/calculateMargin in pkg/looper/client.go: the first
+    two listed alternatives are compared in their listed order, and a token
+    without a second alternative makes the margin evidence incomplete, which
+    the runtime treats as an answer it cannot score.
+    """
+    containers = [message.get("logprobs"), choice.get("logprobs")]
+    for container in containers:
+        if not isinstance(container, Mapping):
+            continue
+        tokens = container.get("content")
+        if not isinstance(tokens, list) or not tokens:
+            continue
+        margins: list[float] = []
+        for token in tokens:
+            alternatives = (
+                token.get("top_logprobs") if isinstance(token, Mapping) else None
+            )
+            if (
+                not isinstance(alternatives, list)
+                or len(alternatives) < MARGIN_TOP_LOGPROBS
+                or not all(
+                    isinstance(alternative, Mapping)
+                    and isinstance(alternative.get("logprob"), (int, float))
+                    for alternative in alternatives[:MARGIN_TOP_LOGPROBS]
+                )
+            ):
+                raise ValueError(
+                    "model response is missing the top-2 logprob alternatives "
+                    "that the margin methods need"
+                )
+            margins.append(
+                float(alternatives[0]["logprob"]) - float(alternatives[1]["logprob"])
+            )
+        return sum(margins) / len(margins)
+    raise ValueError("model response does not contain content token logprobs")
+
+
 def _collect_model(
     items: list[dict[str, Any]],
     *,
@@ -241,6 +298,7 @@ def _collect_model(
     timeout: float,
     retries: int,
     max_concurrency: int,
+    include_margin: bool = False,
 ) -> list[dict[str, Any]]:
     ordered_items = sorted(items, key=lambda item: str(item["question_id"]))
     results: dict[str, dict[str, Any]] = {}
@@ -261,6 +319,7 @@ def _collect_model(
             max_tokens=max_tokens,
             timeout=timeout,
             retries=retries,
+            include_margin=include_margin,
         )
         print(f"{stage}: {position}/{total} completed", flush=True)
         return result
@@ -349,6 +408,24 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-net-uplift", type=int, default=0)
     parser.add_argument("--max-regression-rate", type=float, default=None)
     parser.add_argument("--current-threshold", type=float, default=0.72)
+    parser.add_argument(
+        "--method",
+        choices=SUPPORTED_METHODS,
+        default="avg_logprob",
+        help="escalate confidence method to calibrate",
+    )
+    parser.add_argument(
+        "--logprob-weight",
+        type=float,
+        default=None,
+        help="hybrid logprob weight; set with --margin-weight (runtime default 0.5)",
+    )
+    parser.add_argument(
+        "--margin-weight",
+        type=float,
+        default=None,
+        help="hybrid margin weight; set with --logprob-weight (runtime default 0.5)",
+    )
     return parser
 
 
@@ -370,6 +447,14 @@ def _validate_args(
     )
     if small_max_tokens < 1 or large_max_tokens < 1:
         parser.error("model token limits must be positive")
+    weights = (args.logprob_weight, args.margin_weight)
+    if any(weight is not None for weight in weights):
+        if args.method != "hybrid":
+            parser.error(
+                "--logprob-weight and --margin-weight apply only to --method hybrid"
+            )
+        if any(weight is None for weight in weights):
+            parser.error("set both --logprob-weight and --margin-weight")
     return small_max_tokens, large_max_tokens
 
 
@@ -418,6 +503,7 @@ def _collect_models(
         timeout=args.timeout,
         retries=args.retries,
         max_concurrency=args.max_concurrency,
+        include_margin=args.method in METHODS_WITH_MARGIN,
     )
     large_results = _collect_model(
         questions,
@@ -464,16 +550,12 @@ def _build_manifest(
     small_max_tokens: int,
     large_max_tokens: int,
 ) -> dict[str, Any]:
-    return {
+    manifest: dict[str, Any] = {
         "schema_version": "confidence-calibration/v1",
         "name": f"{args.dataset_name}-confidence-calibration",
-        "method": "avg_logprob",
+        "method": args.method,
         "score_domain": {"min": 0.0, "max": 1.0},
-        "normalization": {
-            "type": "linear_clamped",
-            "min_logprob": -3.0,
-            "max_logprob": 0.0,
-        },
+        "normalization": runtime_normalization(args.method),
         "dataset": {
             "name": args.dataset_name,
             "version": args.dataset_version,
@@ -519,7 +601,12 @@ def _build_manifest(
             "api_key_env": args.api_key_env,
             "temperature": 0,
             "enable_thinking": False,
-            "small_logprobs": {"enabled": True, "top_logprobs": 0},
+            "small_logprobs": {
+                "enabled": True,
+                "top_logprobs": (
+                    MARGIN_TOP_LOGPROBS if args.method in METHODS_WITH_MARGIN else 0
+                ),
+            },
             "retries": args.retries,
             "max_concurrency": args.max_concurrency,
             "limit_per_split": args.limit_per_split,
@@ -530,6 +617,12 @@ def _build_manifest(
         },
         "approval_state": "pending_review",
     }
+    if args.logprob_weight is not None:
+        manifest["hybrid_weights"] = {
+            "logprob_weight": args.logprob_weight,
+            "margin_weight": args.margin_weight,
+        }
+    return manifest
 
 
 def _write_artifact(

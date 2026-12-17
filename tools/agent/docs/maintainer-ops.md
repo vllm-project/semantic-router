@@ -176,9 +176,10 @@ rather than resetting the comparison.
 ## Development Publication
 
 A merge to `main` publishes its commit once the `Main` run's automatic checks
-pass. A newer merge cancels an older merge's run while it is still queued or
-qualifying, so when merges land together only the newest publishes, and the
-cancelled commits get no SHA images; the newest run checks their changes too.
+pass. A run that started qualifying finishes; a newer merge waits behind it, and
+the newest waiting merge replaces an older waiting one. So when merges land
+together, the run in progress and the newest publish, and the replaced commits
+get no SHA images; the newest run checks their changes too.
 A publication that started always finishes. A publication is:
 
 - the six production images under the commit SHA, multi-arch where the image
@@ -261,12 +262,20 @@ contract without making roadmap, priority, or close decisions:
   `/accept` event reconciles only that issue and refreshes the open pull
   requests that reference it. An hourly sweep in `community-labels.yml`
   revisits open `needs-acceptance` issues updated in the last three days (a
-  manual dispatch sweeps all of them) and stops before the Actions token's
-  remaining API budget falls below a reserve, so earlier valid decisions
-  recover from queued, failed, or interrupted workflow runs;
+  manual dispatch sweeps all of them), reading fifty issues with their latest
+  comments per GraphQL request, and stops before the Actions token's remaining
+  REST budget falls below a reserve, so earlier valid decisions recover from
+  queued, failed, or interrupted workflow runs;
 - `accepted`, `ready-for-dev`, contributor-ready labels, priority, assignment,
   and milestones cannot bypass their prerequisites;
 - assignment moves accepted work to `in-progress`;
+- `/assign` and `/unassign` reconcile the commented issue in the command job
+  itself, because writes made with the workflow token do not start the `issues`
+  lifecycle job: an accepted issue with an assignee enters `in-progress` and
+  drops contributor-ready labels, and removing the last assignee clears
+  `in-progress`; command runs and manual assignment syncs for one issue are
+  serialized in the same queue (`queue: max`), and a command on any comment
+  line is recognized;
 - title-only issue edits validate naming without changing acceptance,
   assignment, priority, milestone, or delivery state;
 - non-trivial PRs must link accepted work with exactly one recognized owner.

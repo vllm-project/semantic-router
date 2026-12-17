@@ -6,8 +6,10 @@ import hashlib
 import json
 import re
 import secrets
-from collections.abc import Mapping, Set
+from collections.abc import Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass
+
+import yaml
 
 LEGACY_ENV_SECRET_NAME = "vllm-sr-env-secrets"
 ENV_SECRET_NAME_PREFIX = "vllm-sr-env"
@@ -94,6 +96,39 @@ def referenced_secret_names(payload: str) -> set[str]:
     return {name for line in payload.splitlines() if (name := line.strip())}
 
 
+def _manifest_deployments(resources: Iterable[object]) -> Iterator[dict]:
+    """Yield Deployments, including those wrapped in Kubernetes Lists."""
+    for resource in resources:
+        if not isinstance(resource, dict):
+            continue
+        kind = resource.get("kind")
+        if kind == "Deployment":
+            yield resource
+        elif kind == "List":
+            items = resource["items"]
+            if not isinstance(items, list):
+                raise ValueError("Expected Kubernetes List items")
+            yield from _manifest_deployments(items)
+
+
+def manifest_env_secret_names(payload: str) -> set[str]:
+    """Extract Deployment env Secret references from a Helm manifest."""
+    names: set[str] = set()
+    for deployment in _manifest_deployments(yaml.safe_load_all(payload)):
+        pod_spec = deployment["spec"]["template"]["spec"]
+        containers = (pod_spec.get("containers") or []) + (
+            pod_spec.get("initContainers") or []
+        )
+        for container in containers:
+            for source in container.get("envFrom") or []:
+                if secret := source.get("secretRef"):
+                    names.add(secret["name"])
+            for env in container.get("env") or []:
+                if secret := (env.get("valueFrom") or {}).get("secretKeyRef"):
+                    names.add(secret["name"])
+    return names
+
+
 def managed_env_secret_names(payload: str, owner: str) -> set[str]:
     """Validate metadata-only Secret names returned by kubectl jsonpath."""
 
@@ -102,3 +137,16 @@ def managed_env_secret_names(payload: str, owner: str) -> set[str]:
         for line in payload.splitlines()
         if (name := line.strip()) and is_managed_env_secret_name(name, owner)
     }
+
+
+def missing_preserved_env_secret_keys(
+    *,
+    required_env_names: set[str],
+    previous_managed_secret_keys: set[str],
+    replacement_secret_keys: set[str],
+    additional_env_names: set[str],
+) -> set[str]:
+    """Find preserved config credentials lost during a managed Secret replacement."""
+    previously_managed_requirements = required_env_names & previous_managed_secret_keys
+    replacement_environment = replacement_secret_keys | additional_env_names
+    return previously_managed_requirements - replacement_environment

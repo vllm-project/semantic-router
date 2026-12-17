@@ -32,6 +32,7 @@ global:
 | `--dtype` | `dtype` | `auto` | Precision the model computes in: `auto`, `float32`, `bfloat16` or `float16`. |
 | `--enable-shared-context`, `--no-enable-shared-context` | `enable_shared_context` | the model family's | Compute the shared state of a multi-question decision request once. |
 | `--max-model-len` | `max_model_len` | the package's limit | Most input tokens one question of a Decision model may have; lowers the package's limit ([below](#input-limit)). |
+| `--layer-yield-tokens` | not yet | `0` (off) | Lets a long forward pause between its layers so waiting short requests run first ([below](#layer-yields)). |
 
 ## Batching
 
@@ -140,7 +141,8 @@ precision its readiness check was recorded at, except Decision 3.0 on a CPU:
 
 | Models | `auto` on a GPU | `auto` on a CPU |
 | --- | --- | --- |
-| Decision 3.0 and the Vela 3.0 sizes on it (vela3-lite and up) | BF16 | FP32 |
+| Decision 3.0 | BF16 | BF16 on an AMD CPU with AVX-512 BF16, FP32 on other CPUs |
+| The Vela 3.0 sizes on Decision 3.0 (vela3-lite and up) | BF16 | FP32 |
 | Decision 2.0; Decision 1.0 and Vela 2.0 on Qwen3.5 | BF16 | FP32 |
 | Vela 1.0 task models, embedders and rerankers, Vela 1.0 Omni, Vela 2.0 0.3B, Decision 1.0 Kai, Lex and Route | FP32 | FP32 |
 
@@ -156,6 +158,23 @@ times faster than BF16
 ([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3-cpu-fp32.md)).
 `--dtype bfloat16` runs the published BF16 on a CPU instead; its readiness
 check then compares the BF16 references recorded for that CPU class.
+
+Where a CPU class computes BF16 natively and has its own BF16 reference for a
+model, `--dtype auto` runs BF16 there and checks that reference: today an AMD
+CPU with AVX-512 BF16, for the Decision 3.0 sizes. BF16 and FP32 answer the same
+decisions there
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3-cpu-bf16-native.md)).
+A CPU without its own reference, such as an Intel Xeon with AMX until one is
+recorded, keeps FP32. `--dtype float32` keeps FP32 on every CPU. With
+`VLLM_SRUN_ZENTORCH` set on AMD EPYC Turin onwards, Decision 3.0's BF16 runs
+zentorch's linear, 1.04 to 1.16 times faster than without it, and checks references recorded
+with it
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-zentorch-d3-bf16.md)). If a CPU's
+BF16 answers fail its golden check there (they differ from its class's
+reference, or two runs differ), `auto` loads the model again in FP32, and the
+model card's `reason` says which. That load is placed at the FP32 size, about
+twice the BF16 weights, so on these CPUs `--memory-budget` has to fit FP32 for
+the model to serve after a failed BF16 check.
 
 Another value holds every weight of the backbone in that dtype and computes in
 it, with the reference kernels. A value that names the `auto` precision is the
@@ -223,7 +242,8 @@ global:
   `max_length_exceeded`, a question error rather than HTTP 413; System One
   answers 400 `question_failed`. A prompt exactly at the limit is read.
 - **Decision models only.** It applies to Decision 1.0, 2.0 and 3.0. Startup
-  refuses a value above the package's own limit and refuses the argument for
+  refuses a value above the package's own limit, and the model reports
+  `failed` at once without a retry. Startup also refuses the argument for
   every other model, Vela 2.0 included. The Router refuses it on a deployment
   with an attached `endpoint` or `replicas`; pass `--max-model-len` to an
   attached runtime yourself.
@@ -231,6 +251,55 @@ global:
   fails that check at startup, and the reason names `max_model_len`.
 - **A prompt within the limit can still run out of memory.** That forward fails
   as out of memory, as it does without the argument.
+
+## Layer yields
+
+The scheduler already lets a short request overtake a long one between
+forwards. A long Decision 3.0 state, though, is one forward: a request that
+arrives just after it starts waits for all of it. `--layer-yield-tokens` lets
+that forward pause between its layers:
+
+```bash
+vllm-srun serve vllm-sr/d3-ultra-NVFP4 --device cuda:0 --layer-yield-tokens 1024
+```
+
+It is a `vllm-srun serve` flag and a `--models` entry field. The Router's
+deployments do not take it yet, so a Router-managed runtime runs without it.
+
+- **Which forwards pause.** A batch of more tokens than the setting may pause
+  after each of its layers. It then runs the waiting batches whose requests are
+  expected to finish before it, and continues. Work queued after its expected
+  finish waits for it.
+- **The long requests pay for it.** On a GB10 serving d3-ultra-NVFP4 at 0.95
+  requests a second, 90% one-question requests (266 tokens) and 10% 3.7K-token
+  states, `--layer-yield-tokens 1024` took the short requests' p50 from 1,783
+  to 440 ms and p90 from 4,007 to 2,769 ms, and the long requests' p50 from
+  4,192 to 6,131 ms. Short p99 stayed near 5.1 s: those requests arrive behind
+  a second long forward, which they may not overtake. Device time is unchanged.
+- **Set it above the size of the requests that should go first.** A batch of
+  more tokens than the setting never runs inside a pause. The setting counts
+  tokens, not time, so the same value holds on every device: a one-question
+  Decision 3.0 Ultra request is about 270 tokens.
+- **Answers are unchanged.** Every layer still runs once on the same inputs; a
+  paused forward answers bit for bit as one that never paused.
+- **A forward that may pause runs without a CUDA graph**, since a replay
+  cannot stop. Smaller batches keep their graphs. Where NVFP4 graphs take
+  FlashInfer's product, which rounds otherwise than the eager one, a forward
+  within the graphs' token limit keeps its graph and does not pause.
+- **One level only.** The work a paused forward runs never pauses itself. A
+  batch that runs out of device memory beside a paused forward answers
+  `overloaded` (HTTP 429), and that forward runs to its end without pausing again.
+- **Its own time.** The forward's `forward` phase (`Server-Timing`) and the
+  costs per token the scheduler and Decision 3.0's batch budget learn exclude
+  the work it ran while paused;
+  that time counts as the request's `queue`. In a JSON answer's `meta`,
+  `queue_ms` ends when the request reaches the scheduler and `compute_ms` runs
+  from there to its answer, so it includes the work a paused forward ran.
+  `vllm_srun_layer_yields` counts the pauses.
+- **Decision 3.0's state-once forwards pause**, with or without images and
+  readouts. Other models and forwards run as before.
+- **CUDA only for now.** Any other device refuses a nonzero setting at
+  startup until a run of its own passes.
 
 ## Faster kernels at the published precision
 

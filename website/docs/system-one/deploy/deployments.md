@@ -103,6 +103,7 @@ global:
         provider: systemone
         endpoint: https://systemone.example.com/v1/systemone
         model: vllm-sr/d3-ultra
+        schema: vllm-sr/5.0
         auth: {api_key_env: SYSTEMONE_API_KEY}
         timeout_ms: 1500
     system:
@@ -114,13 +115,27 @@ global:
 
 - `endpoint` is the URL the API answers `POST` requests on, with any path
   prefix; `model` is the model it answers with.
-- The API must take both [request forms](../use/api.md): the Router sends each
-  stage's questions in one call, a batch with as many entries as the stage asks
-  about (up to `judge.max_candidates` per judge), and never splits it.
-- The question types, presets and input modalities come from the API's
-  `GET <endpoint>/models` when it lists the model; otherwise from the
-  deployment's `capabilities` (`question_types`, `presets`, `modalities`);
-  otherwise they are `choice`, `noul` and `score` over text.
+- `schema` is the [System One schema](../use/schemas.md#the-schema-an-upstream-speaks)
+  the API speaks: `systemone/0.2`, the published standard (the default);
+  `vllm-sr/5.0` for vllm-sr serve; or `vllm-sr/4.0` for a server not yet
+  upgraded. Under `vllm-sr/5.0` and `vllm-sr/4.0` the Router sends each stage's
+  questions in one call, a batch with as many entries as the stage asks about
+  (up to `judge.max_candidates` per judge). Under `systemone/0.2` it splits the
+  stage into one call per state, at most `max_concurrency` (default 8) in
+  flight, every call within the caller's deadline.
+- `deviations` declare a backend's tested departures from its schema; the
+  first is `state_text`, for a standard API that refuses any state but a
+  string. Under `systemone/0.2`, span, set, video and full-coverage rules fail
+  to load, naming the rule and the deployment.
+- The question types, presets and input modalities come from the API's listing
+  when its schema has model cards (`GET <endpoint>/models` under `vllm-sr/4.0`,
+  `GET /v1/models` beside the endpoint under `vllm-sr/5.0`) and it lists the
+  model; otherwise from the deployment's `capabilities` (`question_types`,
+  `presets`, `modalities`); otherwise they are `choice`, `noul` and `score` over
+  text. `question_types` may list `choice`, `noul`, `score`, `box`, `track`,
+  `set` and `span`; a `vllm-sr/auto` pool sends a request only to models that
+  answer what it needs
+  ([Route by what each model answers](../../tutorials/algorithm/looper/escalate.md#route-by-what-each-model-answers)).
 - A question without its own `timeout_ms` takes the deployment's, else
   1000 ms. A slow, failing or unreachable API leaves its questions unknown; it
   never fails the request by itself, except a delegated one the request carries
@@ -131,6 +146,65 @@ The d3 family answers no spans, so this example keeps `pii` and
 `hallucination` on the local `primary` deployment. Without those two bindings,
 a `pii` rule would fail to load with `span_required`.
 :::
+
+### When the API is slow or failing
+
+A remote API behind a shared gateway often has a long latency tail: most calls
+answer in well under a second, a few take several. Three settings keep that
+tail out of a request's latency and keep one Router from overloading the API.
+Each Router process applies them per deployment:
+
+```yaml title="config.yaml"
+global:
+  model_catalog:
+    signal_timeout_ms: 3000
+    deployments:
+      d3-remote:
+        provider: systemone
+        endpoint: https://systemone.example.com/v1/systemone
+        model: vllm-sr/d3-ultra
+        schema: vllm-sr/5.0
+        auth: {api_key_env: SYSTEMONE_API_KEY}
+        timeout_ms: 2500
+        hedge_after_ms: 1200
+        max_in_flight: 16
+        breaker: {failures: 3, open_ms: 5000}
+    system:
+      decision_model: {deployment: d3-remote}
+    bindings:
+      pii: primary
+      hallucination: primary
+```
+
+- `hedge_after_ms` sends a second attempt of a call that hasn't answered after
+  it, and takes whichever answers first. Set it near the API's p95 latency; it
+  must be below `timeout_ms`. A hedge is sent only while `max_in_flight` has
+  room.
+- `max_in_flight` caps the calls in flight to the deployment from one Router,
+  hedges included. A call beyond it isn't sent: its questions are unknown with
+  reason `overloaded`, and the request falls back. Use it to keep a test
+  environment that shares the API with production from crowding production
+  out.
+- `max_in_flight_per_key` caps the calls in flight from one Router for one
+  credential, hedges included, and sheds the rest the same way. For a delegated
+  deployment it is each caller's own key (identified by a hash), so one
+  caller's burst falls back at once instead of queueing at the API behind its
+  own key and crowding the others out. For a deployment with one key of its
+  own it is a second deployment-wide cap.
+- `breaker` stops calling an API that keeps failing. After `failures`
+  consecutive failed calls (timeouts, transport errors, 5xx or 429 answers; a
+  4xx is not the API failing), calls fail at once with reason `breaker_open`
+  for `open_ms` (default 5000) plus a random extra of up to half of it, so
+  Routers whose breakers opened together don't probe together. Then one probe
+  call goes out: its success closes the breaker, its failure opens it again.
+- Bound the whole request with `global.model_catalog.signal_timeout_ms`: the
+  question stages of one request run in sequence, each up to its `timeout_ms`,
+  so set the request's budget near the API's p99 to cap a request's wait.
+
+Each fallback is recorded: Router Replay's `signal_errors` names the rule and
+its reason (`systemone_timeout`, `systemone_overloaded`,
+`systemone_breaker_open`), and `llm_remote_connector_hedges_total` counts the
+hedges.
 
 ### Authentication
 

@@ -11,6 +11,22 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 )
 
+func (r *OpenAIRouter) lookupFinalModelCache(ctx *RequestContext, dispatch *providerDispatch) (*ext_proc.ProcessingResponse, bool) {
+	if ctx.CacheSelectedModel == "" || ctx.CacheSelectedModel == dispatch.logicalModel {
+		return nil, false
+	}
+	if ctx.CacheLease.Leader {
+		r.responseCacheService().ReleaseLease(ctx.CacheLease)
+	}
+	ctx.CacheLease = cache.SingleflightLease{}
+	ctx.CacheSelectedModel = dispatch.logicalModel
+	ctx.CacheIdentity = responseCacheIdentity(ctx, ctx.CacheRequestModel)
+	if ctx.CacheReadBypass {
+		return nil, false
+	}
+	return r.performExactCacheLookup(ctx, dispatch.decisionName, r.semanticCacheEnabledForRequest(ctx))
+}
+
 func (r *OpenAIRouter) performExactCacheLookup(
 	ctx *RequestContext,
 	categoryName string,
@@ -30,6 +46,9 @@ func (r *OpenAIRouter) performExactCacheLookup(
 		MaxAge:   maxAge,
 	})
 	ctx.CacheIdentity = lease.Identity
+	// The leader's lease rides the request: its store completes the key, and
+	// a response that will not store releases it when it ends.
+	ctx.CacheLease = lease
 	lookupDuration := time.Since(start)
 	lookupTime := lookupDuration.Milliseconds()
 	return r.finishExactCacheLookup(ctx, categoryName, result, err, lookupDuration, lookupTime)
@@ -81,6 +100,9 @@ func (r *OpenAIRouter) finishExactCacheLookup(
 	if !result.Found {
 		return nil, false
 	}
+	if refusal := r.checkFinalModelRateLimit(ctx, ctx.CacheSelectedModel); refusal != nil {
+		return refusal, true
+	}
 
 	ctx.VSRCacheHit = true
 	ctx.VSRCacheSimilarity = 1
@@ -99,7 +121,6 @@ func (r *OpenAIRouter) finishExactCacheLookup(
 	r.reportCacheHitTelemetry(ctx, result.ResponseBody, lookupDuration)
 	response := r.createCacheHitResponse(ctx, result.ResponseBody)
 	r.updateRouterReplayStatus(ctx, 200, ctx.ExpectStreamingResponse)
-	r.attachRouterReplayResponse(ctx, result.ResponseBody, true)
 	logging.ComponentDebugEvent("extproc", "exact_cache_hit", map[string]interface{}{
 		"request_id": ctx.RequestID,
 		"latency_ms": lookupTime,

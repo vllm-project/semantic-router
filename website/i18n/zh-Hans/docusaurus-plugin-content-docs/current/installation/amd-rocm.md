@@ -105,7 +105,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
   -d '{
     "model": "qwen/qwen3.5-rocm",
     "messages": [{"role": "user", "content": "Reply with: ready"}],
-    "max_tokens": 16
+    "max_tokens": 256
   }'
 ```
 
@@ -117,7 +117,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
 
 ```bash
 curl -fsSL https://vllm-sr.ai/install.sh | \
-  bash -s -- --mode cli --runtime skip --no-launch
+  bash -s -- --channel dev --mode cli --runtime skip --no-launch
 ```
 
 对于简单的单模型部署，以下命令让 Router 使用 CPU，为聊天后端保留 GPU。`vllm-sr serve` 自动检测执行后端；`--platform rocm` 显式选择 ROCm 镜像与设备访问，显式配置的模型放置保持不变（见[在 AMD 上运行 Vela 路由模型](#run-vela-routing-models-on-amd)）：
@@ -201,6 +201,30 @@ global:
 越狱、安全、PII 和幻觉问题分窗口读取完整输入；其他问题读取能放进模型输入的部分。这个上限只作用于决策模型，不会缩短聊天请求，也不改变生成模型的上下文窗口。见[长输入](../system-one/deploy/performance#long-inputs)。
 
 早期版本在这里选择固定的 ONNX Runtime 计算图（`head: onnx/model_rocm_32k.onnx`）和 MIGraphX 编译缓存。`vllm-sr config migrate` 会移除这些设置，见[从原生绑定迁移](../model-runtime/deploy/migrate.md)。
+
+### 减少 Decision 3.0 长输入的显存碎片 {#reduce-allocator-fragmentation-for-long-decision-30-inputs}
+
+在 PyTorch 2.12 和 ROCm 7.2 上独立运行 d3-ultra 时，可以在启动模型运行时前启用扩展分段：
+
+```bash
+PYTORCH_HIP_ALLOC_CONF=expandable_segments:True \
+  vllm-srun serve vllm-sr/d3-ultra --device rocm:0 --port 8100
+```
+
+使用容器时，请将该变量传入运行 `vllm-srun` 的容器。扩展分段让 PyTorch 缓存分配器按需映射
+GPU 物理显存来扩展分段，从而减少存活分配之间的显存碎片。参见
+[PyTorch 2.12 的 ROCm 说明](https://pytorch.org/blog/pytorch-2-12-release-blog/)。
+
+以下是在单张 AMD Instinct MI300X 上运行 BF16 d3-ultra 的结果。每个请求有 130,962 个输入
+token，每组预热一次后顺序发送三个请求。表中为三次测量的中位数。
+
+| 分配器设置 | PyTorch 已分配显存峰值 | PyTorch 保留显存峰值 | 设备显存采样峰值 |
+| --- | ---: | ---: | ---: |
+| 默认 | 73.89 GiB | 86.65 GiB | 88.37 GiB |
+| 扩展分段 | 73.88 GiB | 75.25 GiB | 77.17 GiB |
+
+设备显存约每 20 毫秒采样一次，PyTorch 分配器峰值另行记录。三个输入的 Choice 标签和分数一致。
+请按实际部署的模型精度、输入长度和并发数测量显存峰值。
 
 ## 生产检查清单
 

@@ -3,6 +3,8 @@
 package apiserver
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -62,10 +64,15 @@ func (s *ClassificationAPIServer) handleConfigMutation(
 	}
 
 	paths := resolveConfigPersistencePaths(s.configPath)
-	yamlBytes, existingData, ok := s.prepareRouterConfigMutationPayload(w, patchDoc, paths.sourcePath, mode)
+	prepared, ok := s.prepareRouterConfigMutationWhileWanted(r, patchDoc, paths.sourcePath, mode)
 	if !ok {
 		return
 	}
+	if !prepared.ok {
+		prepared.reply.writeTo(w)
+		return
+	}
+	yamlBytes, existingData := prepared.yamlBytes, prepared.existingData
 	if !checkConfigPrecondition(w, r, existingData) {
 		return
 	}
@@ -76,10 +83,95 @@ func (s *ClassificationAPIServer) handleConfigMutation(
 		paths,
 		existingData,
 		yamlBytes,
+		prepared.parsed,
 		http.StatusOK,
 		fmt.Sprintf("config.%s", mode),
 		routerConfigMutationMessage(mode),
 	)
+}
+
+// routerConfigMutationValidator validates and encodes a mutated config
+// document, parsed as the Router's reload of the file at parsePath parses it,
+// and returns that parse; tests replace it.
+var routerConfigMutationValidator = validateAndParseRouterConfigDocument
+
+// preparedRouterConfigMutation is a validated mutation, or the reply that
+// refuses it.
+type preparedRouterConfigMutation struct {
+	yamlBytes, existingData []byte
+	parsed                  parsedRouterConfig
+	ok                      bool
+	reply                   *bufferedReply
+}
+
+// parsedRouterConfig is the configuration a request parsed from the document it
+// writes, as config.ParseFileBytes parses the file at path. A zero value holds
+// no parse.
+type parsedRouterConfig struct {
+	path string
+	cfg  *config.RouterConfig
+}
+
+// prepareRouterConfigMutationWhileWanted validates a mutation, which changes
+// nothing, while its client waits for it. A client that leaves before the
+// mutation is validated, such as a process restarted mid-request, gets
+// nothing applied, and the config lock is released at once instead of after
+// a validation nobody waits for; the validation ends in the background and
+// is discarded. It reports false when the client left.
+func (s *ClassificationAPIServer) prepareRouterConfigMutationWhileWanted(
+	r *http.Request,
+	patchDoc map[string]any,
+	sourceConfigPath string,
+	mode routerConfigMutationMode,
+) (preparedRouterConfigMutation, bool) {
+	done := make(chan preparedRouterConfigMutation, 1)
+	go func() {
+		reply := newBufferedReply()
+		yamlBytes, existingData, parsed, ok := s.prepareRouterConfigMutationPayload(reply, patchDoc, sourceConfigPath, mode)
+		done <- preparedRouterConfigMutation{yamlBytes: yamlBytes, existingData: existingData, parsed: parsed, ok: ok, reply: reply}
+	}()
+	select {
+	case prepared := <-done:
+		return prepared, true
+	case <-r.Context().Done():
+		logging.Warnf("config mutation abandoned before it changed anything: the client left (%v)", r.Context().Err())
+		return preparedRouterConfigMutation{}, false
+	}
+}
+
+// bufferedReply holds a reply written away from the request's goroutine until
+// the handler sends it.
+type bufferedReply struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func newBufferedReply() *bufferedReply {
+	return &bufferedReply{header: http.Header{}}
+}
+
+func (b *bufferedReply) Header() http.Header { return b.header }
+
+func (b *bufferedReply) Write(data []byte) (int, error) {
+	if b.status == 0 {
+		b.status = http.StatusOK
+	}
+	return b.body.Write(data)
+}
+
+func (b *bufferedReply) WriteHeader(status int) {
+	if b.status == 0 {
+		b.status = status
+	}
+}
+
+func (b *bufferedReply) writeTo(w http.ResponseWriter) {
+	for name, values := range b.header {
+		w.Header()[name] = values
+	}
+	w.WriteHeader(cmp.Or(b.status, http.StatusOK))
+	_, _ = w.Write(b.body.Bytes())
 }
 
 func routerConfigMutationMessage(mode routerConfigMutationMode) string {
@@ -117,11 +209,11 @@ func (s *ClassificationAPIServer) prepareRouterConfigMutationPayload(
 	patchDoc map[string]any,
 	sourceConfigPath string,
 	mode routerConfigMutationMode,
-) ([]byte, []byte, bool) {
+) ([]byte, []byte, parsedRouterConfig, bool) {
 	existingData, err := readPersistedSourceConfig(sourceConfigPath)
 	if err != nil && !os.IsNotExist(err) {
 		s.writeErrorResponse(w, http.StatusInternalServerError, "READ_ERROR", fmt.Sprintf("Failed to read existing config: %v", err))
-		return nil, nil, false
+		return nil, nil, parsedRouterConfig{}, false
 	}
 
 	// Only a merge reads the persisted document; a replacement also corrects
@@ -131,29 +223,31 @@ func (s *ClassificationAPIServer) prepareRouterConfigMutationPayload(
 		existingDoc, decodeErr := decodeYAMLDocument(existingData)
 		if decodeErr != nil {
 			s.writeErrorResponse(w, http.StatusInternalServerError, "READ_ERROR", fmt.Sprintf("Failed to read existing config: %v", decodeErr))
-			return nil, nil, false
+			return nil, nil, parsedRouterConfig{}, false
 		}
 		nextDoc = mergeConfigDocuments(existingDoc, patchDoc)
 	}
 
-	yamlBytes, err := validateAndEncodeRouterConfigDocument(nextDoc)
+	parsePath := reloadParsePath(sourceConfigPath)
+	yamlBytes, nextCfg, err := routerConfigMutationValidator(nextDoc, parsePath)
 	if err != nil {
 		s.writeErrorResponse(w, http.StatusBadRequest, "CONFIG_VALIDATION_ERROR", err.Error())
-		return nil, nil, false
+		return nil, nil, parsedRouterConfig{}, false
 	}
-	if err := s.validateHotReloadFromServing(existingData, yamlBytes); err != nil {
+	if err := s.validateHotReloadFromServing(existingData, yamlBytes, nextCfg); err != nil {
 		s.writeErrorResponse(
 			w,
 			http.StatusConflict,
 			"RESTART_REQUIRED",
 			scrubSecretsInErrorMessage(err.Error()),
 		)
-		return nil, nil, false
+		return nil, nil, parsedRouterConfig{}, false
 	}
+	parsed := parsedRouterConfig{path: parsePath, cfg: nextCfg}
 
 	if len(existingData) == 0 {
 		logging.Infof("[RouterConfig] No existing config at path=%s, writing %s document", sourceConfigPath, mode)
-		return yamlBytes, nil, true
+		return yamlBytes, nil, parsed, true
 	}
 
 	logging.Infof(
@@ -162,18 +256,56 @@ func (s *ClassificationAPIServer) prepareRouterConfigMutationPayload(
 		len(existingData),
 		mode,
 	)
-	return yamlBytes, existingData, true
+	return yamlBytes, existingData, parsed, true
 }
 
 func validateAndEncodeRouterConfigDocument(doc map[string]any) ([]byte, error) {
 	return normalizeRouterConfigDocument(doc)
 }
 
+// validateAndParseRouterConfigDocument is validateAndEncodeRouterConfigDocument
+// that parses the document as the Router's reload of the file at parsePath
+// does, or without a file when parsePath is empty, and returns that parse.
+func validateAndParseRouterConfigDocument(doc map[string]any, parsePath string) ([]byte, *config.RouterConfig, error) {
+	var parsed *config.RouterConfig
+	yamlBytes, err := normalizeRouterConfigDocumentWithParser(doc, func(data []byte) (*config.RouterConfig, error) {
+		cfg, err := parseRouterConfigAt(data, parsePath)
+		parsed = cfg
+		return cfg, err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return yamlBytes, parsed, nil
+}
+
+func parseRouterConfigAt(data []byte, parsePath string) (*config.RouterConfig, error) {
+	if parsePath == "" {
+		return config.ParseYAMLBytes(data)
+	}
+	return config.ParseFileBytes(data, parsePath)
+}
+
+// reloadParsePath is the path the Router's file watcher parses the config file
+// at sourcePath under, with symbolic links resolved, or empty when the file
+// does not resolve.
+func reloadParsePath(sourcePath string) string {
+	if sourcePath == "" {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(sourcePath)
+	if err != nil {
+		return ""
+	}
+	return resolved
+}
+
 // validateHotReloadFromServing checks that next can replace the serving
-// configuration without a restart. The persisted document may be a rejected
-// change that never served, so it stands in for the serving configuration only
-// in an API without the Router's runtime.
-func (s *ClassificationAPIServer) validateHotReloadFromServing(persisted []byte, next []byte) error {
+// configuration without a restart. nextCfg, when not nil, is next already
+// parsed. The persisted document may be a rejected change that never served, so
+// it stands in for the serving configuration only in an API without the
+// Router's runtime.
+func (s *ClassificationAPIServer) validateHotReloadFromServing(persisted []byte, next []byte, nextCfg *config.RouterConfig) error {
 	serving := s.servingConfig()
 	if serving == nil {
 		if len(persisted) == 0 {
@@ -181,9 +313,11 @@ func (s *ClassificationAPIServer) validateHotReloadFromServing(persisted []byte,
 		}
 		return validateHotReloadCompatibilityInMode(s.gatewayMode, persisted, next)
 	}
-	nextCfg, err := config.ParseYAMLBytes(next)
-	if err != nil {
-		return fmt.Errorf("failed to parse next config for reload validation: %w", err)
+	if nextCfg == nil {
+		var err error
+		if nextCfg, err = config.ParseYAMLBytes(next); err != nil {
+			return fmt.Errorf("failed to parse next config for reload validation: %w", err)
+		}
 	}
 	return validateParsedHotReloadCompatibilityInMode(s.gatewayMode, serving, nextCfg)
 }
@@ -231,9 +365,17 @@ func validateParsedHotReloadCompatibilityInMode(
 		)
 	}
 	if mode == config.GatewayStandalone {
-		if currentCfg != nil && nextCfg != nil && !reflect.DeepEqual(currentCfg.Listeners, nextCfg.Listeners) {
+		if currentCfg == nil || nextCfg == nil {
+			return nil
+		}
+		var changes []string
+		for _, restart := range config.ListenerRestarts(currentCfg.Listeners, nextCfg.Listeners) {
+			changes = append(changes, restart.Path+": "+restart.Message)
+		}
+		if len(changes) > 0 {
 			return fmt.Errorf(
-				"listeners changed; standalone mode binds its listeners at startup, so the Router hot-reload API cannot activate them; restart the Router with this configuration",
+				"%s; standalone mode binds its listeners at startup, so the Router hot-reload API cannot activate this; restart the Router with this configuration",
+				strings.Join(changes, ", "),
 			)
 		}
 		return nil
@@ -266,6 +408,7 @@ type envoyEndpointProjection struct {
 	Protocol     string
 	BaseURL      string
 	ExtraHeaders map[string]string
+	TLS          *config.DeploymentTLS
 }
 
 func envoyDeploymentProjectionFromConfig(
@@ -295,6 +438,7 @@ func envoyDeploymentProjectionFromConfig(
 			Protocol:     endpoint.Protocol,
 			BaseURL:      profile.BaseURL,
 			ExtraHeaders: extraHeaders,
+			TLS:          profile.TLS,
 		})
 		if endpoint.Model == "" {
 			continue
@@ -456,44 +600,74 @@ func (s *ClassificationAPIServer) recordRouterConfigArtifacts(sourceConfigPath s
 }
 
 // writeRouterConfigFiles persists yamlBytes and attributes the update the
-// Router makes from it to origin.
+// Router makes from it to origin. parsed, when it holds a parse of yamlBytes,
+// is handed to that update so the Router does not parse the document again.
 func (s *ClassificationAPIServer) writeRouterConfigFiles(
 	w http.ResponseWriter,
 	paths configPersistencePaths,
 	previousData []byte,
 	yamlBytes []byte,
+	parsed parsedRouterConfig,
 	origin configsnapshot.Origin,
-) bool {
+) (config.KeySave, bool) {
+	save, err := s.storeConfigKeys(paths.sourcePath, yamlBytes, true)
+	if err != nil {
+		s.writeErrorResponse(w, http.StatusInternalServerError, "KEY_STORE_ERROR", "Failed to store the configuration's keys: "+err.Error())
+		return config.KeySave{}, false
+	}
+	yamlBytes = save.Data
 	release := s.runtimeRegistry.LockConfigPublication()
 	defer release()
-	withdraw := func() {}
+	withdrawAttribution, withdrawParsed := func() {}, func() {}
 	if !paths.usesRuntimeOverride() {
-		withdraw = s.attributeConfigWrite(configDocumentETagHash(yamlBytes), origin)
+		withdrawAttribution = s.attributeConfigWrite(configDocumentETagHash(yamlBytes), origin)
+		withdrawParsed = s.offerParsedConfig(parsed, yamlBytes)
 	}
-	if err := writeConfigAtomicallyIfUnchanged(paths.sourcePath, previousData, yamlBytes); err != nil {
-		withdraw()
+	if err = writeConfigAtomicallyIfUnchanged(paths.sourcePath, previousData, yamlBytes); err != nil {
+		withdrawAttribution()
+		withdrawParsed()
+		save.Discard()
 		if errors.Is(err, configwriter.ErrConfigMapChanged) {
 			s.writeErrorResponse(w, http.StatusConflict, "CONFIG_CHANGED", "The ConfigMap changed during this request. Reload the configuration and retry.")
-			return false
+			return config.KeySave{}, false
 		}
 		s.writeErrorResponse(w, http.StatusInternalServerError, "WRITE_ERROR", fmt.Sprintf("Failed to write source config: %v", err))
-		return false
+		return config.KeySave{}, false
 	}
 
 	if !paths.usesRuntimeOverride() {
-		return true
+		return save, true
 	}
 
-	if err := syncRuntimeConfigOrRestore(paths, previousData); err != nil {
+	if err = syncRuntimeConfigOrRestore(paths, previousData); err != nil {
+		save.Discard()
 		s.writeErrorResponse(w, http.StatusInternalServerError, "RUNTIME_SYNC_ERROR", err.Error())
-		return false
+		return config.KeySave{}, false
 	}
 	// The generated runtime document is known only now; the Router may
 	// already be loading it, so this attribution is best effort.
-	if runtimeHash, err := configFileHash(paths.runtimePath); err == nil {
+	if runtimeHash, hashErr := configFileHash(paths.runtimePath); hashErr == nil {
 		s.attributeConfigWrite(runtimeHash, origin)
 	}
-	return true
+	return save, true
+}
+
+// offerParsedConfig hands the Router's reload of the watched file the parse of
+// written, the document about to replace it. A parse of other bytes, such as
+// a document whose keys moved to the key store, is not offered; neither is one
+// for a Kubernetes target, whose write reaches the file only through a sync.
+func (s *ClassificationAPIServer) offerParsedConfig(parsed parsedRouterConfig, written []byte) func() {
+	if s.runtimeRegistry == nil || parsed.cfg == nil || parsed.path == "" {
+		return func() {}
+	}
+	if _, kubernetesTarget := configwriter.ConfigMapTargetFromEnv(); kubernetesTarget {
+		return func() {}
+	}
+	digest := configDocumentETagHash(written)
+	if parsed.cfg.DocumentHash != digest {
+		return func() {}
+	}
+	return s.runtimeRegistry.OfferParsedConfig(parsed.path, digest, parsed.cfg)
 }
 
 func (s *ClassificationAPIServer) commitRouterConfigDocument(
@@ -502,6 +676,7 @@ func (s *ClassificationAPIServer) commitRouterConfigDocument(
 	paths configPersistencePaths,
 	previousData []byte,
 	yamlBytes []byte,
+	parsed parsedRouterConfig,
 	statusCode int,
 	action string,
 	message string,
@@ -512,9 +687,11 @@ func (s *ClassificationAPIServer) commitRouterConfigDocument(
 		return false
 	}
 	afterAttempt := s.configActivationAttempt()
-	if !s.writeRouterConfigFiles(w, paths, previousData, yamlBytes, managementOrigin(r, configsnapshot.SourceAPI)) {
+	save, ok := s.writeRouterConfigFiles(w, paths, previousData, yamlBytes, parsed, managementOrigin(r, configsnapshot.SourceAPI))
+	if !ok {
 		return false
 	}
+	yamlBytes = save.Data
 
 	etag := configDocumentETag(yamlBytes)
 	runtimeHash, runtimeStatus := s.waitForRuntimeConfigActivation(paths.runtimePath, yamlBytes, afterAttempt)
@@ -557,6 +734,7 @@ func (s *ClassificationAPIServer) commitRouterConfigDocument(
 		ConfigVersion:        s.activatedConfigVersion(runtimeStatus, runtimeHash),
 		Message:              message,
 		Activation:           s.configActivationAfter(runtimeHash, afterAttempt),
+		Warnings:             save.Warnings(),
 	})
 	return true
 }
@@ -591,19 +769,31 @@ func (s *ClassificationAPIServer) activeConfigDocumentHash() string {
 // asynchronous behavior.
 //
 // generatedDocument is the document this write just persisted. On a
-// Kubernetes ConfigMap target, runtimePath is a read-only mount that this
-// write never touches, so hashing it and comparing against the active
+// Kubernetes ConfigMap subPath mount, runtimePath is a read-only mount that
+// this write never touches, so hashing it and comparing against the active
 // runtime would find the old, unrelated match and falsely report "active"
 // (review on #3814). Report the honest "persisted" status instead, hashing
 // the document that was actually written rather than the untouched file.
+//
+// A live-reload deployment mounts the ConfigMap as a directory the kubelet
+// refreshes in place, so a write does reach the running Router, after the
+// sync. Watch the written document's hash rather than the mounted file, which
+// still holds the previous revision until that sync lands.
 func (s *ClassificationAPIServer) waitForRuntimeConfigActivation(runtimePath string, generatedDocument []byte, afterAttempt uint64) (string, string) {
-	if _, ok := configwriter.ConfigMapTargetFromEnv(); ok {
+	_, kubernetesTarget := configwriter.ConfigMapTargetFromEnv()
+	if kubernetesTarget && !configwriter.ConfigLiveReloadEnabled() {
 		return configDocumentETagHash(generatedDocument), "persisted"
 	}
 
-	runtimeHash, err := configFileHash(runtimePath)
-	if err != nil {
-		return "", "unknown"
+	runtimeHash := ""
+	if kubernetesTarget {
+		runtimeHash = configDocumentETagHash(generatedDocument)
+	} else {
+		hash, err := configFileHash(runtimePath)
+		if err != nil {
+			return "", "unknown"
+		}
+		runtimeHash = hash
 	}
 	if s.runtimeRegistry == nil {
 		return runtimeHash, "unknown"
@@ -729,33 +919,5 @@ func writeConfigAtomicallyIfUnchanged(configPath string, expected, yamlBytes []b
 
 // writeConfigFileAtomically writes via a temp file and rename, and fails on a rename error instead of falling back to a non-atomic direct write.
 func writeConfigFileAtomically(configPath string, yamlBytes []byte) error {
-	tmpConfigFile := configPath + ".tmp"
-	tmpFile, err := os.OpenFile(tmpConfigFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := tmpFile.Write(yamlBytes); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := atomicRename(tmpConfigFile, configPath); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	// Best-effort: fsync the directory too so the rename is durable, not just the bytes.
-	if dir, derr := os.Open(filepath.Dir(configPath)); derr == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	return config.WriteFileAtomically(configPath, yamlBytes, atomicRename)
 }
