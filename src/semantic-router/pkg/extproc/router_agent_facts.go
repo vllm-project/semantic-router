@@ -18,10 +18,10 @@ const maxAgentTypeBytes = 128
 // main agent's when it names a session and no agent. The type is the one the
 // harness sends with a subagent's requests: Claude Code's
 // x-claude-code-agent-type, Codex's x-openai-subagent. The request class is
-// Claude Code's x-claude-code-request-class, or the class an OpenCode, Codex
-// or OpenClaw call's built-in prompts show.
+// Claude Code's x-claude-code-request-class, or the class an OpenCode, Codex,
+// OpenClaw or Antigravity call's built-in prompts show.
 func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) classification.AgentFacts {
-	facts := classification.AgentFacts{Harness: agentHarness(ctx)}
+	facts := classification.AgentFacts{Harness: requestHarness(ctx)}
 	if facts.Harness == config.AgentHarnessClaudeCode {
 		facts.RequestClass = boundedHeader(ctx, headers.XClaudeCodeRequestClass)
 	}
@@ -39,29 +39,10 @@ func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) 
 		facts.RequestClass = codexRequestClass(ctx, subagent)
 	case config.AgentHarnessOpenClaw:
 		facts.RequestClass = openClawRequestClass(ctx.SemanticRequest, subagent)
+	case config.AgentHarnessAntigravity:
+		facts.RequestClass = antigravityRequestClass(ctx.SemanticRequest, subagent)
 	}
 	return facts
-}
-
-// agentHarness names the harness whose identity headers the request carries.
-func agentHarness(ctx *RequestContext) string {
-	switch {
-	case headerValueCI(ctx, headers.XClaudeCodeSessionID) != "" || headerValueCI(ctx, headers.XClaudeCodeAgentID) != "":
-		return config.AgentHarnessClaudeCode
-	case headerValueCI(ctx, headers.CodexSessionID) != "" || headerValueCI(ctx, headers.CodexThreadID) != "" ||
-		ctx.AgentTurn.SessionID != "" || ctx.AgentTurn.ThreadID != "":
-		return config.AgentHarnessCodex
-	case isOpenCode(ctx):
-		return config.AgentHarnessOpenCode
-	case isDeepSeekHarness(ctx):
-		return config.AgentHarnessDeepSeekHarness
-	case isCursor(ctx):
-		return config.AgentHarnessCursor
-	case isOpenClaw(ctx):
-		return config.AgentHarnessOpenClaw
-	default:
-		return ""
-	}
 }
 
 func subagentType(ctx *RequestContext, harness string) string {

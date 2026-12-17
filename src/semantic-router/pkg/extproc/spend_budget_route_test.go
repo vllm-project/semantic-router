@@ -28,10 +28,11 @@ import (
 // then big-model), a Looper panel that calls three models at once, a
 // fallback chain whose models both fail, a model whose
 // answer cannot be read, a Looper panel of three Messages models, a Fusion
-// panel of two slow models that needs both, and a plain route. Every Chat answer reports 2000 input tokens, 1500 of them
+// panel of two slow models that needs both, and a plain route. Every other Chat answer reports 2000 input tokens, 1500 of them
 // cache reads and 300 cache writes, and 100 output tokens: far more than a
-// short request's estimate. Every Messages answer reports 10000 one-hour
-// cache writes and nothing else.
+// short request's estimate. A Chat answer to a CHEAP question reports 10
+// input and 10 output tokens: less than its estimate. Every Messages answer
+// reports 10000 one-hour cache writes and nothing else.
 const spendRouteConfig = `
 version: v0.5
 listeners:
@@ -197,8 +198,9 @@ BUDGETS
 
 // spendBackend answers as the vx mock does: fail-a and fail-b with 503,
 // broken-model with a body no codec reads, small-model with low
-// log probabilities to a LOOPER question, so escalation moves on, and
-// slow-a and slow-b after a pause, so both reserve before either settles.
+// log probabilities to a LOOPER question, so escalation moves on,
+// slow-a and slow-b after a pause, so both reserve before either settles,
+// and a CHEAP question with little usage.
 func spendBackend(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -243,12 +245,16 @@ func spendBackend(t *testing.T) *httptest.Server {
 		if req.Logprobs {
 			choice["logprobs"] = map[string]any{"content": []map[string]any{{"token": "ok", "logprob": logprob, "bytes": nil, "top_logprobs": []any{}}}}
 		}
+		usage := map[string]any{
+			"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100,
+			"prompt_tokens_details": map[string]any{"cached_tokens": 1500, "cache_write_tokens": 300},
+		}
+		if strings.Contains(string(req.Messages), "CHEAP") {
+			usage = map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": req.Model, "choices": []any{choice},
-			"usage": map[string]any{
-				"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100,
-				"prompt_tokens_details": map[string]any{"cached_tokens": 1500, "cache_write_tokens": 300},
-			},
+			"usage": usage,
 		})
 	}))
 	t.Cleanup(server.Close)
@@ -603,4 +609,26 @@ func TestALooperHopRefusalIsRecheckedOnceItsSiblingsSettle(t *testing.T) {
 	require.Empty(t, response.Header.Get("retry-after"), "a run budget has no window to wait for")
 	require.Contains(t, string(response.Body), "out of budget: the run spend budget of 0.001500")
 	require.NotContains(t, string(response.Body), "retry once they finish")
+}
+
+// A Fusion hop refused only because its sibling held the room, which fits
+// once that sibling settles below its estimate, answers the run with a retry
+// and what the budget has left after the settlement, not before it.
+func TestALooperHopThatFitsOnceItsSiblingSettlesReportsTheBalanceAfterIt(t *testing.T) {
+	h := newSpendRoute(t, "    budgets: {currency: USD, run: {limit: 0.0015}}")
+	response := h.chat("FUSED CHEAP question", "fits")
+	require.Equal(t, http.StatusTooManyRequests, response.Status, string(response.Body))
+	require.Equal(t, "true", response.Header.Get(headers.XShouldRetry), string(response.Body))
+	require.Equal(t, strconv.Itoa(int(inFlightRetryAfter.Seconds())), response.Header.Get("retry-after"))
+	require.Equal(t, "run", response.Header.Get(headers.VSRBudgetScope))
+	require.Equal(t, "0.001390", response.Header.Get(headers.VSRBudgetRemaining))
+	require.Contains(t, string(response.Body), "the run spend budget of 0.001500 has 0.001390 left (0.000110 spent)")
+	require.Contains(t, string(response.Body), "and this call is estimated at 0.001009: retry")
+	require.NotContains(t, string(response.Body), "retry once they finish")
+	record := h.record(response)
+	require.Equal(t, budgetExceededCode, record.TerminalReason)
+	require.NotNil(t, record.CostAccounting.Budget)
+	require.InDelta(t, 0.00139, record.CostAccounting.Budget.Remaining, 1e-9)
+	require.NotNil(t, record.CostAccounting.Budget.Charged)
+	require.InDelta(t, 0.00011, *record.CostAccounting.Budget.Charged, 1e-9)
 }

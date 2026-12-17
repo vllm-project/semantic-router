@@ -19,14 +19,19 @@ RUN mkdir -p /tmp/tar-probe/source/dir /tmp/tar-probe/destination && \
     test "$(stat -c %a /tmp/tar-probe/destination/dir)" = 755 && \
     rm -rf /tmp/tar-probe
 COPY tools/docker/riscv64/fetch-toolchains.py tools/docker/riscv64/toolchains.json /opt/sdk-inputs/
-RUN python3 /opt/sdk-inputs/fetch-toolchains.py --output /tmp/sdk-archives && \
-    cd /tmp/sdk-archives && \
-    tar -xzf go1.25.14.linux-riscv64.tar.gz -C /usr/local && \
+# Use XZ Utils for Rust archives whose dictionaries exceed BusyBox xz limits.
+RUN set -eu; \
+    python3 /opt/sdk-inputs/fetch-toolchains.py --output /tmp/sdk-archives; \
+    cd /tmp/sdk-archives; \
+    tar -xzf go1.25.14.linux-riscv64.tar.gz -C /usr/local; \
     for component in rustc cargo rust-std; do \
-      package="$component-1.90.0-riscv64gc-unknown-linux-gnu"; \
-      tar -xJf "$package.tar.xz"; \
+      package="$component-1.94.1-riscv64gc-unknown-linux-gnu"; \
+      xz -d "$package.tar.xz"; \
+      tar -xf "$package.tar"; \
+      rm "$package.tar"; \
       bash "$package/install.sh" --prefix=/opt/rust --disable-ldconfig; \
-    done && rm -rf /tmp/sdk-archives
+    done; \
+    rm -rf /tmp/sdk-archives
 ARG BUILD_JOBS=2
 RUN test "$BUILD_JOBS" -gt 0
 ENV PATH="/usr/local/go/bin:/opt/rust/bin:${PATH}" \

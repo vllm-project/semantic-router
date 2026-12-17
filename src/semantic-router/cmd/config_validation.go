@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
@@ -83,12 +84,40 @@ func validateConfigInto(report *configValidationReport, data []byte, gateway con
 	if err := validateGatewayConfig(cfg, mode); err != nil {
 		return err
 	}
+	if err := validateRecipeKeywordRules(cfg); err != nil {
+		return err
+	}
 	// A standalone Router refuses to start when its upstream topology does
 	// not compile; in ext_proc mode Envoy carries the traffic and the Router
 	// only logs it. See upstreamPart.
 	if mode == config.GatewayStandalone && cfg.RoutingEnabled() {
 		if _, err := upstream.Compile(withoutEnvironmentReferences(cfg)); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// validateRecipeKeywordRules compiles every recipe's keyword rules with the
+// same classifier constructor startup uses, so -validate-config refuses any
+// rule that BuildRecipeClassifiers would reject.
+func validateRecipeKeywordRules(cfg *config.RouterConfig) error {
+	if len(cfg.Recipes) == 0 {
+		if len(cfg.KeywordRules) == 0 {
+			return nil
+		}
+		if _, err := classification.NewKeywordClassifier(cfg.KeywordRules); err != nil {
+			return fmt.Errorf("recipes[%s]: %w", cfg.DefaultRecipe().Name, err)
+		}
+		return nil
+	}
+	for i := range cfg.Recipes {
+		recipe := &cfg.Recipes[i]
+		if len(recipe.Profile.Signals.KeywordRules) == 0 {
+			continue
+		}
+		if _, err := classification.NewKeywordClassifier(recipe.Profile.Signals.KeywordRules); err != nil {
+			return fmt.Errorf("recipes[%s]: %w", recipe.Name, err)
 		}
 	}
 	return nil

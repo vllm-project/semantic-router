@@ -125,6 +125,7 @@ func (r *OpenAIRouter) Process(stream ext_proc.ExternalProcessor_ProcessServer) 
 		Headers:       make(map[string]string),
 		TraceContext:  stream.Context(),
 		ConfigVersion: r.configVersion.Load(),
+		ConfigTag:     r.loadConfigTag(),
 	}
 
 	for {
@@ -134,6 +135,11 @@ func (r *OpenAIRouter) Process(stream ext_proc.ExternalProcessor_ProcessServer) 
 			// EOF, and Process sends nothing at EOF, so drop a held header reply.
 			ctx.fullDuplexHold = nil
 			return r.handleProcessReceiveError(ctx, err)
+		}
+		// Only the ext_proc stream reads the listener its Envoy gateway names;
+		// the header phase it shares with in-process sessions never does.
+		if requestHeaders := req.GetRequestHeaders(); requestHeaders != nil {
+			ctx.GatewayListener = gatewayListener(requestHeaders)
 		}
 
 		if err := r.handleProcessRequest(stream, req, ctx); err != nil {
@@ -463,6 +469,12 @@ func (r *OpenAIRouter) processBodyRoutingError(err error, ctx *RequestContext) (
 			)
 		}
 		return r.createErrorResponse(http.StatusServiceUnavailable, maskingUnavailableMessage), true
+	}
+	var unavailable *searchUnavailable
+	if errors.As(err, &unavailable) && ctx != nil {
+		if answer := r.answerSearchUnavailable(ctx, unavailable); answer != nil {
+			return answer, true
+		}
 	}
 	var protocolError *llmprotocol.ProtocolError
 	if !errors.As(err, &protocolError) {

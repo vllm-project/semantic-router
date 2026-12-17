@@ -60,7 +60,10 @@ class EngineArgs:
     model's family. ``max_model_len`` is the most input tokens one question of
     a Decision model may have: it lowers the package's limit, never raises it,
     and a longer question fails with ``max_length_exceeded`` before any
-    forward; None keeps the package's limit.
+    forward; None keeps the package's limit. ``layer_yield_tokens`` lets a batch of
+    more tokens than that pause between its backbone layers, so waiting
+    batches within it whose requests are expected to finish first run before
+    it continues (``scheduler.yielding``); 0 never pauses.
     """
 
     max_num_seqs: int | None = None
@@ -69,6 +72,7 @@ class EngineArgs:
     dtype: str = "auto"
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    layer_yield_tokens: int = 0
 
     def __post_init__(self) -> None:
         if self.max_num_seqs is not None:
@@ -108,6 +112,12 @@ class EngineArgs:
                 raise ValueError("max_model_len must be an integer")
             if self.max_model_len < 1:
                 raise ValueError("max_model_len must be at least 1")
+        if isinstance(self.layer_yield_tokens, bool) or not isinstance(
+            self.layer_yield_tokens, int
+        ):
+            raise ValueError("layer_yield_tokens must be an integer")
+        if self.layer_yield_tokens < 0:
+            raise ValueError("layer_yield_tokens must be at least 0")
 
     def describe(self, shared_context: bool) -> dict[str, Any]:
         """The arguments as ``/v1/models`` reports them, with shared context resolved."""
@@ -118,6 +128,7 @@ class EngineArgs:
             "dtype": self.dtype,
             "enable_shared_context": shared_context,
             "max_model_len": self.max_model_len,
+            "layer_yield_tokens": self.layer_yield_tokens,
         }
 
 
@@ -156,6 +167,7 @@ class ModelConfig:
     dtype: str | None = None
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    layer_yield_tokens: int | None = None
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""
@@ -165,6 +177,15 @@ class ModelConfig:
             if getattr(self, name) is not None
         }
         return replace(defaults, **own)
+
+
+class OptionError(ValueError):
+    """A ``ServeConfig`` field outside its range: ``field`` names it, ``requirement`` says what it must be."""
+
+    def __init__(self, name: str, requirement: str) -> None:
+        super().__init__(f"{name} {requirement}")
+        self.field = name
+        self.requirement = requirement
 
 
 @dataclass(frozen=True)
@@ -205,6 +226,7 @@ class ServeConfig:
     accept_licences: tuple[str, ...] = ()
     log_level: str = "info"
     autotune_cache: str | None = None
+    digest_cache: str | None = None
     exit_on_device_error: bool = True
     media_workers: int | None = None
     forward_timeout_seconds: float = 300.0
@@ -215,13 +237,37 @@ class ServeConfig:
             raise ValueError(
                 f"systemone_schema is vllm-sr/5.0 or vllm-sr/4.0, not {self.systemone_schema!r}"
             )
-        if self.media_workers is not None and (
-            isinstance(self.media_workers, bool)
-            or not isinstance(self.media_workers, int)
-            or self.media_workers < 0
+        # Each integer option with its least value. 0 is a setting of its own
+        # where it is allowed: max_queue and max_queued_tokens then admit a
+        # request only while none is queued, and result_cache_entries keeps
+        # no results.
+        for name, least in (
+            ("max_request_bytes", 1),
+            ("max_bundle_tasks", 1),
+            ("threads", 1),
+            ("max_queue", 0),
+            ("max_queued_tokens", 0),
+            ("result_cache_entries", 0),
+            ("media_workers", 0),
         ):
-            raise ValueError("media_workers must be a non-negative integer")
-        for name in ("forward_timeout_seconds", "shutdown_grace_seconds"):
+            value = getattr(self, name)
+            if value is None and name in ("threads", "media_workers"):
+                continue
+            if isinstance(value, bool) or not isinstance(value, int) or value < least:
+                kind = "positive" if least else "non-negative"
+                raise OptionError(name, f"must be a {kind} integer")
+        if self.memory_budget_gib is not None and (
+            isinstance(self.memory_budget_gib, bool)
+            or not isinstance(self.memory_budget_gib, (int, float))
+            or not math.isfinite(self.memory_budget_gib)
+            or self.memory_budget_gib <= 0
+        ):
+            raise OptionError("memory_budget_gib", "must be a positive number of GiB")
+        for name in (
+            "load_retry_seconds",
+            "forward_timeout_seconds",
+            "shutdown_grace_seconds",
+        ):
             value = getattr(self, name)
             if (
                 isinstance(value, bool)
@@ -229,7 +275,7 @@ class ServeConfig:
                 or not math.isfinite(value)
                 or value < 0
             ):
-                raise ValueError(f"{name} must be a non-negative number of seconds")
+                raise OptionError(name, "must be a non-negative number of seconds")
 
     def served_models(self) -> tuple[ModelConfig, ...]:
         """The models this process serves, in load order."""
@@ -254,6 +300,10 @@ def spin_count(models: Sequence[ModelConfig]) -> str | None:
     return None
 
 
+def name_of(artifact: str) -> str:
+    return Path(artifact.rstrip("/")).name or artifact
+
+
 def split_revision(value: str) -> tuple[str, str | None]:
     """``repo@revision`` -> (repo, revision); a local path never carries a revision."""
     model, at, revision = value.rpartition("@")
@@ -263,12 +313,17 @@ def split_revision(value: str) -> tuple[str, str | None]:
 
 
 def load_models_file(
-    path: str | Path, defaults: EngineArgs | None = None
+    path: str | Path,
+    defaults: EngineArgs | None = None,
+    placement: Mapping[str, Any] | None = None,
 ) -> tuple[ModelConfig, ...]:
     """Read a ``--models`` file: ``models: [{model, revision, name, device, ...}]``.
 
     Each entry's engine arguments are checked against ``defaults`` (the
-    process's), which fill the ones it leaves out.
+    process's), which fill the ones it leaves out. ``placement`` (the
+    process's ``device``, ``engine`` and ``family``) likewise fills the
+    placement fields an entry leaves out; a field the entry sets wins.
+    A field set to null counts as left out.
     """
     import yaml
 
@@ -295,16 +350,23 @@ def load_models_file(
         if not isinstance(options, Mapping):
             raise ValueError(f"{path}: models[{index}].options must be a mapping")
         config = ModelConfig(
-            **{key: value for key, value in entry.items() if key != "options"},
+            **{
+                **(placement or {}),
+                **{
+                    key: value
+                    for key, value in entry.items()
+                    if key != "options" and value is not None
+                },
+            },
             options=dict(options),
         )
         try:
             config.engine_args(defaults or EngineArgs())
         except ValueError as exc:
             raise ValueError(f"{path}: models[{index}]: {exc}") from exc
-        if config.name:
-            if config.name in names:
-                raise ValueError(f"{path}: duplicate model name {config.name!r}")
-            names.add(config.name)
+        effective_name = config.name or name_of(config.model)
+        if effective_name in names:
+            raise ValueError(f"{path}: duplicate model name {effective_name!r}")
+        names.add(effective_name)
         models.append(config)
     return tuple(models)

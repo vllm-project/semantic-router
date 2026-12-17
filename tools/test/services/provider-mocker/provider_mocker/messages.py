@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from . import signed_thinking_fixture
 from .cache import apply_cache_usage, cache_prefix_hash, has_cache_control
 from .messages_wire import build_message, contains_text, stream_message
 from .provider_boundary import SESSION_HEADER, parse_provider_request
@@ -34,6 +35,15 @@ async def messages(request: Request):
                 "request_id": "req_mock_rate_limit",
             },
         )
+    if contains_text(body["messages"], signed_thinking_fixture.MARKER):
+        if signed_thinking_fixture.refuses(body):
+            return signed_thinking_fixture.empty_500()
+        if body.get("stream"):
+            return StreamingResponse(
+                signed_thinking_fixture.streamed_reply(body),
+                media_type="text/event-stream",
+            )
+        return signed_thinking_fixture.buffered_reply(body)
     response = build_message(body)
     if has_cache_control(body):
         seen = request.app.state.cache_tracker.mark(session, cache_prefix_hash(body))

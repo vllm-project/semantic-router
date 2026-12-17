@@ -16,6 +16,7 @@ interface ProviderModel {
   name: string
   model: string
   protocol?: string
+  catalogId?: string
   lifecycle?: string
 }
 
@@ -57,7 +58,7 @@ function Deployment({ model }: { model: ModelDeployment }) {
 }
 
 function Provider({ provider }: { provider: ProviderModel }) {
-  const { name, model, protocol, lifecycle } = provider
+  const { name, model, protocol, catalogId, lifecycle } = provider
   return (
     <>
       {name !== model && (
@@ -66,8 +67,8 @@ function Provider({ provider }: { provider: ProviderModel }) {
           {' · '}
         </>
       )}
-      {lifecycle
-        ? <Link to={`/models?model=${encodeURIComponent(model)}#models`}><code>{model}</code></Link>
+      {catalogId
+        ? <Link to={`/models?model=${encodeURIComponent(catalogId)}#models`}><code>{model}</code></Link>
         : <code>{model}</code>}
       {protocol && (
         <>

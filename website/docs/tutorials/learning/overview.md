@@ -109,6 +109,15 @@ The shared store is optional. Request-time reads use a strict timeout and fail
 open to the bounded local store. Response-side updates write the same snapshot
 to Redis so another replica can recover conversation protection state.
 
+The shared store also keeps what a Router remembers of the replies it handed a
+session's client: the provider id behind each short tool-call id, the model
+that signed each block of reasoning, a held turn's failover and the model that
+last served each `prompt_cache_key`. Every Router writes these through and
+reads another Router's on a miss, so a session's next request can reach any
+replica. `address` may be left to the shared connection,
+[`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection),
+which can follow a Sentinel primary.
+
 After an upgrade from an older Redis snapshot format, each session establishes
 a new protection baseline on its next routed request. Use a durable Replay
 store to retain conversation traces across router restarts.

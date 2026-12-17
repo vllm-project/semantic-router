@@ -7,7 +7,7 @@ predicate threshold moved — one variable per candidate, so a verdict can be
 attributed to that variable. The signal is looked up inside one recipe of the
 canonical v0.5 document (``recipes[].signals.<family>[]``); a document with
 several recipes needs the recipe selected by the caller (see
-:mod:`recipe_lab.layout`).
+:mod:`recipe_lab.core.layout`).
 
 Candidates carry provenance (proposer + the signal they touch) and are plain
 YAML config revisions: nothing here talks to a router or a model.
@@ -23,8 +23,8 @@ from typing import Any
 
 import yaml
 
-from ..contract import ContractError
-from ..layout import RecipeRef, find_signal, select_recipe
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.layout import RecipeRef, find_signal, select_recipe
 
 
 @dataclass(frozen=True)
