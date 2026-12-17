@@ -190,6 +190,11 @@ func (r *OpenAIRouter) planRetentionMove(
 		return retentionMove{}, "held_model_off_ladder"
 	}
 	move := r.ladderMove(decision.ModelRefs, held, place, decision.Retention.Move, !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx))
+	if gate := config.FreshGateOf(decision); gate != nil && gate.Mode == config.FreshGateModeApply && decision.Retention.Move == config.RetentionMoveUp {
+		if otherwise, ok := freshGateOtherwise(decision, held); ok {
+			move = ladderStep(decision.ModelRefs, held, otherwise, 1)
+		}
+	}
 	if move.direction != 0 && conversationFactsIndicateActiveToolLoop(facts) {
 		return retentionMove{}, "active_tool_loop"
 	}

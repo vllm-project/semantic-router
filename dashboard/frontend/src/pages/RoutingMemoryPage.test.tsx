@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TooltipProvider } from '../ui'
 import RoutingMemoryPage from './RoutingMemoryPage'
@@ -44,7 +44,16 @@ function render(path: string) {
   )
 }
 
+const SESSIONS = '/api/router/api/v1/observability/routing-memory/sessions'
+const FLEET = '/api/router/api/v1/observability/routing-memory/fleet'
+
 describe('RoutingMemoryPage', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-14T02:30:15Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
   it('draws a sample session without calling the Router', () => {
     const html = render('/observe/routing-memory?sample=1')
     expect(html).toContain('Routing memory')
@@ -62,16 +71,37 @@ describe('RoutingMemoryPage', () => {
     state.error = null
     expect(html).toContain('This Router does not serve routing memory')
     expect(html).toContain('Preview with sample data')
-    expect(state.calls).toContain(
-      '/api/router/api/v1/observability/routing-memory/sessions?sort=last_at&limit=50',
-    )
+    expect(state.calls).toContain(`${SESSIONS}?since=24h&sort=last_at&limit=50`)
   })
 
   it('passes the harness and length filters to the Router', () => {
     render('/observe/routing-memory?harness=codex&min_turns=20')
     expect(state.calls).toContain(
-      '/api/router/api/v1/observability/routing-memory/sessions?harness=codex&min_turns=20&sort=last_at&limit=50',
+      `${SESSIONS}?since=24h&harness=codex&min_turns=20&sort=last_at&limit=50`,
     )
+  })
+
+  it('reads sessions, a session and the fleet over the window a URL names, the last day by default', () => {
+    const [first] = sampleSessions()
+    state.answers = { '/sessions?': { sessions: [first], next_cursor: null } }
+    render('/observe/routing-memory?range=7d')
+    state.answers = {}
+    expect(state.calls).toContain(`${SESSIONS}?since=7d&sort=last_at&limit=50`)
+    expect(state.calls).toContain(`${SESSIONS}/${first.session_ref}?since=7d`)
+    render('/observe/routing-memory?view=fleet&range=30d')
+    expect(state.calls).toContain(`${FLEET}?group_by=harness&since=30d`)
+    render('/observe/routing-memory?view=fleet&range=all')
+    expect(state.calls).toContain(`${FLEET}?group_by=harness&since=24h`)
+  })
+
+  it('stamps when the Router last refreshed its scan, and nothing for a Router without one', () => {
+    state.answers = {
+      '/sessions?': { sessions: [], next_cursor: null, refreshed_at: '2026-12-14T02:27:00Z' },
+    }
+    expect(render('/observe/routing-memory')).toContain('Refreshed 3m ago')
+    state.answers = { '/sessions?': { sessions: [], next_cursor: null } }
+    expect(render('/observe/routing-memory')).not.toContain('Refreshed')
+    state.answers = {}
   })
 
   it('reads the fleet view when asked for it', () => {
@@ -84,12 +114,12 @@ describe('RoutingMemoryPage', () => {
     state.answers = { '/sessions?': { sessions: [], next_cursor: null } }
     const html = render('/observe/routing-memory?min_turns=20')
     state.answers = {}
-    expect(html).toContain('No session matches these filters.')
+    expect(html).toContain('No session in the last 24 hours matches these filters.')
     expect(html).toContain('Any length')
     expect(html).toContain('All harnesses')
   })
 
-  it('offers harnesses from the fleet, names a missing one and pages on', () => {
+  it('names a missing harness, leaves the sign off an unchanged cost and pages on', () => {
     const [first] = sampleSessions()
     state.answers = {
       '/sessions?': {
@@ -117,9 +147,17 @@ describe('RoutingMemoryPage', () => {
     }
     const html = render('/observe/routing-memory')
     state.answers = {}
-    expect(html).toContain('opencode')
-    expect(html).toContain('no harness')
+    expect(html).toContain('API client')
     expect(html).toContain('>0%<')
     expect(html).toContain('Load more')
+  })
+
+  it('waits for the list and the session before reading the fleet for harnesses', () => {
+    const [first] = sampleSessions()
+    state.answers = { '/sessions?': { sessions: [first], next_cursor: null } }
+    render('/observe/routing-memory')
+    state.answers = {}
+    expect(state.calls.some((url) => url?.includes('/sessions?'))).toBe(true)
+    expect(state.calls.some((url) => url?.includes('/fleet?'))).toBe(false)
   })
 })

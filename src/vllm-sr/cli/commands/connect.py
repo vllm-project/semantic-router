@@ -1238,14 +1238,14 @@ def _check(
 
 def _web_search(path, doc, model, values, notes) -> tuple[dict, list[str]]:
     """Claude Code's settings values and notes with WebSearch denied when no model
-    the entrypoint reaches has a backend that runs Anthropic's web search, since
-    every search would fail, and with the rule taken out again once one does,
-    when connect added it. A rule the user wrote stays."""
+    the entrypoint reaches has a backend that runs Anthropic's or OpenAI's web
+    search, since every search would fail, and with the rule taken out again
+    once one does, when connect added it. A rule the user wrote stays."""
     served = rc.web_search_served(doc, model)
     text = hc.read(path) or ""
     needs = (
-        "an anthropic or anthropic-compatible backend,"
-        " which Anthropic's web search needs"
+        "an anthropic or anthropic-compatible backend, or a Responses one that"
+        " runs OpenAI's web search, one of which web search needs"
     )
     if served is False:
         values = {**values, hc.CLAUDE_DENY: hc.claude_denied(text)}

@@ -651,7 +651,7 @@ func apiVectorStoreRoutes() []apiRoute {
 			routePolicy{Permission: PermDataWrite, Sensitivity: SensitivityMutation, AuditAction: AuditActionDataWrite},
 			(*ClassificationAPIServer).handleAttachFile,
 			jsonResponse[vectorstore.VectorStoreFile](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 409, 503),
+			errorResponses(400, 404, 409, 429, 500, 503),
 			jsonBodyWithLimitFor[AttachFileRequest](maxVectorStoreJSONBodySize),
 		),
 		managedRoute(
@@ -660,14 +660,14 @@ func apiVectorStoreRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleListVectorStoreFiles,
 			pluginOperationFor(config.DecisionPluginContext, "read"),
 			jsonResponse[objectListResponse[*vectorstore.VectorStoreFile]](http.StatusOK, "Successful response"),
-			errorResponses(400, 503),
+			errorResponses(400, 404, 503),
 		),
 		managedRoute(
 			EndpointMetadata{Path: apiStorageVectorStoresPath + "/{id}/files/{file_id}", Method: "DELETE", Description: "Detach a file from a vector store"},
 			routePolicy{Permission: PermDataWrite, Sensitivity: SensitivityMutation, AuditAction: AuditActionDataWrite},
 			(*ClassificationAPIServer).handleDetachFile,
 			jsonResponse[objectDeletedResponse](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 503),
+			errorResponses(400, 404, 500, 503),
 		),
 	}
 }

@@ -179,6 +179,7 @@ const sidebars: SidebarsConfig = {
             'tutorials/learning/memory-and-replay',
             'tutorials/learning/decision-adaptations',
             'tutorials/learning/experience',
+            'tutorials/learning/self-evolution',
           ],
         },
         {

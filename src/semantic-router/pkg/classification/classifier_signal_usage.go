@@ -44,7 +44,7 @@ func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
 	if !policy.Enabled {
 		return
 	}
-	for _, name := range []string{policy.Continuity, policy.Feedback, policy.Role, policy.Pace, policy.Complexity} {
+	for _, name := range []string{policy.Continuity, policy.Feedback, policy.Role, policy.Pace, policy.Complexity, policy.TaskType} {
 		if name == "" {
 			continue
 		}
@@ -54,7 +54,7 @@ func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
 			}
 		}
 	}
-	for _, name := range []string{policy.AnotherApproach, policy.SatisfiedCue, policy.SideCue, policy.BackCue, policy.WrongCue, policy.FasterCue, policy.DeeperCue} {
+	for _, name := range []string{policy.AnotherApproach, policy.SatisfiedCue, policy.SideCue, policy.BackCue, policy.WrongCue, policy.ReaskCue, policy.FasterCue, policy.DeeperCue} {
 		if name == "" {
 			continue
 		}

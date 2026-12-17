@@ -59,6 +59,10 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
 	}
+	r.readFreshGate(ctx, signals)
+	if request := ctx.routingMemory; request != nil && request.instruction != "" {
+		request.signals, request.facts = signals, signalInput.conversationFacts
+	}
 	defer func() {
 		r.recordRoutingMemoryInstruction(ctx, decisionName, selectedModel, signals, signalInput.conversationFacts)
 	}()
@@ -276,19 +280,23 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	now := time.Now()
 	var snapshot sessiontelemetry.RouterSessionSnapshot
 	var hasMemory bool
-	if reqCtx.learningPreview != nil {
+	previousModel := reqCtx.PreviousModel
+	idleFor := time.Duration(reqCtx.SessionIdleSeconds * float64(time.Second))
+	idleKnown := reqCtx.SessionIdleKnown
+	if thread := reqCtx.responseThread; thread != nil {
+		// A cold thread must not inherit the protocol's previous model,
+		// idle time, candidate or cache receipt from another thread.
+		previousModel, idleFor, idleKnown = thread.previous(now)
+	} else if reqCtx.learningPreview != nil {
 		now = reqCtx.learningPreview.CapturedAt
 		snapshot, hasMemory = reqCtx.learningPreview.session(stateKey)
 	} else {
 		snapshot, hasMemory = sessiontelemetry.GetRouterSessionSnapshot(stateKey, now)
 	}
-	previousModel := reqCtx.PreviousModel
-	if previousModel == "" && hasMemory {
-		previousModel = snapshot.CurrentModel
-	}
-	idleFor := time.Duration(reqCtx.SessionIdleSeconds * float64(time.Second))
-	idleKnown := reqCtx.SessionIdleKnown
 	if hasMemory {
+		if previousModel == "" {
+			previousModel = snapshot.CurrentModel
+		}
 		idleFor = snapshot.IdleFor
 		idleKnown = true
 	}
@@ -430,12 +438,16 @@ func (r *OpenAIRouter) buildCacheAffinityContext(reqCtx *RequestContext, modelRe
 		ContextTokens:       reqCtx.VSRContextTokenCount,
 		ModelContextWindows: r.modelContextWindows(modelRefs),
 	}
+	if thread := reqCtx.responseThread; thread != nil {
+		affinity.PreviousModel = thread.last.Model
+	}
 	if reqCtx.SemanticRequest != nil {
 		affinity.PromptCacheKey = strings.TrimSpace(reqCtx.SemanticRequest.PromptCacheKey)
 	}
 	if affinity.PreviousModel == "" {
 		affinity.PreviousModel = promptCacheKeyModel(reqCtx)
 	}
+	affinity.WarmModels = warmModels(reqCtx)
 	return affinity
 }
 
