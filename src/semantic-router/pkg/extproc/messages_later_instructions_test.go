@@ -116,6 +116,56 @@ func TestAnInstructionAfterAnAssistantTurnReachesClaudeAsUserText(t *testing.T) 
 	}
 }
 
+// After Codex compacts, its input holds no assistant item, and a developer item
+// comes between two user messages, where Claude refuses a system message, as
+// it does a Chat client's system message there. The instruction reaches a
+// Claude backend opening the next user turn, and the client is told. Without
+// the loss accepted, the backend gets it where the client put it.
+func TestAnInstructionBetweenUserTurnsReachesClaudeAsUserText(t *testing.T) {
+	const (
+		environment = "<environment_context><cwd>/repo</cwd></environment_context>"
+		agents      = "# AGENTS.md instructions for /repo"
+		summary     = "Summary of the conversation so far: a cache migration was planned, and the plan was corrected."
+	)
+	codex := func(stream bool) string {
+		item := func(role, text string) string {
+			return fmt.Sprintf(`{"type":"message","role":%q,"content":[{"type":"input_text","text":%q}]}`, role, text)
+		}
+		return fmt.Sprintf(`{"model":"vllm-sr/auto","stream":%t,"store":false,"input":[%s]}`, stream, strings.Join([]string{
+			item("developer", "You are Codex, a coding agent."), item("user", environment), item("user", agents),
+			item("developer", permissionsUpdate), item("user", "SEARCHCLAUDE Plan the cache migration."),
+			item("user", "That plan is wrong."), item("user", summary), item("user", "SEARCHCLAUDE Now write the migration."),
+		}, ","))
+	}
+	chat := func(stream bool) string {
+		message := func(role, text string) string { return fmt.Sprintf(`{"role":%q,"content":%q}`, role, text) }
+		return fmt.Sprintf(`{"model":"vllm-sr/auto","stream":%t,"max_tokens":64,"messages":[%s]}`, stream, strings.Join([]string{
+			message("system", "You are a coding agent."), message("user", environment), message("user", agents),
+			message("system", permissionsUpdate), message("user", "SEARCHCLAUDE Plan the cache migration."),
+			message("user", "That plan is wrong."), message("user", summary), message("user", "SEARCHCLAUDE Now write the migration."),
+		}, ","))
+	}
+	for _, client := range []struct {
+		path string
+		body func(bool) string
+	}{{"/v1/responses", codex}, {"/v1/chat/completions", chat}} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", client.path, stream), func(t *testing.T) {
+				answer := newServedModelHarness(t, withSearchModels, acceptingSystemMessageRole).send(t, client.path, client.body(stream))
+				require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+				require.Equal(t, []string{"search-claude"}, answer.called)
+				require.Equal(t, []string{"user", "user", "user", "user", "user", "user"}, sentRoles(t, answer.bodies[0]))
+				require.Equal(t, []string{permissionsUpdate, "SEARCHCLAUDE Plan the cache migration."}, sentTexts(t, answer.bodies[0], 2))
+				require.Contains(t, answer.header.Get("x-vsr-warnings"),
+					`reason="1 system messages before a user turn sent as user text in place";field="messages[].role"`)
+
+				kept := newServedModelHarness(t, withSearchModels).send(t, client.path, client.body(stream))
+				require.Equal(t, []string{"user", "user", "system", "user", "user", "user", "user"}, sentRoles(t, kept.bodies[0]))
+			})
+		}
+	}
+}
+
 // A provider's refusal that the gateway wraps in its own envelope reaches the
 // client as the provider's own message, in the client's protocol, not as an
 // unreadable reply.
