@@ -10,6 +10,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 // conversationHold holds tool turns under scope conversation, as AutoMix runs
@@ -17,10 +18,12 @@ import (
 const conversationHold = "{enabled: true, scope: conversation, hold_decision_on_tool_turns: true}"
 
 // harnessClient is how an agent's Chat Completions calls name it: the
-// headers AutoMix forwards with them and the system prompt they open with.
+// headers AutoMix forwards with them, the system prompt they open with, and
+// any other members of their body.
 type harnessClient struct {
 	headers map[string]string
 	system  string
+	body    map[string]any
 }
 
 var (
@@ -47,7 +50,11 @@ var (
 func routeHarnessTurn(t *testing.T, router *OpenAIRouter, client harnessClient, messages []map[string]any) agentTurn {
 	t.Helper()
 	all := append([]map[string]any{{"role": "system", "content": client.system}}, messages...)
-	body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "max_tokens": 64, "messages": all})
+	payload := map[string]any{"model": "vllm-sr/auto", "max_tokens": 64, "messages": all}
+	for name, value := range client.body {
+		payload[name] = value
+	}
+	body := mustToolLoopJSON(t, payload)
 	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
 	require.NoError(t, err)
 	headerValues := map[string]string{}
@@ -142,6 +149,107 @@ func TestAnOpenClawTurnAfterItsCompactionKeepsTheEscalatedStep(t *testing.T) {
 		chatUser("That plan is wrong."),
 	}
 	requireContinued(t, routeHarnessTurn(t, router, openClawClient, compacted), decider, 2)
+}
+
+// sideCall is a harness's side call: its built-in prompt in place of its
+// agent's, with no tools.
+func sideCall(client harnessClient, system string) harnessClient {
+	client.system = system
+	return client
+}
+
+// The side calls OpenCode 1.18.10 and OpenClaw make in a session.
+const (
+	openCodeTitleSystem      = openCodeTitleInstruction + " Generate a brief title for the conversation."
+	openCodeCompactionSystem = openCodeCompactionInstruction + ". Summarize the conversation so far so that another agent can continue it."
+	openClawSummarySystem    = openClawCompactionPrompt + " Summarize the conversation so far."
+)
+
+// requireKeptStep checks that a compacted conversation's first turn kept
+// model, its instruction's step, with no decision call since calls.
+func requireKeptStep(t *testing.T, turn agentTurn, decider *scriptedRoles, calls int, model string) {
+	t.Helper()
+	require.True(t, turn.ctx.continuesCompaction(), "the continuation was decided afresh")
+	require.Equal(t, model, turn.model)
+	require.Equal(t, calls, decider.calls(), "the continuation asked the decision model again")
+	policy, _ := turn.ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+	require.Equal(t, compactionContinuationReason, policy.Reason)
+}
+
+// OpenCode names its session's title and compacts with side calls of their
+// own between the instruction and the continuation. They are held apart, so
+// the continuation resumes the instruction's conversation on its step, the
+// escalated one or the first.
+func TestAnOpenCodeContinuationAfterItsCompactionCallKeepsTheInstructionsStep(t *testing.T) {
+	for _, escalated := range []bool{true, false} {
+		t.Run(map[bool]string{true: "escalated", false: "first step"}[escalated], func(t *testing.T) {
+			roles, history, model := []string{"start", "elsewhere", "elsewhere"}, []map[string]any{chatUser("Plan the cache migration.")}, "mid-b"
+			if escalated {
+				roles = []string{"start", "up", "elsewhere", "elsewhere"}
+			}
+			router, decider := compactionRouter(t, roles...)
+			if escalated {
+				history, model = escalate(t, router, openCodeClient), "top"
+			} else {
+				require.Equal(t, model, routeHarnessTurn(t, router, openCodeClient, history).model)
+			}
+			title := routeHarnessTurn(t, router, sideCall(openCodeClient, openCodeTitleSystem), []map[string]any{chatUser("Plan the cache migration.")})
+			require.Equal(t, "elsewhere", title.model)
+			require.Nil(t, title.ctx.compactionContinuity)
+			history = append(history, chatToolCall("call_1"), chatToolResult("call_1"), chatAssistant("The migration is planned."))
+			summary := routeHarnessTurn(t, router, sideCall(openCodeClient, openCodeCompactionSystem),
+				append(history, chatUser("Provide a detailed summary for continuing our conversation above.")))
+			require.Equal(t, "elsewhere", summary.model)
+			require.Nil(t, summary.ctx.compactionContinuity, "the compaction call took the conversation in flight")
+
+			calls := decider.calls()
+			turn := routeHarnessTurn(t, router, openCodeClient, []map[string]any{
+				chatUser("What did we do so far?"),
+				chatAssistant("We planned the cache migration."),
+				chatUser(openCodeContinuePrompt),
+			})
+			requireKeptStep(t, turn, decider, calls, model)
+		})
+	}
+}
+
+// OpenClaw summarizes its session with a side call between the instruction
+// and the continuation, which sends the instruction in flight again. The
+// continuation resumes the instruction's conversation on its step.
+func TestAnOpenClawContinuationAfterItsSummaryCallKeepsTheInstructionsStep(t *testing.T) {
+	for _, escalated := range []bool{true, false} {
+		t.Run(map[bool]string{true: "escalated", false: "first step"}[escalated], func(t *testing.T) {
+			roles := []string{"start", "elsewhere"}
+			if escalated {
+				roles = []string{"start", "up", "elsewhere"}
+			}
+			router, decider := compactionRouter(t, roles...)
+			history, model, instruction := []map[string]any{chatUser("Plan the cache migration.")}, "mid-b", "Plan the cache migration."
+			if escalated {
+				history, model, instruction = escalate(t, router, openClawClient), "top", "That plan is wrong."
+			} else {
+				require.Equal(t, model, routeHarnessTurn(t, router, openClawClient, history).model)
+			}
+			history = append(history, chatToolCall("call_1"), chatToolResult("call_1"))
+			require.Equal(t, model, routeHarnessTurn(t, router, openClawClient, history).model)
+			// OpenClaw names its bare session in a summary call's prompt_cache_key.
+			summarizer := sideCall(openClawClient, openClawSummarySystem)
+			summarizer.body = map[string]any{"prompt_cache_key": "harness-compacted"}
+			summary := routeHarnessTurn(t, router, summarizer,
+				[]map[string]any{chatUser("The conversation so far:\nuser: Plan the cache migration.\nassistant: Here is the plan.")})
+			require.Equal(t, store.HarnessOpenClaw, requestHarness(summary.ctx))
+			require.Equal(t, "elsewhere", summary.model)
+			require.Nil(t, summary.ctx.compactionContinuity, "the summary call took the conversation in flight")
+
+			calls := decider.calls()
+			turn := routeHarnessTurn(t, router, openClawClient, []map[string]any{
+				chatUser("Summary of the conversation so far: a cache migration was planned."),
+				chatAssistant("Understood."),
+				chatUser(instruction),
+			})
+			requireKeptStep(t, turn, decider, calls, model)
+		})
+	}
 }
 
 // A new start with a new instruction is a new conversation: the decision

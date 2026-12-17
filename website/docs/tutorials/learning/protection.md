@@ -90,7 +90,10 @@ OpenCode's prompt to continue after its summary, or OpenClaw's instruction in
 flight sent again. It must come within ten minutes of the session's last main
 request. It keeps the conversation's key, as the requests after it do, and its
 step is held (see [Hold the decision on tool turns](#hold-the-decision-on-tool-turns)).
-Any other new start is a new conversation.
+Any other new start is a new conversation. The summary and title calls these
+clients make in between are side calls (see
+[Agents that delegate to subagents](#agents-that-delegate-to-subagents)), so they
+never become the conversation a compaction continues.
 On `/v1/responses` a request that carries its whole conversation, with
 `store: false` and no `previous_response_id` as Codex sends it, is named
 either way. A request that continues stored state is named by the root of its
@@ -144,6 +147,10 @@ protection:
   spawned it in `x-parent-session-id`. Unless the request pins a session in
   `x-vsr-session-id`, the subagent is keyed as an agent of that session under
   its own child session id, while the main agent keeps the session key.
+- **OpenCode and OpenClaw side calls**, OpenCode's session title and summary
+  calls and OpenClaw's summary call, are tool-less calls that open with the
+  client's built-in prompt. They are held under a key of their own class, as
+  Codex's are, so they never set or move the model of the session they serve.
 
 [Session identification](../../api/session-identification#choose-the-identity-you-need)
 lists the headers read by default. `identity.headers` replaces them: naming
