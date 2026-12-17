@@ -291,15 +291,15 @@ func TestLooperStreamingMessagesClientGetsTheToolCall(t *testing.T) {
 			var started int
 			var arguments, stopReason string
 			for _, event := range messagesStreamEvents(t, streamed) {
-				switch {
-				case event.Type == "content_block_start":
+				switch event.Type {
+				case "content_block_start":
 					started++
 					require.Equal(t, "tool_use", event.ContentBlock.Type, streamed)
 					require.Equal(t, tc.toolID, event.ContentBlock.ID)
-				case event.Type == "content_block_delta":
+				case "content_block_delta":
 					require.Equal(t, "input_json_delta", event.Delta.Type, streamed)
 					arguments += event.Delta.PartialJSON
-				case event.Type == "message_delta":
+				case "message_delta":
 					stopReason = event.Delta.StopReason
 				}
 			}
