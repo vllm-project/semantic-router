@@ -22,6 +22,7 @@ type ToolProgress struct {
 	FailureReview       int  `json:"failure_review"`
 	ToolTimeouts        int  `json:"tool_timeouts"`
 	RepeatedToolResults int  `json:"repeated_tool_results"`
+	ResumedToolRepeats  int  `json:"resumed_tool_repeats,omitempty"`
 	RepeatedReplies     int  `json:"repeated_replies"`
 	NewTestFailures     int  `json:"new_test_failures"`
 	NewFailures         int  `json:"new_failures"`
@@ -36,7 +37,7 @@ func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
 // conversation source that depends on paired tool results.
 func readsToolProgress(source string) bool {
 	switch source {
-	case "repeated_tool_result", "repeated_assistant_reply", "tool_failure_event", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
+	case "repeated_tool_result", "resumed_tool_repeat", "repeated_assistant_reply", "tool_failure_event", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
 		"completed_tool_call", "tool_repair_failure", "tool_failure_recurred", "tool_failure_recovered",
 		"tool_failure_review", "tool_timeout":
 		return true

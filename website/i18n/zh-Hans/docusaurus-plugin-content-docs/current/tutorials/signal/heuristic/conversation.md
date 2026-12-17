@@ -90,6 +90,7 @@ recipes:
 | `failed_tool_result` | — | 统计当前用户轮次中、自最近一次连续两个成功结果以来失败的工具结果数。参见[工具调用持续失败时升级](#escalate-when-tool-calls-keep-failing)。 |
 | `failed_test_result` | — | 统计当前用户轮次中、自最近一次摘要未报告失败的运行以来，摘要报告失败的测试运行数。参见[了解本轮进展](#read-how-the-turn-is-going)。 |
 | `repeated_tool_result` | — | 同一工具、参数、状态和非空结果连续重复的次数。首次计 0，并行调用不累计。 |
+| `resumed_tool_repeat` | — | 纯文本用户消息之后，首个新的串行工具调用返回结果时，向前统计工具、参数、状态和结果均相同的连续调用，可跨过纯文本用户消息。旧失败和接管状态不会继承。用户主动要求复查时也可能命中。 |
 | `repeated_assistant_reply` | — | 本条用户指令内，最近两次助手回复相同。涉及工具时还须有相同的配对结果。 |
 | `identical_request_repeat` | — | 有显式会话标识时，相同解码请求连续重发的次数。网络重试也可能触发。 |
 | `completed_tool_call` | — | 当前用户回合中能明确配对的已完成调用数。 |

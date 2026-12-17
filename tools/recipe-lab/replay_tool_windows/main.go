@@ -140,9 +140,10 @@ func run(output *json.Encoder) error {
 			}
 			results[i] = result
 		}
+		progress := classification.RequestToolEvidence(&request)().Progress()
 		if err := output.Encode(map[string]any{
 			"routes":   results,
-			"repeated": classification.RequestToolEvidence(&request)().Progress().RepeatedToolResults > 0,
+			"repeated": progress.RepeatedToolResults > 0 || progress.ResumedToolRepeats > 0,
 		}); err != nil {
 			return err
 		}

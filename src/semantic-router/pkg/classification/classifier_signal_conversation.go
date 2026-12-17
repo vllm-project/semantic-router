@@ -282,6 +282,8 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return conversationBoolCount(facts.RepeatedInstruction)
 	case "repeated_tool_result":
 		return facts.RepeatedToolResults
+	case "resumed_tool_repeat":
+		return facts.ResumedToolRepeats
 	case "tool_failure_event":
 		return facts.NewFailures
 	case "completed_tool_call":

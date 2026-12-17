@@ -183,6 +183,7 @@ describe('DSL structured field schemas', () => {
       'interrupted_turn',
       'repeated_instruction',
       'repeated_tool_result',
+      'resumed_tool_repeat',
       'tool_failure_event',
       'repeated_assistant_reply',
       'identical_request_repeat',

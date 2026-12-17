@@ -811,9 +811,18 @@ removes the entire block. This can expose previously suppressed repeats.
 Removing the trigger instead leaves other triggers intact. Changing one
 shared signal's threshold is skipped when it would affect multiple rules.
 
+In `examples/tool-takeover.yaml`, the repeat decision has two independent
+thresholds. Ordinary repeats stay within the current instruction. The
+optional `resumed_tool_repeat` counts earlier identical pairs only when
+the first fresh call after a text interruption returns the same result.
+It cannot identify who wrote the message. Disable that trigger if repeated
+checks across user turns are intentional.
+
 For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
 `exits` and the directions of delivery changes. `repeat_on_return` counts
-repetition already visible at handback. `repeat_after_return` counts it
+repetition already visible at handback, including a fresh matching
+result after an interruption. This reports observations regardless of
+the candidate's trigger threshold. `repeat_after_return` counts repeats
 at the next recorded request in the same instruction, when observed.
 These requests still come from the original execution. Identical model
 sequences share one behavior class for this packet. A new packet can

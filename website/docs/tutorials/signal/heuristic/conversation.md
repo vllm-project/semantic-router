@@ -84,6 +84,7 @@ recipes:
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
 | `repeated_tool_result` | — | Consecutive repeats after the first completed call with identical tool, arguments, status and nonempty result. Parallel calls do not count. |
+| `resumed_tool_repeat` | — | On the first fresh serial result after a text-only user message, count immediately preceding identical tool, arguments, status and result pairs across text interruptions. No prior failures or holds carry over. A deliberate recheck can also match. |
 | `repeated_assistant_reply` | — | The latest two assistant replies in this instruction match, including paired results for tool calls. |
 | `identical_request_repeat` | — | Consecutive resends of the same decoded request in an explicit session. Transport retries also count. |
 | `completed_tool_call` | — | Unambiguous completed calls in this user turn. |

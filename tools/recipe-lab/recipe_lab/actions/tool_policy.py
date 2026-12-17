@@ -10,7 +10,7 @@ POLICY = "tool_policy"
 CLASS_FIELDS = ("action", "decision", "field", "signal", "after")
 EXITS = ("failure_clear", "repair", "progress")
 MAX_STEPS = 32
-REPEATS = ("repeated_tool_result", "repeated_assistant_reply")
+REPEATS = ("repeated_tool_result", "resumed_tool_repeat", "repeated_assistant_reply")
 TRIGGERS = (
     *REPEATS,
     "tool_timeout",

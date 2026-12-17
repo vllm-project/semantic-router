@@ -150,12 +150,18 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	out.progress.HasOpenFailures = len(pending) > 0
 	out.task = taskToolObservations(calls)
 	out.projectToolProgress(messages, calls)
+	// Only a new, completed foreground call can corroborate a repeat. Never
+	// import another instruction's failures, batch keys or hold state.
+	if len(messages) == 3 && len(calls) == 1 && out.outcomes.feedback && !out.progress.Incomplete &&
+		plainUserText(messages[0]) && calls[0].batch == 1 {
+		out.progress.ResumedToolRepeats = resumedToolRepeats(req.Messages, calls[0])
+	}
 	return out
 }
 
 func currentToolTurn(messages []llmprotocol.Message) []llmprotocol.Message {
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role != llmprotocol.RoleUser {
+		if messages[i].Role != llmprotocol.RoleUser || messages[i].WithToolResults {
 			continue
 		}
 		result := false

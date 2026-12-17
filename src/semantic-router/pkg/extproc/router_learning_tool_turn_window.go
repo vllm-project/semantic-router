@@ -178,6 +178,8 @@ func consumedToolSignals(ctx *RequestContext, batch string) map[string]bool {
 			stale[key] = same || (repeats >= 0 && failedRetry)
 		case "repeated_tool_result":
 			stale[key] = same || (repeats > 0 && classification.ConversationCountMatches(rule, repeats))
+		case "resumed_tool_repeat":
+			stale[key] = same
 		case "repeated_assistant_reply":
 			stale[key] = same || reply
 		case "tool_failure_review":

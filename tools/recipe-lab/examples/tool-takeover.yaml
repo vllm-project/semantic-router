@@ -35,6 +35,9 @@ recipes:
         - name: repeated
           feature: {type: count, source: {type: repeated_tool_result}}
           predicate: {gte: 1}
+        - name: resumed
+          feature: {type: count, source: {type: resumed_tool_repeat}}
+          predicate: {gte: 2}
         - name: timeout
           feature: {type: exists, source: {type: tool_timeout}}
         - name: retry
@@ -70,6 +73,7 @@ recipes:
           operator: OR
           conditions:
             - {type: conversation, name: repeated}
+            - {type: conversation, name: resumed}
         modelRefs: [{model: premium}]
         tool_turn_hold: {steps: 1, exit: progress}
       - name: work
