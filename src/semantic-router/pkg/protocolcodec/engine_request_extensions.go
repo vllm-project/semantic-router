@@ -76,6 +76,10 @@ func captureRequestExtensions(format llmprotocol.WireFormat, body []byte, policy
 	if captured == nil {
 		return nil, body, nil
 	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim('}') || requireEOF(decoder) != nil {
+		return nil, body, nil
+	}
 	totalBytes := 0
 	for _, value := range captured {
 		totalBytes += len(value)

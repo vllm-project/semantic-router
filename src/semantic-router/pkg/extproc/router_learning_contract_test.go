@@ -19,7 +19,7 @@ func TestSessionProtectionRecordsEligibilitySeparatelyFromSparseScores(t *testin
 		AllScores: map[string]float64{"proposal": 0},
 	}
 	identity := routerLearningIdentity{scope: config.RouterLearningScopeSession}
-	result, held := sessionScopeProtectedResult(config.RouterLearningProtectionConfig{}, base, ctx, identity)
+	result, held := heldModelProtectedResult(config.RouterLearningProtectionConfig{}, base, ctx, identity, false, false)
 	if !held || result.SelectedModel != "current" {
 		t.Fatal("session protection must retain the eligible current model")
 	}
@@ -45,7 +45,7 @@ func TestSessionProtectionRecordsEligibilitySeparatelyFromSparseScores(t *testin
 		t.Fatal("replay candidate inventory must own its snapshot")
 	}
 	ctx.CandidateModels = ctx.CandidateModels[1:]
-	if _, held := sessionScopeProtectedResult(config.RouterLearningProtectionConfig{}, base, ctx, identity); held {
+	if _, held := heldModelProtectedResult(config.RouterLearningProtectionConfig{}, base, ctx, identity, false, false); held {
 		t.Fatal("recorded candidates must not authorize a model outside the current pool")
 	}
 }

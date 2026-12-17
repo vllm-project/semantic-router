@@ -116,12 +116,16 @@ var _ = Describe("LlamaStackBackend search #3", func() {
 })
 
 var _ = Describe("LlamaStackBackend search #4", func() {
-	It("should parse results correctly", func() {
+	It("should preserve all text blocks in each search hit", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			resp := `{
 					"data": [
 						{
-							"content": [{"type": "text", "text": "Kubernetes is a container orchestrator"}],
+							"content": [
+								{"type": "text", "text": "Kubernetes is a container orchestrator"},
+								{"type": "image", "text": "not a text block"},
+								{"type": "text", "text": "It schedules pods"}
+							],
 							"file_id": "file_001",
 							"filename": "k8s.txt",
 							"score": 0.95
@@ -148,7 +152,7 @@ var _ = Describe("LlamaStackBackend search #4", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(results).To(HaveLen(2))
 
-		Expect(results[0].Content).To(Equal("Kubernetes is a container orchestrator"))
+		Expect(results[0].Content).To(Equal("Kubernetes is a container orchestrator\nIt schedules pods"))
 		Expect(results[0].FileID).To(Equal("file_001"))
 		Expect(results[0].Filename).To(Equal("k8s.txt"))
 		Expect(results[0].Score).To(BeNumerically("~", 0.95, 0.001))

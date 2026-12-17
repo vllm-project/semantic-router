@@ -27,6 +27,7 @@ from cli.commands.recipe_learning import (
     load_replay_records,
     normalize_replay_payload,
 )
+from cli.commands.recipe_learning_artifacts import metric_delta_block
 from cli.commands.recipe_learning_metrics import (
     DecisionMetrics,
     record_switched,
@@ -434,6 +435,12 @@ def test_recipe_learning_counts_releases_outside_switch_and_hold_rates() -> None
     assert data["supporting_replay_ids"]["releases"] == ["r0", "r1"]
 
 
+def test_recipe_learning_deltas_include_release_rate() -> None:
+    deltas = metric_delta_block({"release_rate": 0.1}, {"release_rate": 0.25})
+
+    assert deltas["release_rate"] == pytest.approx(0.15)
+
+
 def test_recipe_learning_artifact_contains_metrics_patch_candidates_and_seed_pack() -> (
     None
 ):
@@ -471,6 +478,10 @@ def test_recipe_learning_artifact_contains_metrics_patch_candidates_and_seed_pac
     assert candidate_decision["adaptations"]["adaptation"]["candidate_set"] == "tier"
     assert artifact["experiment_results"]["candidates"]
     assert "per_tier" in artifact["experiment_results"]["candidates"][0]["deltas"]
+    assert (
+        "release_rate"
+        in artifact["experiment_results"]["candidates"][0]["deltas"]["overall"]
+    )
     seed_record = artifact["experience_seed_pack"]["records"][0]
     assert seed_record["decision_id"] == "simple_general"
     assert seed_record["quality_seed"] == 0.5

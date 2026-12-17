@@ -421,7 +421,11 @@ func (s *ClassificationAPIServer) handleReady(w http.ResponseWriter, _ *http.Req
 			Phase: state.Phase, Message: state.Message, DownloadingModel: state.DownloadingModel,
 			PendingModels: state.PendingModels, ReadyModels: state.ReadyModels, TotalModels: state.TotalModels,
 		}
-		if state.Ready {
+		if state.Ready && !s.runtimeRegistry.ResponseStoreReady() {
+			response.Ready = false
+			response.Message = "waiting for the Responses API store to connect"
+		}
+		if response.Ready {
 			response.Status = "ready"
 			status = http.StatusOK
 		}

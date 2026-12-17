@@ -568,6 +568,10 @@ func TestPlanStructuredOutputPassNeedsABackendTheRouterCanCallForOneAnswer(t *te
 		"an external gateway's model": {&RequestContext{SemanticRequest: &request}, &providerDispatch{}, false},
 		"several candidates":          {&RequestContext{SemanticRequest: &candidates}, dispatch, false},
 		"no request":                  {&RequestContext{}, dispatch, false},
+		"OpenAI's Responses API": {&RequestContext{SemanticRequest: &request}, &providerDispatch{
+			backendAddress: "chatgpt.com", targetFormat: llmprotocol.OpenAIResponsesV1,
+			profile: &config.ProviderProfile{Type: "openai"},
+		}, false},
 	} {
 		if got := planStructuredOutputPass(test.dispatch, test.ctx) != nil; got != test.want {
 			t.Errorf("%s: planned = %v, want %v", name, got, test.want)

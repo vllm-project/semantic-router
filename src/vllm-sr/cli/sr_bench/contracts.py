@@ -109,6 +109,13 @@ def planned_cells(manifest):
     ]
 
 
+def compact_manifest(manifest):
+    """Omit inline cases that the service re-resolves from a hash-bound dataset."""
+    if not isinstance(manifest, dict) or "dataset" not in manifest:
+        return manifest
+    return {key: value for key, value in manifest.items() if key != "cases"}
+
+
 def catalog():
     return {
         "version": VERSION,
@@ -488,7 +495,8 @@ def plan(manifest, *, policy=None):
                 t["kind"] == "single" and t["model"] not in t["prices"]
             ):
                 raise ValueError(
-                    "require_priced needs known prices for every target; use explicit capability_only to omit cost claims"
+                    f"Target {t['id']} has no prices, so the USD budget cannot be applied. "
+                    "Run quality only (cost_policy: capability_only), or add prices to the target."
                 )
             if t["kind"] == "mom" and (
                 not isinstance(t.get("max_inference_calls"), int)

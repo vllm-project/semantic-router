@@ -50,7 +50,7 @@ func main() {
 	srv := router.Setup(cfg, setupResolver)
 
 	// Log configuration
-	addr := net.JoinHostPort(os.Getenv("DASHBOARD_BIND_HOST"), cfg.Port)
+	addr := net.JoinHostPort(cfg.BindAddress, cfg.Port)
 	log.Printf("Semantic Router Dashboard listening on %s", addr)
 	log.Printf("Static dir: %s", cfg.StaticDir)
 	if cfg.GrafanaURL != "" {

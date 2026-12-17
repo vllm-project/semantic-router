@@ -161,6 +161,10 @@ func (encoder *responsesStreamEncoder) encodeResponsesItemStart(event llmprotoco
 		frames, _, err := encoder.openResponsesOutput(event, responsesOutputImage)
 		return frames, err
 	}
+	if event.Content != nil && event.Content.Kind == llmprotocol.ContentServerTool {
+		frames, _, err := encoder.openResponsesOutput(event, responsesOutputHostedTool)
+		return frames, err
+	}
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
 		key := contentKey(event)
 		encoder.encodedKinds[key] = llmprotocol.ContentReasoning
@@ -191,9 +195,10 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	encoder.nextOutputIndex++
 	encoder.openOutputs = append(encoder.openOutputs, key)
 	encoder.itemOutputKeys[event.ItemIndex] = append(encoder.itemOutputKeys[event.ItemIndex], key)
-	id := encoder.responsesOutputID(event, key)
-	encoder.outputIDs[key] = id
-	item := responsesItemWire{Type: string(key.kind), ID: id, Status: "in_progress"}
+	if key.kind == responsesOutputHostedTool {
+		return encoder.startResponsesHostedTool(event, key)
+	}
+	item := responsesItemWire{Type: string(key.kind), Status: "in_progress"}
 	switch key.kind {
 	case responsesOutputMessage:
 		item.Role = "assistant"
@@ -211,6 +216,8 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	case responsesOutputImage:
 		item.Type = "image_generation_call"
 	}
+	item.ID = encoder.responsesOutputID(event, key, item.Type)
+	encoder.outputIDs[key] = item.ID
 	wire := responsesEventWire{
 		Type:        "response.output_item.added",
 		Sequence:    encoder.nextWireSequence(),
@@ -224,7 +231,9 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	return [][]byte{frame}, nil
 }
 
-func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event, key responsesOutputKey) string {
+// responsesOutputID is the id of the wire item of key, of itemType, named as
+// the buffered encoder names it from its neutral item's id.
+func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event, key responsesOutputKey, itemType string) string {
 	base := event.ItemID
 	if base == "" {
 		base = encoder.neutralItemIDs[event.ItemIndex]
@@ -232,13 +241,7 @@ func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event
 	if base == "" {
 		base = llmprotocol.StableID("responses-output", event.ResponseID, string(key.kind), strconv.Itoa(event.ItemIndex))
 	}
-	if len(encoder.itemOutputKeys[event.ItemIndex]) == 1 {
-		return base
-	}
-	if key.segment > 0 {
-		return llmprotocol.StableID("responses-output-split", base, string(key.kind), strconv.Itoa(key.segment))
-	}
-	return llmprotocol.StableID("responses-output-split", base, string(key.kind))
+	return responsesItemID(base, len(encoder.itemOutputKeys[event.ItemIndex])-1, itemType)
 }
 
 func (encoder *responsesStreamEncoder) encodeResponsesStart(event llmprotocol.Event) ([][]byte, error) {
@@ -507,6 +510,9 @@ func (encoder *responsesStreamEncoder) responsesTextKind(event llmprotocol.Event
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentRefusal {
 		kind = llmprotocol.ContentRefusal
 	}
+	if event.Content != nil && len(event.Content.Raw) > 0 {
+		return "", errForeignCitations
+	}
 	if existing := encoder.encodedKinds[contentKey(event)]; existing != "" && existing != kind {
 		return "", llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable, "stream_content_kind_mismatch", "upstream stream changed a content block kind", nil,
@@ -651,6 +657,8 @@ func responsesCompletionOutputKind(event llmprotocol.Event) responsesOutputKind 
 		return responsesOutputReasoning
 	case llmprotocol.ContentGeneratedImage:
 		return responsesOutputImage
+	case llmprotocol.ContentServerTool:
+		return responsesOutputHostedTool
 	default:
 		return responsesOutputMessage
 	}
@@ -669,6 +677,9 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesOutput(
 	}
 	if key.kind == responsesOutputImage {
 		return encoder.encodeCompletedResponsesImage(event, key)
+	}
+	if key.kind == responsesOutputHostedTool {
+		return encoder.encodeCompletedResponsesHostedTool(event, key)
 	}
 	if event.ToolCall == nil {
 		return nil, nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "tool_event_invalid", "tool event is invalid", nil)

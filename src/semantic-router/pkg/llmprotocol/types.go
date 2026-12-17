@@ -5,6 +5,7 @@ package llmprotocol
 
 import (
 	"encoding/json"
+	"math"
 	"time"
 )
 
@@ -125,6 +126,9 @@ type Content struct {
 	// citations a server tool attached to it, as a JSON array. Neither has a
 	// neutral form, so only the wire format they came from carries them.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format a ContentServerTool block is written in.
+	// Empty is Anthropic Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
 }
 
 // CacheDirective marks a request block or tool definition as an explicit
@@ -154,9 +158,16 @@ type Message struct {
 	Name            string // Chat Completions participant name; formats without one drop it.
 	// WithToolResults marks user content the client sent in the same message
 	// as tool results, which decoding splits into a message of its own: text
-	// next to an Anthropic tool_result block. It continues the tool loop
-	// rather than starting a user turn. It is not a wire field.
+	// next to an Anthropic tool_result block. Decoding also sets it on a
+	// ToolResultMedia message. It continues the tool loop rather than
+	// starting a user turn. It is not a wire field.
 	WithToolResults bool `json:",omitempty"`
+	// ToolResultMedia marks a user message that only carries a tool result's
+	// media: a client whose format cannot put an image or a file in a tool
+	// result sends it in a user message right after the tool results
+	// (MarkToolResultMedia). Its text is the client's label for the media,
+	// not the user's, and it opens no turn. It is not a wire field.
+	ToolResultMedia bool `json:",omitempty"`
 	// SourcePosition is the client message this one was decoded from, counted
 	// from one, so a refusal can name the client's own field. Only Anthropic
 	// Messages decoding sets it; zero means unknown, as for a message the
@@ -188,8 +199,8 @@ type ToolCall struct {
 	Name      string
 	Arguments string
 	// Namespace is the Responses namespace the client knows the tool under, and
-	// Name is then the tool's name inside it. Backends never receive it: their
-	// requests carry the flat name of the tool instead.
+	// Name is then the tool's name inside it. A backend receives it only where
+	// the request keeps namespaces; others get the flat name of the tool.
 	Namespace string
 }
 
@@ -214,7 +225,8 @@ type ToolKind string
 const ToolKindCustom ToolKind = "custom"
 
 // ToolKindServer is a tool its provider defines, such as Anthropic's
-// web_search_20250305. Raw holds the definition as the client sent it.
+// web_search_20250305 or OpenAI's hosted web_search. Raw holds the definition
+// as the client sent it, in RawFormat.
 const ToolKindServer ToolKind = "server"
 
 type Tool struct {
@@ -227,11 +239,17 @@ type Tool struct {
 	CustomFormat *CustomToolFormat
 	Cache        *CacheDirective
 	// Namespace and LocalName record where a tool flattened from a Responses
-	// namespace came from. Name holds the flat name every backend receives.
-	Namespace string
-	LocalName string
+	// namespace came from. Name holds the flat name a backend receives unless
+	// the request keeps namespaces. Description then begins with the
+	// namespace's own, NamespaceDescription.
+	Namespace            string
+	LocalName            string
+	NamespaceDescription string
 	// Raw is a ToolKindServer definition as sent, in the source wire format.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format Raw is written in. Empty is Anthropic
+	// Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -348,6 +366,9 @@ type Request struct {
 	ReasoningSummary string
 	// IncludeEncryptedReasoning requests Responses encrypted continuation state.
 	IncludeEncryptedReasoning bool
+	// IncludeWebSearchSources asks a Responses provider for the sources each
+	// hosted web search consulted.
+	IncludeWebSearchSources bool
 	// ReasoningDisplay controls whether a provider returns summarized reasoning
 	// content or only its signed continuation token. It is distinct from whether
 	// reasoning itself is enabled.
@@ -378,6 +399,9 @@ type Request struct {
 	// PromptCacheKey is an OpenAI cache-routing hint. It never changes model
 	// output, but targets that cannot carry it must reject it, not drop it.
 	PromptCacheKey string
+	// PromptCacheRetention is an OpenAI prompt-cache retention hint, in_memory
+	// or 24h. Like PromptCacheKey it never changes model output.
+	PromptCacheRetention string
 	// ExtensionFields holds operator-whitelisted top-level request members
 	// the wire format does not declare (Policy.AllowedRequestExtensions),
 	// captured opaquely at ingress. Same-format dispatch merges them back;
@@ -390,6 +414,10 @@ type Request struct {
 	// flattened a Responses namespace keeps where each tool name came from, so
 	// retained history prepended later is checked against the same names.
 	ToolNameOrigins ToolNameOrigins
+	// KeepToolNamespaces sends each tool and call flattened from a Responses
+	// namespace under that namespace again, to a Responses backend that reads
+	// namespaces. A backend projection sets it; no wire carries it.
+	KeepToolNamespaces bool
 }
 
 type StopReason string
@@ -435,6 +463,21 @@ type Usage struct {
 	InputTotal        TokenCount
 	OutputTotal       TokenCount
 	Total             TokenCount
+	// BilledCost is what the provider charged for the call, as a gateway that
+	// bills per call reports it beside the token counts, in the currency it
+	// bills in. It is never derived from the token counts; nil when none was
+	// reported.
+	BilledCost *float64
+}
+
+// ProviderBilledCost reads a provider's reported charge for a call. A
+// negative or non-finite amount is no charge the Router can use.
+func ProviderBilledCost(amount *float64) *float64 {
+	if amount == nil || *amount < 0 || math.IsNaN(*amount) || math.IsInf(*amount, 0) {
+		return nil
+	}
+	value := *amount
+	return &value
 }
 
 type UsageState string
@@ -453,7 +496,14 @@ type Response struct {
 	// Alternatives preserves additional, ordered model choices when a source
 	// format supports them. A target that cannot represent alternatives must
 	// apply the configured lossy policy; it may never silently pick one.
-	Alternatives        [][]OutputItem
+	Alternatives [][]OutputItem
+	// AlternativeStopReasons follows Alternatives in order. Chat encoding uses
+	// StopReason for any missing or empty entry.
+	AlternativeStopReasons []StopReason
+	// AlternativeSourceStopReasons follows Alternatives in order, preserving
+	// each alternative choice's validated provider finish_reason when present.
+	AlternativeSourceStopReasons []string
+
 	StopReason          StopReason
 	SourceStopReason    string
 	MatchedStopSequence string

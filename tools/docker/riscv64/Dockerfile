@@ -2,7 +2,7 @@
 # Build context: repository root. Native builds supply a verified SDK image.
 ARG IMAGE_REGISTRY=docker.io/
 ARG GO_IMAGE=library/golang:1.25-bookworm
-ARG RUST_IMAGE=library/rust:1.90-slim-bookworm
+ARG RUST_IMAGE=library/rust:1.94.1-slim-bookworm
 
 FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}${RUST_IMAGE} AS glide-build
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -16,7 +16,6 @@ RUN if [ ! -d "$(rustc --print target-libdir --target riscv64gc-unknown-linux-gn
 WORKDIR /source
 COPY src/semantic-router/go.mod src/semantic-router/go.mod
 COPY tools/docker/riscv64/build-glide.sh tools/docker/riscv64/build-glide.sh
-COPY tools/docker/riscv64/valkey-glide/ tools/docker/riscv64/valkey-glide/
 RUN bash tools/docker/riscv64/build-glide.sh --output /out/glide
 
 FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}${GO_IMAGE} AS router-build
