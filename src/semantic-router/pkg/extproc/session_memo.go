@@ -118,16 +118,26 @@ func (memo *sessionMemo) get(key sessionMemoKey, ttl time.Duration, now time.Tim
 	if entry, ok := memo.getLocal(key, ttl, now); ok {
 		return entry, true
 	}
-	encoded, ok := sessiontelemetry.GetSessionMemo(memo.name, key.shared(), ttl)
+	shared, ok := memo.getShared(key, ttl)
 	if !ok {
-		return sessionMemoEntry{}, false
-	}
-	var shared sharedSessionMemo
-	if json.Unmarshal(encoded, &shared) != nil {
 		return sessionMemoEntry{}, false
 	}
 	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
 	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+}
+
+// getShared returns the entry as the shared state store keeps it, and keeps
+// it there for another ttl.
+func (memo *sessionMemo) getShared(key sessionMemoKey, ttl time.Duration) (sharedSessionMemo, bool) {
+	encoded, ok := sessiontelemetry.GetSessionMemo(memo.name, key.shared(), ttl)
+	if !ok {
+		return sharedSessionMemo{}, false
+	}
+	var shared sharedSessionMemo
+	if json.Unmarshal(encoded, &shared) != nil {
+		return sharedSessionMemo{}, false
+	}
+	return shared, true
 }
 
 func (memo *sessionMemo) getLocal(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
