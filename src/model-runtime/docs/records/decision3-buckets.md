@@ -12,14 +12,12 @@ cache is full, only shapes it already holds are padded, so no forward pays for
 padding it cannot replay. Exact forwards, media passes and larger forwards are
 unchanged.
 
-- **Date:** 2026-10-13 (bucket size), 2026-10-14 (serving).
-- **Device:** one AMD Instinct MI300X (gfx942) in the router's ROCm image
-  `vllm-sr-rocm:latest` built 2026-10-11 (PyTorch 2.12.0, Triton 3.7.0,
-  FLA 0.5.2), pinned kernel choices.
+- **Date:** 2026-10-13 (bucket size), 2026-12-17 (serving).
+- **Device:** one AMD Instinct MI300X (gfx942), PyTorch 2.13.0 for ROCm,
+  Triton 3.8.0, FLA 0.5.2 and causal-conv1d 1.7.0 built for gfx942.
 - **Model:** `vllm-sr/d3-flash` at the built-in revision `521525ef`.
-- **Code:** main with the cross-request batching of #5006, the Decision 3.0
-  graphs of #4999 (then unmerged), and this branch. The runs predate #5316,
-  which lets waiting requests share forwards up to the budget, and #5449.
+- **Code:** main as merged into this branch on 2026-12-17, and this branch.
+  Both report all five golden answers matched on ROCm at start.
 
 ## Why 32 tokens
 
@@ -34,37 +32,35 @@ the work.
 
 ## Throughput and latency
 
-`vllm-srun serve` with batching (then `--profile batching`, now the default)
-over HTTP, 240 two-question requests of new lengths (5 to 250 words), each
-concurrency after a 16-request warm-up. The second set sends 240 other prompts of the same length distribution to the same
-server. Every server was started fresh. Main ran twice, and the two runs show
-the run-to-run spread at concurrency 16.
+`vllm-srun serve` with its default batching over HTTP, 240 two-question
+requests of new lengths (5 to 250 words), each concurrency after a 16-request
+warm-up. The second set sends 240 other prompts of the same length
+distribution to the same server. Every server was started fresh, and main ran
+before and after the branch to show its run-to-run spread.
 
-| Concurrency | Main, run 1 | Main, run 2 | Graphs | Graphs and buckets | Buckets with #5009 |
-| --- | --- | --- | --- | --- | --- |
-| 1, first set | 24.3 rps | 25.2 rps | 21.6 rps | 33.6 rps | 33.5 rps |
-| 1, second set | 24.2 rps | 25.1 rps | 23.7 rps | 34.9 rps | 34.9 rps |
-| 4, first set | 42.9 rps | 44.5 rps | 39.9 rps | 40.8 rps | 40.9 rps |
-| 4, second set | 45.0 rps | 45.8 rps | 42.8 rps | 44.5 rps | 44.6 rps |
-| 16, first set | 46.7 rps | 40.8 rps | 37.9 rps | 41.1 rps | 40.1 rps |
-| 16, second set | 45.9 rps | 45.5 rps | 47.3 rps | 43.7 rps | 42.8 rps |
+| Concurrency | Main, run 1 | Main, run 2 | Buckets |
+| --- | --- | --- | --- |
+| 1, first set | 21.6 rps | 21.1 rps | 36.0 rps |
+| 1, second set | 25.4 rps | 24.7 rps | 37.6 rps |
+| 4, first set | 43.3 rps | 45.6 rps | 50.7 rps |
+| 4, second set | 51.3 rps | 49.3 rps | 52.6 rps |
+| 16, first set | 62.7 rps | 63.1 rps | 62.8 rps |
+| 16, second set | 65.7 rps | 63.8 rps | 63.6 rps |
 
-One request at a time went from a median of 39 to 41 ms to 29 ms, and from a
-p95 of 44 to 47 ms to 36 ms. Buckets help single requests most, because one request's forward is small and
-host-bound until it replays a graph, and graphs alone do not help there: new
-lengths keep meeting shapes not captured yet. At concurrency 4 the stack stays
-1 to 8% below main, and at 16 it is within main's own spread on the first set
-and 4 to 5% below it on the second. Coalesced forwards meet many shapes and
-pay for their captures, which likely explains it, though the capture time was
-not measured separately. With the graph budget fix of #5009 every number stays
-within 1 rps.
+One request at a time went from a median of 33 to 43 ms to 27 ms, and from a
+p95 of 72 to 76 ms to 34 ms. Buckets help single requests most, because one
+request's forward is small and host-bound until it replays a graph, and new
+lengths keep meeting shapes not captured yet. At concurrency 4 buckets are 3
+to 17% above main. At 16 they are level with main on the first set and 0.3 to
+3% below it on the second.
 
 ## Answers
 
-Against the exact profile on the same prompts, buckets changed 0 to 1 of 480
-decisions per run (largest probability change 0.015), the same range as main's
-batching (0 to 2 of 480, 0.015). In process, on 600 oasst1
-train prompts with three questions each, 32-token left padding changed 5 of
-1,800 decisions (domain 1, reasoning 2, difficulty 2; largest probability
-change 0.013). Right padding was not better (4 of 1,800 at 32 tokens, 8 of
-1,800 unbucketed), so rows stay left-padded as the released runtime pads them.
+Against one request per forward (`--max-num-seqs 1`) on the same prompts,
+buckets changed 0 to 2 of 480 decisions per run (largest probability change
+0.020), the same range as main's batching (0 to 1 of 480, 0.020). In process,
+on 600 oasst1 train prompts with three questions each, 32-token left padding
+changed 5 of 1,800 decisions (domain 1, reasoning 2, difficulty 2; largest
+probability change 0.013). Right padding was not better (4 of 1,800 at 32
+tokens, 8 of 1,800 unbucketed), so rows stay left-padded as the released
+runtime pads them.
