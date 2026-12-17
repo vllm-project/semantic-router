@@ -11,8 +11,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiserver"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -41,6 +44,7 @@ type runtimeOptions struct {
 	managementAuthMode     string
 	managementRemoteExpose *bool
 	metricsPort            int
+	metricsBind            string
 	enableAPI              bool
 	secure                 bool
 	downloadOnly           bool
@@ -60,6 +64,7 @@ func parseRuntimeOptions() runtimeOptions {
 		managementAuthMode     = flag.String("management-auth-mode", "", "Management API auth mode: bearer or disabled")
 		managementRemoteExpose = flag.Bool("management-remote-exposure", false, "Allow remote exposure of the management API (requires bearer auth tokens in config)")
 		metricsPort            = flag.Int("metrics-port", 9190, "Port for Prometheus metrics")
+		metricsBind            = flag.String("metrics-bind", "", "Bind address for the Prometheus metrics listener, such as 127.0.0.1 (default: every interface)")
 		enableAPI              = flag.Bool("enable-api", true, "Enable the router apiserver")
 		secure                 = flag.Bool("secure", false, "Enable secure gRPC server with TLS")
 		certPath               = flag.String("cert-path", "", "Path to TLS certificate directory (containing tls.crt and tls.key)")
@@ -85,6 +90,7 @@ func parseRuntimeOptions() runtimeOptions {
 		managementAuthMode:     *managementAuthMode,
 		managementRemoteExpose: boolFlagOverride(flag.CommandLine, "management-remote-exposure", *managementRemoteExpose),
 		metricsPort:            *metricsPort,
+		metricsBind:            strings.TrimSpace(*metricsBind),
 		enableAPI:              *enableAPI,
 		secure:                 *secure,
 		downloadOnly:           *downloadOnly,
@@ -280,8 +286,12 @@ func runShutdownHooks(ctx context.Context, shutdownHooks *[]func(context.Context
 		return nil
 	}
 	var shutdownErr error
-	for _, hook := range *shutdownHooks {
-		shutdownErr = errors.Join(shutdownErr, hook(ctx))
+	for i := len(*shutdownHooks) - 1; i >= 0; i-- {
+		err := (*shutdownHooks)[i](ctx)
+		shutdownErr = errors.Join(shutdownErr, err)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return shutdownErr
+		}
 	}
 	return shutdownErr
 }
@@ -299,7 +309,10 @@ func metricsServerEnabled(cfg *config.RouterConfig, metricsPort int) bool {
 	return true
 }
 
-func startMetricsServerIfEnabled(cfg *config.RouterConfig, metricsPort int) *http.Server {
+// startMetricsServerIfEnabled serves Prometheus metrics on metricsPort, on
+// every interface or only on bind when it is set. Extra collectors are
+// sampled alongside the process registry.
+func startMetricsServerIfEnabled(cfg *config.RouterConfig, bind string, metricsPort int, collectors ...prometheus.Collector) *http.Server {
 	if !metricsServerEnabled(cfg, metricsPort) {
 		logging.ComponentEvent("router", "metrics_server_disabled", map[string]interface{}{
 			"metrics_port": metricsPort,
@@ -307,7 +320,7 @@ func startMetricsServerIfEnabled(cfg *config.RouterConfig, metricsPort int) *htt
 		return nil
 	}
 
-	metricsAddr := fmt.Sprintf(":%d", metricsPort)
+	metricsAddr := net.JoinHostPort(bind, strconv.Itoa(metricsPort))
 	listener, err := net.Listen("tcp", metricsAddr)
 	if err != nil {
 		logging.ComponentErrorEvent("router", "metrics_server_failed", map[string]interface{}{
@@ -318,7 +331,7 @@ func startMetricsServerIfEnabled(cfg *config.RouterConfig, metricsPort int) *htt
 	}
 	server := &http.Server{
 		Addr:              metricsAddr,
-		Handler:           metrics.NewServeMux(),
+		Handler:           metrics.NewServeMux(collectors...),
 		ReadHeaderTimeout: metricsReadHeaderTimeout,
 	}
 	logging.ComponentEvent("router", "metrics_server_starting", map[string]interface{}{

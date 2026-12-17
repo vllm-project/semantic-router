@@ -11,6 +11,13 @@ import (
 // default as the top-level program, followed by request-facing entrypoints
 // and every other recipe as a RECIPE program.
 func DecompileConfig(cfg *config.RouterConfig) (string, error) {
+	return decompileConfig(cfg, nil)
+}
+
+// decompileConfig is DecompileConfig with the TEST blocks of named recipes.
+// A config has no TEST blocks, so Format hands over the ones its source
+// declared, by recipe name; each list is written inside its own recipe.
+func decompileConfig(cfg *config.RouterConfig, recipeTests map[string][]*TestBlockDecl) (string, error) {
 	if cfg == nil {
 		return "", fmt.Errorf("cannot decompile a nil config")
 	}
@@ -24,6 +31,7 @@ func DecompileConfig(cfg *config.RouterConfig) (string, error) {
 	if len(cfg.Entrypoints) > 0 {
 		writeEntrypoints(&sb, cfg.Entrypoints)
 	}
+	written := make(map[string]bool, len(cfg.Recipes))
 	for i := range cfg.Recipes {
 		recipe := &cfg.Recipes[i]
 		if recipe.Name == config.DefaultRecipeName {
@@ -33,7 +41,14 @@ func DecompileConfig(cfg *config.RouterConfig) (string, error) {
 		if bodyErr != nil {
 			return "", bodyErr
 		}
-		writeRecipe(&sb, recipe, body)
+		name := string(recipe.Name)
+		writeRecipe(&sb, recipe, appendFormattedTestBlocks(body, recipeTests[name]))
+		written[name] = true
+	}
+	for _, name := range sortedKeys(recipeTests) {
+		if !written[name] {
+			return "", fmt.Errorf("recipe %q has TEST blocks but the config has no such recipe to write them in", name)
+		}
 	}
 	return canonicalDSLOutput(sb.String()), nil
 }
@@ -70,6 +85,12 @@ func writeEntrypoints(sb *strings.Builder, entrypoints []config.EntrypointMappin
 		}
 		if entrypoint.MemoryModel != "" {
 			fmt.Fprintf(sb, "  memory_model: %q\n", entrypoint.MemoryModel)
+		}
+		if entrypoint.AllowLossyTranslation != nil {
+			fmt.Fprintf(sb, "  allow_lossy_translation: %s\n", formatStringArray(*entrypoint.AllowLossyTranslation))
+		}
+		if entrypoint.ReasoningEffortPolicy != "" {
+			fmt.Fprintf(sb, "  reasoning_effort_policy: %q\n", entrypoint.ReasoningEffortPolicy)
 		}
 		if entrypoint.Default {
 			sb.WriteString("  default: true\n")
@@ -141,6 +162,9 @@ func appendConfigScopesToAST(prog *Program, cfg *config.RouterConfig) {
 			Default:     entrypoint.Default,
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
+
+			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	for i := range cfg.Recipes {

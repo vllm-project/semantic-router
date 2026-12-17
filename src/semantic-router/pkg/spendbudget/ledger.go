@@ -78,12 +78,14 @@ type Status struct {
 	ResetAt time.Time
 }
 
-// Refusal is the budget a call does not fit.
+// Refusal is the budget a call does not fit. A rechecked call that fits
+// now reports the budget with the least left.
 type Refusal struct {
 	Status
 	Estimate float64
 	// InFlight is a refusal only the calls in flight cause: what the budget
-	// spent leaves room for the call, which may fit once they settle.
+	// spent leaves room for the call, which may fit once they settle, or
+	// fits now once rechecked.
 	InFlight bool
 }
 
@@ -100,6 +102,9 @@ func (r *Refusal) Error() string {
 			r.Scope, formatAmount(r.Limit), formatAmount(r.Remaining), split)
 		if r.Estimate > 0 {
 			message += ", and this call is estimated at " + formatAmount(r.Estimate)
+		}
+		if r.Remaining > 0 && r.Estimate <= r.Remaining {
+			return message + ": retry"
 		}
 		return message + ": retry once they finish"
 	}
@@ -120,6 +125,7 @@ func formatAmount(amount float64) string {
 
 type account struct {
 	spent, reserved float64
+	holds           int
 	start, end      time.Time
 	used            time.Time
 	idle            time.Duration
@@ -168,7 +174,9 @@ func (l *Ledger) Reserve(limits []Limit, estimate float64) (*Hold, *Refusal) {
 		return nil, refusal
 	}
 	for _, limit := range limits {
-		l.account(limit).reserved += estimate
+		acct := l.account(limit)
+		acct.reserved += estimate
+		acct.holds++
 	}
 	return &Hold{ledger: l, limits: limits, estimate: estimate}, nil
 }
@@ -182,11 +190,18 @@ func (l *Ledger) Check(limits []Limit) *Refusal {
 
 // Recheck refuses a call of estimate as the ledger stands now, without
 // reserving it, so a refusal made while other calls were in flight can be
-// read again once they settle.
+// read again once they settle. A call that fits now keeps InFlight, with the
+// budget that has the least left; nil means no budget covers it.
 func (l *Ledger) Recheck(limits []Limit, estimate float64) *Refusal {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.admit(limits, estimate)
+	if refusal := l.admit(limits, estimate); refusal != nil {
+		return refusal
+	}
+	if status, found := l.tightest(limits); found {
+		return &Refusal{Status: status, Estimate: estimate, InFlight: true}
+	}
+	return nil
 }
 
 // admit refuses with the budget that has least room once the calls in
@@ -219,6 +234,10 @@ func (l *Ledger) Charge(limits []Limit, amount float64) {
 func (l *Ledger) Tightest(limits []Limit) (Status, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.tightest(limits)
+}
+
+func (l *Ledger) tightest(limits []Limit) (Status, bool) {
 	var tightest Status
 	found := false
 	for _, limit := range limits {
@@ -249,6 +268,10 @@ func (h *Hold) finish(actual float64) {
 	for _, limit := range h.limits {
 		acct := l.account(limit)
 		acct.reserved = max(acct.reserved-h.estimate, 0)
+		acct.holds--
+		if acct.holds == 0 {
+			acct.reserved = 0
+		}
 		acct.spent += actual
 	}
 }
@@ -297,7 +320,7 @@ func (l *Ledger) prune(now time.Time) {
 // expired reports an account nothing holds a reservation on whose window
 // has ended, or that has been idle too long.
 func (a *account) expired(now time.Time) bool {
-	if a.reserved != 0 {
+	if a.holds != 0 {
 		return false
 	}
 	if !a.end.IsZero() {

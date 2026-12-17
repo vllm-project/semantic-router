@@ -11,7 +11,7 @@ weighted or lexicographic objective.
 | Quality | Versioned Overall, capability, or operator index | Higher is better |
 | Latency | TTFT or TPOT observed on successful responses, at the selected percentile | Lower is better |
 | Cost | Input/output pricing applied to this request's token budget | Lower is better |
-| Load | Current in-flight requests in this Router process | Lower is better |
+| Load | Current in-flight requests in this Router process, or an explicit fleet metrics adapter | Lower is better |
 
 Quality is resolved for the candidate's exact reasoning effort. A score from a
 different effort is never borrowed. Coverage is not part of the objective; when
@@ -73,6 +73,179 @@ algorithm:
 
 Weights are normalized to sum to one. If every configured weight is zero, the
 selector recovers to equal weights.
+
+### Backend fleet metrics
+
+When several Semantic Router processes or other clients share a backend fleet,
+local in-flight counts do not describe the whole load. Opt into a runtime
+metrics source on the decision:
+
+```yaml
+algorithm:
+  type: multi_factor
+  multi_factor:
+    runtime_metrics:
+      type: vllm_router
+      endpoint: http://fleet-observer:8000
+      timeout_millis: 250
+      refresh_millis: 1000
+      on_error: fail
+    weights:
+      quality: 0.4
+      latency: 0.2
+      cost: 0.2
+      load: 0.2
+```
+
+A registered Source (for example the built-in `vllm_router` adapter) reads
+fleet health once per refresh interval and shares the observation between
+concurrent decisions using the same source. It matches the exact served
+`model_id` to a candidate's model name. Set `model_ids` when SR uses aliases,
+mapping each alias to its served ID. Configure provider bindings to send each
+selected model to that same infrastructure router; the router continues to
+choose its replica and apply its native policies. No prompts are sent to the
+metrics endpoint.
+
+The load factor uses in-flight requests on healthy regular replicas divided by
+their replica count. `slo.max_inflight` uses the fleet total, including active
+requests on unhealthy regular replicas, without replica normalization.
+Between refreshes, each count also respects SR's current local in-flight count
+as a lower bound: the selector takes the maximum, not the sum, of the two
+overlapping observations. This retains immediate feedback for new local
+requests without counting the same requests twice. It is not an exact union of
+all clients' requests; the next fleet refresh updates the external observation.
+Models absent from a successful observation, or with no healthy regular
+replica, are excluded even when `on_no_candidates` permits a fallback. Those
+models also remain excluded from subsequent candidate adaptation. Prefill and
+decode workers are not independent regular replicas and are ignored; this
+adapter currently supports regular-worker pools only. `/workers` health does
+not expose circuit-breaker availability, engine queue length, KV occupancy or
+token throughput, so these must not be inferred from this observation.
+
+Quality still comes from the configured evidence index, cost from the model's
+currency-denominated input/output prices, and TTFT/TPOT from SR's successful
+response observations. The worker's `cost` field is a relative placement
+factor, not a currency price. Router-wide latency histograms are not assigned
+to individual models. The adapter never substitutes these unrelated values.
+
+`on_error: fail` is the default when transport, authentication, decoding or
+freshness checks fail. `on_error: local` explicitly permits the original SR
+signal sources during an outage. It does not restore models excluded by a
+successful health observation. A failed refresh never renews old health data;
+an observation expires `refresh_millis` after the HTTP request started.
+Selection reasoning records `runtime_metrics=external` or
+`runtime_metrics=local:unavailable`. Omit `runtime_metrics` for the original
+behavior. Timeouts and refresh intervals default to 250 ms and 1000 ms.
+
+Optional model-scoped scheduler owners provide **analysis evidence**:
+
+```yaml
+runtime_metrics:
+  type: vllm_router
+  endpoint: http://fleet-observer:8000
+  timeout_millis: 250
+  refresh_millis: 1000               # >= 2 * timeout_millis
+  # Optional per-model scheduling owners when the Source supports them:
+  scheduling_endpoints:
+    model-a: http://scheduler-a:8100
+    model-b: http://scheduler-b:8200
+```
+
+Each owner must own Program scheduling for its declared served model pool.
+Owners are not inferred from worker URLs or arbitrary rank names. A multi-model
+IGW can serve `/workers` while `/scheduling/diagnostics` returns 404; that means
+`unsupported` for this capability, not zero KV pressure. Up to 16 distinct
+owners are allowed, with a refresh interval at least twice the HTTP timeout.
+Independent endpoints are fetched concurrently with the existing credential,
+redirect and response-size limits. Optional scheduler failures do not discard
+valid worker observations.
+
+The normalized snapshot retains per-rank KV usage, token capacity/estimated
+headroom and accounting source, backend and router queues, acting/reasoning
+states, cache reuse/context-growth windows, timing/throughput windows, and
+existing Program forecasts. Backend observation age/freshness, window support
+and completeness, and forecast support/maturity remain attached. Missing
+measurements stay absent. DP rank capacities are not summed as replicas;
+window means are not TTFT/TPOT percentiles; existing Programs' forecasts are
+not forecasts for a new request. Program/session/request identities are omitted
+from these analysis projections.
+
+Capacity evidence feeds **Validity → Admit → Rank**, not the weighted score.
+`weights.kv_pressure`, `headroom`, `queue`, and `cache_affinity` remain accepted
+for config compatibility and are ignored by scoring.
+
+1. **Validity** keeps only models with healthy regular replicas in the fleet
+   snapshot.
+2. **Admit** removes pools that are infeasible for large requests
+   (`InputTokens + ExpectedOutputTokens >= 512`) when fresh KV is near-full
+   (`>= 0.75`), headroom is below demand, or the queue is a decision-grade
+   hotspot. When KV/headroom evidence is missing, Admit returns Unknown and
+   keeps the candidate unless its queue is hot. Short requests skip the
+   KV/headroom gates, but `QueueHot` can still exclude a pool.
+3. **Rank** compares Admit survivors with `weighted`, `lexicographic`, or
+   `utility` (and optional candidate `estimates`).
+
+Program forecasts, rolling latency means and per-Program state stay
+**analysis-only**: they describe existing Programs, not the new request.
+`bench/runtime_metrics` can still collect them for controlled experiments.
+Collecting a field does not establish a performance improvement.
+
+The selector depends on the `runtimemetrics.Source` interface and its normalized
+`Model` and `Pressure`. Backend JSON decoding, authentication, freshness and
+caching live in the adapter package (`runtimemetrics/vllmrouter`), which
+registers itself under `runtime_metrics.type`. Metrics describe an observation,
+not a reservation: concurrent selectors can make the same choice, and replica
+admission remains the backend router's responsibility.
+
+### Compose Admit with estimates / utility
+
+`runtime_metrics` and `estimates` compose on the same `multi_factor` decision:
+Admit filters first; `estimates.apply` + `objective.strategy: utility` then
+ranks the survivors. Candidate estimates are answered by the decision-model
+deployment (`estimates.deployment`, defaulting to the router decision model).
+
+```yaml
+multi_factor:
+  runtime_metrics:
+    type: vllm_router
+    endpoint: http://fleet-observer:8000
+    timeout_millis: 500
+    refresh_millis: 1500
+    on_error: fail
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
+
+Use this optional compose when fleet pressure matters and you still want
+decision-model estimates on Admit survivors. The fragment default remains
+`weighted` in
+[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml).
+Short prompts (`TokensNeeded < 512`) skip KV/headroom Admit checks; `QueueHot`
+can still exclude a pressurized pool.
+
+### Utility only (decision-model estimates)
+
+Omit `runtime_metrics` when you want the decision model to rank quality vs
+cost without Admit. `estimates.apply` still calls the decision-model
+deployment for `success_probability` / `estimated_cost`; latency and load stay
+on live signals.
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    # deployment defaults to the decision model
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
 
 ### Accuracy-first
 
@@ -181,7 +354,7 @@ for operator-defined evidence.
 | Cost part | Source |
 | --- | --- |
 | Input | The request's pre-routing token estimate |
-| Output | `max_output_tokens`, when the caller supplies it |
+| Output | The output limit the backend receives: the caller's `max_tokens` or `max_completion_tokens` after the decision's `request_params`, when there is one |
 | Neither known | The configured per-million-token rates |
 
 The same request mix feeds the cost factor, `max_cost_per_1m` and the
@@ -221,11 +394,130 @@ candidate that served the session's earlier turns:
   reuse, and never outweighs a clear quality, cost or SLO difference.
 - **Lexicographic order holds.** The bonus applies only within the final band.
 
+## Candidate estimates
+
+`estimates` asks the decision model, for each candidate within the SLO
+ceilings, how likely it is to answer the request and how long its answer will
+be. It follows [CONCUR strategy routing](../../../proposals/concur-strategy-routing).
+
+- **`observe`**: the estimates are recorded, and the selection, its scores and
+  its objective stages are unchanged.
+- **`apply`** (experimental): the objective chooses with them. The Router logs
+  a warning at load, since the estimates are the decision model's own,
+  uncalibrated answers.
+
+```yaml
+multi_factor:
+  estimates:
+    mode: observe
+    # deployment: estimator   # defaults to the decision model
+    # timeout_ms: 1000
+```
+
+The model answers two zero-shot presets about each candidate:
+
+| Preset | Type | Recorded as |
+| --- | --- | --- |
+| `candidate_success` | Yes/no | `success_probability`, the probability of yes |
+| `output_length` | Choice of four bands | `expected_output_tokens`, and each band's probability in `output_length_probabilities` |
+
+- **Exact candidates.** Each candidate is its own state, described by its
+  model, description, adapter and reasoning setting, so two reasoning efforts
+  of one model are estimated separately. All states go in one call.
+- **Expected output tokens.** The bands stand for 128, 640, 2,560 and 8,192
+  tokens. Each is capped at the candidate's output capacity (the output limit
+  the backend receives, the provider-rendered budget or the model's
+  `max_output_tokens`, whichever is lowest), then weighted by its probability.
+  The output limit is the caller's `max_tokens` or `max_completion_tokens`
+  after the decision's `request_params`, so a `max_tokens_limit` caps it, in
+  live selection and in Preview alike. That capacity is recorded as
+  `output_capacity`, so an offline evaluation can recompute the expected
+  tokens and cost for other band representatives.
+- **Estimated cost.** The request's input tokens and the expected output tokens
+  at the model's configured rates. A model without rates has no estimated cost.
+- **Not calibrated.** `success_probability` is the model's own answer, and
+  `calibrated` stays `false`.
+
+`timeout_ms` bounds the whole call, so a decision with estimates waits up to
+that long. In `observe` mode they are asked once the selection is made, so
+they cannot change the load and latency signals the selection reads. In
+`apply` mode they are asked first, and the objective reads those signals once
+the answers arrive. A candidate whose answer is late is recorded as
+`deadline_exceeded`, and one the model could not answer as `unavailable` with
+its reason. Neither fails the request.
+
+The estimates are saved under `route_diagnostics.selection_trace.estimates`
+and returned by Preview, beside the stages of a lexicographic objective. A
+weighted or utility objective records a trace that holds only the estimates.
+The deployment that answers them must answer yes/no and choice questions.
+
+### Choosing with the estimates
+
+In `apply` mode the estimates replace two of the values the objective
+compares, and nothing else:
+
+| Factor | Without estimates | With estimates applied |
+| --- | --- | --- |
+| Quality | Catalog index score | `success_probability` |
+| Cost | Configured rates on the cost forecast | `estimated_cost` |
+| Latency, load | Live signals | Live signals |
+
+- **Eligibility is unchanged**, apart from the estimated cost ceiling below.
+  The SLO ceilings, the quality floor (`quality.min_score`) and
+  `quality.on_missing: exclude` still decide which candidates take part, on
+  the catalog index.
+- **The objectives keep their meaning.** `weighted` normalizes the estimated
+  values over the pool, and `lexicographic` compares them in priority order.
+- **Two settings read only the estimates**, and are refused at load without
+  `estimates`:
+  - `objective.strategy: utility` with `objective.value_per_success`;
+  - `slo.max_estimated_cost`.
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01   # value of one correct answer, pricing currency
+  slo:
+    max_estimated_cost: 0.002
+  estimates:
+    mode: apply
+```
+
+**Utility** chooses the candidate with the highest
+`value_per_success * success_probability - estimated_cost`, CONCUR's rule for
+trading accuracy against cost. It compares raw values, so a candidate's
+utility does not depend on which other candidates are in the pool. Without
+applied estimates, a utility objective compares with `weights`, as
+`weighted` does. Cache affinity does not apply to it.
+
+**The estimated cost ceiling** removes candidates whose `estimated_cost`
+exceeds it before the objective runs. With a lexicographic objective whose
+first priority is quality, that chooses the most likely candidate within the
+budget. When no candidate fits, `on_no_candidates` applies: `cheapest` picks
+the candidate with the lowest estimated cost, which can still exceed the
+ceiling, so a decision that must never exceed it sets `fail`.
+
+**Fallback.** Estimated and catalog values are never mixed in one pool. When
+any candidate within the SLO ceilings lacks an available estimate, or, for
+utility or the ceiling, an estimated cost (a model without rates), the
+decision selects exactly as it would without estimates. The ceiling then does
+not apply; `max_cost_per_1m` still does.
+
+The trace records the base choice (`base_choice`), the choice with the
+estimates (`estimate_choice`), whether they were applied (`applied`) and, if
+not, why (`fallback_reason`: `estimate_unavailable` or
+`estimated_cost_unavailable`). In `observe` mode `estimate_choice` is the
+candidate the objective would have chosen, from the same live signals as the
+selection, so the two modes can be compared before switching. Router Learning
+and session policy may still choose among the eligible candidates afterwards.
+
 ## Parameters
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `objective.strategy` | `weighted` | `weighted` or `lexicographic` |
+| `objective.strategy` | `weighted` | `weighted`, `lexicographic`, or `utility` (needs `estimates`) |
+| `objective.value_per_success` | — | Utility only: value of one correct answer, in the pricing currency |
 | `objective.priorities[].factor` | — | `quality`, `latency`, `cost`, or `load` |
 | `objective.priorities[].tolerance` | `0` | Relative band from the best value, from 0 to 1 |
 | `quality.index` | Catalog default | Versioned quality index |
@@ -236,6 +528,10 @@ candidate that served the session's earlier turns:
 | `latency_percentile` | `95` | Observed latency percentile, from 1 to 100 |
 | `latency_metric` | TPOT, then TTFT | Compare `ttft` or `tpot` consistently across candidates |
 | `on_no_candidates` | `cheapest` | `cheapest`, `first`, or `fail` |
+| `slo.max_estimated_cost` | Off | Ceiling on the estimated request cost, when the estimates are applied |
+| `estimates.mode` | Off | `observe` records candidate estimates; `apply` (experimental) chooses with them |
+| `estimates.deployment` | Decision model | Deployment that answers the estimates |
+| `estimates.timeout_ms` | `1000`, or a `systemone` deployment's own | Bound on the estimate call, up to `60000` |
 
 Latency and load observations are local to each Router process. Replicas may
 therefore make different choices. Use shared telemetry or an infrastructure

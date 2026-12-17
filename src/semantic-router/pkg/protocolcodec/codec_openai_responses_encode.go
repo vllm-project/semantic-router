@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
 func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
@@ -84,6 +86,12 @@ func validateResponsesEncodableRequest(request llmprotocol.Request) error {
 			nil,
 		)
 	}
+	for _, tool := range request.Tools {
+		if tool.Kind == llmprotocol.ToolKindServer && tool.ServerToolFormat() != llmprotocol.OpenAIResponsesV1 {
+			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool",
+				"a server tool written for another API cannot reach a Responses backend", nil)
+		}
+	}
 	return nil
 }
 
@@ -92,11 +100,19 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 		Model: request.Model, Stream: request.Stream, Metadata: request.Metadata,
 		Store: request.Store, AutoStore: request.AutoStore, PreviousResponseID: request.PreviousResponseID,
 		Truncation: request.Truncation, User: request.EndUserID, PromptCacheKey: request.PromptCacheKey,
-		ParallelToolCalls: request.ParallelToolCalls, Temperature: request.Sampling.Temperature,
+		PromptCacheRetention: encodePromptCacheRetention(request.PromptCacheRetention),
+		ParallelToolCalls:    request.ParallelToolCalls, Temperature: request.Sampling.Temperature,
 		TopP: request.Sampling.TopP, MaxOutputTokens: request.Sampling.MaxOutputTokens,
 	}
+	var include []string
 	if request.IncludeEncryptedReasoning {
-		wire.Include = json.RawMessage(`["reasoning.encrypted_content"]`)
+		include = append(include, responsesIncludeEncryptedReasoning)
+	}
+	if request.IncludeWebSearchSources {
+		include = append(include, responsesIncludeSearchSources)
+	}
+	if len(include) > 0 {
+		wire.Include, _ = json.Marshal(include)
 	}
 	if request.Stream && request.StreamOptions.IncludeObfuscation != nil {
 		wire.StreamOptions = &responsesStreamOptionsWire{IncludeObfuscation: request.StreamOptions.IncludeObfuscation}
@@ -114,8 +130,9 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 	if err != nil {
 		return responsesRequestWire{}, err
 	}
+	restoreResponsesHistoryNamespaces(request, items)
 	wire.Input, _ = json.Marshal(items)
-	wire.Tools = encodeResponsesTools(request.Tools, request.ImageGeneration)
+	wire.Tools = encodeResponsesTools(request)
 	wire.ToolChoice = encodeResponsesToolChoice(request.ToolChoice)
 	wire.Text = encodeResponsesOutputFormat(request.OutputFormat, request.TextVerbosity)
 	return wire, nil
@@ -162,22 +179,12 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 	return items, nil
 }
 
-func encodeResponsesTools(input []llmprotocol.Tool, imageGeneration *llmprotocol.ImageGenerationOptions) json.RawMessage {
-	if len(input) == 0 && imageGeneration == nil {
+func encodeResponsesTools(request llmprotocol.Request) json.RawMessage {
+	imageGeneration := request.ImageGeneration
+	if len(request.Tools) == 0 && imageGeneration == nil {
 		return nil
 	}
-	tools := make([]responsesToolWire, 0, len(input)+1)
-	for _, tool := range input {
-		if tool.Kind == llmprotocol.ToolKindCustom {
-			encoded := responsesToolWire{Type: "custom", Name: tool.Name, Description: tool.Description}
-			if tool.CustomFormat != nil {
-				encoded.Format = &responsesCustomToolFormat{Type: "grammar", Syntax: tool.CustomFormat.Syntax, Definition: tool.CustomFormat.Definition}
-			}
-			tools = append(tools, encoded)
-			continue
-		}
-		tools = append(tools, responsesToolWire{Type: "function", Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema, Strict: tool.Strict})
-	}
+	tools := encodeResponsesToolList(request)
 	if imageGeneration != nil {
 		tool := responsesToolWire{
 			Type: "image_generation", Model: imageGeneration.Model,
@@ -198,6 +205,17 @@ func encodeResponsesTools(input []llmprotocol.Tool, imageGeneration *llmprotocol
 	}
 	encoded, _ := json.Marshal(tools)
 	return encoded
+}
+
+func encodeResponsesTool(tool llmprotocol.Tool) responsesToolWire {
+	if tool.Kind == llmprotocol.ToolKindCustom {
+		encoded := responsesToolWire{Type: "custom", Name: tool.Name, Description: tool.Description}
+		if tool.CustomFormat != nil {
+			encoded.Format = &responsesCustomToolFormat{Type: "grammar", Syntax: tool.CustomFormat.Syntax, Definition: tool.CustomFormat.Definition}
+		}
+		return encoded
+	}
+	return responsesToolWire{Type: "function", Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema, Strict: tool.Strict}
 }
 
 func encodeResponsesOutputFormat(output llmprotocol.OutputFormat, verbosity string) *responsesTextWire {
@@ -282,6 +300,16 @@ func (state *responsesMessageEncodingState) appendContent(content llmprotocol.Co
 			return err
 		}
 		return state.appendGeneratedImage(content.GeneratedImage)
+	case llmprotocol.ContentServerTool:
+		if err := state.flushPending(); err != nil {
+			return err
+		}
+		if content.ServerToolFormat() != llmprotocol.OpenAIResponsesV1 {
+			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool_content",
+				"a server tool block written for another API cannot be sent as a Responses item", nil)
+		}
+		state.items = append(state.items, responsesItemWire{raw: content.Raw})
+		return nil
 	default:
 		if err := state.flushReasoning(); err != nil {
 			return err
@@ -340,13 +368,14 @@ func (state *responsesMessageEncodingState) appendToolCall(call *llmprotocol.Too
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool_call", "tool call is invalid", nil)
 	}
 	item := responsesItemWire{
-		Type: "function_call", ID: state.itemID("function_call"),
+		Type:   "function_call",
 		CallID: call.ID, Name: call.Name, Namespace: call.Namespace, Arguments: call.Arguments,
 	}
 	if call.Kind == llmprotocol.ToolKindCustom {
 		item.Type, item.Input = "custom_tool_call", call.Arguments
 		item.Arguments = ""
 	}
+	item.ID = state.itemID(item.Type)
 	state.items = append(state.items, item)
 	return nil
 }
@@ -412,11 +441,19 @@ func (state *responsesMessageEncodingState) flushReasoning() error {
 	return nil
 }
 
+// responsesItemID is the id of the wire item at index among those one neutral
+// output item becomes, with the prefix the Responses API gives an item of
+// kind. A client sends the item back with its id, and an OpenAI backend
+// refuses an id whose prefix is not its type's, as one from a Chat backend's
+// answer would be. The neutral item's own id names its first wire item only
+// when it has that prefix, as an OpenAI backend's ids do.
 func responsesItemID(messageID string, index int, kind string) string {
-	if index == 0 && messageID != "" {
+	prefix := responseapi.OutputItemIDPrefix(kind)
+	if index == 0 && strings.HasPrefix(messageID, prefix) {
 		return messageID
 	}
-	return llmprotocol.StableID("responses-item", messageID, fmt.Sprint(index), kind)
+	derived := llmprotocol.StableID("responses-item", messageID, fmt.Sprint(index), kind)
+	return prefix + strings.TrimPrefix(derived, responseapi.ItemIDPrefix)
 }
 
 func (state *responsesMessageEncodingState) itemID(kind string) string {
@@ -467,6 +504,9 @@ func encodeResponsesContent(contents []llmprotocol.Content, direction string) (j
 	for _, content := range contents {
 		switch content.Kind {
 		case llmprotocol.ContentText:
+			if len(content.Raw) > 0 {
+				return nil, errForeignCitations
+			}
 			part := responsesContentWire{Type: direction + "_text", Text: content.Text}
 			if direction == "output" {
 				part.Annotations = responsesAnnotations(content.Citations)

@@ -162,6 +162,7 @@ class DomainRegistryTests(unittest.TestCase):
             "src/semantic-router/pkg/catalog/catalog.go",
             "src/semantic-router/pkg/config/canonical.go",
             "src/semantic-router/pkg/configschema/router-config-v0.5.schema.json",
+            "src/semantic-router/pkg/routerreplay/store/store.go",
             "dashboard/frontend/src/generated/routerConfigContract.ts",
             "dashboard/frontend/scripts/generate-decision-runtime-catalog.py",
             "dashboard/frontend/src/pages/decisionRuntimeCatalog.generated.json",
