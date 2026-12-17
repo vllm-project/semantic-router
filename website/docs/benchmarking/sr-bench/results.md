@@ -255,8 +255,9 @@ Weighted cohorts have no binary correctness, accuracy, Wilson interval or
 published sr-bench score. Mixed runs retain each binary benchmark's existing
 metrics and each weighted benchmark's separate report; they have no combined
 macro accuracy. Call counts, costs and completion counts still cover all tasks.
-Read the report JSON for weighted metrics; this slice does not add Dashboard
-charts for them.
+The Dashboard shows the normalized weighted score for a fully graded cohort
+and marks binary accuracy as unavailable. An incomplete weighted cohort has
+no score, not a score of zero. The report JSON also includes the domain breakdown.
 
 Binary-only compare, replay, regrade and training export reject weighted or mixed
 runs. The first DRACO slice covers final-answer execution and reporting, not
