@@ -484,9 +484,11 @@ class Decision3Family(ModelFamily):
             dtype=(
                 "Q8_0/fp32-readout"
                 if spec.backbone.model_type == "qwen3_5_text_gguf"
-                else "fp32"
-                if held == "float32"
-                else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                else (
+                    "fp32"
+                    if held == "float32"
+                    else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                )
             ),
             modalities=modalities,
         )

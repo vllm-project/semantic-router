@@ -80,21 +80,24 @@ def verify(
     parameters = manifest["parameters"]
     loaded = parameters["text"] + text["vocab_size"] * hidden + parameters["readout"]
     identity = sha256_json(files)
-    return pkg.Decision3Package(
-        root=root,
-        manifest={
-            "model_name": WEIGHT[:-5],
-            "licence": manifest["licence"],
-            "parameters": {"loaded": loaded},
-            "files_sha256": files,
-        },
-        decision_config=decision,
-        config=config,
-        weights=(WEIGHT,),
-        text_prefix="",
-        vision_prefix=None,
-        processor_config=None,
-        video_config=None,
-        model_sha256=identity,
-        max_input_tokens=1024,
-    ), identity
+    return (
+        pkg.Decision3Package(
+            root=root,
+            manifest={
+                "model_name": WEIGHT[:-5],
+                "licence": manifest["licence"],
+                "parameters": {"loaded": loaded},
+                "files_sha256": files,
+            },
+            decision_config=decision,
+            config=config,
+            weights=(WEIGHT,),
+            text_prefix="",
+            vision_prefix=None,
+            processor_config=None,
+            video_config=None,
+            model_sha256=identity,
+            max_input_tokens=1024,
+        ),
+        identity,
+    )
