@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import copy
 import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from typing_extensions import TypeIs
 
     from ....accel.kernels import KernelSet
+    from .branch_cache import PackedAttention
     from .qwen3_5 import GatedDeltaNet
 
 CAUSAL = "causal"
@@ -159,6 +160,10 @@ class Branches:
             dtype=torch.long,
         ).to(device)
         self._gaps: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        # When a list, each layer appends every state's cache entry: (keys, values) or (conv tail, recurrent).
+        self.capture: list[list[tuple[torch.Tensor, torch.Tensor]]] | None = None
+        # When set, the packed row holds only the blocks: each layer takes every state's cached entry from it.
+        self.past: Iterator[list[tuple[torch.Tensor, torch.Tensor]]] | None = None
 
     def _gap_index(self, window: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Indices into ``[zero row, packed rows]`` laying out every segment after ``window - 1`` lead rows.
@@ -573,6 +578,7 @@ class StaticBranches:
         self.leads = views["leads"].view(-1, shape.window - 1)
         self.host = host
         self.readout: torch.Tensor | None = None
+        self.packed_attention: PackedAttention | None = None
         self.cu_states_host = host["cu_states"] if host else None
         self.cu_blocks_host = host["cu_blocks"] if host else None
         self.cu_keys_host = host["cu_keys"] if host else None
@@ -714,6 +720,24 @@ def branch_attention(
     q, k, v = (x[0].transpose(0, 1).to(dtype).contiguous() for x in (query, key, value))
     b = branches
     split = b.attention_split
+    cached = b.packed_attention if is_static(b) else None
+    if not is_static(b) and b.past is not None:
+        # The row holds only the blocks; the states' keys and values come from the cache.
+        entries = next(b.past)
+        k = torch.cat([*(e[0][0].transpose(0, 1).to(dtype) for e in entries), k])
+        v = torch.cat([*(e[1][0].transpose(0, 1).to(dtype) for e in entries), v])
+        out = _attend(
+            q, k[b.block_keys], v[b.block_keys],
+            (b.cu_blocks, b.cu_blocks_host, b.max_block),
+            (b.cu_keys, b.cu_keys_host, b.max_keys),
+            causal=not b.block_bidirectional, scale=scaling, groups=groups,
+        )  # fmt: skip
+        return out[None]
+    if not is_static(b) and b.capture is not None:
+        b.capture.append([
+            (key[:, :, start:end].clone(), value[:, :, start:end].clone())
+            for start, end in _segments(b.cu_states_host)
+        ])  # fmt: skip
     outputs = []
     if split:
         states = (b.cu_states, b.cu_states_host, b.max_state)
@@ -721,12 +745,20 @@ def branch_attention(
             q[:split], k[:split], v[:split], states, states,
             causal=not b.state_bidirectional, scale=scaling, groups=groups,
         ))  # fmt: skip
-    outputs.append(_attend(
+    blocks = (b.cu_blocks, b.cu_blocks_host, b.max_block)
+    if cached is not None and cached.cu_q is not None:
+        # A merged layout starts with its state segments. On a hit they
+        # have zero queries, with the original K/V and max lengths intact.
+        assert not split
+        q = q[cached.rows :]
+        blocks = (cached.cu_q, None, b.max_block)
+    out = _attend(
         q[split:], k[b.block_keys], v[b.block_keys],
-        (b.cu_blocks, b.cu_blocks_host, b.max_block),
+        blocks,
         (b.cu_keys, b.cu_keys_host, b.max_keys),
         causal=not b.block_bidirectional, scale=scaling, groups=groups,
-    ))  # fmt: skip
+    )  # fmt: skip
+    outputs.append(cached.combine(out) if cached is not None else out)
     return (torch.cat(outputs) if len(outputs) > 1 else outputs[0])[None]
 
 
@@ -738,6 +770,8 @@ def branch_rule(
     v: torch.Tensor,
     g: torch.Tensor,
     beta: torch.Tensor,
+    finals_out: list[torch.Tensor] | None = None,
+    past_finals: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """The chunked gated delta rule over packed branches (``[1, T, ...]`` inputs).
 
@@ -766,9 +800,31 @@ def branch_rule(
             initial_state=initial, output_final_state=final, use_qk_l2norm_in_kernel=True, **extra,
         )  # fmt: skip
 
+    if past_finals is not None:
+        # Blocks-only row: every block continues from its state's cached recurrent state.
+        if varlen(rule):
+            out, _ = run(
+                0,
+                b.total - split,
+                past_finals[b.owner].contiguous(),
+                False,
+                b.rule_blocks,
+            )
+            return out
+        return torch.cat(
+            [
+                run(start, end, past_finals[owner : owner + 1], False)[0]
+                for owner, (start, end) in zip(
+                    b.owners, _segments(b.cu_blocks_host), strict=True
+                )
+            ],
+            dim=1,
+        )
     if varlen(rule):
         out_states, finals = run(0, split, None, True, b.rule_states)
         assert finals is not None
+        if finals_out is not None:
+            finals_out.extend(finals[i : i + 1].clone() for i in range(len(b.states)))
         out_blocks, _ = run(
             split, b.total, finals[b.owner].contiguous(), False, b.rule_blocks
         )
@@ -780,6 +836,8 @@ def branch_rule(
         assert final is not None
         outputs.append(out)
         snapshots.append(final)
+    if finals_out is not None:
+        finals_out.extend(snapshots)
     for owner, (start, end) in zip(b.owners, _segments(b.cu_blocks_host), strict=True):
         out, _ = run(split + start, split + end, snapshots[owner], False)
         outputs.append(out)
@@ -841,6 +899,47 @@ def _static_rule(
     return torch.cat(outputs, dim=1)
 
 
+def state_tails(
+    branches: Branches, mixed: torch.Tensor, window: int
+) -> list[torch.Tensor]:
+    """Each state's last ``window`` pre-convolution frames ``[1, C, window]``, zeros in front if shorter."""
+    tails = []
+    for start, end in _segments(branches.cu_states_host):
+        tail = mixed[:, max(start, end - window) : end].transpose(1, 2)
+        tails.append(F.pad(tail, (window - tail.shape[-1], 0)).contiguous())
+    return tails
+
+
+def blocks_gapped(
+    branches: Branches,
+    entries: list[tuple[torch.Tensor, torch.Tensor]],
+    tensors: Sequence[torch.Tensor],
+    window: int,
+) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """A blocks-only row laid out with ``window - 1`` lead rows per block: the first tensor's
+    (the pre-convolution input) are its state's cached tail, the others' zeros. Returns the
+    gapped tensors and where the block rows sit in them."""
+    pieces: list[list[torch.Tensor]] = [[] for _ in tensors]
+    real: list[int] = []
+    offset = 0
+    lead = window - 1
+    for owner, start, count in zip(
+        branches.owners, branches.cu_blocks_host, branches.blocks, strict=False
+    ):
+        for n, x in enumerate(tensors):
+            if n == 0:
+                pieces[n].append(
+                    entries[owner][0][:, :, 1:].transpose(1, 2).to(x.dtype)
+                )
+            else:
+                pieces[n].append(x.new_zeros((1, lead, *x.shape[2:])))
+            pieces[n].append(x[:, start : start + count])
+        real += range(offset + lead, offset + lead + count)
+        offset += lead + count
+    index = torch.tensor(real, device=tensors[0].device)
+    return [torch.cat(p, dim=1) for p in pieces], index
+
+
 def branch_gated_delta(
     m: GatedDeltaNet,
     hidden_states: torch.Tensor,
@@ -858,13 +957,30 @@ def branch_gated_delta(
     z = m.in_proj_z(hidden_states).reshape(1, length, -1, m.head_v_dim)
     b = m.in_proj_b(hidden_states)
     a = m.in_proj_a(hidden_states)
-    convolved = kernels("causal_conv1d")(
-        branches.gapped(mixed, window).transpose(1, 2),
-        m.conv1d.weight.squeeze(1),
-        m.conv1d.bias,
-        activation=m.activation,
-    )
-    mixed = branches.ungapped(convolved.transpose(1, 2), window)
+    capture = None
+    tails: list[torch.Tensor] = []
+    if not is_static(branches) and branches.capture is not None:
+        capture = branches.capture
+        tails = state_tails(branches, mixed, window)
+    entries = None
+    if not is_static(branches) and branches.past is not None:
+        entries = next(branches.past)
+        (gapped,), real = blocks_gapped(branches, entries, [mixed], window)
+        convolved = kernels("causal_conv1d")(
+            gapped.transpose(1, 2),
+            m.conv1d.weight.squeeze(1),
+            m.conv1d.bias,
+            activation=m.activation,
+        )
+        mixed = convolved.transpose(1, 2)[:, real]
+    else:
+        convolved = kernels("causal_conv1d")(
+            branches.gapped(mixed, window).transpose(1, 2),
+            m.conv1d.weight.squeeze(1),
+            m.conv1d.bias,
+            activation=m.activation,
+        )
+        mixed = branches.ungapped(convolved.transpose(1, 2), window)
     query, key, value = torch.split(mixed, [m.key_dim, m.key_dim, m.value_dim], dim=-1)
     query = query.reshape(1, length, -1, m.head_k_dim)
     key = key.reshape(1, length, -1, m.head_k_dim)
@@ -874,6 +990,7 @@ def branch_gated_delta(
     if m.num_v_heads // m.num_k_heads > 1:
         query = query.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
         key = key.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
+    finals_out: list[torch.Tensor] | None = [] if capture is not None else None
     core = branch_rule(
         delta_kernel(kernels, branches),
         branches,
@@ -882,7 +999,11 @@ def branch_gated_delta(
         value.contiguous(),
         g,
         beta,
+        finals_out,
+        torch.cat([e[1] for e in entries]) if entries is not None else None,
     )
+    if capture is not None and finals_out is not None:
+        capture.append(list(zip(tails, finals_out, strict=True)))
     core = m.norm(core.reshape(-1, m.head_v_dim), z.reshape(-1, m.head_v_dim))
     out: torch.Tensor = m.out_proj(core.reshape(1, length, -1))
     return out
