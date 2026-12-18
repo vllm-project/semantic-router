@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import replace
 from shutil import copytree
 from types import SimpleNamespace
@@ -9,7 +10,9 @@ from vllm_srun.errors import PackageError
 from vllm_srun.families.decision3 import gguf
 from vllm_srun.families.decision3.family import Decision3Family
 from vllm_srun.plugins.base import PackageRef, RegistryOptions
+from vllm_srun.plugins.decisions import compare_answers
 from vllm_srun.registry.artifacts import sha256_file
+from vllm_srun.supervision.readiness import golden_check
 
 
 @pytest.fixture
@@ -132,3 +135,32 @@ def test_gguf_readout_uses_output_type_and_code_order(tmp_path, monkeypatch):
 def test_gguf_readout_checks_code_ids(tmp_path, bad):
     with pytest.raises(PackageError, match="token IDs"):
         gguf.readout(tmp_path, [bad, *range(1, 255)], 256, 2)
+
+
+@pytest.mark.parametrize(
+    "device,key", [("cpu", "cpu:arm64:default:bf16_emulated"), ("mps", "mps:arm64")]
+)
+def test_gguf_golden_by_identity_and_device(package, device, key):
+    family, ref = package
+    verified = family.verify(ref)
+    identity = "69f7253982db0eeb59b142b115254f0cc9ead57c3e57b5edbd4555365c1ada3f"
+    requests = family.golden(replace(verified, model_sha256=identity))
+    values = deepcopy(requests[0]["expected"][key])
+
+    def check(reference):
+        return golden_check(
+            lambda surface, body: values,
+            lambda surface, answers, expected, tolerance: compare_answers(
+                answers, expected, tolerance
+            ),
+            requests,
+            device,
+            reference,
+        ).status
+
+    assert check(key) == "matched"
+    assert check("unknown") == "unverified"
+    assert not gguf.golden(identity, "d3-nano-BF16.gguf")
+    assert not gguf.golden("unknown", gguf.WEIGHT)
+    values["reasoning"]["noul"] = 0.9
+    assert check(key) == "failed"
