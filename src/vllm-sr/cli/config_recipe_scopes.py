@@ -22,11 +22,14 @@ def _keep_default_entrypoint(data: dict[str, Any], recipe: str) -> None:
     if any(isinstance(entry, dict) and entry.get("default") for entry in entrypoints):
         return
     for entry in entrypoints:
-        if (
-            isinstance(entry, dict)
-            and entry.get("recipe") == recipe
-            and entry.get("api") in (None, "chat")
-        ):
+        if not isinstance(entry, dict) or entry.get("api") not in (None, "chat"):
+            continue
+        target_names = (
+            [t.get("recipe") for t in entry.get("targets") or [] if isinstance(t, dict)]
+            if entry.get("targets")
+            else [entry.get("recipe")]
+        )
+        if recipe in target_names:
             entry["default"] = True
             return
     entrypoints.insert(

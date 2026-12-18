@@ -22,6 +22,8 @@ import (
 
 const (
 	rsiRunTimeout        = 120 * time.Second
+	rsiCanaryRunTimeout  = 35 * time.Minute
+	rsiCancelGracePeriod = 10 * time.Second
 	rsiDefaultLoopEvery  = 300
 	rsiMaxLedgerEntries  = 50
 	rsiMaxOutputBytes    = 8192
@@ -158,6 +160,8 @@ type RSIHandler struct {
 	mu         sync.Mutex
 	loopCmd    *exec.Cmd
 	loopCancel context.CancelFunc
+	runSeq     uint64
+	runDone    chan struct{}
 	loopState  RSILoopState
 }
 
@@ -207,9 +211,7 @@ func detectRecipeLabDir() string {
 
 // Close stops any managed background rsi live process cleanly.
 func (h *RSIHandler) Close() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.stopLoopLocked()
+	return h.stopLoop()
 }
 
 func (h *RSIHandler) intentPath() string {
@@ -282,8 +284,42 @@ func (h *RSIHandler) RunOnceHandler(w http.ResponseWriter, r *http.Request) {
 		writeRSIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), rsiRunTimeout)
-	defer cancel()
+	intent, _ := h.readIntentYAML()
+	timeout := rsiRunTimeout
+	if intent.LiveCanary && (intent.AutonomyMode == "canary" || intent.AutonomyMode == "auto") {
+		timeout = rsiCanaryRunTimeout
+	}
+
+	h.mu.Lock()
+	if h.loopState.Running {
+		h.mu.Unlock()
+		writeRSIError(w, http.StatusConflict, "rsi run or loop is already running")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	h.runSeq++
+	seq := h.runSeq
+	done := make(chan struct{})
+	h.runDone = done
+	h.loopCancel = cancel
+	h.loopState.Running = true
+	h.loopState.PID = 0
+	h.loopState.StartedAt = time.Now().UTC().Format(time.RFC3339)
+	h.mu.Unlock()
+
+	defer func() {
+		cancel()
+		h.mu.Lock()
+		if h.runSeq == seq {
+			h.loopState.Running = false
+			h.loopState.PID = 0
+			h.loopCancel = nil
+			h.runDone = nil
+		}
+		h.mu.Unlock()
+		close(done)
+	}()
+
 	args := []string{
 		"-m", "recipe_lab.rsi.cli",
 		"autotune",
@@ -294,11 +330,13 @@ func (h *RSIHandler) RunOnceHandler(w http.ResponseWriter, r *http.Request) {
 	out, err := h.execCLI(ctx, args)
 	trimmed := trimTail(string(out), rsiMaxOutputBytes)
 	h.mu.Lock()
-	h.loopState.LastOutput = trimmed
-	if err != nil {
-		h.loopState.LastError = err.Error()
-	} else {
-		h.loopState.LastError = ""
+	if h.runSeq == seq {
+		h.loopState.LastOutput = trimmed
+		if err != nil {
+			h.loopState.LastError = err.Error()
+		} else {
+			h.loopState.LastError = ""
+		}
 	}
 	h.mu.Unlock()
 
@@ -365,6 +403,7 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 	// #nosec G204 -- PythonBin is configured at Dashboard startup and CLI module/flags are fixed.
 	cmd := exec.CommandContext(ctx, h.opts.PythonBin, args...) //nolint:gosec
 	cmd.Env = h.buildEnv()
+	configureGracefulCmd(cmd)
 	var buf cappedBuffer
 	buf.limit = rsiMaxOutputBytes
 	cmd.Stdout = &buf
@@ -376,6 +415,10 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 		writeRSIError(w, http.StatusInternalServerError, fmt.Sprintf("failed to start rsi live loop: %v", err))
 		return
 	}
+	h.runSeq++
+	seq := h.runSeq
+	done := make(chan struct{})
+	h.runDone = done
 	h.loopCmd = cmd
 	h.loopCancel = cancel
 	h.loopState = RSILoopState{
@@ -385,13 +428,13 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 		StartedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
 
-	go func(c *exec.Cmd, out *cappedBuffer) {
+	go func(c *exec.Cmd, out *cappedBuffer, mySeq uint64, myDone chan struct{}) {
 		waitErr := c.Wait()
 		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.loopCmd == c {
+		if h.runSeq == mySeq {
 			h.loopCmd = nil
 			h.loopCancel = nil
+			h.runDone = nil
 			h.loopState.Running = false
 			h.loopState.PID = 0
 			h.loopState.LastOutput = out.String()
@@ -399,7 +442,9 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 				h.loopState.LastError = waitErr.Error()
 			}
 		}
-	}(cmd, &buf)
+		h.mu.Unlock()
+		close(myDone)
+	}(cmd, &buf, seq, done)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -418,8 +463,8 @@ func (h *RSIHandler) StopLoopHandler(w http.ResponseWriter, r *http.Request) {
 		writeRSIError(w, http.StatusForbidden, "dashboard is in read-only mode")
 		return
 	}
+	err := h.stopLoop()
 	h.mu.Lock()
-	err := h.stopLoopLocked()
 	state := h.loopState
 	h.mu.Unlock()
 	if err != nil {
@@ -473,21 +518,30 @@ func (h *RSIHandler) RollbackHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *RSIHandler) stopLoopLocked() error {
-	if h.loopCmd == nil || h.loopCmd.Process == nil {
-		h.loopState.Running = false
-		h.loopState.PID = 0
-		return nil
+func (h *RSIHandler) stopLoop() error {
+	h.mu.Lock()
+	cancel := h.loopCancel
+	done := h.runDone
+	running := h.loopState.Running
+	if cancel != nil {
+		cancel()
 	}
-	_ = h.loopCmd.Process.Signal(syscall.SIGTERM)
-	if h.loopCancel != nil {
-		h.loopCancel()
+	h.mu.Unlock()
+
+	if running && done != nil {
+		<-done
 	}
-	h.loopCmd = nil
-	h.loopCancel = nil
-	h.loopState.Running = false
-	h.loopState.PID = 0
 	return nil
+}
+
+func configureGracefulCmd(cmd *exec.Cmd) {
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	cmd.WaitDelay = rsiCancelGracePeriod
 }
 
 func (h *RSIHandler) ensureIntentExists() error {
@@ -531,6 +585,7 @@ func (h *RSIHandler) execCLI(ctx context.Context, args []string) ([]byte, error)
 	// #nosec G204 -- PythonBin is configured at Dashboard startup and CLI module/flags are fixed.
 	cmd := exec.CommandContext(ctx, h.opts.PythonBin, args...) //nolint:gosec
 	cmd.Env = env
+	configureGracefulCmd(cmd)
 	return cmd.CombinedOutput()
 }
 

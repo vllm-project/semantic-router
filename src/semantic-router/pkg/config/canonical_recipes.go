@@ -7,12 +7,20 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 )
 
+// CanonicalEntrypointTarget binds one weighted target recipe in a canonical
+// entrypoint definition.
+type CanonicalEntrypointTarget struct {
+	Recipe string `yaml:"recipe"`
+	Weight int    `yaml:"weight"`
+}
+
 // CanonicalEntrypoint maps request-facing virtual model names to a named
-// recipe in the public v0.5 contract.
+// recipe (or weighted target recipes) in the public v0.5 contract.
 type CanonicalEntrypoint struct {
-	API        InferenceAPI `yaml:"api,omitempty" jsonschema:"enum=chat,enum=systemone"`
-	ModelNames []string     `yaml:"model_names"`
-	Recipe     string       `yaml:"recipe"`
+	API        InferenceAPI                `yaml:"api,omitempty" jsonschema:"enum=chat,enum=systemone"`
+	ModelNames []string                    `yaml:"model_names"`
+	Recipe     string                      `yaml:"recipe,omitempty"`
+	Targets    []CanonicalEntrypointTarget `yaml:"targets,omitempty"`
 	// ClientAuth stays out of the published schema until the Router enforces
 	// it on every request path; until then normalization rejects it.
 	ClientAuth *EntrypointClientAuth `yaml:"client_auth,omitempty" jsonschema:"-"`
@@ -223,6 +231,9 @@ func canonicalDefaultRecipe(canonical *CanonicalConfig) (RecipeName, error) {
 	case marked < 0:
 		return "", fmt.Errorf("entrypoints: %d recipes need exactly one entrypoint marked default: true", len(canonical.Recipes))
 	}
+	if len(canonical.Entrypoints[marked].Targets) > 0 {
+		return RecipeName(strings.TrimSpace(canonical.Entrypoints[marked].Targets[0].Recipe)), nil
+	}
 	return RecipeName(strings.TrimSpace(canonical.Entrypoints[marked].Recipe)), nil
 }
 
@@ -242,10 +253,42 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 			claimed[api] = map[string]struct{}{}
 		}
 		recipeName := RecipeName(strings.TrimSpace(entrypoint.Recipe))
-		if recipeName == "" {
+		hasRecipe := recipeName != ""
+		hasTargets := len(entrypoint.Targets) > 0
+		if hasRecipe && hasTargets {
+			return nil, fmt.Errorf("entrypoints[%d]: cannot specify both recipe and targets", index)
+		}
+		if !hasRecipe && !hasTargets {
 			return nil, fmt.Errorf("entrypoints[%d].recipe cannot be empty", index)
 		}
-		if findRecipe(recipes, recipeName) == nil {
+		var targets []EntrypointTarget
+		if hasTargets {
+			if api == SystemOneAPI {
+				return nil, fmt.Errorf("entrypoints[%d].targets: only chat entrypoints support weighted targets", index)
+			}
+			seenTargets := make(map[RecipeName]struct{}, len(entrypoint.Targets))
+			targets = make([]EntrypointTarget, 0, len(entrypoint.Targets))
+			for targetIndex, target := range entrypoint.Targets {
+				targetRecipe := RecipeName(strings.TrimSpace(target.Recipe))
+				if targetRecipe == "" {
+					return nil, fmt.Errorf("entrypoints[%d].targets[%d].recipe cannot be empty", index, targetIndex)
+				}
+				if findRecipe(recipes, targetRecipe) == nil {
+					return nil, fmt.Errorf("entrypoints[%d].targets[%d]: unknown recipe %q", index, targetIndex, targetRecipe)
+				}
+				if _, dup := seenTargets[targetRecipe]; dup {
+					return nil, fmt.Errorf("entrypoints[%d].targets[%d]: duplicate recipe %q", index, targetIndex, targetRecipe)
+				}
+				seenTargets[targetRecipe] = struct{}{}
+				if target.Weight <= 0 {
+					return nil, fmt.Errorf("entrypoints[%d].targets[%d].weight must be positive", index, targetIndex)
+				}
+				targets = append(targets, EntrypointTarget{
+					Recipe: targetRecipe,
+					Weight: target.Weight,
+				})
+			}
+		} else if findRecipe(recipes, recipeName) == nil {
 			return nil, fmt.Errorf("entrypoints[%d]: unknown recipe %q", index, recipeName)
 		}
 
@@ -274,6 +317,7 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 			API:         entrypoint.API,
 			ModelNames:  names,
 			Recipe:      recipeName,
+			Targets:     targets,
 			ClientAuth:  clientAuth,
 			Default:     entrypoint.Default,
 			ReviewModel: strings.TrimSpace(entrypoint.ReviewModel),
@@ -389,10 +433,23 @@ func canonicalEntrypointsFromRouterConfig(cfg *RouterConfig) []CanonicalEntrypoi
 	}
 	entrypoints := make([]CanonicalEntrypoint, 0, len(cfg.Entrypoints))
 	for _, entrypoint := range cfg.Entrypoints {
+		var targets []CanonicalEntrypointTarget
+		recipe := string(entrypoint.Recipe)
+		if len(entrypoint.Targets) > 0 {
+			recipe = ""
+			targets = make([]CanonicalEntrypointTarget, 0, len(entrypoint.Targets))
+			for _, target := range entrypoint.Targets {
+				targets = append(targets, CanonicalEntrypointTarget{
+					Recipe: string(target.Recipe),
+					Weight: target.Weight,
+				})
+			}
+		}
 		entrypoints = append(entrypoints, CanonicalEntrypoint{
 			API:         entrypoint.API,
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
-			Recipe:      string(entrypoint.Recipe),
+			Recipe:      recipe,
+			Targets:     targets,
 			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			Default:     entrypoint.Default,
 			ReviewModel: strings.TrimSpace(entrypoint.ReviewModel),

@@ -302,3 +302,40 @@ recipes:
 		}
 	}
 }
+
+func TestWeightedEntrypointModelsListUsesPrimaryRecipe(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - name: m
+      backend_refs: [{provider: vllm, endpoint: "10.0.0.1:8000"}]
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    default: true
+    targets:
+      - recipe: primary-recipe
+        weight: 90
+      - recipe: canary-recipe
+        weight: 10
+recipes:
+  - name: primary-recipe
+    description: Primary weighted recipe
+  - name: canary-recipe
+    description: Canary weighted recipe
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := NewOpenAIModelList(cfg, 0)
+	if len(list.Data) != 1 || list.Data[0].ID != "vllm-sr/auto" {
+		t.Fatalf("unexpected models list: %+v", list.Data)
+	}
+	m := list.Data[0]
+	if m.Description != "Primary weighted recipe" {
+		t.Fatalf("description = %q, want Primary weighted recipe", m.Description)
+	}
+	if m.Routing.Recipe != "primary-recipe" || !m.Routing.DefaultRoute || !m.Routing.Selectable {
+		t.Fatalf("unexpected routing metadata: %+v", m.Routing)
+	}
+}

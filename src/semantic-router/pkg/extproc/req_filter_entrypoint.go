@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"math/rand/v2"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -19,7 +20,15 @@ func (r *OpenAIRouter) resolveEntrypointForRequest(originalModel string, ctx *Re
 	if r == nil || r.Config == nil || ctx == nil {
 		return
 	}
-	recipe, ok := r.Config.RecipeForRoutingModel(originalModel)
+	stickyKey := ""
+	if ctx.SessionProvenance != SessionProvenanceRequestID {
+		if ctx.SessionID != "" {
+			stickyKey = ctx.SessionID
+		} else if pinned, _ := pinnedSessionID(ctx); pinned != "" {
+			stickyKey = pinned
+		}
+	}
+	recipe, ok := r.Config.ResolveEntrypointRecipe(config.ChatAPI, originalModel, stickyKey, rand.IntN)
 	if !ok {
 		ctx.Routing.SelectPassthrough()
 		return

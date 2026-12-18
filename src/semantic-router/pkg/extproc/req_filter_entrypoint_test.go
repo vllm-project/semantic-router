@@ -3,10 +3,12 @@ package extproc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/publicmodels"
 )
 
@@ -637,5 +639,141 @@ func TestModelsListingGivesCodexAnEmptyCatalogOfItsOwn(t *testing.T) {
 		if len(listed["data"]) < 3 {
 			t.Fatalf("%s: data = %s, want the OpenAI list either way", path, listed["data"])
 		}
+	}
+}
+
+func newWeightedEntrypointTestRouter(t *testing.T, baseWeight, canaryWeight int) *OpenAIRouter {
+	t.Helper()
+	yamlDoc := fmt.Sprintf(`
+version: v0.5
+recipes:
+  - name: default
+    decisions:
+      - name: default_route
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: model-a, use_reasoning: false}]
+  - name: canary
+    decisions:
+      - name: canary_route
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: model-b, use_reasoning: false}]
+entrypoints:
+  - model_names: ["vllm-sr/auto"]
+    default: true
+    allow_lossy_translation: ["tools.defer_loading"]
+    targets:
+      - recipe: default
+        weight: %d
+      - recipe: canary
+        weight: %d
+providers:
+  defaults:
+    model: model-a
+  models:
+    - name: model-a
+      backend_refs: [{endpoint: 127.0.0.1:8000, provider: vllm}]
+    - name: model-b
+      backend_refs: [{endpoint: 127.0.0.1:8001, provider: vllm}]
+`, baseWeight, canaryWeight)
+	cfg, err := config.ParseYAMLBytes([]byte(yamlDoc))
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	return &OpenAIRouter{Config: cfg}
+}
+
+func TestResolveEntrypointWeightedSticky(t *testing.T) {
+	router := newWeightedEntrypointTestRouter(t, 50, 50)
+
+	// Explicit SessionID stays pinned across turns.
+	for _, sessionID := range []string{"sess-alpha", "sess-beta", "sess-gamma"} {
+		ctx1 := &RequestContext{SessionID: sessionID, SessionProvenance: SessionProvenanceHeader}
+		router.resolveEntrypointForRequest("vllm-sr/auto", ctx1)
+		if ctx1.Routing.SelectedRecipe() == nil {
+			t.Fatalf("expected recipe for %s", sessionID)
+		}
+		first := ctx1.Routing.SelectedRecipe().Name
+		for turn := 0; turn < 10; turn++ {
+			ctxN := &RequestContext{SessionID: sessionID, SessionProvenance: SessionProvenanceHeader}
+			router.resolveEntrypointForRequest("vllm-sr/auto", ctxN)
+			if got := ctxN.Routing.SelectedRecipe().Name; got != first {
+				t.Fatalf("session %s turn %d drifted from %q to %q", sessionID, turn, first, got)
+			}
+		}
+	}
+
+	// Header-only request before populatePinnedSessionFromHeaders also pins via pinnedSessionID.
+	ctxHeader := &RequestContext{Headers: map[string]string{"x-vsr-session-id": "hdr-session-42"}}
+	router.resolveEntrypointForRequest("vllm-sr/auto", ctxHeader)
+	hdrFirst := ctxHeader.Routing.SelectedRecipe().Name
+	for turn := 0; turn < 10; turn++ {
+		ctxNext := &RequestContext{Headers: map[string]string{"x-vsr-session-id": "hdr-session-42"}}
+		router.resolveEntrypointForRequest("vllm-sr/auto", ctxNext)
+		if got := ctxNext.Routing.SelectedRecipe().Name; got != hdrFirst {
+			t.Fatalf("header-only session drifted from %q to %q", hdrFirst, got)
+		}
+	}
+
+	// Preserves allow_lossy_translation and client_auth on weighted entrypoint.
+	ingressCtx := &RequestContext{Headers: map[string]string{}}
+	router.resolveIngressEntrypoint([]byte(`{"model":"vllm-sr/auto"}`), ingressCtx)
+	if got := router.acceptedLosses(ingressCtx); len(got) != 1 || got[0] != "tools.defer_loading" {
+		t.Fatalf("acceptedLosses = %v, want [tools.defer_loading]", got)
+	}
+	authEP := config.EntrypointMapping{
+		ModelNames: []string{"vllm-sr/protected"},
+		Targets:    []config.EntrypointTarget{{Recipe: "default", Weight: 80}, {Recipe: "canary", Weight: 20}},
+		ClientAuth: &config.EntrypointClientAuth{Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{"K"}},
+	}
+	router.Config.Entrypoints = append(router.Config.Entrypoints, authEP)
+	resolvedAuth, ok := router.Config.ResolveEntrypoint(config.ChatAPI, "vllm-sr/protected")
+	if !ok || resolvedAuth.ClientAuth == nil || len(resolvedAuth.Targets) != 2 {
+		t.Fatalf("weighted entrypoint lost ClientAuth or Targets: %+v", resolvedAuth)
+	}
+}
+
+func TestResolveEntrypointWeightedRandomAndLooperHopNoReroll(t *testing.T) {
+	router := newWeightedEntrypointTestRouter(t, 80, 20)
+
+	// Stateless requests (no session or SessionProvenanceRequestID) split ~80/20.
+	counts := map[config.RecipeName]int{}
+	const trials = 1000
+	for i := 0; i < trials; i++ {
+		ctx := &RequestContext{
+			SessionID:         fmt.Sprintf("req-%d", i),
+			SessionProvenance: SessionProvenanceRequestID,
+		}
+		router.resolveEntrypointForRequest("vllm-sr/auto", ctx)
+		if ctx.Routing.SelectedRecipe() == nil {
+			t.Fatalf("trial %d selected nil recipe", i)
+		}
+		counts[ctx.Routing.SelectedRecipe().Name]++
+	}
+	canaryShare := float64(counts["canary"]) / trials
+	if canaryShare < 0.14 || canaryShare > 0.26 {
+		t.Fatalf("canary share = %.3f (%v), want ~0.20 within [0.14, 0.26]", canaryShare, counts)
+	}
+
+	// Looper internal hops short-circuit before runRequestPreRoutingStages and keep
+	// their hydrated recipe instead of re-rolling.
+	canaryRecipe, ok := router.Config.RecipeByName("canary")
+	if !ok {
+		t.Fatal("missing canary recipe")
+	}
+	hopCtx := &RequestContext{
+		LooperRequest: true,
+		Headers: map[string]string{
+			headers.VSRSelectedRecipe: "canary",
+		},
+	}
+	hopCtx.Routing.SelectRecipe(canaryRecipe)
+	if !router.isLooperRequest(hopCtx) {
+		t.Fatal("expected hopCtx.isLooperRequest() to be true")
+	}
+	if _, err := router.handleLooperInternalRequestWithPlugins("model-b", hopCtx); err != nil {
+		t.Fatalf("handleLooperInternalRequestWithPlugins: %v", err)
+	}
+	if got := hopCtx.Routing.RecipeName(); got != "canary" {
+		t.Fatalf("looper hop re-rolled recipe to %q, want canary", got)
 	}
 }

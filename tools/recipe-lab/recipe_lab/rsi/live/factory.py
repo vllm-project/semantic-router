@@ -171,11 +171,13 @@ def _file_actuator(s: LiveSettings) -> FileActuator:
 
     render = (
         (
-            lambda doc: render_router_config(
+            lambda doc, *, canary_document=None, canary_percent=0.0: render_router_config(
                 base,
                 doc,
                 internal_order if s.internal_llm else None,
                 explore=s.explore_rate,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
             )
         )
         if base is not None
@@ -201,11 +203,13 @@ def _mgmt_actuator(s: LiveSettings):
 
     render = (
         (
-            lambda doc: render_router_config(
+            lambda doc, *, canary_document=None, canary_percent=0.0: render_router_config(
                 base,
                 doc,
                 internal_order if s.internal_llm else None,
                 explore=s.explore_rate,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
             )
         )
         if base is not None
@@ -436,6 +440,8 @@ def build_orchestrator(
         enabled=s.domains,
         capabilities=tuple(backend.capabilities) or ("single_turn",),
     )
+    if s.live_canary and not (s.domains and "protection" in s.domains):
+        space.domains = [d for d in space.domains if d.name != "protection"]
     dec_client = (
         client
         if client is not None
@@ -488,14 +494,27 @@ def build_orchestrator(
     _attach_plugins(orch, extra, counted, space, workdir, s)
     if s.live_canary:
         from recipe_lab.rsi.live.canary import LiveCanaryEvaluator, ScopedCanary
+        from recipe_lab.rsi.live.renderer import CANARY_RECIPE, RECIPE_NAME
+
+        def _restore_active(doc: dict[str, Any]) -> Any:
+            active = orch.versions.get_active()
+            if active is not None and active.traffic_mode == "canary":
+                return orch.actuator.apply(
+                    doc, mode="canary", traffic_percent=active.traffic_percent
+                )
+            return orch.actuator.apply(doc, mode="full", traffic_percent=100)
 
         tick = getattr(s, "_canary_tick", None) or (lambda: None)
         orch.evaluator = LiveCanaryEvaluator(
             orch.evaluator,
             ScopedCanary(
-                apply=lambda d: orch.actuator.apply(
-                    d, mode="full", traffic_percent=100
+                apply=_restore_active,
+                apply_canary=lambda d, pct: orch.actuator.apply(
+                    d, mode="canary", traffic_percent=pct
                 ),
+                restore=_restore_active,
+                base_recipe=RECIPE_NAME,
+                canary_recipe=CANARY_RECIPE,
                 records=evidence.records,
                 tick=tick,
                 min_n=s.canary_min_n,
