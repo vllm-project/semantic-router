@@ -19,7 +19,8 @@ func protectionSessionID(ctx *RequestContext, cfg config.RouterLearningProtectio
 	if cfg.HeaderName("session") == "" {
 		if sessionID, header := pinnedSessionID(ctx); sessionID != "" {
 			if parent, _, _ := openCodeSubagentSessions(ctx); parent != "" && header != headers.VSRSessionID {
-				return parent, headers.XParentSessionID
+				_, parentHeader := openCodeParentSession(ctx)
+				return parent, parentHeader
 			}
 			return sessionID, header
 		}

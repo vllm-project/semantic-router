@@ -133,10 +133,13 @@ export const X_LITELLM_SESSION_ID = 'x-litellm-session-id'
 /** Kind of child thread Codex sends a request for, `collab_spawn` for a `spawn_agent` child whatever its role and `review` for a review child, which `agent` signal rules match as a type and Router Replay records with the agent; providers receive it. Surface: control. */
 export const X_OPENAI_SUBAGENT = 'x-openai-subagent'
 
-/** Session an OpenCode 2.x call belongs to, which on a subagent's calls is the child's own session beside `x-parent-session-id`; protection and Router Replay read it as the subagent's agent id; providers receive it. Surface: control. */
+/** Session that spawned an OpenCode 1.18.34+ or 2.0.21+ subagent's session, sent on the child's calls only; the Router reads it before `x-parent-session-id` for a call whose User-Agent names OpenCode; providers receive it. Surface: control. */
+export const X_OPENCODE_PARENT_SESSION_ID = 'x-opencode-parent-session-id'
+
+/** Session an OpenCode 1.18.34+ or 2.0.21+ call belongs to, a subagent's own child session. The Router reads it before `x-session-id` for a call whose User-Agent names OpenCode. OpenCode 2.0.19 and later send in `x-session-id` the session they share a prompt cache with: the parent for a subagent, the source for a fork. 2.0.19 and 2.0.20 send no `x-opencode-session-id`, so their subagents read as the main agent. Providers receive it. Surface: control. */
 export const X_OPENCODE_SESSION_ID = 'x-opencode-session-id'
 
-/** Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-opencode-session-id` (OpenCode 1.x: `x-session-id`); with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it. Surface: control. */
+/** Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child; the Router reads `x-opencode-parent-session-id` first when OpenCode 1.18.34+ or 2.0.21+ sends it. With `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it. Surface: control. */
 export const X_PARENT_SESSION_ID = 'x-parent-session-id'
 
 /** Limit of the rate-limit window that rejected the request. Surface: public. */

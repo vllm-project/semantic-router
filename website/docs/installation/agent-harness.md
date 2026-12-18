@@ -1897,9 +1897,18 @@ OpenCode 2 gets the provider under `providers`. When `opencode --version` says
 - The model's `limit.context` is the context window the command works out,
   where OpenCode compacts the session, and `limit.output` is the output limit
   it gives Claude Code.
-- OpenCode sends its session in `x-session-id` on every call, and a subagent
-  runs in a child session whose calls add the session that spawned it in
-  `x-parent-session-id`. Session protection holds each session and subagent
+- OpenCode names its session on every call. A subagent runs in a child
+  session whose calls also name the session that spawned it. OpenCode 1.x and
+  2.0.0 to 2.0.18 send the session in `x-session-id` and the parent in
+  `x-parent-session-id`. OpenCode 1.18.34 and later 1.x and 2.0.21 or later
+  also send `x-opencode-session-id` and `x-opencode-parent-session-id`. From
+  2.0.19, `x-session-id` names the session OpenCode shares a prompt cache
+  with: the parent for a subagent and the source for a fork. The Router reads
+  `x-opencode-session-id` and `x-opencode-parent-session-id` when they are
+  sent and falls back to the older headers. A fork is a session of its own.
+  OpenCode 2.0.19 and 2.0.20 send no `x-opencode-` headers, so their
+  subagents read as the main agent and their forks join the source session.
+  Session protection holds each session and subagent
   on its model, and the [`agent`](../tutorials/signal/heuristic/agent) signal
   matches it as `harness: opencode`. OpenCode 2 opens a session's title
   request with another prompt than OpenCode 1 (`You name conversations so the
@@ -1921,7 +1930,8 @@ no `--key-command`: OpenCode runs no command for a key.
 
 The Router settings are those of [Pi](#router-settings-for-pi). These settings
 were checked with OpenCode 2.6.6, through a Router on a scripted Chat
-Completions backend.
+Completions backend. The session headers were captured from OpenCode
+1.18.10, 1.19.6 and 2.6.3.
 
 ## OpenClaw
 

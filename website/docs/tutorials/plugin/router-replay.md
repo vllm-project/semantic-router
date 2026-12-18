@@ -1064,7 +1064,7 @@ points protection at:
 | --- | --- | --- | --- |
 | Claude Code | `x-claude-code-session-id` | `x-claude-code-agent-id`, sent on subagent calls only | none: every subagent hangs off the main agent |
 | Codex | `session-id`, the root session on every thread | `thread-id`; the root thread, equal to `session-id`, is the main agent | `x-codex-parent-thread-id`, unless it is the root thread |
-| OpenCode | `x-session-id`; a subagent's calls are filed under the session that spawned it, its `x-parent-session-id` | on a subagent's calls, its own session in `x-session-id` | none: every subagent hangs off the main agent |
+| OpenCode | `x-opencode-session-id` when sent, else `x-session-id`; a subagent's calls are filed under the session that spawned it, its `x-opencode-parent-session-id` or `x-parent-session-id` | on a subagent's calls, its own session in `x-opencode-session-id`, else `x-session-id` | none: every subagent hangs off the main agent |
 | Others | the pinned session, `x-vsr-session-id` or a `session_id_headers` header, or the one `identity.headers.session` names | the header `identity.headers.agent` names | none |
 
 A call protection cannot key is filed under its run all the same, not under a
