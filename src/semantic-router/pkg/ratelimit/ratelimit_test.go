@@ -916,7 +916,7 @@ func TestLocalLimiterDuplicateRuleNamesTPMReport(t *testing.T) {
 		t.Fatalf("got allowed=%v limit=%d remaining=%d, want allowed=true limit=100 remaining=40", d.Allowed, d.Limit, d.Remaining)
 	}
 
-	if err := limiter.Report(ctx, TokenUsage{OutputTokens: 30}); err != nil {
+	if err = limiter.Report(ctx, TokenUsage{OutputTokens: 30}); err != nil {
 		t.Fatal(err)
 	}
 
