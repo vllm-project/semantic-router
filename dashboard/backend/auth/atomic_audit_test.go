@@ -1409,3 +1409,175 @@ func TestOIDCAccountSyncAtomicAudit(t *testing.T) {
 		}
 	})
 }
+
+func TestBusinessWriteRaiseIgnoreRollsBackWithoutAudit(t *testing.T) {
+	const (
+		peer             = "192.0.2.10:12345"
+		ignoreUserInsert = `CREATE TRIGGER ignore_user_insert
+			BEFORE INSERT ON users
+			BEGIN SELECT RAISE(IGNORE); END;`
+	)
+
+	newAdminClient := func(t *testing.T, svc *Service) *atomicAdminClient {
+		t.Helper()
+
+		actor := newTestUser(t, svc, "admin@example.test", RoleAdmin, "active")
+		return newAtomicAdminClient(svc, actor)
+	}
+
+	assertAccountRollback := func(t *testing.T, svc *Service, rec *httptest.ResponseRecorder) {
+		t.Helper()
+
+		atomicAssertStatus(t, rec, http.StatusInternalServerError)
+		atomicAssertNoSession(t, rec)
+		atomicAssertEmptyAccountState(t, svc)
+	}
+
+	t.Run("signup settings insert ignored", func(t *testing.T) {
+		svc := newSignupService(t, SignupConfig{Open: true}, "")
+		client := newAdminClient(t, svc)
+		atomicAssertSignupOpen(t, svc, true)
+
+		atomicExec(t, svc, `CREATE TRIGGER ignore_settings_insert
+			BEFORE INSERT ON dashboard_settings
+			BEGIN SELECT RAISE(IGNORE); END;`)
+
+		client.request(t, http.MethodPut, atomicSettingsPath, atomicSettingsBody, http.StatusInternalServerError, 0)
+
+		atomicCount(t, svc, 0, `SELECT COUNT(*) FROM dashboard_settings`)
+		atomicAssertSignupOpen(t, svc, true)
+	})
+
+	t.Run("signup settings update ignored and idempotent update", func(t *testing.T) {
+		svc := newSignupService(t, SignupConfig{Open: true}, "")
+		client := newAdminClient(t, svc)
+
+		client.request(t, http.MethodPut, atomicSettingsPath, atomicSettingsBody, http.StatusOK, 1)
+		atomicAssertSignupOpen(t, svc, false)
+
+		atomicExec(t, svc, `CREATE TRIGGER ignore_settings_update
+			BEFORE UPDATE ON dashboard_settings
+			BEGIN SELECT RAISE(IGNORE); END;`)
+
+		client.request(t, http.MethodPut, atomicSettingsPath, `{"open":true}`, http.StatusInternalServerError, 0)
+
+		atomicCount(t, svc, 1, `SELECT COUNT(*) FROM dashboard_settings`)
+		atomicAssertSignupOpen(t, svc, false)
+
+		atomicExec(t, svc, `DROP TRIGGER ignore_settings_update`)
+
+		// SQLite must report one affected row even when the value is unchanged.
+		client.request(t, http.MethodPut, atomicSettingsPath, atomicSettingsBody, http.StatusOK, 1)
+
+		atomicCount(t, svc, 1, `SELECT COUNT(*) FROM dashboard_settings`)
+		atomicAssertSignupOpen(t, svc, false)
+	})
+
+	t.Run("bootstrap user insert ignored", func(t *testing.T) {
+		svc := newBootstrapService(t, true)
+		atomicExec(t, svc, ignoreUserInsert)
+
+		rec := postRegister(svc, "bootstrap@example.test")
+
+		assertAccountRollback(t, svc, rec)
+	})
+
+	for _, tc := range []struct {
+		name    string
+		trigger string
+	}{
+		{
+			name: "self-service signup event insert ignored",
+			trigger: `CREATE TRIGGER ignore_signup_event_insert
+				BEFORE INSERT ON dashboard_signup_events
+				BEGIN SELECT RAISE(IGNORE); END;`,
+		},
+		{
+			name: "self-service signup membership insert ignored",
+			trigger: `CREATE TRIGGER ignore_signup_membership_insert
+				BEFORE INSERT ON dashboard_signups
+				BEGIN SELECT RAISE(IGNORE); END;`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newSignupService(t, SignupConfig{Open: true}, "")
+			challenge := fetchChallenge(t, svc, peer)
+			nonce := solveSignupChallenge(t, challenge)
+			body := signupBody("signup@example.test", testSignupPassword, challenge, nonce)
+
+			atomicExec(t, svc, tc.trigger)
+			rec := signupCall(svc, http.MethodPost, atomicSignupPath+"/account", body, peer)
+
+			assertAccountRollback(t, svc, rec)
+			atomicCount(t, svc, 0, `SELECT COUNT(*) FROM dashboard_signups`)
+			atomicCount(t, svc, 0, `SELECT COUNT(*) FROM dashboard_signup_events`)
+		})
+	}
+
+	t.Run("bulk signup membership delete ignored", func(t *testing.T) {
+		svc := newSignupService(t, SignupConfig{Open: true}, "")
+		client := newAdminClient(t, svc)
+		user := atomicCreateSignup(t, svc, "signup@example.test", peer)
+		body := atomicSignupDeleteBody(t, user.ID)
+
+		atomicExec(t, svc, `CREATE TRIGGER ignore_signup_membership_delete
+			BEFORE DELETE ON dashboard_signups
+			BEGIN SELECT RAISE(IGNORE); END;`)
+
+		client.request(t, http.MethodDelete, atomicSignupsPath, body, http.StatusInternalServerError, 0)
+
+		atomicAssertSignupRows(t, svc, user.ID, 1)
+	})
+
+	t.Run("invitation insert ignored", func(t *testing.T) {
+		svc := newTestAuthService(t)
+		client := newAdminClient(t, svc)
+
+		atomicExec(t, svc, `CREATE TRIGGER ignore_invitation_insert
+			BEFORE INSERT ON dashboard_invitations
+			BEGIN SELECT RAISE(IGNORE); END;`)
+
+		client.request(t, http.MethodPost, atomicInvitationsPath, atomicInvitationBody, http.StatusInternalServerError, 0)
+
+		atomicCount(t, svc, 0, `SELECT COUNT(*) FROM dashboard_invitations`)
+	})
+
+	t.Run("personal invitation auto-revoke update ignored", func(t *testing.T) {
+		svc := newTestAuthService(t)
+		client := newAdminClient(t, svc)
+		id, _ := atomicCreateInvitation(t, client)
+		original := atomicReadInvitation(t, svc, id)
+
+		atomicExec(t, svc, `CREATE TRIGGER ignore_invitation_revoke
+			BEFORE UPDATE ON dashboard_invitations
+			BEGIN SELECT RAISE(IGNORE); END;`)
+
+		client.request(t, http.MethodPost, atomicInvitationsPath, atomicInvitationBody, http.StatusInternalServerError, 0)
+
+		atomicCount(t, svc, 1, `SELECT COUNT(*) FROM dashboard_invitations`)
+		atomicAssertPendingInvitation(t, svc, id, original)
+	})
+
+	t.Run("OIDC new user insert ignored", func(t *testing.T) {
+		idp := newFakeIdP(t)
+		svc := newOIDCService(t, idp, nil)
+		atomicExec(t, svc, ignoreUserInsert)
+
+		rec := signIn(t, idp, svc, "/", func(claims jwt.MapClaims) {
+			claims["app_role"] = "user"
+		})
+
+		refusedWith(t, rec, "error")
+		atomicAssertNoSession(t, rec)
+		atomicCountUsers(t, svc, 0)
+		atomicAssertNoOIDCAction(t, svc, "auth.oidc.created")
+	})
+
+	t.Run("ErrAuditWrite precedence in writeSignupFailure", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+
+		writeSignupFailure(rec, errors.Join(ErrAuditWrite, ErrSignupEmailTaken))
+
+		atomicAssertStatus(t, rec, http.StatusInternalServerError)
+	})
+}

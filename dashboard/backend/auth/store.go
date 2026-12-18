@@ -359,6 +359,24 @@ func deleteUserWithAuditTx(
 	return insertAuditLogTx(ctx, tx, logRow)
 }
 
+func requireOneAffected(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+
+	affected, rowsErr := result.RowsAffected()
+	if rowsErr != nil {
+		return rowsErr
+	}
+	if affected != 1 {
+		return fmt.Errorf("expected 1 affected row, got %d", affected)
+	}
+
+	return nil
+}
+
+// UpdateUserRoleOrStatus updates a user's role or status without an actor
+// permission check or an actor-attributed audit event.
 func (s *Store) UpdateUserRoleOrStatus(
 	ctx context.Context,
 	userID, role, status string,
@@ -403,6 +421,8 @@ func (s *Store) UpdateUserRoleOrStatus(
 	return after, nil
 }
 
+// UpdateUserRoleOrStatusAuthorized checks the actor's permissions and
+// atomically commits the role or status update and its audit event.
 func (s *Store) UpdateUserRoleOrStatusAuthorized(
 	ctx context.Context,
 	actor AuthContext,
@@ -511,12 +531,16 @@ func (s *Store) PatchUserAuthorized(
 	return after, nil
 }
 
+// DeleteUser deletes a user without an actor permission check or an
+// actor-attributed audit event.
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 	return s.withAdminMutation(ctx, nil, func(tx *sql.Tx) error {
 		return deleteUserTx(ctx, tx, userID)
 	})
 }
 
+// DeleteUserAuthorized checks the actor's permissions and atomically
+// commits the user deletion and its audit event.
 func (s *Store) DeleteUserAuthorized(
 	ctx context.Context,
 	actor AuthContext,

@@ -40,7 +40,10 @@ func (e *oidcRefusalError) Unwrap() error {
 	return e.err
 }
 
-// SyncOIDCAccount atomically synchronizes an OIDC account and records its audit event.
+// SyncOIDCAccount atomically commits the account sync and its auth.oidc.created,
+// auth.oidc.linked, or auth.oidc.role_synced audit event.
+// As with signup and bootstrap, session issuance follows the commit.
+// The OIDC callback records auth.oidc.error if session issuance fails.
 func (s *Store) SyncOIDCAccount(
 	ctx context.Context,
 	input OIDCSyncInput,
@@ -103,14 +106,14 @@ func (s *Store) SyncOIDCAccount(
 
 		id = uuid.NewString()
 
-		_, err = tx.ExecContext(ctx, `
+		err = requireOneAffected(tx.ExecContext(ctx, `
 			INSERT INTO users (
 				id, email, name, password_hash, role, status,
 				created_at, updated_at, last_login_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, email, name, "", role, defaultUserStatusActive,
 			now, now, now,
-		)
+		))
 		if err != nil {
 			return OIDCSyncResult{}, err
 		}

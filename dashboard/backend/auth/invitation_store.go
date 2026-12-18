@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -132,8 +133,15 @@ func (s *Store) createInvitation(
 			if _, updateErr := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET status=?,revoked_at=? WHERE email=? AND kind=? AND status=?`, InvitationRevoked, now, email, InvitationPersonal, InvitationPending); updateErr != nil {
 				return updateErr
 			}
+			var remainingPending int
+			if pendingCountErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboard_invitations WHERE email=? AND kind=? AND status=?`, email, InvitationPersonal, InvitationPending).Scan(&remainingPending); pendingCountErr != nil {
+				return pendingCountErr
+			}
+			if remainingPending != 0 {
+				return fmt.Errorf("expected 0 pending personal invitations after revocation, got %d", remainingPending)
+			}
 		}
-		if _, insertErr := tx.ExecContext(ctx, `INSERT INTO dashboard_invitations(id,email,name,role,kind,max_uses,used_count,token_digest,status,expires_at,created_at,created_by) VALUES(?,?,?,?,?,?,0,?,?,?,?,?)`, id, email, name, role, kind, maxUses, digest, InvitationPending, expiresAt, now, createdBy); insertErr != nil {
+		if insertErr := requireOneAffected(tx.ExecContext(ctx, `INSERT INTO dashboard_invitations(id,email,name,role,kind,max_uses,used_count,token_digest,status,expires_at,created_at,created_by) VALUES(?,?,?,?,?,?,0,?,?,?,?,?)`, id, email, name, role, kind, maxUses, digest, InvitationPending, expiresAt, now, createdBy)); insertErr != nil {
 			return insertErr
 		}
 

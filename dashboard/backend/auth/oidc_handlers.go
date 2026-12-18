@@ -354,6 +354,8 @@ func oidcCallbackHandler(svc *Service, w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// The account sync and its audit event have already committed.
+	// Session issuance failure records auth.oidc.error without setting session cookies.
 	token, err := svc.issueTokenForContext(r.Context(), syncResult.User)
 	if err != nil {
 		log.Printf("OIDC session failed: %v", err)
@@ -394,8 +396,9 @@ func (p *oidcProvider) roleFor(claims map[string]any) string {
 	return best
 }
 
-// auditOIDC records one sign-in outcome. It never records a token, a code or
-// the email itself.
+// auditOIDC records OIDC refusals and errors outside a write transaction.
+// SyncOIDCAccount records created, linked, and role_synced events atomically
+// with the account sync. auditOIDC never records a token, code, or email address.
 func (s *Service) auditOIDC(r *http.Request, userID, outcome string, status int, extra map[string]string) {
 	payload := map[string]string{"outcome": outcome}
 	for key, value := range extra {

@@ -91,11 +91,11 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 		// Atomic check-and-create: only one admin can be created via this path even
 		// under concurrent requests (see Service.BootstrapRegisterWithAudit).
 		user, err := svc.BootstrapRegisterWithAudit(r.Context(), req.Email, req.Name, hash, auditOriginFromRequest(r))
-		if errors.Is(err, ErrBootstrapClosed) {
-			http.Error(w, "bootstrap is disabled", http.StatusConflict)
-			return
-		}
 		if err != nil {
+			if !errors.Is(err, ErrAuditWrite) && errors.Is(err, ErrBootstrapClosed) {
+				http.Error(w, "bootstrap is disabled", http.StatusConflict)
+				return
+			}
 			log.Printf("bootstrap registration failed: %v", err)
 			http.Error(w, "bootstrap registration failed", http.StatusInternalServerError)
 			return

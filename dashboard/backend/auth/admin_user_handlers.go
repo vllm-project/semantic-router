@@ -181,16 +181,17 @@ func handleAdminUserPatch(
 		auditOriginFromRequest(r),
 	)
 	if err != nil {
-		if writeAdminMutationAuthorizationError(w, err) {
-			return
-		}
-
 		switch {
+		case errors.Is(err, ErrAuditWrite):
+			log.Printf("failed to update user: %v", err)
+			http.Error(w, "failed to update user", http.StatusInternalServerError)
+		case writeAdminMutationAuthorizationError(w, err):
+			return
 		case errors.Is(err, ErrInvalidRole), errors.Is(err, ErrInvalidUserStatus):
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, ErrSelfUpdateForbidden), errors.Is(err, ErrLastUserManager):
 			http.Error(w, err.Error(), http.StatusConflict)
-		case errors.Is(err, sql.ErrNoRows) && !errors.Is(err, ErrAuditWrite):
+		case errors.Is(err, sql.ErrNoRows):
 			http.Error(w, "user not found", http.StatusNotFound)
 		default:
 			log.Printf("failed to update user: %v", err)
@@ -230,14 +231,15 @@ func handleAdminUserDelete(
 		auditOriginFromRequest(r),
 	)
 	if err != nil {
-		if writeAdminMutationAuthorizationError(w, err) {
-			return
-		}
-
 		switch {
+		case errors.Is(err, ErrAuditWrite):
+			log.Printf("failed to delete user: %v", err)
+			http.Error(w, "failed to delete user", http.StatusInternalServerError)
+		case writeAdminMutationAuthorizationError(w, err):
+			return
 		case errors.Is(err, ErrSelfDeleteForbidden), errors.Is(err, ErrLastUserManager):
 			http.Error(w, err.Error(), http.StatusConflict)
-		case errors.Is(err, sql.ErrNoRows) && !errors.Is(err, ErrAuditWrite):
+		case errors.Is(err, sql.ErrNoRows):
 			http.Error(w, "user not found", http.StatusNotFound)
 		default:
 			log.Printf("failed to delete user: %v", err)

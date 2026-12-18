@@ -29,8 +29,7 @@ const putSettingSQL = `INSERT INTO dashboard_settings(key, value, updated_at, up
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
 
 func putSettingTx(ctx context.Context, tx *sql.Tx, key, value, actorID string, updatedAt int64) error {
-	_, err := tx.ExecContext(ctx, putSettingSQL, key, value, updatedAt, actorID)
-	return err
+	return requireOneAffected(tx.ExecContext(ctx, putSettingSQL, key, value, updatedAt, actorID))
 }
 
 // PutSetting records an admin's runtime setting.
@@ -139,17 +138,18 @@ func (s *Store) CreateSignupUserWithAudit(
 	}
 	id := uuid.NewString()
 	createdAt := now.Unix()
-	if _, insertErr := tx.ExecContext(ctx, `INSERT INTO users(id, email, name, password_hash, role, status, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?)`, id, email, name, hash, RoleViewer, defaultUserStatusActive, createdAt, createdAt); insertErr != nil {
-		if strings.Contains(strings.ToLower(insertErr.Error()), "unique") {
-			return nil, ErrSignupEmailTaken
-		}
-		return nil, insertErr
+	userResult, insertErr := tx.ExecContext(ctx, `INSERT INTO users(id, email, name, password_hash, role, status, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?)`, id, email, name, hash, RoleViewer, defaultUserStatusActive, createdAt, createdAt)
+	if insertErr != nil && strings.Contains(strings.ToLower(insertErr.Error()), "unique") {
+		return nil, ErrSignupEmailTaken
 	}
-	if _, signupErr := tx.ExecContext(ctx, `INSERT INTO dashboard_signups(user_id, network_hash, created_at) VALUES(?,?,?)`, id, network, createdAt); signupErr != nil {
+	if userWriteErr := requireOneAffected(userResult, insertErr); userWriteErr != nil {
+		return nil, userWriteErr
+	}
+	if signupErr := requireOneAffected(tx.ExecContext(ctx, `INSERT INTO dashboard_signups(user_id, network_hash, created_at) VALUES(?,?,?)`, id, network, createdAt)); signupErr != nil {
 		return nil, signupErr
 	}
-	if _, eventErr := tx.ExecContext(ctx, `INSERT INTO dashboard_signup_events(network_hash, created_at) VALUES(?,?)`, network, createdAt); eventErr != nil {
+	if eventErr := requireOneAffected(tx.ExecContext(ctx, `INSERT INTO dashboard_signup_events(network_hash, created_at) VALUES(?,?)`, network, createdAt)); eventErr != nil {
 		return nil, eventErr
 	}
 	auditRow, auditErr := newMutationAuditLog(
@@ -311,7 +311,7 @@ func (s *Store) DeleteSignupsAuthorized(
 
 			// Delete membership explicitly regardless of SQLite FK settings.
 			// Preserve dashboard_signup_events for rate-limit enforcement.
-			if _, membershipErr := tx.ExecContext(ctx, `DELETE FROM dashboard_signups WHERE user_id = ?`, id); membershipErr != nil {
+			if membershipErr := requireOneAffected(tx.ExecContext(ctx, `DELETE FROM dashboard_signups WHERE user_id = ?`, id)); membershipErr != nil {
 				return membershipErr
 			}
 

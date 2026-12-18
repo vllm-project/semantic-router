@@ -34,12 +34,12 @@ func (s *Store) BootstrapCreateAdmin(
 	name = defaultAdminName(name)
 	createdAt := nowUnix()
 
-	_, err = tx.ExecContext(ctx, `
+	err = requireOneAffected(tx.ExecContext(ctx, `
 		INSERT INTO users (
 			id, email, name, password_hash, role, status, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, email, name, hash, RoleAdmin, defaultUserStatusActive, createdAt, createdAt,
-	)
+	))
 	if err != nil {
 		return nil, err
 	}

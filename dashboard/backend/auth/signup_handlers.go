@@ -48,6 +48,9 @@ func writeSignupError(w http.ResponseWriter, status int, code, message string) {
 func writeSignupFailure(w http.ResponseWriter, err error) {
 	var passwordErr SignupPasswordError
 	switch {
+	case errors.Is(err, ErrAuditWrite):
+		log.Printf("sign-up failed: %v", err)
+		writeSignupError(w, http.StatusInternalServerError, "signup_failed", "sign-up failed; try again later")
 	case errors.Is(err, ErrSignupClosed):
 		writeSignupError(w, http.StatusForbidden, "signup_closed", err.Error())
 	case errors.Is(err, ErrSignupEmailTaken):
@@ -207,15 +210,18 @@ func adminSignupsHandler(svc *Service) http.HandlerFunc {
 			}
 			removed, err := svc.store.DeleteSignupsAuthorized(r.Context(), ac, request.IDs, auditOriginFromRequest(r))
 			if err != nil {
-				if writeAdminMutationAuthorizationError(w, err) {
+				switch {
+				case errors.Is(err, ErrAuditWrite):
+					log.Printf("failed to remove sign-ups: %v", err)
+					http.Error(w, "failed to remove sign-ups", http.StatusInternalServerError)
+				case writeAdminMutationAuthorizationError(w, err):
 					return
-				}
-				if errors.Is(err, ErrSelfDeleteForbidden) || errors.Is(err, ErrLastUserManager) {
+				case errors.Is(err, ErrSelfDeleteForbidden), errors.Is(err, ErrLastUserManager):
 					http.Error(w, err.Error(), http.StatusConflict)
-					return
+				default:
+					log.Printf("failed to remove sign-ups: %v", err)
+					http.Error(w, "failed to remove sign-ups", http.StatusInternalServerError)
 				}
-				log.Printf("failed to remove sign-ups: %v", err)
-				http.Error(w, "failed to remove sign-ups", http.StatusInternalServerError)
 				return
 			}
 			respondJSON(w, map[string]int{"removed": removed})

@@ -135,7 +135,7 @@ func (s *Service) BootstrapRegister(ctx context.Context, email, name, hash strin
 func (s *Service) BootstrapRegisterWithAudit(ctx context.Context, email, name, hash string, origin AuditOrigin) (*User, error) {
 	s.bootstrapMu.Lock()
 	defer s.bootstrapMu.Unlock()
-	return s.store.BootstrapCreateAdmin(ctx, email, defaultAdminName(name), hash, origin)
+	return s.store.BootstrapCreateAdmin(ctx, email, name, hash, origin)
 }
 
 func (s *Service) HashPassword(password string) (string, error) {
