@@ -15,6 +15,11 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
+const (
+	defaultOperationTimeoutMilliseconds = 30_000
+	maxOperationTimeoutMilliseconds     = int64((1<<63 - 1) / time.Millisecond)
+)
+
 // Client is the MCP client (based on official SDK)
 type Client struct {
 	config *ServerConfig
@@ -45,6 +50,21 @@ func NewClient(config *ServerConfig) (*Client, error) {
 		config: config,
 		status: StatusDisconnected,
 	}, nil
+}
+
+func (c *Client) operationTimeout() time.Duration {
+	timeoutMS := int64(defaultOperationTimeoutMilliseconds)
+	if c.config != nil && c.config.Options != nil && c.config.Options.Timeout > 0 {
+		configured := int64(c.config.Options.Timeout)
+		if configured <= maxOperationTimeoutMilliseconds {
+			timeoutMS = configured
+		}
+	}
+	return time.Duration(timeoutMS) * time.Millisecond
+}
+
+func (c *Client) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, c.operationTimeout())
 }
 
 // Connect establishes connection
@@ -98,7 +118,9 @@ func (c *Client) Connect(ctx context.Context) error {
 		Version: "1.0.0",
 	}
 
-	_, err = mcpClient.Initialize(ctx, initReq)
+	initializeCtx, cancelInitialize := c.operationContext(ctx)
+	_, err = mcpClient.Initialize(initializeCtx, initReq)
+	cancelInitialize()
 	if err != nil {
 		log.Printf("[MCP-Client] Initialize failed: error_class=%T", err)
 		_ = c.closeMCPClient(mcpClient)
@@ -155,11 +177,7 @@ func (c *Client) createStreamableHTTPClient(ctx context.Context) (client.MCPClie
 	opts := []transport.StreamableHTTPCOption{}
 
 	// Set timeout
-	timeout := 30 * time.Second
-	if c.config.Options != nil && c.config.Options.Timeout > 0 {
-		timeout = time.Duration(c.config.Options.Timeout) * time.Millisecond
-	}
-	opts = append(opts, transport.WithHTTPTimeout(timeout))
+	opts = append(opts, transport.WithHTTPTimeout(c.operationTimeout()))
 
 	// Set custom headers
 	if len(c.config.Connection.Headers) > 0 {
@@ -418,7 +436,9 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolDefinition, error) {
 	}
 
 	log.Printf("[MCP-Client] Calling tools/list...")
-	result, err := mcpClient.ListTools(ctx, mcp.ListToolsRequest{})
+	operationCtx, cancel := c.operationContext(ctx)
+	result, err := mcpClient.ListTools(operationCtx, mcp.ListToolsRequest{})
+	cancel()
 	if err != nil {
 		log.Printf("[MCP-Client] tools/list failed: error_class=%T", err)
 		return nil, err
@@ -503,7 +523,9 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments json.RawMe
 	req.Params.Arguments = args
 
 	log.Printf("[MCP-Client] CallTool() sending request to MCP server...")
-	result, err := mcpClient.CallTool(ctx, req)
+	operationCtx, cancel := c.operationContext(ctx)
+	result, err := mcpClient.CallTool(operationCtx, req)
+	cancel()
 	if err != nil {
 		log.Print(mcpCallFailureLogMessage(err))
 		return nil, err
