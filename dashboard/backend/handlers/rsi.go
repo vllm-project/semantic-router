@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -157,12 +158,13 @@ var (
 type RSIHandler struct {
 	opts RSIOptions
 
-	mu         sync.Mutex
-	loopCmd    *exec.Cmd
-	loopCancel context.CancelFunc
-	runSeq     uint64
-	runDone    chan struct{}
-	loopState  RSILoopState
+	mu              sync.Mutex
+	loopCmd         *exec.Cmd
+	loopCancel      context.CancelFunc
+	runSeq          uint64
+	runDone         chan struct{}
+	rollbackRunning bool
+	loopState       RSILoopState
 }
 
 // NewRSIHandler creates a new RSIHandler with sensible defaults.
@@ -253,7 +255,8 @@ func (h *RSIHandler) SaveIntentHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	var req RSIIntentDTO
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-		writeRSIError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
+		log.Printf("rsi save intent invalid JSON: %v", err)
+		writeRSIError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 	normalized, err := h.normalizeIntent(req)
@@ -262,7 +265,8 @@ func (h *RSIHandler) SaveIntentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.writeIntentYAML(normalized); err != nil {
-		writeRSIError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save intent: %v", err))
+		log.Printf("rsi save intent failed: %v", err)
+		writeRSIError(w, http.StatusInternalServerError, "failed to save intent")
 		return
 	}
 	resp := h.buildStatus()
@@ -341,7 +345,8 @@ func (h *RSIHandler) RunOnceHandler(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 
 	if err != nil {
-		writeRSIError(w, http.StatusInternalServerError, fmt.Sprintf("rsi run failed: %v (%s)", err, trimmed))
+		log.Printf("rsi run failed: %v (output=%s)", err, trimmed)
+		writeRSIError(w, http.StatusInternalServerError, "rsi run failed")
 		return
 	}
 	var parsed any
@@ -411,8 +416,9 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 
 	if err := cmd.Start(); err != nil {
 		cancel()
-		h.loopState.LastError = err.Error()
-		writeRSIError(w, http.StatusInternalServerError, fmt.Sprintf("failed to start rsi live loop: %v", err))
+		log.Printf("failed to start rsi live loop: %v", err)
+		h.loopState.LastError = "failed to start rsi live loop"
+		writeRSIError(w, http.StatusInternalServerError, "failed to start rsi live loop")
 		return
 	}
 	h.runSeq++
@@ -468,7 +474,8 @@ func (h *RSIHandler) StopLoopHandler(w http.ResponseWriter, r *http.Request) {
 	state := h.loopState
 	h.mu.Unlock()
 	if err != nil {
-		writeRSIError(w, http.StatusInternalServerError, fmt.Sprintf("failed to stop loop: %v", err))
+		log.Printf("failed to stop rsi loop: %v", err)
+		writeRSIError(w, http.StatusInternalServerError, "failed to stop rsi loop")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -492,8 +499,52 @@ func (h *RSIHandler) RollbackHandler(w http.ResponseWriter, r *http.Request) {
 		writeRSIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), rsiRunTimeout)
-	defer cancel()
+	h.mu.Lock()
+	if h.rollbackRunning {
+		h.mu.Unlock()
+		writeRSIError(w, http.StatusConflict, "rsi rollback is already in progress")
+		return
+	}
+	h.mu.Unlock()
+
+	if err := h.stopLoop(); err != nil {
+		log.Printf("rsi rollback failed to stop active run: %v", err)
+		writeRSIError(w, http.StatusInternalServerError, "failed to stop active rsi run before rollback")
+		return
+	}
+
+	h.mu.Lock()
+	if h.loopState.Running || h.rollbackRunning {
+		h.mu.Unlock()
+		writeRSIError(w, http.StatusConflict, "rsi operation is already running")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), rsiRunTimeout)
+	h.runSeq++
+	seq := h.runSeq
+	done := make(chan struct{})
+	h.runDone = done
+	h.loopCancel = cancel
+	h.rollbackRunning = true
+	h.loopState.Running = true
+	h.loopState.PID = 0
+	h.loopState.StartedAt = time.Now().UTC().Format(time.RFC3339)
+	h.mu.Unlock()
+
+	defer func() {
+		cancel()
+		h.mu.Lock()
+		if h.runSeq == seq {
+			h.rollbackRunning = false
+			h.loopState.Running = false
+			h.loopState.PID = 0
+			h.loopCancel = nil
+			h.runDone = nil
+		}
+		h.mu.Unlock()
+		close(done)
+	}()
+
 	args := []string{
 		"-m", "recipe_lab.rsi.cli",
 		"rollback",
@@ -502,8 +553,19 @@ func (h *RSIHandler) RollbackHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.execCLI(ctx, args)
 	trimmed := trimTail(string(out), rsiMaxOutputBytes)
+	h.mu.Lock()
+	if h.runSeq == seq {
+		h.loopState.LastOutput = trimmed
+		if err != nil {
+			h.loopState.LastError = err.Error()
+		} else {
+			h.loopState.LastError = ""
+		}
+	}
+	h.mu.Unlock()
 	if err != nil {
-		writeRSIError(w, http.StatusInternalServerError, fmt.Sprintf("rsi rollback failed: %v (%s)", err, trimmed))
+		log.Printf("rsi rollback failed: %v (output=%s)", err, trimmed)
+		writeRSIError(w, http.StatusInternalServerError, "rsi rollback failed")
 		return
 	}
 	var parsed any
@@ -546,7 +608,7 @@ func configureGracefulCmd(cmd *exec.Cmd) {
 
 func (h *RSIHandler) ensureIntentExists() error {
 	if _, err := os.Stat(h.intentPath()); err != nil {
-		return fmt.Errorf("intent.yaml not found in %s; save a self-evolution intent first", h.opts.Workdir)
+		return errors.New("intent.yaml not found; save a self-evolution intent first")
 	}
 	return nil
 }
@@ -674,6 +736,7 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 	}
 	if h.opts.RouterAPIURL != "" {
 		bindings["router_mgmt_url"] = h.opts.RouterAPIURL
+		bindings["actuator"] = "management"
 	}
 	if h.opts.RoutingURL != "" {
 		bindings["router_url"] = h.opts.RoutingURL

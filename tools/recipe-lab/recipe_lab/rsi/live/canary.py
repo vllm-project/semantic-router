@@ -217,7 +217,7 @@ class ScopedCanary:
         self,
         *,
         apply: Callable[[dict[str, Any]], Any] | None = None,
-        apply_canary: Callable[[dict[str, Any], float], Any] | None = None,
+        apply_canary: Callable[..., Any] | None = None,
         restore: Callable[[dict[str, Any]], Any] | None = None,
         base_recipe: str = "rsi",
         canary_recipe: str = "rsi~canary",
@@ -348,7 +348,7 @@ class ScopedCanary:
         verdict: tuple[VerdictResult, dict[str, float], str] | None = None
         try:
             assert self.apply_canary is not None
-            self.apply_canary(cand_doc, pct)
+            self.apply_canary(cand_doc, pct, base_document=base_doc)
             for look in range(1, self.looks + 1):
                 target = self.min_n * look
                 while True:

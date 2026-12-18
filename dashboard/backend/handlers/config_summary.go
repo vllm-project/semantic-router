@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -36,6 +37,10 @@ type summarySource struct {
 	Entrypoints []struct {
 		ModelNames []string `yaml:"model_names"`
 		Recipe     string   `yaml:"recipe"`
+		Targets    []struct {
+			Recipe string `yaml:"recipe"`
+			Weight int    `yaml:"weight"`
+		} `yaml:"targets"`
 	} `yaml:"entrypoints"`
 	Recipes []struct {
 		Name        string                `yaml:"name"`
@@ -56,8 +61,23 @@ func summarizeConfig(data []byte) (configSummary, error) {
 		return configSummary{}, err
 	}
 	entrypoints := map[string][]string{}
+	appendUnique := func(recipeName string, modelNames []string) {
+		if recipeName == "" {
+			return
+		}
+		for _, modelName := range modelNames {
+			if !slices.Contains(entrypoints[recipeName], modelName) {
+				entrypoints[recipeName] = append(entrypoints[recipeName], modelName)
+			}
+		}
+	}
 	for _, entrypoint := range source.Entrypoints {
-		entrypoints[entrypoint.Recipe] = append(entrypoints[entrypoint.Recipe], entrypoint.ModelNames...)
+		if entrypoint.Recipe != "" {
+			appendUnique(entrypoint.Recipe, entrypoint.ModelNames)
+		}
+		for _, target := range entrypoint.Targets {
+			appendUnique(target.Recipe, entrypoint.ModelNames)
+		}
 	}
 	summary := configSummary{Recipes: make([]recipeSummary, 0, len(source.Recipes))}
 	for _, recipe := range source.Recipes {

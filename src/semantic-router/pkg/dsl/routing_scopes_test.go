@@ -369,6 +369,21 @@ ENTRYPOINT {
 	if !reflect.DeepEqual(cfg.Entrypoints, recompiled.Entrypoints) {
 		t.Fatalf("weighted entrypoints changed after round trip:\n%+v\n%+v", cfg.Entrypoints, recompiled.Entrypoints)
 	}
+	prog, parseErrs := Parse(source)
+	if len(parseErrs) > 0 {
+		t.Fatalf("Parse weighted entrypoint failed: %v", parseErrs)
+	}
+	epJSON := ProgramToJSON(prog).Entrypoints[0]
+	if !epJSON.Default || len(epJSON.Targets) != 2 {
+		t.Fatalf("ProgramToJSON lost Default or Targets: %+v", epJSON)
+	}
+	progAPI, parseErrs := Parse(strings.Replace(source, `model_names: ["router/canary"]`, "api: \"chat\"\n  model_names: [\"router/canary\"]", 1))
+	if len(parseErrs) > 0 {
+		t.Fatalf("Parse explicit chat api failed: %v", parseErrs)
+	}
+	if got := ProgramToJSON(progAPI).Entrypoints[0].API; got != "chat" {
+		t.Fatalf("ProgramToJSON Entrypoint.API = %q, want chat", got)
+	}
 	// Reject targets on systemone.
 	_, errList := Compile(strings.Replace(source, `model_names: ["router/canary"]`, "api: \"systemone\"\n  model_names: [\"router/canary\"]", 1))
 	if len(errList) == 0 || !strings.Contains(errList[0].Error(), "only supported on chat") {

@@ -12,6 +12,28 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
+func entrypointStickySessionKey(ctx *RequestContext) string {
+	if ctx == nil {
+		return ""
+	}
+	if ctx.SessionID != "" {
+		if !isTrustedStickySessionProvenance(ctx.SessionProvenance) {
+			return ""
+		}
+		if ctx.SessionProvenance == SessionProvenanceResponseAPI &&
+			strings.HasPrefix(ctx.SessionID, sessionTrackingStandalonePrefix) {
+			return ""
+		}
+		return ctx.SessionID
+	}
+	if ctx.SessionProvenance == SessionProvenanceNone {
+		if pinned, _ := pinnedSessionID(ctx); pinned != "" {
+			return pinned
+		}
+	}
+	return ""
+}
+
 // resolveEntrypointForRequest resolves the routing profile before any signal
 // evaluation. Every virtual entrypoint selects its mapped recipe; concrete
 // backend models keep a
@@ -20,14 +42,7 @@ func (r *OpenAIRouter) resolveEntrypointForRequest(originalModel string, ctx *Re
 	if r == nil || r.Config == nil || ctx == nil {
 		return
 	}
-	stickyKey := ""
-	if ctx.SessionProvenance != SessionProvenanceRequestID {
-		if ctx.SessionID != "" {
-			stickyKey = ctx.SessionID
-		} else if pinned, _ := pinnedSessionID(ctx); pinned != "" {
-			stickyKey = pinned
-		}
-	}
+	stickyKey := entrypointStickySessionKey(ctx)
 	recipe, ok := r.Config.ResolveEntrypointRecipe(config.ChatAPI, originalModel, stickyKey, rand.IntN)
 	if !ok {
 		ctx.Routing.SelectPassthrough()

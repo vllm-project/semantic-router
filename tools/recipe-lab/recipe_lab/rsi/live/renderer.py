@@ -147,24 +147,45 @@ def render_router_config(
     ]
     cfg["recipes"] = [*recipes, recipe]
     eps = cfg.setdefault("entrypoints", [])
+    chat_eps = [
+        e for e in eps if isinstance(e, dict) and e.get("api") in (None, "", "chat")
+    ]
+    non_internal_chat = [
+        e
+        for e in chat_eps
+        if e.get("recipe") != INTERNAL_RECIPE
+        and INTERNAL_ALIAS not in (e.get("model_names") or [])
+    ]
     ep = next(
         (
             e
-            for e in eps
-            if e.get("api") in (None, "", "chat")
-            and (
-                e.get("recipe") == RECIPE_NAME
-                or any(
-                    isinstance(t, dict) and t.get("recipe") == RECIPE_NAME
-                    for t in (e.get("targets") or [])
-                )
+            for e in chat_eps
+            if e.get("recipe") == RECIPE_NAME
+            or any(
+                isinstance(t, dict) and t.get("recipe") == RECIPE_NAME
+                for t in (e.get("targets") or [])
             )
         ),
         None,
     )
     if ep is None:
-        ep = {"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME, "default": True}
+        ep = next((e for e in non_internal_chat if e.get("default") is True), None)
+    if ep is None:
+        ep = next(
+            (
+                e
+                for e in non_internal_chat
+                if "vllm-sr/auto" in (e.get("model_names") or [])
+            ),
+            None,
+        )
+    if ep is None and len(non_internal_chat) == 1:
+        ep = non_internal_chat[0]
+    if ep is None:
+        ep = {"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME}
         eps.append(ep)
+    if not any(isinstance(e, dict) and e.get("default") is True for e in eps):
+        ep["default"] = True
     if canary_document is not None and canary_percent > 0:
         c_src = (canary_document.get("recipes") or [{}])[0]
         canary_rec = _sanitize_live_recipe(

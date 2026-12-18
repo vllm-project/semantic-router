@@ -80,6 +80,13 @@ func TestRSIHandler_StatusSaveAndRun(t *testing.T) {
 	if st.Intent.MinQuality == nil || *st.Intent.MinQuality != 0.80 || st.Intent.MaxP95Ms == nil || *st.Intent.MaxP95Ms != 1200.0 {
 		t.Fatalf("saved constraints mismatch: %+v", st.Intent)
 	}
+	intentBytes, err := os.ReadFile(filepath.Join(h.opts.Workdir, "intent.yaml"))
+	if err != nil {
+		t.Fatalf("read intent.yaml: %v", err)
+	}
+	if !strings.Contains(string(intentBytes), "actuator: management") {
+		t.Fatalf("expected intent.yaml with RouterAPIURL to bind actuator: management, got:\n%s", string(intentBytes))
+	}
 
 	// 3. Seed ledger.jsonl and verify newest-first parsing.
 	ledgerPath := filepath.Join(h.opts.Workdir, "ledger.jsonl")
@@ -305,5 +312,98 @@ func TestRSIHandler_CanaryTimeoutGraceful(t *testing.T) {
 	hLoop.mu.Unlock()
 	if stillRunning {
 		t.Fatal("expected loopState.Running to be false after StopLoopHandler returned")
+	}
+}
+
+func TestRSIHandler_RollbackStopsRunningCanaryAndSanitizesErrors(t *testing.T) {
+	// 1. Missing intent error must not leak host Workdir path.
+	secretDir := filepath.Join(t.TempDir(), "host-secret-workdir")
+	hMissing := NewRSIHandler(RSIOptions{Workdir: secretDir})
+	recMissing := httptest.NewRecorder()
+	hMissing.RunOnceHandler(recMissing, httptest.NewRequest(http.MethodPost, "/api/rsi/run", nil))
+	if recMissing.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when intent missing, got %d", recMissing.Code)
+	}
+	if strings.Contains(recMissing.Body.String(), "host-secret-workdir") {
+		t.Fatalf("HTTP 400 leaked host workdir path: %s", recMissing.Body.String())
+	}
+
+	// 2. CLI failure must not leak Python traceback or host paths in HTTP 500 body.
+	hFail := NewRSIHandler(RSIOptions{
+		Workdir: filepath.Join(t.TempDir(), "rsi-fail"),
+		CommandRunner: func(_ context.Context, _ string, _ []string, _ []string) ([]byte, error) {
+			return []byte("Traceback (most recent call last):\n  File \"/secret/host/path.py\", line 1\nRuntimeError: boom"), os.ErrPermission
+		},
+	})
+	recSave := httptest.NewRecorder()
+	hFail.SaveIntentHandler(recSave, httptest.NewRequest(http.MethodPut, "/api/rsi/intent", strings.NewReader(`{"preset":"balanced"}`)))
+	if recSave.Code != http.StatusOK {
+		t.Fatalf("save intent: %d", recSave.Code)
+	}
+	recRunErr := httptest.NewRecorder()
+	hFail.RunOnceHandler(recRunErr, httptest.NewRequest(http.MethodPost, "/api/rsi/run", nil))
+	if recRunErr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on CLI failure, got %d", recRunErr.Code)
+	}
+	if strings.Contains(recRunErr.Body.String(), "Traceback") || strings.Contains(recRunErr.Body.String(), "/secret/host/path.py") {
+		t.Fatalf("HTTP 500 leaked traceback/path: %s", recRunErr.Body.String())
+	}
+	recRbErr := httptest.NewRecorder()
+	hFail.RollbackHandler(recRbErr, httptest.NewRequest(http.MethodPost, "/api/rsi/rollback", nil))
+	if recRbErr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on rollback failure, got %d", recRbErr.Code)
+	}
+	if strings.Contains(recRbErr.Body.String(), "Traceback") || strings.Contains(recRbErr.Body.String(), "/secret/host/path.py") {
+		t.Fatalf("Rollback HTTP 500 leaked traceback/path: %s", recRbErr.Body.String())
+	}
+
+	// 3. RollbackHandler must stop an in-flight RunOnce before invoking rollback.
+	var mu sync.Mutex
+	var events []string
+	runStarted := make(chan struct{})
+	hRace := NewRSIHandler(RSIOptions{
+		Workdir: filepath.Join(t.TempDir(), "rsi-race"),
+		CommandRunner: func(ctx context.Context, _ string, args []string, _ []string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "autotune") {
+				close(runStarted)
+				<-ctx.Done()
+				mu.Lock()
+				events = append(events, "run_restored")
+				mu.Unlock()
+				return []byte("interrupted"), ctx.Err()
+			}
+			mu.Lock()
+			events = append(events, "rollback_executed")
+			mu.Unlock()
+			return []byte(`{"status":"ok"}`), nil
+		},
+	})
+	defer func() { _ = hRace.Close() }()
+
+	recPut := httptest.NewRecorder()
+	hRace.SaveIntentHandler(recPut, httptest.NewRequest(http.MethodPut, "/api/rsi/intent", strings.NewReader(`{"preset":"balanced","autonomy_mode":"canary","live_canary":true}`)))
+	if recPut.Code != http.StatusOK {
+		t.Fatalf("save intent hRace: %d", recPut.Code)
+	}
+	runFinished := make(chan struct{})
+	go func() {
+		defer close(runFinished)
+		hRace.RunOnceHandler(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/rsi/run", nil))
+	}()
+	<-runStarted
+
+	recRollback := httptest.NewRecorder()
+	hRace.RollbackHandler(recRollback, httptest.NewRequest(http.MethodPost, "/api/rsi/rollback", nil))
+	if recRollback.Code != http.StatusOK {
+		t.Fatalf("RollbackHandler got %d body=%s", recRollback.Code, recRollback.Body.String())
+	}
+	<-runFinished
+
+	mu.Lock()
+	gotEvents := append([]string(nil), events...)
+	mu.Unlock()
+	if len(gotEvents) != 2 || gotEvents[0] != "run_restored" || gotEvents[1] != "rollback_executed" {
+		t.Fatalf("expected RunOnce to stop & restore before rollback executed, got %v", gotEvents)
 	}
 }

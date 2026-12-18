@@ -270,7 +270,11 @@ class RecipeSplitWorld:
         self.pct = 0.0
         self.apply_calls.append(("full", 100.0))
 
-    def apply_canary(self, d: dict, pct: float) -> None:
+    def apply_canary(
+        self, d: dict, pct: float, *, base_document: dict | None = None
+    ) -> None:
+        if base_document is not None:
+            self.base_doc = base_document
         self.cand_doc = d
         self.pct = pct
         self.apply_calls.append(("canary", pct))
@@ -401,3 +405,68 @@ def test_recipe_canary_topology_and_strategy():
     assert res_g == VerdictResult.INCONCLUSIVE
     assert "global" in detail_g.lower()
     assert w_glob.apply_calls == []
+
+
+def test_recipe_canary_passes_explicit_base_document_on_subsequent_rounds():
+    v0_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m0"}]}],
+            }
+        ]
+    }
+    v1_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m1"}]}],
+            }
+        ]
+    }
+    v2_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m2"}]}],
+            }
+        ]
+    }
+    v1 = Version(
+        id="v1",
+        parent_id="v0",
+        candidate_id="c1",
+        verdict_ids=[],
+        config_digest="d1",
+        resolved_goal_digest="",
+        document=v1_doc,
+        traffic_mode="canary",
+        traffic_percent=10.0,
+    )
+
+    class CandV2:
+        document = v2_doc
+
+    w = RecipeSplitWorld(canary_quality=0.92, base_quality=0.90)
+    w.apply_full(v0_doc)  # simulates actuator._baseline frozen on v0
+    seen_bases: list[dict | None] = []
+
+    def apply_canary(d, pct, *, base_document=None):
+        seen_bases.append(base_document)
+        w.apply_canary(d, pct, base_document=base_document)
+
+    cn = ScopedCanary(
+        apply=w.apply_full,
+        apply_canary=apply_canary,
+        restore=w.apply_full,
+        records=lambda: w.out,
+        tick=lambda: w.serve(200),
+        min_n=30,
+        looks=1,
+        timeout_s=100,
+        poll_s=1,
+        sleep=lambda _s: None,
+    )
+    res, _, _ = cn.run(CandV2, v1, goal())
+    assert res == VerdictResult.PASS
+    assert seen_bases == [v1_doc]

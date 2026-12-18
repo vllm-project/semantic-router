@@ -77,7 +77,7 @@ class LiveSettings:
         None  # the router's domain labels; default: the standard set
     )
     evidence: str = "replay_file"
-    actuator: str = "file"
+    actuator: str = ""  # default: "management" when router_mgmt_url is set, else "file"
     decision_backend: str = (
         "auto"  # auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
     )
@@ -138,6 +138,10 @@ class LiveSettings:
     meta_seeds: int = 4
     meta_proposals: int = 4
 
+    def __post_init__(self) -> None:
+        if not self.actuator:
+            self.actuator = "management" if self.router_mgmt_url else "file"
+
     @classmethod
     def from_intent(cls, intent: IntentSpec) -> LiveSettings:
         rb = dict(intent.runtime_bindings or {})
@@ -151,9 +155,7 @@ def _replay_api(s: LiveSettings) -> ReplayEvidence:
 
     url = s.router_mgmt_url or "http://127.0.0.1:8080"
     token = os.environ.get(s.mgmt_token_env) or os.environ.get("VLLM_SR_API_KEY")
-    if token:
-        os.environ.setdefault("VSR_MGMT_TOKEN", token)
-    return ReplayEvidence(lambda: fetch_records(url))
+    return ReplayEvidence(lambda: fetch_records(url, token=token))
 
 
 def _file_actuator(s: LiveSettings) -> FileActuator:
@@ -499,8 +501,15 @@ def build_orchestrator(
         def _restore_active(doc: dict[str, Any]) -> Any:
             active = orch.versions.get_active()
             if active is not None and active.traffic_mode == "canary":
+                parent = (
+                    orch.versions.get(active.parent_id) if active.parent_id else None
+                )
+                base_doc = parent.document if parent is not None else None
                 return orch.actuator.apply(
-                    doc, mode="canary", traffic_percent=active.traffic_percent
+                    doc,
+                    mode="canary",
+                    traffic_percent=active.traffic_percent,
+                    base_document=base_doc,
                 )
             return orch.actuator.apply(doc, mode="full", traffic_percent=100)
 
@@ -509,8 +518,11 @@ def build_orchestrator(
             orch.evaluator,
             ScopedCanary(
                 apply=_restore_active,
-                apply_canary=lambda d, pct: orch.actuator.apply(
-                    d, mode="canary", traffic_percent=pct
+                apply_canary=lambda d, pct, *, base_document=None: orch.actuator.apply(
+                    d,
+                    mode="canary",
+                    traffic_percent=pct,
+                    base_document=base_document,
                 ),
                 restore=_restore_active,
                 base_recipe=RECIPE_NAME,

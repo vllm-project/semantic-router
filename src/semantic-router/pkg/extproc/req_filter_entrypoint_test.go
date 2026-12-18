@@ -714,6 +714,31 @@ func TestResolveEntrypointWeightedSticky(t *testing.T) {
 		}
 	}
 
+	// Trusted non-standalone ResponseAPI and Harness sessions stay pinned across turns.
+	for _, tc := range []struct {
+		name       string
+		sessionID  string
+		provenance SessionProvenance
+	}{
+		{"response_api_conversation", "respapi:conversation:conv-1", SessionProvenanceResponseAPI},
+		{"response_api_lineage", "respapi:lineage:resp-root-1", SessionProvenanceResponseAPI},
+		{"harness", "antigravity:conv-42", SessionProvenanceHarness},
+	} {
+		ctx1 := &RequestContext{SessionID: tc.sessionID, SessionProvenance: tc.provenance}
+		router.resolveEntrypointForRequest("vllm-sr/auto", ctx1)
+		if ctx1.Routing.SelectedRecipe() == nil {
+			t.Fatalf("%s: expected recipe", tc.name)
+		}
+		first := ctx1.Routing.SelectedRecipe().Name
+		for turn := 0; turn < 10; turn++ {
+			ctxN := &RequestContext{SessionID: tc.sessionID, SessionProvenance: tc.provenance}
+			router.resolveEntrypointForRequest("vllm-sr/auto", ctxN)
+			if got := ctxN.Routing.SelectedRecipe().Name; got != first {
+				t.Fatalf("%s turn %d drifted from %q to %q", tc.name, turn, first, got)
+			}
+		}
+	}
+
 	// Preserves allow_lossy_translation and client_auth on weighted entrypoint.
 	ingressCtx := &RequestContext{Headers: map[string]string{}}
 	router.resolveIngressEntrypoint([]byte(`{"model":"vllm-sr/auto"}`), ingressCtx)
@@ -735,23 +760,36 @@ func TestResolveEntrypointWeightedSticky(t *testing.T) {
 func TestResolveEntrypointWeightedRandomAndLooperHopNoReroll(t *testing.T) {
 	router := newWeightedEntrypointTestRouter(t, 80, 20)
 
-	// Stateless requests (no session or SessionProvenanceRequestID) split ~80/20.
-	counts := map[config.RecipeName]int{}
-	const trials = 1000
-	for i := 0; i < trials; i++ {
-		ctx := &RequestContext{
-			SessionID:         fmt.Sprintf("req-%d", i),
-			SessionProvenance: SessionProvenanceRequestID,
+	// Stateless and untrusted derived fingerprints (request_id, identical message_hash,
+	// anthropic_prompt_cache, and standalone response_api) split randomly ~80/20 instead
+	// of collapsing into a single sticky bucket.
+	for _, tc := range []struct {
+		name       string
+		sessionID  string
+		provenance SessionProvenance
+	}{
+		{"request_id", "req-same", SessionProvenanceRequestID},
+		{"message_hash", "msghash:identical-prompt", SessionProvenanceMessageHash},
+		{"anthropic_prompt_cache", "anth:identical-cache", SessionProvenanceAnthropicPromptCache},
+		{"response_api_standalone", sessionTrackingStandalonePrefix + "resp-1", SessionProvenanceResponseAPI},
+	} {
+		counts := map[config.RecipeName]int{}
+		const trials = 1000
+		for i := 0; i < trials; i++ {
+			ctx := &RequestContext{
+				SessionID:         tc.sessionID,
+				SessionProvenance: tc.provenance,
+			}
+			router.resolveEntrypointForRequest("vllm-sr/auto", ctx)
+			if ctx.Routing.SelectedRecipe() == nil {
+				t.Fatalf("%s trial %d selected nil recipe", tc.name, i)
+			}
+			counts[ctx.Routing.SelectedRecipe().Name]++
 		}
-		router.resolveEntrypointForRequest("vllm-sr/auto", ctx)
-		if ctx.Routing.SelectedRecipe() == nil {
-			t.Fatalf("trial %d selected nil recipe", i)
+		canaryShare := float64(counts["canary"]) / trials
+		if canaryShare < 0.14 || canaryShare > 0.26 {
+			t.Fatalf("%s canary share = %.3f (%v), want ~0.20 within [0.14, 0.26]", tc.name, canaryShare, counts)
 		}
-		counts[ctx.Routing.SelectedRecipe().Name]++
-	}
-	canaryShare := float64(counts["canary"]) / trials
-	if canaryShare < 0.14 || canaryShare > 0.26 {
-		t.Fatalf("canary share = %.3f (%v), want ~0.20 within [0.14, 0.26]", canaryShare, counts)
 	}
 
 	// Looper internal hops short-circuit before runRequestPreRoutingStages and keep

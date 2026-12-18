@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import pytest
 from cli.config_recipe_scopes import _keep_default_entrypoint
+from cli.harness_router_check import (
+    _reachable_decisions,
+    entrypoint_executors,
+    recipe_known_limits,
+)
 from cli.models import Entrypoint, EntrypointTarget, UserConfig
 from cli.sr_bench.native_output import NativeOutputError, validate_recipes
 from cli.validator_recipe_contracts import (
@@ -220,3 +225,40 @@ def test_downstream_python_entrypoint_readers_handle_weighted_targets():
         }
     )
     validate_recipes(manifest, provenance)
+
+
+def test_harness_router_check_inspects_all_weighted_targets():
+    doc = {
+        "entrypoints": [
+            {
+                "model_names": ["vllm-sr/auto"],
+                "default": True,
+                "targets": [
+                    {"recipe": "rsi", "weight": 90},
+                    {"recipe": "rsi~canary", "weight": 10},
+                ],
+            }
+        ],
+        "recipes": [
+            {
+                "name": "rsi",
+                "candidate_requirements": {"context": "known_limits"},
+                "hosted_tool_executors": ["exec-base"],
+                "decisions": [{"name": "base_dec", "modelRefs": [{"model": "m1"}]}],
+            },
+            {
+                "name": "rsi~canary",
+                "hosted_tool_executors": ["exec-canary"],
+                "decisions": [{"name": "canary_dec", "modelRefs": [{"model": "m2"}]}],
+            },
+        ],
+    }
+    assert entrypoint_executors(doc, "vllm-sr/auto") == ["exec-base", "exec-canary"]
+    assert recipe_known_limits(doc, "vllm-sr/auto") is False
+    reachable = [
+        (r["name"], d["name"]) for r, d in _reachable_decisions(doc, "vllm-sr/auto")
+    ]
+    assert reachable == [("rsi", "base_dec"), ("rsi~canary", "canary_dec")]
+
+    doc["recipes"][1]["candidate_requirements"] = {"context": "known_limits"}
+    assert recipe_known_limits(doc, "vllm-sr/auto") is True
