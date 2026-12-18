@@ -95,9 +95,9 @@ def _float_map(record, key):
     return {name: kept[name] for name in sorted(kept)}
 
 
-def _exclusion(record):
+def _exclusion(record, *, canceled=False):
     state = record.get("lifecycle_state")
-    if isinstance(state, str) and state and state != "completed":
+    if not canceled and isinstance(state, str) and state and state != "completed":
         return f"lifecycle_{state}"
     if not record.get("decision"):
         return "no_decision"
@@ -346,7 +346,7 @@ def _record_tool_waits(rows, starts):
             row["tool_wait_ms"] = elapsed - prior["duration_ms"]
 
 
-def normalize(records):
+def normalize(records, *, client_canceled=frozenset()):
     """Return one packet with the observed routing facts per request."""
     rows, excluded, seen = [], {}, set()
     starts = {}
@@ -359,7 +359,15 @@ def normalize(records):
         if request_id in seen:
             raise ValueError(f"duplicate request_id {request_id!r}")
         seen.add(request_id)
-        reason = _exclusion(record)
+        canceled = bool(client_canceled) and _replay_id(record) in client_canceled
+        if canceled:
+            check(
+                record.get("lifecycle_state") == "aborted"
+                and record.get("terminal_reason") == "client_canceled"
+                and record.get("response_status") == HTTPStatus.OK,
+                "unverified client cancellation",
+            )
+        reason = _exclusion(record, canceled=canceled)
         if reason is not None:
             excluded[reason] = excluded.get(reason, 0) + 1
             continue
@@ -367,6 +375,7 @@ def normalize(records):
             {
                 "request_id": request_id,
                 "replay_id": _replay_id(record),
+                **({"client_canceled": True} if canceled else {}),
                 "decision": record["decision"],
                 "decision_priority": record.get("decision_priority"),
                 "selected_model": record["selected_model"],

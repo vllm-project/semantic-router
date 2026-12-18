@@ -133,3 +133,40 @@ counter reset or inconsistent totals invalidate the proof. The report
 keeps per-call observed sums separate from the model totals. It does not
 spread a residual over canceled calls or invent a price. Without adequate
 coverage the missing total stays unknown.
+
+## Export development requests for tool-policy replay
+
+Capture full chat request bodies **only** for an authorized development run.
+Keep them local. The export contains user and tool data. Leave capture
+disabled for holdout. Keep the standard Router replay ID, dispatch order,
+committed tool-window diagnostics and request-class hints. For each request
+choose one of these existing evidence locations.
+
+- Include the intact wire JSON string as `request_body` in the corresponding
+  Router replay when full capture is available. Disable truncation only
+  within the development environment. Do not export redacted placeholders.
+- Alternatively, record `request_body` on the dispatch event and set
+  `body_sha256_sent` to the SHA-256 of its exact UTF-8 bytes. This option
+  avoids changing the deployed Router capture policy.
+
+Include the actual `protocol` on the dispatch for non-default prefixes.
+Use the same config bytes for recording and replay. Supply completed
+`--schedule-card` files to release assigned measurements.
+
+```sh
+recipe-lab loop --workspace "$W" export-replay --measurement "$DEV_ID" \
+  --output-dir "$PRIVATE"
+recipe-lab replay-tool-policies --config "$PARENT" --public-model public \
+  --strong premium --fast worker --replay-bin "$HELPER" \
+  --signal-evidence "$PRIVATE/signals.json" --prefixes "$PRIVATE/prefixes.jsonl" \
+  --output "$W/routes.json" --report "$W/routes-report.json"
+```
+
+Use a fresh private directory. The export publishes both files together
+after checking the identities, body digests when supplied, and contiguous
+session sequences. A verified canceled stream remains a routing observation.
+Raw bodies stay out of the ledger and signal packet. A hash-only archive
+can support outcome and usage audits, but cannot supply the missing messages.
+Run the native helper to check actual parent delivery and window transitions
+before using candidate route differences. Replay cannot establish quality
+or elapsed-time gains on new trajectories.

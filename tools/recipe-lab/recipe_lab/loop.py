@@ -35,7 +35,12 @@ from recipe_lab.core.loop_evidence import (
     target,
 )
 from recipe_lab.eval import improver_eval
-from recipe_lab.evidence import decision_summary, run_receipts, skill_replay
+from recipe_lab.evidence import (
+    decision_summary,
+    replay_export,
+    run_receipts,
+    skill_replay,
+)
 from recipe_lab.evidence import schedule as experiment_schedule
 from recipe_lab.evidence import signature as window_signature
 from recipe_lab.planning import planner
@@ -652,6 +657,13 @@ def build_parser(*, prog=None):
         choices=("dev", "holdout"),
         help="use the frozen packet split, defaulting to dev for unlabelled legacy packets",
     )
+    export = subs.add_parser(
+        "export-replay",
+        help="export verified development requests to a fresh private directory",
+    )
+    export.add_argument("--measurement", required=True)
+    export.add_argument("--output-dir", type=Path, required=True)
+    export.add_argument("--schedule-card", type=Path, action="append", default=[])
     nxt = subs.add_parser(
         "next", help="export development attribution and relevant cases as JSON"
     )
@@ -899,6 +911,12 @@ def main(argv=None, *, prog=None):
                     comparable(base, result)
             result = ledger.append(result)
             result = {"record_id": result["record_id"], "arm": result["arm"]}
+        elif args.cmd == "export-replay":
+            row = ledger.measure(args.measurement)
+            check(row["split"] == "dev", "only development requests may be exported")
+            check_visible([row], released_assignments(ledger, args.schedule_card))
+            verify(row)
+            result = replay_export.export(row, args.output_dir)
         elif args.cmd == "next":
             result = next_context(ledger, args.symptom, args.schedule_card)
             if args.memory == "selective":

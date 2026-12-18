@@ -1,0 +1,120 @@
+"""Export content only on explicit request, outside the measurement and signal packet."""
+
+import json
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+from recipe_lab.core.loop_evidence import check, digest
+from recipe_lab.evidence import signal_evidence
+from recipe_lab.evidence.decision_summary import pinned_episode_file
+from recipe_lab.evidence.schedule import canonical
+
+
+def _body(dispatch, replay, public):
+    check(
+        not replay.get("request_body_truncated")
+        and not dispatch.get("request_body_truncated"),
+        "truncated development request",
+    )
+    body = replay.get("request_body")
+    if not body:
+        body = dispatch.get("request_body")
+        check(
+            dispatch.get("body_sha256_sent"), "need an observed request body and digest"
+        )
+    check(isinstance(body, str) and body, "missing raw development request body")
+    if dispatch.get("body_sha256_sent"):
+        check(
+            digest(body.encode()) == dispatch["body_sha256_sent"],
+            "development request body changed",
+        )
+    request = json.loads(body)
+    check(
+        isinstance(request, dict)
+        and request.get("model") == public
+        and isinstance(request.get("messages"), list)
+        and request["messages"],
+        "expected an intact development chat request",
+    )
+    return request
+
+
+def _write_task(row, task, stream, sequence):
+    raw = pinned_episode_file(row, task, "router-replay.jsonl")
+    records = [json.loads(line) for line in raw.splitlines()]
+    calls = row["cases"][task]["usage"]["calls"]
+    canceled = {c["replay_id"] for c in calls if c.get("client_canceled")}
+    packet = signal_evidence.normalize(records, client_canceled=canceled)
+    check(
+        not packet["coverage"]["excluded"] and len(records) == len(calls),
+        "incomplete development signal evidence",
+    )
+    observed = {r["id"]: r for r in records}
+    signals = {signal_evidence.request_key(r): r for r in packet["requests"]}
+    log = pinned_episode_file(row, task, "requests.jsonl")
+    dispatch = [
+        r for r in map(json.loads, log.splitlines()) if r["event"] == "dispatch"
+    ]
+    for event, call in zip(dispatch, calls, strict=True):
+        key = call["replay_id"]
+        check(event["request_id"] == call["request_id"], "mismatched request identity")
+        window = signals[key].get("tool_window")
+        check(
+            window and window["committed"], "expected committed development tool window"
+        )
+        session = window["session"]
+        sequence[session] += 1
+        check(window["sequence"] == sequence[session], "gap in development tool window")
+        prefix = {
+            "split": "dev",
+            "request_id": key,
+            "session": session,
+            "sequence": sequence[session],
+            "protocol": event.get("protocol", "openai"),
+            "request": _body(event, observed[key], row["public_model"]),
+        }
+        if "request_class_header" in window:
+            prefix["request_class_header"] = window["request_class_header"]
+        stream.write(canonical(prefix) + "\n")
+    return packet["requests"]
+
+
+def export(row, destination):
+    """Publish a private, complete pair or nothing. Caller verifies the ledger release."""
+    check(
+        row["split"] == "dev" and row.get("format") == "routed",
+        "expected a routed development measurement",
+    )
+    path = Path(destination)
+    check(not path.exists(), "use a fresh replay output directory")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sequence = Counter()
+    rows = []
+    with tempfile.TemporaryDirectory(dir=path.parent) as work:
+        out = Path(work) / "export"
+        out.mkdir(mode=0o700)
+        with (out / "prefixes.jsonl").open(
+            "x", encoding="utf-8", newline="\n"
+        ) as stream:
+            for task in sorted(row["cases"]):
+                rows.extend(_write_task(row, task, stream, sequence))
+        ids = {r["request_id"] for r in rows}
+        check(len(ids) == len(rows), "duplicate development request")
+        rows.sort(key=lambda r: r["request_id"])
+        packet = {
+            "schema": signal_evidence.SCHEMA,
+            "router_config_sha256": row["config_sha256"],
+            "split": "dev",
+            "requests": rows,
+            "coverage": {"records": len(rows), "included": len(rows), "excluded": {}},
+        }
+        signal_evidence.write(packet, out / "signals.json")
+        out.rename(path)
+    return {
+        "measurement": row["record_id"],
+        "requests": len(rows),
+        "sessions": len(sequence),
+        "client_canceled": sum(bool(r.get("client_canceled")) for r in rows),
+        "output": str(path),
+    }

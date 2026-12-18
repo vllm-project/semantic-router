@@ -5,7 +5,7 @@ import json
 import pytest
 from recipe_lab import loop
 from recipe_lab.core.loop_evidence import digest
-from recipe_lab.evidence import execution_usage, schedule
+from recipe_lab.evidence import execution_usage, replay_export, schedule
 from recipe_lab.evidence.run_receipts import read_bundle
 from recipe_lab.search import baselines, objectives, search_protocol
 
@@ -378,3 +378,85 @@ def test_provider_cancel_needs_matching_client_and_server(tmp_path):
     )
     with pytest.raises(ValueError, match="transport evidence"):
         record(tmp_path)
+
+
+def with_bodies(events, rows):
+    for n, row in enumerate(rows):
+        body = json.dumps(
+            {
+                "model": "public",
+                "messages": [{"role": "user", "content": "private payload"}],
+            }
+        )
+        window = {
+            "version": 1,
+            "committed": True,
+            "session": "a" * 64,
+            "turn": 1,
+            "active": False,
+            "sequence": n + 1,
+            "action": "evaluate",
+            "step": 0,
+            "limit": 0,
+        }
+        if n:
+            window["request_class_header"] = "compaction"
+        row["route_diagnostics"] = {"tool_window": window}
+        events[2 * n]["body_sha256_sent"] = digest(body.encode())
+        if n:
+            events[2 * n]["request_body"] = body
+        else:
+            row["request_body"] = body
+    rows.reverse()
+
+
+def test_replay_export_binds_bodies_without_disclosing_them_in_the_ledger(tmp_path):
+    bundle(tmp_path, routed=True, change=with_bodies)
+    row = record(tmp_path, "routed")
+    out = tmp_path / "private"
+    loop.main(
+        [
+            "--workspace",
+            str(tmp_path),
+            "export-replay",
+            "--measurement",
+            row["record_id"],
+            "--output-dir",
+            str(out),
+        ]
+    )
+    packet = json.loads((out / "signals.json").read_bytes())
+    assert packet["coverage"] == {"included": 2, "excluded": {}, "records": 2}
+    assert sum(bool(r.get("client_canceled")) for r in packet["requests"]) == 1
+    assert "private payload" not in json.dumps([packet, row])
+    prefixes = list(map(json.loads, (out / "prefixes.jsonl").read_bytes().splitlines()))
+    assert [p["request_id"] for p in prefixes] == ["s1", "s2"]
+    assert prefixes[1]["request_class_header"] == "compaction"
+    assert "private payload" in json.dumps(prefixes)
+    assert "request_class_header" not in prefixes[0]
+    with pytest.raises(ValueError, match="fresh"):
+        replay_export.export(row, out)
+    with pytest.raises(ValueError, match="development"):
+        replay_export.export({**row, "split": "holdout"}, tmp_path / "holdout")
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda e, r: e[2].pop("request_body"),
+        lambda e, r: e[2].update(body_sha256_sent="e" * 64),
+        lambda e, r: r[0].update(request_body_truncated=True),
+        lambda e, r: r[0]["route_diagnostics"]["tool_window"].update(sequence=10),
+        lambda e, r: r[0]["route_diagnostics"]["tool_window"].update(committed=False),
+    ],
+)
+def test_no_partial_export_for_irrecoverable_history(tmp_path, mutate):
+    def change(events, rows):
+        with_bodies(events, rows)
+        mutate(events, rows)
+
+    bundle(tmp_path, routed=True, change=change)
+    out = tmp_path / "private"
+    with pytest.raises(ValueError):
+        replay_export.export(record(tmp_path, "routed"), out)
+    assert not out.exists()
