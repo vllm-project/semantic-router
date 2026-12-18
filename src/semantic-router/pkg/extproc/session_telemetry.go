@@ -49,6 +49,9 @@ var routerPromptCacheModels = newSessionMemo("prompt-cache-models", sessionMemoL
 const promptCacheModelTTL = time.Hour
 
 func recordSessionLastModel(ctx *RequestContext) {
+	if ctx.hostedToolExecution != nil {
+		return // A hosted tool executor serves one call, not the session.
+	}
 	// An empty path is the primary upstream reply. Even blocked fallbacks
 	// can report usage, so only recordServedFallback can switch models.
 	if thread := ctx.responseThread; thread != nil && ctx.ResponsePath == "" {

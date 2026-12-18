@@ -117,7 +117,7 @@ func TestServerToolRequestRoutedElsewhereIsRefusedAndRecorded(t *testing.T) {
 			var protocolError *llmprotocol.ProtocolError
 			require.ErrorAs(t, err, &protocolError)
 			require.Equal(t, "unsupported_server_tool", protocolError.Code)
-			for _, part := range []string{`"web_search"`, "web_search_20250305", "Anthropic backend", `"` + model + `"`, "provider vllm"} {
+			for _, part := range []string{`"web_search"`, "web_search_20250305", "Anthropic's or OpenAI's web search", `"` + model + `"`, "provider vllm", "tools.web_search"} {
 				require.Contains(t, protocolError.Message, part)
 			}
 

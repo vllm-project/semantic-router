@@ -326,7 +326,9 @@ class BackboneSpec:
         """
         from ..quantization import NVFP4, NVFP4_CAPABILITY
 
-        requires = {"cpu": ("lapack",)} if self.model_type == "qwen3_5_text" else {}
+        requires: dict[str, tuple[str, ...]] = (
+            {"cpu": ("lapack",)} if self.model_type == "qwen3_5_text" else {}
+        )
         scheme = self.quantized.scheme if self.quantized is not None else None
         capability = {FLOAT8: "float8", NVFP4: NVFP4_CAPABILITY}.get(scheme or "")
         if capability is not None:

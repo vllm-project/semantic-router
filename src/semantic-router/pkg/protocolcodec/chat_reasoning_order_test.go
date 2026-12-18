@@ -266,11 +266,12 @@ func TestVLLMBufferedReasoningPrecedesAnswer(t *testing.T) {
 }
 
 // Chat requests decode assistant history through the same assembler, so a
-// replayed turn's reasoning also comes before its answer.
+// replayed turn's reasoning also comes before its answer. Messages takes back
+// only thinking its model signed, so the unsigned reasoning is left out there.
 func TestChatRequestAssistantReasoningPrecedesAnswer(t *testing.T) {
 	body := []byte(`{"model":"m","max_tokens":50,"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"Hello there","reasoning":"Need five words."},{"role":"user","content":"again"}]}`)
 	for target, want := range map[llmprotocol.WireFormat][]string{
-		llmprotocol.AnthropicMessagesV1: {`"text":"hi"`, `"thinking":"Need five words."`, `"text":"Hello there"`, `"text":"again"`},
+		llmprotocol.AnthropicMessagesV1: {`"text":"hi"`, `"text":"Hello there"`, `"text":"again"`},
 		llmprotocol.OpenAIResponsesV1:   {`"text":"hi"`, `"text":"Need five words."`, `"type":"reasoning"`, `"text":"Hello there"`, `"text":"again"`},
 	} {
 		t.Run(string(target), func(t *testing.T) {
@@ -279,6 +280,9 @@ func TestChatRequestAssistantReasoningPrecedesAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertInOrder(t, string(result.Body), want...)
+			if target == llmprotocol.AnthropicMessagesV1 && strings.Contains(string(result.Body), "thinking") {
+				t.Fatalf("unsigned reasoning reached Messages as thinking: %s", result.Body)
+			}
 		})
 	}
 }

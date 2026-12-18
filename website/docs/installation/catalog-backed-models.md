@@ -324,6 +324,80 @@ catalog identity, so the mapping's pricing, reasoning transport, and effort
 limits still apply. Set it the same way when a self-hosted server serves the
 model under another name, such as vLLM's `--served-model-name`.
 
+## Use catalog tags to form decision pools
+
+Signal-matched decisions choose among `modelRefs`. Build those pools from the
+built-in catalog instead of guessing: filter Model Hub cards by
+`capabilities`, `modalities`, and `tags`, then bind the selected catalog IDs.
+
+Useful multimodal pool tags on physical cards include:
+
+| Tag | Typical pool |
+| --- | --- |
+| `t2i` | Text-to-image generation |
+| `image_edit` | Instruction-guided image editing |
+| `omni-chat` | Omni multimodal chat (text, image, audio, video) |
+| `tts` | Text-to-speech |
+| `vllm-omni` | Models commonly served through vLLM-Omni |
+
+Example: a text-to-image decision whose candidates come from the `t2i` tag:
+
+```yaml
+providers:
+  models:
+    - name: painter
+      catalog: qwen/qwen-image
+      api_format: images
+      backend_refs:
+        - name: omni-t2i
+          provider: vllm
+          endpoint: http://vllm-omni-t2i:8000/v1
+recipes:
+  - name: default
+    decisions:
+      - name: draw
+        priority: 100
+        rules:
+          operator: AND
+          conditions:
+            - type: modality
+              name: wants_image
+        output: {kind: image, action: generate}
+        modelRefs:
+          - model: painter
+```
+
+Virtual MoM roles also publish an advisory `recommended_pool` of catalog model
+IDs. That list is reference material for operators; it does not replace
+signal matching or force those models into a deployment.
+
+Published evaluation records feed capability indices the same way text models
+use Intelligence. `vllm-sr/omni-chat@1.0.0` follows the Daily-Omni audiovisual
+leaderboard so Omni pools can rank the same models that public omni benches
+cover. For Omni and other multimodal pools, point
+`multi_factor.quality.index` at the matching catalog index:
+
+| Pool tag | Quality index |
+| --- | --- |
+| `t2i` | `vllm-sr/t2i@1.0.0` |
+| `image_edit` | `vllm-sr/image-edit@1.0.0` |
+| `omni-chat` | `vllm-sr/omni-chat@1.0.0` |
+| `tts` | `vllm-sr/tts@1.0.0` |
+
+```yaml
+algorithm:
+  type: multi_factor
+  multi_factor:
+    quality:
+      index: vllm-sr/t2i@1.0.0
+      on_missing: exclude
+    weights:
+      quality: 0.5
+      latency: 0.2
+      cost: 0.15
+      load: 0.15
+```
+
 ## Override only operator-owned metadata
 
 You can set local tags, a description, a narrower capability list, or the

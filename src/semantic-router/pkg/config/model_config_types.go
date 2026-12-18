@@ -134,6 +134,9 @@ type ModelParams struct {
 	// backends lack; the Router leaves their fields out for this model, or
 	// sends its developer messages as system messages.
 	UnsupportedCapabilities []string `yaml:"unsupported_capabilities,omitempty"`
+	// MaxTools is the most tools the model's backends accept in one request;
+	// zero sets no limit beyond the Router's.
+	MaxTools int `yaml:"max_tools,omitempty"`
 	// Tokenizer counts the model's prompts for the context window check;
 	// empty counts them with the tokenizer of HubRepo, else with the proxy
 	// tokenizer.

@@ -1,0 +1,34 @@
+{
+  "targets": [
+    {
+      "id": "qwen-3b",
+      "kind": "single",
+      "model": "Qwen/Qwen2.5-3B-Instruct",
+      "base_url": "http://host.docker.internal:8001/v1"
+    },
+    {
+      "id": "qwen-7b",
+      "kind": "single",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "base_url": "http://host.docker.internal:8002/v1"
+    },
+    {
+      "id": "qwen-14b",
+      "kind": "single",
+      "model": "Qwen/Qwen2.5-14B-Instruct",
+      "base_url": "http://host.docker.internal:8003/v1"
+    },
+    {
+      "id": "qwen-32b",
+      "kind": "single",
+      "model": "Qwen/Qwen2.5-32B-Instruct",
+      "base_url": "http://host.docker.internal:8004/v1"
+    },
+    {
+      "id": "mom-rsi",
+      "kind": "mom",
+      "model": "vllm-sr/rsi-auto",
+      "base_url": "http://vllm-sr-router-container:8899/v1"
+    }
+  ]
+}

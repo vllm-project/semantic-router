@@ -290,6 +290,7 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 				allowed, token := o.circuitBreaker.AllowSessionToken(backend, exec.SessionID)
 				if !allowed {
 					sawCircuitOpen = true
+					exec.noteSkipped(model, circuitOpen)
 					continue
 				}
 				exec.setCircuitToken(backend, token)
@@ -302,7 +303,7 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 	}
 
 	if sawCircuitOpen {
-		exec.FinalStatus = "circuit_open"
+		exec.FinalStatus = circuitOpen
 		return -1, ErrCircuitOpen
 	}
 
