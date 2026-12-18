@@ -1,0 +1,209 @@
+{
+  "3bb2cc56e72c7905d850198abca9727fdcf3b7269ce1c5cd8e32d079c4af213a": {
+    "answers": {
+      "cpu:arm64:default:bf16_emulated": {
+        "difficulty": {
+          "confidence": 0.3805358929609497,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.592278068813291,
+            "1": 0.402467791014051,
+            "2": 0.005254140172657931
+          },
+          "score": 0.41297607135936687,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.995452789776099,
+          "probabilities": {
+            "code": 0.9969685265173994,
+            "math": 0.0005504898501359361,
+            "other": 0.0024809836324646327
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.07081313325743178,
+          "type": "noul"
+        }
+      },
+      "mps:arm64": {
+        "difficulty": {
+          "confidence": 0.315787760933002,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.5492546484207805,
+            "1": 0.4453492104471069,
+            "2": 0.005396141132112549
+          },
+          "score": 0.456141492711332,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.9963439235267761,
+          "probabilities": {
+            "code": 0.9975626156845174,
+            "math": 0.0004972367741274561,
+            "other": 0.0019401475413551538
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.06747734546661377,
+          "type": "noul"
+        }
+      }
+    },
+    "file": "d3-nano-Q4_K_M.gguf",
+    "readout": "readout.safetensors",
+    "revision": "56a4b83f62b792430b36cfb3a02d47fe328068de"
+  },
+  "69f7253982db0eeb59b142b115254f0cc9ead57c3e57b5edbd4555365c1ada3f": {
+    "answers": {
+      "cpu:arm64:default:bf16_emulated": {
+        "difficulty": {
+          "confidence": 0.352529920360909,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.4261054283529476,
+            "1": 0.568353280240606,
+            "2": 0.005541291406446318
+          },
+          "score": 0.5794358630534987,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.9933813766885391,
+          "probabilities": {
+            "code": 0.9955875844590262,
+            "math": 0.000911286447338974,
+            "other": 0.0035011290936348693
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.06596987350442175,
+          "type": "noul"
+        }
+      },
+      "mps:arm64": {
+        "difficulty": {
+          "confidence": 0.33802319445961493,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.4355450759085668,
+            "1": 0.5586821296397434,
+            "2": 0.0057727944516898595
+          },
+          "score": 0.5702277185431232,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.9936111779798464,
+          "probabilities": {
+            "code": 0.9957407853198977,
+            "math": 0.0008488482682396006,
+            "other": 0.0034103664118627012
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.06293668457262178,
+          "type": "noul"
+        }
+      }
+    },
+    "file": "d3-nano-Q8_0.gguf",
+    "readout": "readout.safetensors",
+    "revision": "56a4b83f62b792430b36cfb3a02d47fe328068de"
+  },
+  "9635676c7cff95468840ac530fc392f3d65bcac00604a1d8cf50c1730e7fac34": {
+    "answers": {
+      "cpu:arm64:default:bf16_emulated": {
+        "difficulty": {
+          "confidence": 0.3468913227478835,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.42945798132129565,
+            "1": 0.5645942151652557,
+            "2": 0.005947803513448724
+          },
+          "score": 0.5764898221921531,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.9935878041949472,
+          "probabilities": {
+            "code": 0.9957252027966316,
+            "math": 0.0008626396848676486,
+            "other": 0.003412157518500826
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.06201918700423183,
+          "type": "noul"
+        }
+      },
+      "mps:arm64": {
+        "difficulty": {
+          "confidence": 0.3452026371083605,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.43054716944161203,
+            "1": 0.563468424738907,
+            "2": 0.00598440581948097
+          },
+          "score": 0.5754372363778689,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.9936217249046859,
+          "probabilities": {
+            "code": 0.9957478166031241,
+            "math": 0.0008543206668545266,
+            "other": 0.003397862730021404
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.06199710842238133,
+          "type": "noul"
+        }
+      }
+    },
+    "file": "d3-nano-BF16.gguf",
+    "readout": "readout.safetensors",
+    "revision": "56a4b83f62b792430b36cfb3a02d47fe328068de"
+  }
+}

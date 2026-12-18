@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from importlib import import_module
 from pathlib import Path
+from typing import Any
 
 import torch
 
@@ -10,6 +11,7 @@ from ...plugins.base import PackageRef, RegistryOptions
 from ...registry import builtin
 from ...registry.artifacts import named_files, read_json, sha256_json
 from ...registry.resolve import download_base, fetch
+from ...registry.tables.common import REGISTRY_DIR
 from . import package as pkg
 from . import prompt
 
@@ -169,3 +171,13 @@ def readout(path: Path, ids: list[int], vocab: int, hidden: int) -> torch.Tensor
     if rows.shape != (pkg.MAX_OPTIONS, hidden):
         raise PackageError("GGUF output.weight has incompatible answer rows")
     return torch.from_numpy(rows).float()
+
+
+def golden(identity: str, weight: str) -> dict[str, Any]:
+    records = read_json(
+        REGISTRY_DIR / "golden_answers_decision3_gguf.json", mapping=True
+    )
+    record = records.get(identity)
+    if not record or record["revision"] != REVISION or record["file"] != weight:
+        return {}
+    return dict(record["answers"])
