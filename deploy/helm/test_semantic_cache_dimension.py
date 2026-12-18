@@ -64,9 +64,7 @@ def values_for(backend: str, dimension: int | None = None) -> dict:
     dependencies = {"semanticCache": {backend: {"enabled": True}}}
     if dimension is not None:
         if backend == "redis":
-            dependencies["semanticCache"]["redis"]["index"] = {
-                "dimension": dimension
-            }
+            dependencies["semanticCache"]["redis"]["index"] = {"dimension": dimension}
         else:
             dependencies["semanticCache"]["milvus"]["collection"] = {
                 "dimension": dimension
