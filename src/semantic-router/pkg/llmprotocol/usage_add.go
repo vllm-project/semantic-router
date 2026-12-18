@@ -7,7 +7,8 @@ import (
 
 // AddUsage is the usage of two calls that answered one request: each count
 // is the sum of both, authoritative only when both are, and unknown when
-// either call did not report it.
+// either call did not report it. The billed cost follows the same rule: the
+// sum of both charges, or none when either call reported none.
 func AddUsage(left, right Usage) (Usage, error) {
 	if left.State != UsageAvailable || right.State != UsageAvailable {
 		return Usage{State: UsageUnavailable}, nil
@@ -35,7 +36,16 @@ func AddUsage(left, right Usage) (Usage, error) {
 		}
 		*pair.target = sum
 	}
+	result.BilledCost = addBilledCost(left.BilledCost, right.BilledCost)
 	return result, nil
+}
+
+func addBilledCost(left, right *float64) *float64 {
+	if left == nil || right == nil {
+		return nil
+	}
+	sum := *left + *right
+	return ProviderBilledCost(&sum)
 }
 
 func addTokenCount(left, right TokenCount) (TokenCount, error) {
