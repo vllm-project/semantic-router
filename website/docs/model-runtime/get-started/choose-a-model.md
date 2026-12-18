@@ -66,6 +66,45 @@ default judgment deployment, bind `pii` and `hallucination` to a span-capable
 deployment; see [Span capability](../../system-one/get-started/concepts.md#span-capability).
 :::
 
+## Serve d3-nano Q8_0 with llama.cpp {#llamacpp}
+
+From the repository root, build a CPU image with the optional binding.
+Use a fresh workspace for the first start. The `--engine` flag starts
+Engine mode. The `--model-engine llamacpp` flag selects the plugin.
+Automatic selection skips it.
+
+```bash
+docker build -f tools/docker/Dockerfile.extproc -t sr-base:local .
+docker build -t sr-llamacpp:local - <<'DOCKER'
+FROM sr-base:local
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake && pip install llama-cpp-python==0.3.38
+DOCKER
+vllm-sr serve vllm-sr/d3-nano-GGUF --engine --platform cpu \
+  --revision 56a4b83f62b792430b36cfb3a02d47fe328068de \
+  --model-engine llamacpp --image sr-llamacpp:local --image-pull-policy ifnotpresent
+```
+
+From another terminal, check that the model appears and answers `code`.
+
+```bash
+curl -s localhost:8899/v1/systemone/models
+curl -s localhost:8899/v1/systemone -H 'content-type: application/json' -d '{
+  "model": "vllm-sr/d3-nano-GGUF",
+  "state": "Write a Python function that merges two sorted lists.",
+  "questions": {
+    "kind": {"type": "choice", "instructions": "What kind of work is this?",
+             "criteria": {"code": "Writing code", "math": "Mathematics"}}
+  }
+}'
+```
+
+For a local worker, install `pip install 'src/model-runtime[llamacpp]'`.
+Use `vllm-srun serve` with the same model and revision, `--engine llamacpp`
+and `--device cpu` or `--device mps` on a Mac with a Metal build. Docker
+on macOS uses CPU. The worker also accepts BF16 and Q4_K_M in a local
+directory with a single supported GGUF. See the [answer comparison](https://github.com/vllm-project/semantic-router/pull/9333)
+and [latency and memory measurements](https://github.com/vllm-project/semantic-router/pull/9339).
+
 ## The built-in signals run on vela3-fast {#built-in-signals}
 
 Every application signal defaults to `vllm-sr/vela3-fast`

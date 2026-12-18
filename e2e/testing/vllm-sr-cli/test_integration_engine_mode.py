@@ -417,6 +417,59 @@ class TestEngineModeRestartPolicy(EngineStack):
         )
 
 
+class TestEngineModeLlamaCpp(EngineStack):
+    def setUp(self):
+        if not os.environ.get("VLLM_SR_LLAMA_CPP_IMAGE"):
+            self.skipTest(
+                "set VLLM_SR_LLAMA_CPP_IMAGE to a Router image with the llamacpp extra"
+            )
+        super().setUp()
+
+    def serve(self, *, engine):
+        self.env.pop("HF_HUB_OFFLINE", None)
+        self.cli(
+            "serve",
+            "vllm-sr/d3-nano-GGUF",
+            "--revision",
+            "56a4b83f62b792430b36cfb3a02d47fe328068de",
+            "--config",
+            str(self.config),
+            "--engine",
+            "--model-engine",
+            "llamacpp",
+            "--platform",
+            "cpu",
+            "--gateway",
+            "standalone",
+            "--image",
+            os.environ["VLLM_SR_LLAMA_CPP_IMAGE"],
+            "--image-pull-policy",
+            "ifnotpresent",
+            "--startup-timeout",
+            "300",
+        )
+
+    def test_gguf_model_and_decision(self):
+        status, inventory = call(
+            f"http://127.0.0.1:{8080+self.offset}",
+            "/api/v1/inventory/model-runtime",
+            headers={"Authorization": "Bearer " + MANAGEMENT_KEY},
+        )
+        self.assertEqual(status, HTTP_OK, inventory)
+        primary = next(
+            item for item in inventory["deployments"] if item["name"] == "primary"
+        )
+        self.assertEqual(primary["engine"], "llamacpp")
+        status, models = self.public("/v1/systemone/models")
+        self.assertEqual(status, HTTP_OK, models)
+        self.assertEqual([model["id"] for model in models["data"]], [PUBLIC_MODEL])
+        body = copy.deepcopy(page_requests(QUICKSTART)["/v1/systemone"])
+        body["model"] = PUBLIC_MODEL
+        status, result = self.public("/v1/systemone", body)
+        self.assertEqual(status, HTTP_OK, result)
+        self.assertEqual(result["answers"]["kind"]["choice"], "code")
+
+
 class TestEngineModeEngineArgs(EngineStack):
     """Engine flags set the default deployment's engine arguments in its worker."""
 
