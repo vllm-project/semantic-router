@@ -395,9 +395,7 @@ class ModelClaimCustomMountTest(unittest.TestCase):
         for mount_path in ("/app/models", "/app/models/"):
             values = {
                 **CUSTOM_MODELS_MOUNT,
-                "extraVolumeMounts": [
-                    {"name": "preloaded", "mountPath": mount_path}
-                ],
+                "extraVolumeMounts": [{"name": "preloaded", "mountPath": mount_path}],
             }
             with self.subTest(mount_path=mount_path):
                 self.assertEqual(rendered_claims(values), [])
