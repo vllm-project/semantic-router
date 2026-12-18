@@ -53,16 +53,16 @@ func adminInvitationsHandler(svc *Service) http.HandlerFunc {
 			if RejectRevokedMutation(w, r) {
 				return
 			}
-			item, token, err := svc.CreateInvitation(r.Context(), InvitationSpec{
+			item, token, err := svc.CreateInvitationWithAudit(r.Context(), InvitationSpec{
 				Kind: request.Kind, Email: request.Email, Name: request.Name, Role: request.Role, MaxUses: request.Capacity,
-			}, ac.UserID, ac)
+			}, ac.UserID, ac, auditOriginFromRequest(r))
 			if err != nil {
 				if writeAdminMutationAuthorizationError(w, err) {
 					return
 				}
-				if errors.Is(err, ErrInvalidInvitationKind) || errors.Is(err, ErrInvalidInvitationEmail) ||
+				if !errors.Is(err, ErrAuditWrite) && (errors.Is(err, ErrInvalidInvitationKind) || errors.Is(err, ErrInvalidInvitationEmail) ||
 					errors.Is(err, ErrInvalidInvitationName) || errors.Is(err, ErrInvalidInvitationUses) ||
-					errors.Is(err, ErrInvitationUserExists) || errors.Is(err, ErrInvalidRole) {
+					errors.Is(err, ErrInvitationUserExists) || errors.Is(err, ErrInvalidRole)) {
 					http.Error(w, err.Error(), http.StatusBadRequest)
 					return
 				}
@@ -70,7 +70,6 @@ func adminInvitationsHandler(svc *Service) http.HandlerFunc {
 				http.Error(w, "failed to create invitation", http.StatusInternalServerError)
 				return
 			}
-			writeAudit(r, svc, "invitation.create", "dashboard-invitations", ac.UserID)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
 			respondJSON(w, invitationMutationResponse{Invitation: item, Token: token})
@@ -99,22 +98,20 @@ func adminInvitationItemHandler(svc *Service) http.HandlerFunc {
 			if RejectRevokedMutation(w, r) {
 				return
 			}
-			item, token, err := svc.RotateInvitation(r.Context(), id, ac)
+			item, token, err := svc.RotateInvitationWithAudit(r.Context(), id, ac, auditOriginFromRequest(r))
 			if err != nil {
 				writeInvitationError(w, err)
 				return
 			}
-			writeAudit(r, svc, "invitation.rotate", "dashboard-invitations/"+id, ac.UserID)
 			respondJSON(w, invitationMutationResponse{Invitation: item, Token: token})
 		case r.Method == http.MethodDelete && len(parts) == 1:
 			if RejectRevokedMutation(w, r) {
 				return
 			}
-			if err := svc.store.RevokeInvitation(r.Context(), id, ac); err != nil {
+			if err := svc.store.RevokeInvitationWithAudit(r.Context(), id, ac, auditOriginFromRequest(r)); err != nil {
 				writeInvitationError(w, err)
 				return
 			}
-			writeAudit(r, svc, "invitation.revoke", "dashboard-invitations/"+id, ac.UserID)
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -178,6 +175,11 @@ func publicInvitationHandler(svc *Service) http.HandlerFunc {
 
 func writeInvitationError(w http.ResponseWriter, err error) {
 	if writeAdminMutationAuthorizationError(w, err) {
+		return
+	}
+	if errors.Is(err, ErrAuditWrite) {
+		log.Printf("invitation store error: %v", err)
+		http.Error(w, "failed to process invitation", http.StatusInternalServerError)
 		return
 	}
 	if errors.Is(err, ErrInvitationUnavailable) {
