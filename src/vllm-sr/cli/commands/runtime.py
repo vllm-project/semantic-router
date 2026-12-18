@@ -613,6 +613,11 @@ def _execute_serve(
     help="How long the model runtime waits after the first request to collect more (runtime default 2.0).",
 )
 @click.option(
+    "--model-engine",
+    default=None,
+    help="Model runtime engine plugin, such as llamacpp. Use auto to restore automatic selection.",
+)
+@click.option(
     "--dtype",
     type=click.Choice(["auto", "float32", "bfloat16", "float16"]),
     default=None,
@@ -670,6 +675,7 @@ def serve(
     max_num_seqs: int | None,
     max_num_batched_tokens: int | None,
     batch_window_ms: float | None,
+    model_engine: str | None,
     dtype: str | None,
     enable_shared_context: bool | None,
 ) -> None:
@@ -683,6 +689,7 @@ def serve(
             "max_num_seqs": max_num_seqs,
             "max_num_batched_tokens": max_num_batched_tokens,
             "batch_window_ms": batch_window_ms,
+            "model_engine": model_engine,
             "dtype": dtype,
             "enable_shared_context": enable_shared_context,
         },

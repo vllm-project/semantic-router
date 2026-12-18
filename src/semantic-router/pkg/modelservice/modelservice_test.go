@@ -191,6 +191,16 @@ func TestClientDecideOverUnixSocket(t *testing.T) {
 	}
 }
 
+func TestExplicitModelEngine(t *testing.T) {
+	revision := strings.Repeat("a", 40)
+	model := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/d3-nano-GGUF", Revision: revision, Device: "cpu", ModelEngine: "llamacpp"}
+	plan := planProcesses(map[string]config.ModelDeployment{"primary": model}, nil, "", 0, "")[0]
+	entry := plan.models[0]
+	if entry.Engine != "llamacpp" || entry.Model != model.Artifact || entry.Revision != revision || entry.Device != "cpu" {
+		t.Fatalf("managed runtime received %+v", entry)
+	}
+}
+
 func TestManagedCommandAndModelsFile(t *testing.T) {
 	got := strings.Join(managedCommand([]string{"vllm-srun"}, "/run/x.sock", "/run/x.models.json", "/cache", 0), " ")
 	if want := "vllm-srun serve --models /run/x.models.json --uds /run/x.sock --max-request-bytes 100663296 --max-bundle-tasks 1024 --cache-dir /cache"; got != want {
@@ -643,4 +653,37 @@ func fakeModels(entries []modelEntry) *runtimetest.Runtime {
 		models = append(models, model)
 	}
 	return runtimetest.New(models...)
+}
+
+func TestManagedLlamaCpp(t *testing.T) {
+	if os.Getenv("VLLM_SRUN_TEST_LLAMA_CPP") != "1" {
+		t.Skip("set VLLM_SRUN_TEST_LLAMA_CPP=1 with llama.cpp and the pinned d3-nano files cached")
+	}
+	t.Setenv("HF_HUB_OFFLINE", "1")
+	t.Setenv(RuntimeDirEnv, filepath.Dir(shortSocketPath(t, "runtime")))
+	manager := NewManager()
+	defer func() { _ = manager.Shutdown(context.Background()) }()
+	lease, err := manager.AcquireDeployments(map[string]config.ModelDeployment{
+		"primary": {Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/d3-nano-GGUF", Revision: "56a4b83f62b792430b36cfb3a02d47fe328068de", Device: "cpu", ModelEngine: "llamacpp"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	card, err := lease.Card(ctx, "primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Engine != "llamacpp" || card.Device != "cpu" {
+		t.Fatalf("unexpected model card: %+v", card)
+	}
+	response, err := lease.Decide(ctx, "primary", sampleRequest("Write a Python function that merges two sorted lists."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Answers["kind"].Choice != "code" {
+		t.Fatalf("unexpected answer: %+v", response)
+	}
 }

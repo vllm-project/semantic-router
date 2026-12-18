@@ -258,9 +258,12 @@ def test_offline_snapshot_leaves_partial_downloads_untouched(
     partial.touch()
     (locks / f"{ETAG}.lock").touch()
     monkeypatch.setattr(constants, "HF_HUB_OFFLINE", hub_offline)
-    monkeypatch.setattr(
-        huggingface_hub, "snapshot_download", lambda **_: str(tmp_path / REVISION)
-    )
+
+    def cached(**kwargs):
+        assert kwargs["local_files_only"]
+        return str(tmp_path / REVISION)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", cached)
 
     assert snapshot(REPO, REVISION, [FILENAME], tmp_path, offline).name == REVISION
     assert partial.is_file()

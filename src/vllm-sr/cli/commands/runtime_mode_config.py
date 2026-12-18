@@ -50,6 +50,7 @@ ENGINE_ARGUMENTS = (
     "max_num_seqs",
     "max_num_batched_tokens",
     "batch_window_ms",
+    "model_engine",
     "dtype",
     "enable_shared_context",
 )
