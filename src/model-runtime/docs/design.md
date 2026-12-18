@@ -421,11 +421,15 @@ The batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a
-model that packs merged rows fills forwards in arrival order and counts their
-summed length. The n-th batches of the lanes share one turn (`Batch.sub`): the
-scheduler runs each as its own forward, the one expected to take least first,
-and answers its rows as soon as it ran, so a planning round adds as many turns
-as its busiest lane needs. A row's padding, neighbours and GEMM shapes depend
+model that sets `length_cut_tokens` (Decision 2.0: 2,048) ends one at a row of
+a shorter power-of-two length class once it holds that many padded tokens, so
+the short rows of a busy round stop padding to its longest
+(`docs/records/rocm-mi300x-length-cut.md`). A model that packs merged rows
+fills forwards in arrival order and counts their summed length. The n-th
+batches of the lanes share one turn (`Batch.sub`): the scheduler runs each as
+its own forward, the one expected to take least first, and answers its rows as
+soon as it ran, so a planning round adds as many turns as its busiest lane
+needs. A row's padding, neighbours and GEMM shapes depend
 on the rows beside it, so an answer can move by rounding. A request here is one
 forward, with no later step where it could join others, so the batching window
 is what lets a burst share it. A

@@ -837,8 +837,21 @@ global:
   `messages[].role`.
 - **Leading instructions on other backends are not merged.** Responses
   backends keep each leading instruction's role, and Messages backends receive
-  them in `system`. Messages backends receive later instructions as system
-  messages inside the conversation, with or without the opt-in.
+  them in `system`.
+- **Messages backends take later instructions where Anthropic does.** A
+  later instruction reaches a Messages backend as a system message inside
+  the conversation where Anthropic takes one: right after a user turn or tool
+  results, or after an assistant turn that ends in a server tool's result,
+  and right before an assistant turn or at the end. A system message that
+  only sets effort goes anywhere. Codex sends developer items right after an
+  assistant turn, and between two user turns after it compacts, where
+  Anthropic refuses a system message. With the opt-in, such an instruction
+  becomes user text opening the next user turn, or a user turn of its own
+  before an assistant turn or at the end. Instructions in a row are placed
+  together: where Anthropic takes them, they become one system message, with
+  the effort the last of them sets. Earlier turns are rewritten the same way
+  on every turn, so the cached prefix holds. Without the opt-in, it reaches
+  the backend where the client put it, and Anthropic refuses the request.
 
 Without the opt-in, Chat and Responses backends receive each system and
 developer message in its own role and position, except for instructions moved
@@ -1291,11 +1304,16 @@ tools or error translation.
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
-  successful model responses. A provider error body that is not a readable
-  error, such as an empty one, reaches the client with the provider's HTTP
-  status and a message that names the status and what came back; the body's
-  text is not repeated, since a provider may echo the prompt there, and Router
-  Replay keeps it when response capture is on.
+  successful model responses. A gateway in front of providers, such as
+  AMD's, may wrap the provider's error in an envelope of its own, with a
+  `statusCode` and the provider's error, Anthropic's or OpenAI's, in
+  `response`, as an object or a JSON string. The client gets that provider
+  error in its own protocol, without the gateway's own fields. A provider
+  error body that is not a readable error, such as an empty one, reaches the
+  client with the provider's HTTP status and a message that names the status
+  and what came back; the body's text is not repeated, since a provider may
+  echo the prompt there, and Router Replay keeps it when response capture is
+  on.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
   interpreted as null with a bounded compatibility diagnostic. This applies to
   buffered Messages, `message_start.message`, and `message_delta.delta`.
