@@ -1290,6 +1290,9 @@ these members to the protocol JSON:
 static backend and verifies each request's served model and reasoning mode
 from its ID-matched Router replay. This control includes gateway forwarding.
 A client-to-provider latency comparison requires a run against the provider endpoint.
+For the latter, use the [provider endpoint receipt format](RUN_RECEIPTS.md).
+Keep the existing `direct_model` source for an unconditional gateway route.
+
 Copy the original AgentBench request log
 and sibling Router replay before recording that development measurement. In
 the holdout adapter pin both files in the native run's `usage_receipts`.

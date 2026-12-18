@@ -262,7 +262,7 @@ def bind_cohort(ledger, card):
             "strict_parents": [
                 item["policy_sha256"]
                 for item in enrollment["baselines"].values()
-                if item["source"]["kind"] != "direct_model"
+                if item["source"]["kind"] not in ("direct_model", "provider_endpoint")
                 and any(
                     rule["metric"] == "lost_passes" and not rule["tolerance"]
                     for rule in item["objective"]["guards"]

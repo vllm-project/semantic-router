@@ -959,7 +959,7 @@ def historical_episodes(ledger):
     """Pin known development executions so re-wrapping their evidence cannot enroll them."""
     seen = set()
     for row in ledger.rows():
-        if row["kind"] == "measurement" and row["split"] == "dev":
+        if row["kind"] in ("measurement", "endpoint") and row["split"] == "dev":
             seen.update(episode_ids(row))
     return sorted(seen)
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
+from http import HTTPStatus
 
 TOKEN_FIELDS = (
     "input_tokens",
@@ -103,7 +104,7 @@ def _dsh(rows):
     return list(calls.values())
 
 
-def _agentbench(rows):
+def _native_requests(rows):
     calls = []
     seen = set()
     for row in rows:
@@ -132,8 +133,49 @@ def _agentbench(rows):
             cache_read_tokens=_count(row.get("cached_tokens")),
             cache_write_tokens=_count(row.get("cache_creation_tokens")),
         )
-        # The native proxy normalizes OpenAI and Anthropic to identical field names.
         calls.append(call)
+    return calls
+
+
+def _provider_calls(calls, native, provider, config):
+    """Bind observations at the provider boundary to the independent client log."""
+    rows = _rows(provider)
+    if not rows or not calls or len(rows) != len(calls):
+        return None
+    by_id = {r["request_id"]: r for r in rows if isinstance(r.get("request_id"), str)}
+    if len(by_id) != len(rows):
+        return None
+    for call, client in zip(calls, native, strict=True):
+        observed = by_id.get(call["request_id"])
+        upstream = client.get("upstream")
+        if (
+            not observed
+            or not all(
+                isinstance(observed.get(k), str) and observed[k].strip()
+                for k in ("model", "returned_model", "reasoning_mode")
+            )
+            or call["model"] is not None
+            or call["replay_id"] is not None
+            or not isinstance(upstream, str)
+            or not upstream
+            or observed.get("endpoint_sha256") != _pin(upstream.rstrip("/").encode())
+            or observed.get("policy_sha256") != config
+            or call["status_code"] != HTTPStatus.OK
+            or call["status"] != "success"
+            or observed.get("done") is not True
+        ):
+            return None
+        call["model"] = observed.get("model")
+        call["provider"] = {
+            k: observed.get(k)
+            for k in (
+                "model",
+                "returned_model",
+                "endpoint_sha256",
+                "reasoning_mode",
+                "reasoning_effort",
+            )
+        }
     return calls
 
 
@@ -313,11 +355,23 @@ def native_sources(run_root, task, single, read):
 
 
 def receipt(
-    *, dsh=None, native=None, replay=None, roles=None, config=None, pricing=None
+    *,
+    dsh=None,
+    native=None,
+    replay=None,
+    provider=None,
+    roles=None,
+    config=None,
+    pricing=None,
 ):
     sources = {
         k: _pin(v)
-        for k, v in (("dsh", dsh), ("native", native), ("replay", replay))
+        for k, v in (
+            ("dsh", dsh),
+            ("native", native),
+            ("replay", replay),
+            ("provider", provider),
+        )
         if v is not None
     }
     dispatch_rows = _rows(dsh) if dsh is not None else None
@@ -338,7 +392,13 @@ def receipt(
         status = "unreadable_dispatch_receipts"
     if native is not None:
         native_rows = _rows(native)
-        observed = _agentbench(native_rows) if native_rows else None
+        observed = _native_requests(native_rows) if native_rows else None
+        if provider is not None:
+            observed = (
+                _provider_calls(observed, native_rows, provider, config)
+                if replay is None and dsh is None and config
+                else None
+            )
         if observed is None:
             status = "unrecognized_native_receipts"
         else:

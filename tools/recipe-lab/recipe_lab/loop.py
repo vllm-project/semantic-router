@@ -35,7 +35,7 @@ from recipe_lab.core.loop_evidence import (
     target,
 )
 from recipe_lab.eval import improver_eval
-from recipe_lab.evidence import decision_summary, skill_replay
+from recipe_lab.evidence import decision_summary, run_receipts, skill_replay
 from recipe_lab.evidence import schedule as experiment_schedule
 from recipe_lab.evidence import signature as window_signature
 from recipe_lab.planning import planner
@@ -108,9 +108,9 @@ class Ledger:
                 staged.unlink(missing_ok=True)
         return record
 
-    def measure(self, ident):
+    def measure(self, ident, *, kind="measurement"):
         for row in self.rows():
-            if row["kind"] == "measurement" and row["record_id"] == ident:
+            if row["kind"] == kind and row["record_id"] == ident:
                 return row
         raise ValueError(f"unknown measurement: {ident}")
 
@@ -562,6 +562,8 @@ def next_context(ledger, extra, schedule_cards=()):
         if row["kind"] == "comparison":
             comparisons.append(row)
             continue
+        if row["kind"] != "measurement":
+            continue
         # An assigned arm may reach the ledger before its pair. Only its
         # completed schedule can release that arm, even for an unscoped next.
         for name, expected in row["evidence"].items():
@@ -633,6 +635,12 @@ def build_parser(*, prog=None):
     )
     for flag in ("run", "arm", "config", "public-model", "strong", "hypothesis"):
         record.add_argument("--" + flag, required=True)
+    record.add_argument(
+        "--format",
+        choices=("legacy", "endpoint"),
+        default="legacy",
+        help="Import a benchmark receipt bundle or the original run layout",
+    )
     record.add_argument(
         "--fast", help="model alias to label as fast in execution usage"
     )
@@ -877,7 +885,10 @@ def main(argv=None, *, prog=None):
     try:
         if args.cmd == "record":
             check(args.hypothesis.strip(), "record the hypothesis")
-            result = read_run(args)
+            if args.format == "legacy":
+                result = read_run(args)
+            else:
+                result = run_receipts.read_bundle(args)
             if args.based_on:
                 base = ledger.measure(args.based_on)
                 check(base["split"] == "dev", "proposals require a development parent")

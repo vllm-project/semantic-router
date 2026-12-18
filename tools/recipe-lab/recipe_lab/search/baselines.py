@@ -3,7 +3,13 @@
 import json
 from pathlib import Path
 
-from recipe_lab.core.loop_evidence import check, component, digest, require_isolated
+from recipe_lab.core.loop_evidence import (
+    check,
+    component,
+    digest,
+    require_isolated,
+    sha,
+)
 from recipe_lab.evidence.schedule import canonical, episode_ids
 from recipe_lab.search import objectives
 
@@ -75,6 +81,37 @@ def direct_settings(doc, public, source):
     return policy
 
 
+def endpoint_settings(source):
+    """Pin a provider identity independently of aliases and gateway defaults."""
+    settings = {
+        k: source.get(k)
+        for k in (
+            "model",
+            "returned_model",
+            "endpoint_sha256",
+            "reasoning_mode",
+            "reasoning_effort",
+        )
+    }
+    sha(settings["endpoint_sha256"])
+    check(
+        all(
+            isinstance(settings[k], str) and settings[k].strip()
+            for k in ("model", "returned_model")
+        )
+        and settings["reasoning_mode"] in ("default", "enabled", "disabled", "adaptive")
+        and (
+            settings["reasoning_effort"] is None
+            or (
+                isinstance(settings["reasoning_effort"], str)
+                and settings["reasoning_effort"].strip()
+            )
+        ),
+        "invalid endpoint model or reasoning settings",
+    )
+    return settings
+
+
 def direct_receipt(usage, replay, policy):
     """Join the served-model replay by the ID on each observed request."""
     calls = (usage or {}).get("calls")
@@ -84,6 +121,14 @@ def direct_receipt(usage, replay, policy):
         return "missing served model"
     if any(c["model"] != policy["model"] for c in calls):
         return "observed a different backend"
+    if "endpoint_sha256" in policy:
+        if (
+            replay is not None
+            or set(usage["source_sha256"]) != {"native", "provider"}
+            or any(c.get("provider") != policy for c in calls)
+        ):
+            return "missing or mismatched endpoint evidence"
+        return None
     if not replay:
         return "missing served reasoning evidence"
     records = {}
@@ -138,6 +183,12 @@ def _verify_direct(row, policy):
         requests += len(usage["calls"])
         proofs[task] = dict(usage["source_sha256"])
     return {"verified_requests": requests, "source_sha256_by_task": proofs}
+
+
+def _control(ledger, source, measurement):
+    if source["kind"] == "provider_endpoint":
+        return ledger.measure(measurement, kind="endpoint")
+    return ledger.measure(measurement)
 
 
 def resolve(ledger, protocol, parent, methods, released, reserved):
@@ -196,12 +247,17 @@ def resolve(ledger, protocol, parent, methods, released, reserved):
                     isinstance(source.get("model"), str) and source["model"],
                     "direct_model requires a model alias",
                 )
-            check(kind in {"direct_model", "frozen_recipe"}, "unknown baseline source")
+            if kind == "provider_endpoint":
+                fields.update(endpoint_settings(source))
+            check(
+                kind in {"direct_model", "provider_endpoint", "frozen_recipe"},
+                "unknown baseline source",
+            )
             check(
                 set(source) <= fields and isinstance(source.get("measurement"), str),
                 "baseline requires a pinned development measurement and known source fields",
             )
-            row = ledger.measure(source["measurement"])
+            row = _control(ledger, source, source["measurement"])
         check(
             row["split"] == "dev"
             and row["public_model"] == parent["public_model"]
@@ -217,7 +273,8 @@ def resolve(ledger, protocol, parent, methods, released, reserved):
         )
         check_visible([row], released)
         verify(row)
-        doc = baseline_config(row)
+        if kind != "provider_endpoint":
+            doc = baseline_config(row)
         item = {
             "source": source,
             "measurement": row["record_id"],
@@ -237,6 +294,13 @@ def resolve(ledger, protocol, parent, methods, released, reserved):
             item["effective_settings"] = direct_settings(
                 doc, row["public_model"], source
             )
+        if kind == "provider_endpoint":
+            check(
+                row["config_sha256"] != parent["config_sha256"],
+                "endpoint needs its own policy",
+            )
+            item["effective_settings"] = endpoint_settings(source)
+        if "effective_settings" in item:
             item["routing_evidence"] = _verify_direct(row, item["effective_settings"])
         result[key] = item
     return result
@@ -258,8 +322,9 @@ def measurement_attempts(row, tasks=None):
 
 
 def uses_fresh_parent(item, parent_sha):
-    return (
-        item["policy_sha256"] == parent_sha and item["source"]["kind"] != "direct_model"
+    return item["policy_sha256"] == parent_sha and item["source"]["kind"] not in (
+        "direct_model",
+        "provider_endpoint",
     )
 
 
@@ -275,7 +340,7 @@ def development_feedback(
         if uses_fresh_parent(item, parent["config_sha256"]):
             ref = fresh_parent
         else:
-            control = ledger.measure(item["measurement"])
+            control = _control(ledger, item["source"], item["measurement"])
             verify(control)
             ref = measurement_attempts(control, tasks)
         result[key] = objectives.assess(
@@ -364,7 +429,7 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
     )
     feedback = {}
     for key, baseline in enrollment["baselines"].items():
-        ref = ledger.measure(baseline["measurement"])
+        ref = _control(ledger, baseline["source"], baseline["measurement"])
         verify(ref)
         same_policy = baseline["policy_sha256"] == plan["initial_config_sha256"]
         if repeats != 1:

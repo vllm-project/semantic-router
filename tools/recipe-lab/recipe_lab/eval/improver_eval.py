@@ -497,7 +497,7 @@ def holdout_assignments(
 def development_episodes(ledger):
     seen = set()
     for row in ledger.rows():
-        if row.get("kind") == "measurement" and row.get("split") == "dev":
+        if row.get("kind") in ("measurement", "endpoint") and row.get("split") == "dev":
             seen.update(episode_ids(row))
     return seen
 
@@ -568,7 +568,7 @@ def verify_holdout_sources(
         )
     refs = native.get("usage_receipts", {})
     check(
-        isinstance(refs, dict) and set(refs) <= {"dsh", "native", "replay"},
+        isinstance(refs, dict) and set(refs) <= {"dsh", "native", "replay", "provider"},
         "unknown native usage receipt",
     )
     sources = {name: pinned_path(folder, ref)[1] for name, ref in refs.items()}
