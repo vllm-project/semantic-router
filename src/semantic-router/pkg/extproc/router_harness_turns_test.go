@@ -279,6 +279,27 @@ func TestClaudeCodesOtherTurnsKeepTheInstructionsStep(t *testing.T) {
 	require.Equal(t, headers.TurnKindInstruction, turn.ctx.turnKind())
 }
 
+// The session policy's routing memory keeps a hand-back with the instruction
+// it follows, not as a new instruction, and asks nothing for it; a turn the
+// harness wrote that opens a conversation, such as a teammate's first task,
+// is decided and is the conversation's first instruction.
+func TestTheRoutingMemoryKeepsAHandBackWithItsInstruction(t *testing.T) {
+	router, decider := sessionMemoryRouter(t, "{enabled: true}", [2]string{"new", "neutral"}, [2]string{"new", "neutral"})
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 4000, 0)
+	messages = append(messages, agentAssistantText("A subagent is writing it."), agentUserText(claudeCodeHandBack))
+	handBack := answered(t, router, session, messages, 6000, 4000)
+	require.Len(t, decider.states, 1, "the hand-back asked the decision model")
+	memory := storedRoutingMemory(t, handBack)
+	require.Equal(t, 1, memory.Instructions)
+	require.Equal(t, 2, memory.Records[0].Requests, "the instruction and its hand-back")
+
+	opened := answered(t, router, session+"-teammate", []map[string]any{agentUserText(claudeCodeTeammateMessage)}, 3000, 0)
+	require.Len(t, decider.states, 2, "the teammate's first task was not decided")
+	require.Equal(t, 1, storedRoutingMemory(t, opened).Instructions)
+}
+
 // A Codex subagent's notification goes on with the instruction too.
 func TestACodexSubagentNotificationKeepsTheInstructionsStep(t *testing.T) {
 	router, decider := harnessTurnRouter(t, "start", "up")
