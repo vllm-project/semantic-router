@@ -272,7 +272,15 @@ class Decision3Family(ModelFamily):
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
         if gguf.detects(package.ref):
+            projectors = {}
+            if details.processor_config is not None:
+                projectors[VISION_TOWER] = BackboneSpec(
+                    model_type="qwen3_5_vision_gguf",
+                    config={"parameters": package.manifest["parameters"]["vision"]},
+                    weight_files=(package.ref.root / gguf.PROJECTOR,),
+                )
             return ModelSpec(
+                towers=projectors,
                 name=package.model_name,
                 backbone=BackboneSpec(
                     model_type="qwen3_5_text_gguf",
@@ -553,6 +561,10 @@ class Decision3Family(ModelFamily):
                     "images": [GOLDEN_IMAGE],
                 },
             )
+            if gguf.PROJECTOR in details.weights:
+                requests[-1]["expected"] = gguf.golden(
+                    package.model_sha256, details.weights[0], images=True
+                )
         return requests
 
 
