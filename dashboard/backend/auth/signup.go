@@ -166,6 +166,12 @@ func (s *Service) SetSignupOpen(ctx context.Context, open bool, actorID string) 
 	return s.store.PutSetting(ctx, signupSettingOpen, strconv.FormatBool(open), actorID)
 }
 
+// SetSignupOpenAuthorized records an admin's runtime choice and its audit event
+// in one authorized transaction.
+func (s *Service) SetSignupOpenAuthorized(ctx context.Context, actor AuthContext, open bool, origin AuditOrigin) error {
+	return s.store.SetSignupOpenAuthorized(ctx, actor, open, origin)
+}
+
 // SignupInfo is what the login page needs to offer sign-up.
 type SignupInfo struct {
 	Open                bool     `json:"open"`
@@ -332,6 +338,11 @@ func emailDomainAllowed(email string, domains []string) bool {
 
 // Signup creates a viewer account for the visitor at addr and signs it in.
 func (s *Service) Signup(ctx context.Context, request SignupRequest, addr netip.Addr) (string, *User, error) {
+	return s.SignupWithAudit(ctx, request, addr, AuditOrigin{})
+}
+
+// SignupWithAudit creates a viewer account with its audit record atomically and signs it in.
+func (s *Service) SignupWithAudit(ctx context.Context, request SignupRequest, addr netip.Addr, origin AuditOrigin) (string, *User, error) {
 	if !s.SignupOpen(ctx) {
 		return "", nil, ErrSignupClosed
 	}
@@ -365,7 +376,7 @@ func (s *Service) Signup(ctx context.Context, request SignupRequest, addr netip.
 	if err != nil {
 		return "", nil, err
 	}
-	user, err := s.store.CreateSignupUser(ctx, email, name, hash, network, now)
+	user, err := s.store.CreateSignupUserWithAudit(ctx, email, name, hash, network, now, origin)
 	if err != nil {
 		return "", nil, err
 	}

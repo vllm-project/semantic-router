@@ -99,7 +99,7 @@ func publicSignupHandler(svc *Service) http.HandlerFunc {
 				writeSignupError(w, http.StatusBadRequest, "invalid_body", "send JSON: {email, name, password, challenge, nonce}")
 				return
 			}
-			token, user, err := svc.Signup(r.Context(), request, addr)
+			token, user, err := svc.SignupWithAudit(r.Context(), request, addr, auditOriginFromRequest(r))
 			if err != nil {
 				writeSignupFailure(w, err)
 				return
@@ -110,7 +110,6 @@ func publicSignupHandler(svc *Service) http.HandlerFunc {
 				return
 			}
 			setSessionCookies(w, r, svc, token)
-			writeAudit(r, svc, "user.signup", "/api/auth/signup", user.ID)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
 			respondJSON(w, LoginResponse{Token: token, User: cloneSessionUser(user, perms)})
@@ -152,12 +151,14 @@ func adminSignupSettingsHandler(svc *Service) http.HandlerFunc {
 			if RejectRevokedMutation(w, r) {
 				return
 			}
-			if err := svc.SetSignupOpen(r.Context(), *request.Open, ac.UserID); err != nil {
+			if err := svc.SetSignupOpenAuthorized(r.Context(), ac, *request.Open, auditOriginFromRequest(r)); err != nil {
+				if writeAdminMutationAuthorizationError(w, err) {
+					return
+				}
 				log.Printf("failed to store the sign-up setting: %v", err)
 				http.Error(w, "failed to store the sign-up setting", http.StatusInternalServerError)
 				return
 			}
-			writeAudit(r, svc, "signup.settings", "signup.open="+strconv.FormatBool(*request.Open), ac.UserID)
 		default:
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -204,22 +205,18 @@ func adminSignupsHandler(svc *Service) http.HandlerFunc {
 			if RejectRevokedMutation(w, r) {
 				return
 			}
-			removed := 0
-			for _, id := range request.IDs {
-				signup, err := svc.store.IsSignup(r.Context(), id)
-				if err != nil || !signup {
-					continue
+			removed, err := svc.store.DeleteSignupsAuthorized(r.Context(), ac, request.IDs, auditOriginFromRequest(r))
+			if err != nil {
+				if writeAdminMutationAuthorizationError(w, err) {
+					return
 				}
-				if err := svc.store.DeleteUserAuthorized(r.Context(), ac, id); err != nil {
-					if writeAdminMutationAuthorizationError(w, err) {
-						return
-					}
-					log.Printf("failed to remove sign-up %s: %v", id, err)
-					continue
+				if errors.Is(err, ErrSelfDeleteForbidden) || errors.Is(err, ErrLastUserManager) {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
 				}
-				_ = svc.store.forgetSignup(r.Context(), id)
-				writeAudit(r, svc, "user.delete", "signup/"+id, ac.UserID)
-				removed++
+				log.Printf("failed to remove sign-ups: %v", err)
+				http.Error(w, "failed to remove sign-ups", http.StatusInternalServerError)
+				return
 			}
 			respondJSON(w, map[string]int{"removed": removed})
 		default:
