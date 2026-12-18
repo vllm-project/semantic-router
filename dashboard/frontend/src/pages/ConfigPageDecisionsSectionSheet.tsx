@@ -6,7 +6,6 @@ import {
   MessagesSquare,
   MoreHorizontal,
   Puzzle,
-  Save,
   Split,
   Trash2,
 } from 'lucide-react'
@@ -31,7 +30,6 @@ import {
   Button,
   DetailSheet,
   DetailSheetBody,
-  DetailSheetFooter,
   DetailSheetHeader,
   DropdownMenu,
   DropdownMenuContent,
@@ -53,6 +51,7 @@ import ConfigPageDecisionAlgorithmEditor from './ConfigPageDecisionAlgorithmEdit
 import ConfigPageDecisionModelRefsEditor from './ConfigPageDecisionModelRefsEditor'
 import ConfigPageDecisionPluginsEditor from './ConfigPageDecisionPluginsEditor'
 import ConfigPageDecisionRulesEditor from './ConfigPageDecisionRulesEditor'
+import ConfigPageEditorFooter from './ConfigPageEditorFooter'
 import ConfigPageSchemaFieldsEditor from './ConfigPageSchemaFieldsEditor'
 import { EntityYamlPanel, SignalChip, TryPromptPanel } from './configPageRoutingScopeViews'
 import { algorithmFields, algorithmType } from './configPageDecisionAlgorithmSupport'
@@ -724,43 +723,16 @@ export default function ConfigPageDecisionSheet({
             </TabsContent>
           </DetailSheetBody>
         </Tabs>
-        <DetailSheetFooter highlight={dirty}>
-          <span className="min-w-0 truncate text-xs text-muted-foreground">
-            {readOnly
-              ? 'View only'
-              : dirty
-                ? 'Unsaved changes'
-                : 'The Router validates every change when you save.'}
-          </span>
-          <div className="ml-auto flex items-center gap-2">
-            {readOnly ? (
-              <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    dirty ? setDraft(cloneDecision(target.draft)) : onOpenChange(false)
-                  }
-                >
-                  {dirty ? 'Discard' : 'Close'}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void save()}
-                  loading={saving}
-                  disabled={!dirty && target.mode !== 'create'}
-                >
-                  {saving ? null : <Save />}
-                  {target.mode === 'create' ? 'Create decision' : 'Save and apply'}
-                </Button>
-              </>
-            )}
-          </div>
-        </DetailSheetFooter>
+        <ConfigPageEditorFooter
+          readOnly={readOnly}
+          dirty={dirty}
+          saving={saving}
+          creating={target.mode === 'create'}
+          createLabel="Create decision"
+          onClose={() => onOpenChange(false)}
+          onDiscard={() => setDraft(cloneDecision(target.draft))}
+          onSave={() => void save()}
+        />
       </DetailSheet>
       <ConfirmDialog
         isOpen={confirmDiscard}
