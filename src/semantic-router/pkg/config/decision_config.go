@@ -56,6 +56,10 @@ type Decision struct {
 	Adaptations        DecisionAdaptationsConfig  `yaml:"adaptations,omitempty"`
 	Reliability        *DecisionReliability       `yaml:"reliability,omitempty" json:"reliability,omitempty"`
 	Fallback           *fallback.FallbackOverride `yaml:"fallback,omitempty" json:"fallback,omitempty"`
+	// HostedToolExecutors replaces its recipe's, or global.router's,
+	// hosted_tool_executors for the decision. Unset, those apply; an empty
+	// list names no executor.
+	HostedToolExecutors *[]string `yaml:"hosted_tool_executors,omitempty" json:"hosted_tool_executors,omitempty"`
 	// Plugins are the decision's effective plugins: its own layered over its
 	// recipe's and global.plugins (DeclaredPlugins are its own).
 	Plugins             []DecisionPlugin           `yaml:"plugins,omitempty"`

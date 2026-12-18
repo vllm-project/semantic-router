@@ -22549,6 +22549,22 @@
                               "hard_lock_reason": {
                                 "type": "string"
                               },
+                              "hosted_tool_executor": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "reason"
+                                ]
+                              },
                               "looper": {
                                 "nullable": true,
                                 "type": "object",
@@ -23835,6 +23851,9 @@
                           },
                           "turn_index": {
                             "type": "integer"
+                          },
+                          "turn_kind": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -30881,6 +30900,22 @@
                         "hard_lock_reason": {
                           "type": "string"
                         },
+                        "hosted_tool_executor": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "reason"
+                          ]
+                        },
                         "looper": {
                           "nullable": true,
                           "type": "object",
@@ -32167,6 +32202,9 @@
                     },
                     "turn_index": {
                       "type": "integer"
+                    },
+                    "turn_kind": {
+                      "type": "string"
                     }
                   },
                   "required": [

@@ -203,8 +203,12 @@ func (r *OpenAIRouter) encodeUnstreamedRequest(dispatch *providerDispatch, ctx *
 	if policyErr := r.applyPromptCachePolicy(&request, ctx, format); policyErr != nil {
 		return nil, policyErr
 	}
-	request, _, err = r.projectRequestForBackendWithDiagnostics(ctx, request, dispatch.effectiveBackendModel(), format)
+	model := dispatch.effectiveBackendModel()
+	request, _, err = r.projectRequestForBackendWithDiagnostics(ctx, request, model, format)
 	if err != nil {
+		return nil, err
+	}
+	if err = r.fitOutputLimit(selectionRequestContext(ctx), &request, format, r.contextWindowSize(model), r.requestTokenizer(ctx, model)); err != nil {
 		return nil, err
 	}
 	r.requestClientStore(ctx, format, &request)

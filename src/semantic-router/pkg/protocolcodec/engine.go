@@ -394,7 +394,7 @@ func (engine *Engine) TranslateTransportError(
 	decodePolicy := engine.policy
 	decodePolicy.UnknownFields = llmprotocol.UnknownReject
 	decodePolicy.SourcePreservation = llmprotocol.SourceDisabled
-	transportError, diagnostics, err := sourcePair.buffered.DecodeTransportError(body, decodePolicy)
+	transportError, diagnostics, err := decodeTransportError(sourcePair.buffered, body, decodePolicy)
 	if err != nil {
 		return TransportErrorResult{Diagnostics: diagnostics}, err
 	}
@@ -435,7 +435,7 @@ func (engine *Engine) DecodeTransportError(
 	decodePolicy := engine.policy
 	decodePolicy.UnknownFields = llmprotocol.UnknownReject
 	decodePolicy.SourcePreservation = llmprotocol.SourceDisabled
-	transportError, diagnostics, err := pair.buffered.DecodeTransportError(body, decodePolicy)
+	transportError, diagnostics, err := decodeTransportError(pair.buffered, body, decodePolicy)
 	if err != nil {
 		return llmprotocol.TransportError{}, diagnostics, err
 	}

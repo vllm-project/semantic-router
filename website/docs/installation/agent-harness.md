@@ -703,14 +703,17 @@ or whose `capabilities` list `server_tools`. Of the decision that request
 matches, the first such model in order answers, past any that cannot search;
 see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
 and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
-A decision with no such model gets no model call: even with
+A decision with no such model sends it to the first of its
+`hosted_tool_executors` that has one, and Claude Code gets that model's
+search. With no such executor either, it gets no model call: even with
 `tools.web_search` accepted, since the search is the call's only tool, the
 Router answers it with the search's failure in Anthropic's own shape, and
 Claude Code 2.1.341 tells its model `Web search error: unavailable` and
 carries on.
 
-When no model the entrypoint reaches has such a backend, every search would
-fail that way, so `vllm-sr connect claude-code` adds `WebSearch` to
+When no model the entrypoint reaches has such a backend, as a candidate or
+a hosted tool executor, every search would fail that way, so
+`vllm-sr connect claude-code` adds `WebSearch` to
 `permissions.deny` in the settings, after the rules already there, and says
 so. `--dry-run` shows the rule, and `--undo` puts the deny rules back as they
 were. Once the entrypoint reaches a model that runs it, connect run again
