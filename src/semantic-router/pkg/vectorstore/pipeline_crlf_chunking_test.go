@@ -120,6 +120,17 @@ var _ = Describe("IngestionPipeline auto chunking line endings", func() {
 			content:  "Alpha.\r\n\r\nBeta.\r\n\r\nGamma.",
 			want:     paragraphs,
 		}),
+		Entry("TXT, default strategy, lone CR", lineEndingCase{
+			filename: "notes.txt",
+			content:  "Alpha.\r\rBeta.\r\rGamma.",
+			want:     paragraphs,
+		}),
+		Entry("Markdown, explicit auto, lone CR", lineEndingCase{
+			filename: "notes.md",
+			strategy: auto,
+			content:  "Alpha.\r\rBeta.\r\rGamma.",
+			want:     paragraphs,
+		}),
 	)
 
 	DescribeTable("should keep lines separated by a single line break in one chunk",
@@ -144,6 +155,12 @@ var _ = Describe("IngestionPipeline auto chunking line endings", func() {
 			filename: "notes.md",
 			strategy: auto,
 			content:  "Alpha.\r\nBeta.\r\nGamma.",
+			want:     []string{"Alpha.\nBeta.\nGamma."},
+		}),
+		Entry("Markdown, explicit auto, lone CR", lineEndingCase{
+			filename: "notes.md",
+			strategy: auto,
+			content:  "Alpha.\rBeta.\rGamma.",
 			want:     []string{"Alpha.\nBeta.\nGamma."},
 		}),
 	)
