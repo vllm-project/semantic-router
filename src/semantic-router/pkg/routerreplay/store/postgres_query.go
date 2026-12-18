@@ -149,14 +149,21 @@ func postgresReplayWhere(filters QueryFilters) (string, []interface{}) {
 }
 
 // postgresSummaryToolTraceColumn keeps a trace's tool names discoverable
-// without returning arguments or results.
+// without returning arguments or results, and of its steps the tool calls the
+// response asked for, by type, source and name alone, as
+// routerreplay.ListSummaryRecord does.
 const postgresSummaryToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace = 'null'::jsonb THEN NULL ELSE
 			jsonb_build_object('flow', tool_trace->'flow', 'stage', tool_trace->'stage', 'tool_names',
 			(SELECT jsonb_agg(name ORDER BY name) FROM (
 			SELECT DISTINCT name FROM (
 			SELECT jsonb_array_elements_text(COALESCE(NULLIF(tool_trace->'tool_names', 'null'::jsonb), '[]'::jsonb)) AS name
 			UNION ALL SELECT step->>'tool_name' FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb)) AS step
-			) names WHERE name IS NOT NULL AND name <> '') distinct_names)) END`
+			) names WHERE name IS NOT NULL AND name <> '') distinct_names), 'steps',
+			(SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('type', step->'type', 'source', step->'source',
+			'tool_name', step->'tool_name')) ORDER BY position)
+			FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb))
+			WITH ORDINALITY AS steps(step, position)
+			WHERE COALESCE(step->>'source', '') <> 'request' AND step->>'type' = 'assistant_tool_call')) END`
 
 // postgresRunToolTraceColumn keeps of a trace what an agent run reads: each
 // step's type, source, tool, call id and status, in order, without the text,

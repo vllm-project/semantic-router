@@ -365,8 +365,8 @@ class Qwen3_5Layer(nn.Module):
         hidden_states = residual + hidden_states
         residual = hidden_states
         hidden_states = self.post_attention_layernorm(hidden_states)
-        hidden_states = self.mlp(hidden_states)
-        return residual + hidden_states
+        out: torch.Tensor = residual + self.mlp(hidden_states)
+        return out
 
     def forward_cached(
         self,

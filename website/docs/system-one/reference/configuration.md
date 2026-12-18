@@ -103,6 +103,20 @@ and `outcome` labels. For example, a primary returning HTTP 503 increments
 `outcome="ok"`. The counter records logical attempts, not HTTP retries or
 individual answers within a batch; a successful call can still omit a rule's answer.
 
+For each remote deployment that has reached custom-signal failover admission,
+`sr_systemone_signal_breaker_state{deployment,state}` reports the circuit phase
+from the serving router generation. Exactly one of the `closed`, `open` and
+`half_open` states is `1` for a deployment and the others are `0`. A deployment
+appears only after its first admission attempt, so a deployment that has never
+been tried has no series. After the cooldown elapses the circuit stays `open`
+until a request claims the probe, and `half_open` means that probe is in flight.
+
+`sr_systemone_signal_breaker_skips_total{deployment}` counts fused exchanges
+denied at breaker admission during cooldown or while a probe is in flight. A
+denial counts once even when the exchange carries several states. A skipped
+exchange is not a deployment attempt, so it increments this counter but not
+`sr_systemone_signal_failover_attempts_total`.
+
 For failover-enabled signals, `vsr_model_runtime_unknown_answers_total{deployment,reason}`
 attributes a rule left unknown by a missing answer, answer error or unknown input
 coverage to the deployment that returned the response, including a backup. This

@@ -22549,6 +22549,22 @@
                               "hard_lock_reason": {
                                 "type": "string"
                               },
+                              "hosted_tool_executor": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "reason"
+                                ]
+                              },
                               "looper": {
                                 "nullable": true,
                                 "type": "object",
@@ -22719,6 +22735,29 @@
                               },
                               "original_model": {
                                 "type": "string"
+                              },
+                              "passed_over": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "field": {
+                                      "type": "string"
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "reason": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "model",
+                                    "field",
+                                    "reason"
+                                  ]
+                                }
                               },
                               "prepared_dispatch": {
                                 "nullable": true,
@@ -30858,6 +30897,22 @@
                         "hard_lock_reason": {
                           "type": "string"
                         },
+                        "hosted_tool_executor": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "reason"
+                          ]
+                        },
                         "looper": {
                           "nullable": true,
                           "type": "object",
@@ -31028,6 +31083,29 @@
                         },
                         "original_model": {
                           "type": "string"
+                        },
+                        "passed_over": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "model",
+                              "field",
+                              "reason"
+                            ]
+                          }
                         },
                         "prepared_dispatch": {
                           "nullable": true,
@@ -53530,8 +53608,52 @@
               }
             }
           },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "500": {
-            "description": "Management authentication configuration is invalid",
+            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {
@@ -53924,7 +54046,7 @@
             }
           },
           "500": {
-            "description": "Management authentication configuration is invalid",
+            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {

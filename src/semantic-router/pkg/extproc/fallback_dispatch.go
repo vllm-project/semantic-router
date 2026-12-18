@@ -882,7 +882,7 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 		return nil, nil, dispatchAdmission{}, err
 	}
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
-	r.requestUnstoredOnCallerLogin(dispatch.targetFormat, &projected)
+	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
