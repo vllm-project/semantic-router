@@ -1397,6 +1397,16 @@ tools or error translation.
   OpenAI's does, whatever the backend's format. The final chunk carries the
   totals and `choices: []`. A Chat backend's chunks keep their other bytes.
   Without `include_usage`, no chunk carries `usage`.
+- A Chat stream that ends cleanly after its `finish_reason` without
+  `data: [DONE]` completes, as some OpenAI-compatible providers such as
+  Bedrock Mantle end one. Responses and Anthropic Messages clients get their
+  usual completion, with usage when the backend sent a usage chunk. A Chat
+  client of a Chat backend gets the backend's chunks, each with
+  `"usage": null` under `include_usage` as above. It then receives no
+  `[DONE]` and no usage chunk when the backend sent neither. A
+  stream that ends before its `finish_reason` still fails with
+  `stream_incomplete`. A stream that ends inside a frame or with a transport
+  error also still fails.
 - An Anthropic `model_context_window_exceeded` stop reaches Chat clients as
   `finish_reason: "length"` and Responses clients as an incomplete response
   with reason `max_output_tokens`, as vLLM reports output that reaches
