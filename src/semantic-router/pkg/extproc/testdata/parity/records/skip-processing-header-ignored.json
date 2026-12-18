@@ -101,6 +101,7 @@
             "x-vsr-skip-processing",
             "x-vsr-systemone-backend",
             "x-vsr-trace",
+            "x-vsr-turn-kind",
             "x-vsr-upstream-host",
             "x-vsr-warnings"
           ]
@@ -197,6 +198,10 @@
               "value": "general-small"
             },
             {
+              "name": "x-vsr-turn-kind",
+              "value": "instruction"
+            },
+            {
               "name": "x-vsr-replay-id",
               "value": "<volatile>"
             }
@@ -290,6 +295,10 @@
       {
         "name": "x-vsr-selected-model",
         "value": "general-small"
+      },
+      {
+        "name": "x-vsr-turn-kind",
+        "value": "instruction"
       },
       {
         "name": "x-vsr-replay-id",

@@ -23851,6 +23851,9 @@
                           },
                           "turn_index": {
                             "type": "integer"
+                          },
+                          "turn_kind": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -32199,6 +32202,9 @@
                     },
                     "turn_index": {
                       "type": "integer"
+                    },
+                    "turn_kind": {
+                      "type": "string"
                     }
                   },
                   "required": [

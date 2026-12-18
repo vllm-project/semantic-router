@@ -205,7 +205,7 @@ function countLeafFields(obj: DSLFieldObject): number {
 
 function serializeValue(value: DSLFieldValue, currentIndent = '  '): string {
   if (typeof value === 'string') return quoteDSLString(value)
-  if (typeof value === 'number') return String(value)
+  if (typeof value === 'number') return formatDslNumber(value)
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (value === null) return 'null'
   if (Array.isArray(value)) {
@@ -539,7 +539,7 @@ function serializeRouteBody(input: RouteInput): string {
       if (m.effort) attrs.push(`effort = ${quoteDSLString(m.effort)}`)
       if (m.lora) attrs.push(`lora = ${quoteDSLString(m.lora)}`)
       if (m.paramSize) attrs.push(`param_size = ${quoteDSLString(m.paramSize)}`)
-      if (m.weight !== undefined) attrs.push(`weight = ${m.weight}`)
+      if (m.weight !== undefined) attrs.push(`weight = ${formatDslNumber(m.weight)}`)
       if (m.reasoningFamily) attrs.push(`reasoning_family = ${quoteDSLString(m.reasoningFamily)}`)
       const attrStr = attrs.length > 0 ? ` (${attrs.join(', ')})` : ''
       return `${quoteDSLString(m.model)}${attrStr}`
@@ -692,6 +692,9 @@ function serializeInlineValue(value: unknown): string {
 // The DSL lexer has no exponent form (1e-7 is written as 0.0000001) and reads a
 // number without a point as int64, so whole numbers beyond that range keep ".0".
 function formatDslNumber(value: number): string {
+  if (!Number.isFinite(value)) {
+    throw new TypeError(`Cannot serialize a non-finite DSL number: ${value}`)
+  }
   const [mantissa, exponent] = String(value).split('e')
   const floatSuffix = Math.abs(value) >= 2 ** 63 ? '.0' : ''
   if (exponent === undefined) return mantissa + floatSuffix
