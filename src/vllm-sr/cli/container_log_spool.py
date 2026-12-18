@@ -85,9 +85,8 @@ remember_signal() {
     if [ -z "$signal_status" ]; then signal_status=$1; fi
 }
 
-# A service may ignore TERM. Give it two seconds to close the FIFO and
-# exit, then kill and reap it before removing the spool.
-terminate_child() {
+# Without a log relay, give the service two seconds to exit before killing it.
+stop_child_after_relay_exit() {
     if kill -0 "$child_pid" 2>/dev/null; then
         kill -TERM "$child_pid" 2>/dev/null || true
         grace_steps=0
@@ -101,6 +100,14 @@ terminate_child() {
     fi
     wait "$child_pid" || true
     child_pid=
+}
+wait_for_exit() {
+    # A trapped signal can interrupt wait before the process exits.
+    while :; do
+        wait "$1"
+        wait_status=$?
+        if ! kill -0 "$1" 2>/dev/null; then return "$wait_status"; fi
+    done
 }
 trap 'remember_signal 129' HUP
 trap 'remember_signal 130' INT
@@ -167,8 +174,11 @@ while [ -z "$signal_status" ] &&
 done
 
 if [ -n "$signal_status" ]; then
-    terminate_child
-    wait "$relay_pid"
+    # The container runtime owns the graceful shutdown deadline.
+    kill -TERM "$child_pid" 2>/dev/null || true
+    wait_for_exit "$child_pid"
+    child_pid=
+    wait_for_exit "$relay_pid"
     relay_pid=
     exit "$signal_status"
 fi
@@ -177,7 +187,7 @@ if kill -0 "$child_pid" 2>/dev/null; then
     wait "$relay_pid"
     relay_status=$?
     relay_pid=
-    terminate_child
+    stop_child_after_relay_exit
     if [ -n "$signal_status" ]; then exit "$signal_status"; fi
     # Even an exit of zero is unexpected while the service still needs logs.
     if [ "$relay_status" -eq 0 ]; then relay_status=74; fi
@@ -187,10 +197,10 @@ fi
 wait "$child_pid"
 status=$?
 child_pid=
-wait "$relay_pid"
+wait_for_exit "$relay_pid"
 relay_status=$?
-if [ -n "$signal_status" ]; then exit "$signal_status"; fi
 relay_pid=
+if [ -n "$signal_status" ]; then exit "$signal_status"; fi
 if [ "$status" -eq 0 ] && [ "$relay_status" -ne 0 ]; then status=$relay_status; fi
 exit "$status"
 """.strip()

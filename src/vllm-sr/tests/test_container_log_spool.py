@@ -315,13 +315,13 @@ print(json.dumps({"umask": inherited, "directory_modes": directories}))
 
 
 def test_bounded_log_spool_forwards_term_and_cleans_private_directory(tmp_path):
-    # The signal can land while print("service-ready") still holds stdout's buffer, and
-    # a print from the handler then raises a reentrant call, so the handler uses os.write.
+    # A service drain can outlast the relay-failure grace period.
     service_script = """
 import os, signal, sys, time
 def stopped(signum, frame):
+    os.write(1, b"service-draining\\n")
+    time.sleep(3)
     os.write(1, b"service-stopped\\n")
-    time.sleep(0.35)
     sys.exit(0)
 signal.signal(signal.SIGTERM, stopped)
 print("service-ready", flush=True)
@@ -338,9 +338,14 @@ signal.pause()
         assert select.select([process.stdout], [], [], 5)[0], "service did not start"
         assert process.stdout.readline() == "service-ready\n"
         process.send_signal(signal.SIGTERM)
-        stdout, stderr = process.communicate(timeout=5)
+        assert select.select([process.stdout], [], [], 5)[0], "service did not drain"
+        assert process.stdout.readline() == "service-draining\n"
+        process.send_signal(signal.SIGTERM)
+        stdout, stderr = process.communicate(timeout=8)
         assert process.returncode == 128 + signal.SIGTERM, stderr
         assert stdout == "service-stopped\n"
+        retained = (tmp_path / "current.log").read_text()
+        assert retained == "service-ready\nservice-draining\nservice-stopped\n"
         assert not list(tmp_path.glob("vllm-sr-log-spool.*"))
     finally:
         if process.poll() is None:
