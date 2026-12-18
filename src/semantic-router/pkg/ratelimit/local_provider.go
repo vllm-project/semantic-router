@@ -143,8 +143,8 @@ func refundQuota(charges []quotaCharge) {
 }
 
 // Report records actual token usage from LLM responses for TPM rules.
-// This adjusts the token budget based on actual usage rather than the
-// estimated input token count used during Check().
+// This settles the token budget with the provider's input and output counts
+// in place of the estimated input token count charged during Check().
 func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 	for i := range l.rules {
 		rule := &l.rules[i]
@@ -154,15 +154,22 @@ func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 
 		key := l.bucketKey(rule.Name, ctx.UserID, quotaModel(rule, ctx), "tpm")
 
-		// The Check() already consumed estimated input tokens.
-		// Now add the output tokens (the part we didn't know during Check).
-		additionalTokens := int64(usage.OutputTokens)
-		if additionalTokens > 0 {
+		// Check() charged the Router's estimate of the input tokens. Settle
+		// that estimate against the provider's count, so an image, a tool
+		// schema or context the Router counted low is charged what it cost,
+		// and one it counted high is refunded, then add the output tokens
+		// that were unknown at Check() time. A response without a prompt
+		// count leaves the estimate as it was charged.
+		delta := int64(usage.OutputTokens)
+		if usage.InputTokens > 0 {
+			delta += int64(usage.InputTokens) - int64(max(0, ctx.TokenCount))
+		}
+		if delta != 0 {
 			b := l.lockedBucket(key, int64(rule.TokensPerUnit), rule.Unit)
-			b.consumeOnly(additionalTokens, time.Now())
+			b.adjust(delta, time.Now())
 			b.mu.Unlock()
-			logging.Debugf("Rate limit report: rule=%s user=%s model=%s output_tokens=%d",
-				rule.Name, ctx.UserID, ctx.Model, additionalTokens)
+			logging.Debugf("Rate limit report: rule=%s user=%s model=%s input_tokens=%d estimated_input_tokens=%d output_tokens=%d adjustment=%d",
+				rule.Name, ctx.UserID, ctx.Model, usage.InputTokens, ctx.TokenCount, usage.OutputTokens, delta)
 		}
 	}
 	return nil
@@ -265,16 +272,17 @@ func (b *bucket) tryConsume(cost int64, now time.Time) (bool, int64, time.Time) 
 	return true, remaining - cost, b.windowEnd
 }
 
-// consumeOnly decrements the bucket, whose lock the caller holds, without
-// checking. Used for post-response token reporting where we must track usage
-// even if it goes negative.
-func (b *bucket) consumeOnly(cost int64, now time.Time) {
+// adjust settles the bucket, whose lock the caller holds, with the usage a
+// response reported, without checking: a positive delta is spend the request
+// did not reserve, a negative one is a reservation the response did not use.
+// The count never drops below zero.
+func (b *bucket) adjust(delta int64, now time.Time) {
 	if now.After(b.windowEnd) {
 		b.count = 0
 		b.windowEnd = now.Add(b.unit)
 	}
 
-	b.count += cost
+	b.count = max(0, b.count+delta)
 }
 
 // refund returns quota that was consumed earlier for a request that was
