@@ -353,6 +353,13 @@ class Listener(BaseModel):
             raise ValueError("api_key_files must name absolute paths")
         return paths
 
+    @field_validator("timeout")
+    @classmethod
+    def non_negative_timeout(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and parse_duration(value) < 0:
+            raise ValueError("must not be negative")
+        return value
+
     @field_validator("apis")
     @classmethod
     def resolve_apis(cls, apis):
