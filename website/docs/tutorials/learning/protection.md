@@ -162,9 +162,14 @@ protection:
   request never sets or moves its agent's model or replaces its cache
   receipt, even when the title request is the session's first call. Route
   them with the `agent` signal's `request_classes`.
-- **OpenCode** sends its session in `x-session-id` on every request. A
-  subagent runs in a child session of its own and also sends the session that
-  spawned it in `x-parent-session-id`. Unless the request pins a session in
+- **OpenCode** names its session on every request. A subagent runs in a
+  child session of its own and also names the session that spawned it.
+  OpenCode 1.x and 2.0.0 to 2.0.18 send them in `x-session-id` and
+  `x-parent-session-id`. OpenCode 1.18.34 and later 1.x and 2.0.21 or later also send
+  `x-opencode-session-id` and `x-opencode-parent-session-id`. From 2.0.19
+  OpenCode puts the parent's id in `x-session-id` on a child's calls, so the
+  Router reads the `x-opencode-` headers when they are sent. OpenCode 2.0.19
+  and 2.0.20 send none, so their subagents are keyed as the main agent. Unless the request pins a session in
   `x-vsr-session-id`, the subagent is keyed as an agent of that session under
   its own child session id, while the main agent keeps the session key.
 - **OpenCode and OpenClaw side calls**, OpenCode's session title and summary
@@ -184,7 +189,8 @@ when a decision routes the subagent's request elsewhere.
 These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
 2.1.325 and OpenCode 1.18.10, configured as the
 [protocol compatibility guide](../../installation/protocol-compatibility)
-requires.
+requires. The OpenCode session headers were also captured from OpenCode
+1.19.6 and 2.6.3.
 
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high
