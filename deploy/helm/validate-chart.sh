@@ -80,7 +80,7 @@ python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
 log_info "Testing the Router's model PVC rollout strategy..."
-python3 -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+python3 -m unittest discover -s deploy/helm -p test_router_rollout.py -v
 echo ""
 
 log_info "Testing the Router pod's grace period and lifecycle hooks..."
