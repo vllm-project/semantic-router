@@ -14,7 +14,9 @@ metadata:
 spec:
   parentRefs:
     - name: {{ .Values.dashboard.httpRoute.parentRef.name | quote }}
+      {{- if .Values.dashboard.httpRoute.parentRef.namespace }}
       namespace: {{ .Values.dashboard.httpRoute.parentRef.namespace | quote }}
+      {{- end }}
       {{- if .Values.dashboard.httpRoute.parentRef.sectionName }}
       sectionName: {{ .Values.dashboard.httpRoute.parentRef.sectionName | quote }}
       {{- end }}

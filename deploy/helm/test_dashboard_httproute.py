@@ -135,6 +135,30 @@ class DashboardHTTPRouteTest(unittest.TestCase):
                     {"name": "example-gateway", "namespace": "default"},
                 )
 
+    def test_empty_namespace_is_not_rendered(self):
+        for parent_ref in (
+            {"name": "example-gateway"},
+            {"name": "example-gateway", "namespace": ""},
+        ):
+            with self.subTest(parent_ref=parent_ref):
+                rendered = render_route_with_parent_ref(parent_ref)
+                self.assertNotIn("namespace", rendered.split("parentRefs:", 1)[1])
+                self.assertEqual(
+                    self.parent_ref_of(rendered),
+                    {"name": "example-gateway"},
+                )
+
+    def test_set_namespace_is_rendered_quoted(self):
+        for namespace in ("gateway-system", "no", "1234"):
+            with self.subTest(namespace=namespace):
+                rendered = render_route_with_parent_ref(
+                    {"name": "example-gateway", "namespace": namespace}
+                )
+                self.assertIn(f'namespace: "{namespace}"', rendered)
+                parent_ref = self.parent_ref_of(rendered)
+                self.assertIsInstance(parent_ref["namespace"], str)
+                self.assertEqual(parent_ref["namespace"], namespace)
+
 
 if __name__ == "__main__":
     unittest.main()
