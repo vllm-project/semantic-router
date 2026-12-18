@@ -3,7 +3,7 @@ is_mtpe: false
 title: Kubernetes 网关
 description: 选择 Kubernetes 网关如何通过 Envoy ExtProc 调用 Semantic Router。
 translation:
-  source_commit: "bb4aaec0a13f91fdf51b8e0ae36422581d5f5d13"
+  source_commit: "da9ada1caf9a82c0ba6b005125c8fec37cfceab9"
   source_file: "docs/installation/k8s/gateways.md"
   outdated: false
 ---
