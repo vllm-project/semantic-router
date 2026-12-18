@@ -255,6 +255,7 @@ global:
 - 决策模型作答时轮次的 `source` 为 `system_one`，由确定性回退代替时为 `fallback`。回退的 `fallback_cause` 为 `unavailable`（决策调用超时、被拒绝或遇到断开的熔断器）、`unanswered`（recipe 提出的问题没有得到答案）或 `cue`（在没有提问的地方由提示语代替）。会话策略没有记录任何内容的轮次（例如策略开启之前的轮次）为 `unrecorded`，不算回退。
 - 全局视图的 `fallbacks_rate` 和 `unavailable_rate` 是占其 `recorded_turns` 的比例；`unrecorded_turns` 统计其余轮次。
 - 会话的 `client_protocol` 是其客户端调用 Router 所用的线格式：`openai.chat.v1`、`openai.responses.v1` 或 `anthropic.messages.v1`。每条 Replay 记录都会写明；Router 开始写明之前的记录取其工具轨迹第一步写明的格式，或在它接续之前的响应时取 Responses，否则不出现该字段。
+- 会话的轮次是其主 agent 的用户轮次。子代理的调用、旁路请求（标题、上下文压缩或探测请求）和 Looper 跳转计入它们运行时所在的轮次，计入其 `requests` 和花费，不改变步骤，因此不会增加切换或来回切换。只有在窗口内没有任何主 agent 调用时，它们才各自显示为轮次。
 - 轮次的 `held_requests` 统计其中被保护机制沿用其指令决策的工具请求数。
 - 轮次的 `failover` 只在有故障转移时出现：
   - `moved` 是会话故障转移把选择从被避开的厂商移走的记录，含该 `vendor`、`from` 和 `to`；
@@ -262,7 +263,7 @@ global:
   - `retried_same_model` 表示先重试了路由到的模型，`anchor` 是厂商冷却期结束后会话回到的步骤。
 - 轮次的 `unscored_reason` 说明会话策略为何没有为它的任何动作打分。已打分的轮次以及记录无法说明原因时不出现该字段：
   - 策略记录的 `first_instruction`、`no_held_step`（会话没有可据以打分的步骤）或 `no_decision`（匹配的决策没有列出模型）。Router 开始记录原因之前的记录只会根据指令序号显示 `first_instruction`。
-  - 轮次的第一条记录没有策略轨迹时：`tool_turn`（保护机制让该请求沿用其指令的决策）、`subagent`、`side_request`（标题、上下文压缩或探测请求）或 `policy_off`（记录时没有会话策略）。
+  - 轮次的第一条记录没有策略轨迹时：`tool_turn`（保护机制让该请求沿用其指令的决策）、`subagent` 或 `side_request`（标题、上下文压缩或探测请求；出现在没有主 agent 调用的窗口中）或 `policy_off`（记录时没有会话策略）。
 - Agent 运行 API（`GET /api/v1/observability/replays/runs` 和 `/replays/run`）为每个会话给出 `routing_memory_ref`，即它在此处的 `ref`，使一次运行可以链接到它的路由记忆。
 
 ## 服务端错误后的故障转移 {#failover-after-a-server-error}

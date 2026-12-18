@@ -1424,7 +1424,13 @@ Section 13.4.
 | --- | --- | --- |
 | `native` | Qwen3, Qwen3.5 (GDN hybrid), ModernBERT, BERT, unmerged LoRA; Omni's SigLIP, Whisper and CLAP towers; hidden states, gathered rows, shared-context trees, state-once branches | Every accelerator |
 | `onnxruntime` (optional: the `onnx` extra, not in the router images) | Package ONNX graphs (heads baked in) and prepared Omni bundles | CPU EP (validated); CUDA EP, ROCm / MIGraphX EPs and the OpenVINO EP when the installed build provides them (unvalidated until recorded) |
-| `vllm` (optional: the `vllm` extra, not in the router images; `auto` never picks it, so name it with `--engine vllm`) | Qwen3 and Qwen3.5 (GDN hybrid) backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA |
+| `vllm` (optional: the `vllm` extra, not in the router images; `auto` never picks it, so name it with `--engine vllm`) | Qwen3 and Qwen3.5 (GDN hybrid) backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA or ROCm gfx942 with the matching vLLM build |
+
+On one MI300X, `--engine vllm --device rocm:0` matched all three ROCm
+golden answers each for Decision 2.0 Kai and Eos with vLLM 0.35.0+rocm101
+and PyTorch 2.13.0+rocm10.1.0. Eos also needs FLA 0.5.2 for its recorded
+kernel choices. Without it the check reported `unverified` even though
+all three answers matched.
 
 | Accelerator | Status | Kernels |
 | --- | --- | --- |

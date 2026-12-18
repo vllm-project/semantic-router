@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -141,6 +143,31 @@ func TestSystemOneSignalFailoverBreakerRoutesFusedProbes(t *testing.T) {
 	c := breakerClassifier(t, primary, backup, 2000, true, modelservice.WithDecisionBreakerClock(func() time.Time {
 		return now.Add(time.Duration(elapsed.Load()))
 	}))
+	remote, ok := c.systemOne().(*modelservice.RemoteSystemOne)
+	require.True(t, ok)
+	scrape := metrics.NewServeMux(metrics.NewSystemOneBreakerCollector(remote.DecisionBreakerStates))
+	readMetrics := func() string {
+		recorder := httptest.NewRecorder()
+		scrape.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		require.Equal(t, http.StatusOK, recorder.Code)
+		return recorder.Body.String()
+	}
+	requireState := func(state string) {
+		t.Helper()
+		require.Contains(t, readMetrics(), fmt.Sprintf(`sr_systemone_signal_breaker_state{deployment="primary",state=%q} 1`, state))
+	}
+	skips := func() float64 {
+		t.Helper()
+		for line := range strings.SplitSeq(readMetrics(), "\n") {
+			if value, found := strings.CutPrefix(line, `sr_systemone_signal_breaker_skips_total{deployment="primary"} `); found {
+				count, err := strconv.ParseFloat(value, 64)
+				require.NoError(t, err)
+				return count
+			}
+		}
+		return 0
+	}
+	require.NotContains(t, readMetrics(), `sr_systemone_signal_breaker_state{deployment="primary"`, "a deployment has no state before admission")
 	var sequence atomic.Int32
 	type outcome struct {
 		signals *SignalResults
@@ -164,14 +191,21 @@ func TestSystemOneSignalFailoverBreakerRoutesFusedProbes(t *testing.T) {
 		check(read(), "tools", "spare")
 		require.Equal(t, i, primary.posts.Load(), "one upstream exchange per stage")
 		require.EqualValues(t, 3, primary.states.Load(), "three states in the same exchange")
+		if i < 3 {
+			requireState("closed")
+		}
 	}
+	requireState("open")
 	attempts := metrics.SystemOneSignalFailoverAttempts.WithLabelValues("primary", "request", "primary", "unavailable")
 	before := testutil.ToFloat64(attempts)
+	beforeSkips := skips()
 	check(read(), "tools", "spare")
 	require.Equal(t, before, testutil.ToFloat64(attempts), "a skipped primary is not an attempt")
+	require.Equal(t, beforeSkips+1, skips(), "a denied three-state exchange counts as one skip")
 	require.EqualValues(t, 3, primary.posts.Load())
 
 	elapsed.Add(int64(31 * time.Second))
+	requireState("open") // An elapsed cooldown does not reserve the probe slot.
 	primary.status.Store(0)
 	probe := make(chan outcome, 1)
 	go func() { probe <- read() }()
@@ -180,7 +214,10 @@ func TestSystemOneSignalFailoverBreakerRoutesFusedProbes(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the half-open probe never reached primary")
 	}
+	requireState("half_open")
+	beforeSkips = skips()
 	check(read(), "tools", "spare")
+	require.Equal(t, beforeSkips+1, skips(), "a request during the probe is one more skip")
 	select {
 	case got := <-probe:
 		check(got, "tools", "spare")
@@ -220,6 +257,7 @@ func TestSystemOneSignalFailoverBreakerRoutesFusedProbes(t *testing.T) {
 	primary.status.Store(http.StatusOK)
 	check(read(), "ordinary", "primary")
 	check(read(), "ordinary", "primary")
+	requireState("closed")
 	require.EqualValues(t, 9, primary.posts.Load(), "rejection does not postpone recovery")
 	require.EqualValues(t, 3, primary.states.Load(), "the primary recovered the whole stage")
 

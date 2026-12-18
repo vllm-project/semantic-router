@@ -608,6 +608,12 @@ func (r *OpenAIRouter) processBodyRoutingError(err error, ctx *RequestContext) (
 		}
 		return r.createErrorResponse(http.StatusServiceUnavailable, maskingUnavailableMessage), true
 	}
+	var unavailable *searchUnavailable
+	if errors.As(err, &unavailable) && ctx != nil {
+		if answer := r.answerSearchUnavailable(ctx, unavailable); answer != nil {
+			return answer, true
+		}
+	}
 	var protocolError *llmprotocol.ProtocolError
 	if !errors.As(err, &protocolError) {
 		return nil, false

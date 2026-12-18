@@ -277,6 +277,29 @@ type RouteDiagnostics struct {
 	// not_needed, tool_turn or no_input.
 	SkippedQuestions map[string]string `json:"skipped_questions,omitempty"`
 	StageTimings     *StageTimings     `json:"stage_timings,omitempty"`
+	// PassedOver are the decision's candidates selection passed over for one
+	// that runs the request's hosted tools.
+	PassedOver []PassedOverCandidate `json:"passed_over,omitempty"`
+	// HostedToolExecutor is the hosted tool executor routing sent a request
+	// made for hosted tools no candidate of its decision runs, and why.
+	HostedToolExecutor *HostedToolExecution `json:"hosted_tool_executor,omitempty"`
+}
+
+// HostedToolExecution names the hosted tool executor routing sent a request
+// to and why: no candidate of its decision runs the hosted tools it is made
+// for. After a fallback, the record's SelectedModel names the one that
+// answered.
+type HostedToolExecution struct {
+	Model  string `json:"model"`
+	Reason string `json:"reason"`
+}
+
+// PassedOverCandidate is a candidate selection passed over for one that runs
+// the request's hosted tools, with the tool field it could not carry and why.
+type PassedOverCandidate struct {
+	Model  string `json:"model"`
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
 }
 
 // DecisionRanking records how selection ordered the matched decisions,
@@ -748,6 +771,11 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 		cloned.PreparedDispatch = &receipt
 	}
 	cloned.RequestDemandSnapshots = append([]RequestDemandSnapshot(nil), value.RequestDemandSnapshots...)
+	cloned.PassedOver = append([]PassedOverCandidate(nil), value.PassedOver...)
+	if value.HostedToolExecutor != nil {
+		executor := *value.HostedToolExecutor
+		cloned.HostedToolExecutor = &executor
+	}
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)

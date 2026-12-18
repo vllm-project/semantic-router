@@ -62,6 +62,7 @@ class StorageInventoryTests(unittest.TestCase):
             inventory,
             [
                 "TestPostgresHarnessQueriesIntegration",
+                "TestPostgresListPageKeepsTheToolCallsTheResponseAskedForIntegration",
                 "TestPostgresMetadataIntegration",
                 "TestPostgresProviderCacheIntegration",
                 "TestPostgresQueryBeyondTenThousandIntegration",
