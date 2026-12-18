@@ -18,7 +18,7 @@ from cli.models import (  # noqa: E402
     DecisionReliability,
     ProviderReliability,
 )
-from cli.parser import parse_user_config  # noqa: E402
+from cli.parser import ConfigParseError, parse_user_config  # noqa: E402
 
 REPO_ROOT = CLI_ROOT.parents[1]
 DEFAULTS = yaml.safe_load(
@@ -333,7 +333,49 @@ def test_durations_render_in_envoys_seconds_form(go, envoy):
     assert envoy_duration(go) == envoy
 
 
-@pytest.mark.parametrize("value", ["30", "s", "1x", "1m 30s", ""])
+@pytest.mark.parametrize("value", ["30", "s", "1x", "1m 30s", "", "+", "-", "+-3s"])
 def test_durations_reject_what_go_rejects(value):
     with pytest.raises(ValueError):
         parse_duration(value)
+
+
+@pytest.mark.parametrize(
+    ("go", "seconds"),
+    [("+3s", 3), ("-1m30s", -90), ("+0", 0), ("-0", 0)],
+)
+def test_durations_take_a_leading_sign_as_go_does(go, seconds):
+    assert parse_duration(go) == seconds
+
+
+def test_a_plus_signed_timeout_is_accepted_like_the_router_accepts_it():
+    assert ProviderReliability(connect_timeout="+3s").connect_timeout == "+3s"
+    assert envoy_duration("+3s") == "3s"
+    assert envoy_duration("-0s") == "0s"
+
+
+@pytest.mark.parametrize("field", ["connect_timeout", "total_timeout"])
+def test_a_negative_timeout_is_still_refused(field):
+    with pytest.raises(ValidationError):
+        ProviderReliability(**{field: "-3s"})
+
+
+def _listener(timeout: str) -> str:
+    return f"""
+listeners:
+  - name: http-8899
+    address: 0.0.0.0
+    port: 8899
+    timeout: "{timeout}"
+"""
+
+
+def test_a_plus_signed_listener_timeout_renders_unsigned(tmp_path, monkeypatch):
+    rendered = _render(tmp_path, monkeypatch, _BARE, _listener("+5s"))
+    assert _hcm(rendered)["stream_idle_timeout"] == "5s"
+    for route in _routes(rendered):
+        assert route["route"]["timeout"] == "5s"
+
+
+def test_a_negative_listener_timeout_is_refused(tmp_path, monkeypatch):
+    with pytest.raises(ConfigParseError, match="timeout: .*must not be negative"):
+        _render(tmp_path, monkeypatch, _BARE, _listener("-5s"))

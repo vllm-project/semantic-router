@@ -79,6 +79,8 @@ def _window_start(since: str | None) -> datetime:
             if days
             else timedelta(seconds=float(parse_duration(since)))
         )
+        if back < timedelta(0):
+            raise ValueError(since)
         # elapsed time, so a clock change inside the window does not move it
         start = datetime.now(timezone.utc) - back
     except (ValueError, OverflowError) as exc:

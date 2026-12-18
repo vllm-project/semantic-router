@@ -353,6 +353,13 @@ class Listener(BaseModel):
             raise ValueError("api_key_files must name absolute paths")
         return paths
 
+    @field_validator("timeout")
+    @classmethod
+    def non_negative_timeout(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and parse_duration(value) < 0:
+            raise ValueError("must not be negative")
+        return value
+
     @field_validator("apis")
     @classmethod
     def resolve_apis(cls, apis):
@@ -2194,8 +2201,8 @@ class DecisionReliability(BaseModel):
     )
     @classmethod
     def _duration_or_zero(cls, value: Optional[str]) -> Optional[str]:
-        if value is not None:
-            parse_duration(value)
+        if value is not None and parse_duration(value) < 0:
+            raise ValueError("must not be negative")
         return value
 
     @field_validator("retry_back_off_base", "retry_back_off_max", "retry_after_max")
@@ -2532,8 +2539,8 @@ class ProviderReliability(BaseModel):
     @field_validator("total_timeout", "idle_timeout")
     @classmethod
     def _duration_or_zero(cls, value: Optional[str]) -> Optional[str]:
-        if value is not None:
-            parse_duration(value)
+        if value is not None and parse_duration(value) < 0:
+            raise ValueError("must not be negative")
         return value
 
     @model_validator(mode="after")

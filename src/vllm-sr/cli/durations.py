@@ -19,10 +19,14 @@ def parse_duration(value: str) -> Decimal:
     """Parse a Go duration such as ``30s``, ``250ms`` or ``1m30s`` into seconds.
 
     The Router reads these fields with Go's time.ParseDuration, so the CLI
-    accepts exactly that grammar (a bare ``0`` included).
+    accepts exactly that grammar (a bare ``0`` and a leading sign included).
     """
 
     text = value.strip()
+    sign = 1
+    if text[:1] in ("+", "-"):
+        sign = -1 if text[0] == "-" else 1
+        text = text[1:]
     if text == "0":
         return Decimal(0)
     position, total = 0, Decimal(0)
@@ -38,7 +42,7 @@ def parse_duration(value: str) -> Decimal:
         raise ValueError(
             f"invalid duration {value!r}; use a value such as 30s or 250ms"
         )
-    return total
+    return -total if sign < 0 and total else total
 
 
 def envoy_duration(value: str) -> str:
