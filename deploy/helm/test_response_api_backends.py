@@ -113,9 +113,7 @@ class ResponseApiBackendTest(unittest.TestCase):
             {"enabled": False},
         ):
             with self.subTest(payload=payload):
-                result = helm(
-                    {"dependencies": {"responseApi": {"milvus": payload}}}
-                )
+                result = helm({"dependencies": {"responseApi": {"milvus": payload}}})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Response API supports memory or redis", result.stderr)
 
