@@ -541,8 +541,8 @@ change reaches the mount still returns HTTP 409, and passes once the synced
 file catches up. The existing subPath mounts stay, so relative assets keep
 resolving under `/app/config`. A save that moves a new inline key into the
 chart's key Secret returns a warning: pods load that Secret only when they
-start, so that key still needs a rollout. The checksum rollout for Helm
-upgrades is unchanged. Rendering fails while live reload is enabled if a Router
+start, so that key still needs a rollout. Helm upgrades still use a checksum
+to trigger rollouts. Rendering fails while live reload is enabled if a Router
 `extraVolumeMounts` entry mounts `/app/config-live`, or if
 `dashboard.persistence.enabled` is true and `dashboard.persistence.mountPath` is
 `/app/config-live`: either would duplicate the chart's mount at that path. Move
@@ -554,6 +554,13 @@ the live document with reviewed chart values, set a new
 `configMap.applyValuesRevision` on that upgrade. Reusing that revision on later
 upgrades preserves subsequent API edits. Use a server-side Helm dry run when
 previewing an upgrade: a client-side render cannot look up the live ConfigMap.
+
+The Router checksum is based on the rendered ConfigMap `data`, including
+`config.yaml` and `tools_db.json`. Formatting or metadata changes to the
+ConfigMap alone do not trigger a rollout. When upgrading from a chart that
+hashed the full ConfigMap manifest, expect a one-time rollout as the checksum
+changes to the data-based value.
+
 With one Router replica, the Router stores its config versions under
 `/app/models/.vllm-sr/config-backups`, so the default models PVC keeps rollback
 versions available after the required rollout. A custom `/app/models` mount
