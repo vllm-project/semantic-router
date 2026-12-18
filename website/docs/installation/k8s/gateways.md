@@ -27,8 +27,9 @@ the OpenAI-compatible API on its own listeners.
 
 Agent Router and agentgateway are the
 [AI Gateway](../../overview/semantic-router-overview#protocol-and-deployment-boundaries)
-examples in this table. LiteLLM is also an AI Gateway, but this project does not
-have a LiteLLM guide.
+examples in this table. LiteLLM is also an AI Gateway; see
+[LiteLLM Gateway](../litellm-gateway.md) for running Semantic Router in front of
+a LiteLLM proxy.
 
 Use the gateway already operated by your platform. Do not install a second
 gateway only to obtain semantic routing unless you have compared ownership,

@@ -23,6 +23,11 @@ Semantic Router 可以运行在多种基于 Envoy 的 Kubernetes 网关后面。
 | Istio | [Istio Gateway](istio) | Ingress、`HTTPRoute` 处理，以及调用 Semantic Router 的 Envoy 过滤器。 |
 | Gateway API Inference Extension | [GIE](gateway-api-inference-extension) | Semantic Router 选择模型池之后的 `InferencePool` 端点选择。 |
 
+Agent Router 和 agentgateway 是上表中的
+[AI Gateway](../../overview/semantic-router-overview#protocol-and-deployment-boundaries)
+示例。LiteLLM 也是 AI Gateway；在 LiteLLM 代理前运行 Semantic Router 参见
+[LiteLLM Gateway](../litellm-gateway.md)。
+
 使用平台已经运维的网关。不要仅为获得语义路由而安装第二个网关，除非你已经比较过所有权、安全策略和升级要求。
 
 ## 共享约定
