@@ -127,16 +127,15 @@ func (s *Service) OpenBootstrapEnabled() bool {
 // admin (closing the time-of-check-to-time-of-use race in the public bootstrap path).
 // Returns ErrBootstrapClosed if any user already exists.
 func (s *Service) BootstrapRegister(ctx context.Context, email, name, hash string) (*User, error) {
+	return s.BootstrapRegisterWithAudit(ctx, email, name, hash, AuditOrigin{})
+}
+
+// BootstrapRegisterWithAudit atomically creates the first admin and records its
+// audit event in the same transaction.
+func (s *Service) BootstrapRegisterWithAudit(ctx context.Context, email, name, hash string, origin AuditOrigin) (*User, error) {
 	s.bootstrapMu.Lock()
 	defer s.bootstrapMu.Unlock()
-	ok, err := s.CanBootstrap(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, ErrBootstrapClosed
-	}
-	return s.store.CreateUser(ctx, email, defaultAdminName(name), hash, RoleAdmin, "active")
+	return s.store.BootstrapCreateAdmin(ctx, email, defaultAdminName(name), hash, origin)
 }
 
 func (s *Service) HashPassword(password string) (string, error) {
