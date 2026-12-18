@@ -392,14 +392,22 @@ class ModelClaimCustomMountTest(unittest.TestCase):
         )
 
     def test_custom_models_mount_skips_the_unused_model_claim(self) -> None:
-        self.assertEqual(rendered_claims(CUSTOM_MODELS_MOUNT), [])
-        deployment = render_spec(CUSTOM_MODELS_MOUNT)["template"]["spec"]
-        claims = [
-            volume["persistentVolumeClaim"]["claimName"]
-            for volume in deployment["volumes"]
-            if "persistentVolumeClaim" in volume
-        ]
-        self.assertNotIn(MANAGED_CLAIM, claims)
+        for mount_path in ("/app/models", "/app/models/"):
+            values = {
+                **CUSTOM_MODELS_MOUNT,
+                "extraVolumeMounts": [
+                    {"name": "preloaded", "mountPath": mount_path}
+                ],
+            }
+            with self.subTest(mount_path=mount_path):
+                self.assertEqual(rendered_claims(values), [])
+                deployment = render_spec(values)["template"]["spec"]
+                claims = [
+                    volume["persistentVolumeClaim"]["claimName"]
+                    for volume in deployment["volumes"]
+                    if "persistentVolumeClaim" in volume
+                ]
+                self.assertNotIn(MANAGED_CLAIM, claims)
 
     def test_upgrade_keeps_a_model_claim_an_earlier_release_created(self) -> None:
         with TemporaryDirectory() as directory:

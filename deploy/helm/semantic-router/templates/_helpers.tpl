@@ -225,7 +225,7 @@ replaces the chart's model volume.
 {{- define "semantic-router.customModelsMount" -}}
 {{- $custom := false -}}
 {{- range .Values.extraVolumeMounts -}}
-{{- if eq (.mountPath | default "") "/app/models" -}}
+{{- if eq (trimSuffix "/" (.mountPath | default "")) "/app/models" -}}
 {{- $custom = true -}}
 {{- end -}}
 {{- end -}}
