@@ -81,7 +81,8 @@ func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecis
 // The session changes hands only from the model the fallback handed it to,
 // and only while the instruction's decision is still its last. The first
 // request of a compacted conversation goes on with the instruction under the
-// turn its compacted history counts, and the note moves to that turn.
+// turn its compacted history counts, and a turn the agent's harness wrote
+// goes on with it under a turn of its own: the note moves to that turn.
 func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classification.ConversationFacts) {
 	cfg := r.Config.RouterLearning.Protection
 	if ctx.learningPreview != nil || !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() {
@@ -98,7 +99,7 @@ func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classificatio
 	if !ok || noted.User != extractUserID(ctx) || noted.DecisionTurn == facts.TurnIndex+1 {
 		return
 	}
-	if ctx.continuesCompaction() {
+	if ctx.continuesCompaction() || ctx.harnessTurn() {
 		noted.DecisionTurn = facts.TurnIndex + 1
 		if value, err := json.Marshal(noted); err == nil {
 			routerHeldFailovers.put(key, string(value), noted.Held.Model, ttl, now)

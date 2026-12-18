@@ -239,6 +239,9 @@ type RequestContext struct {
 	// per request.
 	antigravityIdentity antigravityIdentity
 	antigravityTaken    bool
+	// turnKindValue is read through turnKind, which takes it once per request.
+	turnKindValue string
+	turnKindTaken bool
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
@@ -375,8 +378,9 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
-	// toolTurnHold is the decision and model a tool-loop continuation reuses
-	// instead of evaluating signals (hold_decision_on_tool_turns).
+	// toolTurnHold is the decision and model a tool-loop continuation, or a
+	// turn the agent's harness wrote, reuses instead of evaluating signals
+	// (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
 	// compactionContinuity is the conversation a compacted start continues,
 	// resolved once for the request.

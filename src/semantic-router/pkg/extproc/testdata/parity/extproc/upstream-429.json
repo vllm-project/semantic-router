@@ -55,6 +55,7 @@
             "x-vsr-skip-processing",
             "x-vsr-systemone-backend",
             "x-vsr-trace",
+            "x-vsr-turn-kind",
             "x-vsr-upstream-host",
             "x-vsr-warnings"
           ],
@@ -148,6 +149,12 @@
               "header": {
                 "key": "x-vsr-selected-model",
                 "rawValueText": "general-small"
+              }
+            },
+            {
+              "header": {
+                "key": "x-vsr-turn-kind",
+                "rawValueText": "instruction"
               }
             },
             {

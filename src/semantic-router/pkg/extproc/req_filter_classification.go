@@ -302,7 +302,9 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	}
 	cacheWarmth, cacheWarmthOK := r.agenticCacheWarmth(reqCtx, previousModel, snapshot, hasMemory, now)
 	facts := reqCtx.VSRConversationFacts
-	activeToolLoop := conversationFactsIndicateActiveToolLoop(facts)
+	// A held turn the agent's harness wrote goes on with its instruction's
+	// loop: protection locks it to the held model, and it is no user turn.
+	activeToolLoop := conversationFactsIndicateActiveToolLoop(facts) || (reqCtx.toolTurnHold != nil && reqCtx.toolTurnHold.harness)
 	hasNonPortableContext, nonPortableContextReason := nonPortableContextBinding(reqCtx)
 	phase := selection.AgenticPhaseUserTurn
 	if hasNonPortableContext {
