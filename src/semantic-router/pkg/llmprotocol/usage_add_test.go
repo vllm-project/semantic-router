@@ -72,6 +72,15 @@ func TestAddUsageSumsTheChargesOfTwoCalls(t *testing.T) {
 		t.Fatalf("BilledCost = %v, want 0.375", sum.BilledCost)
 	}
 
+	// Two free calls are a known charge of 0, not a missing one.
+	free, err := AddUsage(charged(0), charged(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if free.BilledCost == nil || *free.BilledCost != 0 {
+		t.Fatalf("BilledCost of two free calls = %v, want 0", free.BilledCost)
+	}
+
 	for name, pair := range map[string][2]Usage{
 		"first uncharged":  {{State: UsageAvailable}, charged(0.25)},
 		"second uncharged": {charged(0.125), {State: UsageAvailable}},
