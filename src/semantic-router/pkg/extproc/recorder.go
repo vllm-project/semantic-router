@@ -278,6 +278,7 @@ func buildReplayRoutingRecord(
 		SelectedModel:            replaySelectedModel(selectedModel),
 		ReasoningMode:            replayReasoningMode(ctx),
 		LadderMove:               requestLadderMove(ctx),
+		TurnKind:                 ctx.turnKind(),
 		ConfidenceScore:          ctx.VSRSelectedDecisionConfidence,
 		ConfidenceScoreAvailable: ctx.VSRSelectedDecisionConfidenceScored,
 		SelectionMethod:          ctx.VSRSelectionMethod,

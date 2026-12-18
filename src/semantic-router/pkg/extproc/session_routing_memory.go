@@ -56,8 +56,9 @@ type routingMemoryRequest struct {
 
 // openRoutingMemory reads the routing memory of the request's session, when
 // the session policy is on and the request has a protection key. A request
-// that continues a tool loop counts its turn's tool results; one that starts
-// an instruction gets the summary its systemone rules read.
+// that continues a tool loop counts its turn's tool results, as one that ends
+// with a turn the agent's harness wrote does; one that starts an instruction
+// gets the summary its systemone rules read.
 func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConversationHistory, facts *classification.RequestFacts) {
 	if r == nil || r.Config == nil || ctx == nil || !r.Config.RouterLearning.Enabled {
 		return
@@ -91,7 +92,7 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	secret, _ := stickyToolIdentitySecret()
 	request.hasher = sessionpolicy.NewOpenerHasher(secret, identity.memoryKey)
 	ctx.routingMemory = request
-	if !history.startsInstruction {
+	if !history.startsInstruction || ctx.harnessTurn() {
 		request.memory.Observe(history.turn)
 		return
 	}
