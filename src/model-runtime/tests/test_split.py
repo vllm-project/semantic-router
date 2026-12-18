@@ -16,8 +16,16 @@ from vllm_srun.engines.native.models.packed import Packed
 from vllm_srun.engines.native.models.qwen3_5 import to_device
 from vllm_srun.engines.native.models.tree import Tree
 from vllm_srun.families.decision2.family import Decision2Family
-from vllm_srun.plugins.base import EngineOptions, ForwardBatch, PackageRef
+from vllm_srun.families.decision3.family import Decision3Family
+from vllm_srun.plugins.base import (
+    BranchBatch,
+    EngineOptions,
+    ForwardBatch,
+    ModelFamily,
+    PackageRef,
+)
 from vllm_srun.split import Split
+from vllm_srun.testing.decision3 import write_fixture
 from vllm_srun.testing.fixtures import qwen3_5_config, random_backbone, write_package
 
 CPU = torch.device("cpu")
@@ -109,8 +117,8 @@ def test_masks_move_with_their_device_tensors():
     assert cos.is_meta and sin.is_meta
 
 
-def load(root, options: EngineOptions):
-    family = Decision2Family()
+def load(root, options: EngineOptions, family: ModelFamily | None = None):
+    family = family or Decision2Family()
     package = family.verify(PackageRef(root))
     accelerator = CPUAccelerator()
     return NativeEngine().load(
@@ -147,3 +155,18 @@ def test_a_split_refuses_other_backbones_and_a_tower_device_it_does_not_run_on(
     root = write_package(tmp_path / "qwen3_5", backbone="qwen3_5", seed=2)
     with pytest.raises(ValueError, match="towers run on its device cpu, not meta"):
         load(root, EngineOptions(split=Split((META, CPU), (0, 0, 1, 1))))
+
+
+def test_a_split_refuses_a_branched_forward_and_generation(tmp_path):
+    root = write_fixture(tmp_path / "turbo", "turbo", seed=31)
+    whole = load(root, EngineOptions(), Decision3Family())
+    layers = len(whole.backbone.layers)
+    stages = tuple(int(index >= layers // 2) for index in range(layers))
+    model = load(
+        root, EngineOptions(split=Split((CPU, CPU), stages)), Decision3Family()
+    )
+    with pytest.raises(ValueError, match="runs no branched forward"):
+        model.branch(BranchBatch([[5, 6, 7]], [[8, 9]], [0]))
+    model.lm_head = model.backbone.embed_tokens.weight
+    with pytest.raises(NotImplementedError, match="runs no generation"):
+        model.generate([[5, 6]], max_new_tokens=1, eos_token_id=None, pad_token_id=0)

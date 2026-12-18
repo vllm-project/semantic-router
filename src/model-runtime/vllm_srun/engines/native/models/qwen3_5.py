@@ -774,6 +774,8 @@ class Qwen3_5Backbone(nn.Module):
         """
         if not self.state_once:
             raise ValueError(f"attention mode {self.layout!r} cannot branch")
+        if self.split is not None:
+            raise ValueError("a split model runs no branched forward")
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(embeds, positions[:, None])
         hidden_states = embeds
