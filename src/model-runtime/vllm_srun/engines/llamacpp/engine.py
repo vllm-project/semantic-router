@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import os
+from contextlib import ExitStack
+from functools import lru_cache
+from importlib import import_module
+from typing import Any, ClassVar
+
+import numpy as np
+import torch
+
+from ...plugins.base import (
+    Accelerator,
+    DeviceInfo,
+    Engine,
+    EngineModel,
+    EngineOptions,
+    ForwardBatch,
+    ForwardOutput,
+    ModelSpec,
+)
+
+
+@lru_cache(maxsize=1)
+def _backend() -> Any:
+    lib = import_module("llama_cpp.llama_cpp")
+    lib.llama_backend_init()
+    return lib
+
+
+class LlamaCppModel(EngineModel):
+    def __init__(self, spec: ModelSpec, device: DeviceInfo, options: EngineOptions):
+        self.device_info = device
+        self.device = torch.device("cpu")
+        self.limit = spec.max_input_tokens
+        self.width = int(spec.backbone.config["hidden_size"])
+        lib = self.lib = _backend()
+        params = lib.llama_model_default_params()
+        params.n_gpu_layers = 0
+        with ExitStack() as cleanup:
+            model = lib.llama_model_load_from_file(
+                os.fsencode(spec.backbone.weight_files[0]), params
+            )
+            if not model:
+                raise RuntimeError("llama.cpp could not load the GGUF backbone")
+            cleanup.callback(lib.llama_model_free, model)
+            if lib.llama_model_n_embd_out(model) != self.width:
+                raise ValueError("GGUF hidden size differs from the readout")
+            self.parameters = int(lib.llama_model_n_params(model))
+            config = lib.llama_context_default_params()
+            config.n_ctx = config.n_batch = config.n_ubatch = self.limit
+            config.attention_type = lib.LLAMA_ATTENTION_TYPE_NON_CAUSAL
+            config.pooling_type = lib.LLAMA_POOLING_TYPE_NONE
+            config.embeddings = True
+            if options.threads:
+                config.n_threads = config.n_threads_batch = options.threads
+            self.ctx = lib.llama_init_from_model(model, config)
+            if not self.ctx:
+                raise RuntimeError("llama.cpp could not create the context")
+            cleanup.callback(lib.llama_free, self.ctx)
+            if lib.llama_get_causal_attn(self.ctx):
+                raise ValueError("the llama.cpp engine needs noncausal attention")
+            self.cleanup = cleanup.pop_all()
+
+    def forward(self, batch: ForwardBatch) -> ForwardOutput:
+        if (
+            batch.packed
+            or batch.shared_prefix
+            or batch.images is not None
+            or batch.states is not None
+            or batch.adapter is not None
+            or not torch.equal(batch.gather, batch.query[:, None])
+            or not torch.all(batch.query == batch.input_ids.size(1) - 1)
+        ):
+            raise ValueError(
+                "the llama.cpp engine takes left-padded text rows with a last-token readout"
+            )
+        width = batch.input_ids.size(1)
+        lengths = torch.as_tensor(batch.lengths)
+        if torch.any((lengths <= 0) | (lengths > min(self.limit, width))):
+            raise ValueError("invalid llama.cpp input length")
+        mask = torch.arange(width)[None, :] >= width - lengths[:, None]
+        if not torch.equal(batch.attention_mask.bool(), mask):
+            raise ValueError("the llama.cpp engine needs left padding")
+        out = torch.empty((len(batch.lengths), self.width), dtype=torch.float32)
+        lib = self.lib
+        for i, length in enumerate(batch.lengths):
+            ids = batch.input_ids[i, -length:].tolist()
+            tokens = (lib.llama_token * length)(*ids)
+            memory = lib.llama_get_memory(self.ctx)
+            if memory:
+                lib.llama_memory_clear(memory, True)
+            status = lib.llama_decode(self.ctx, lib.llama_batch_get_one(tokens, length))
+            if status:
+                raise RuntimeError(f"llama.cpp decode failed with status {status}")
+            row = lib.llama_get_embeddings_ith(self.ctx, -1)
+            if not row:
+                raise RuntimeError("llama.cpp returned no last-token embedding")
+            out[i].numpy()[:] = np.ctypeslib.as_array(row, shape=(self.width,))
+        return ForwardOutput(gathered=out[:, None, :], query=out)
+
+    def parameter_count(self) -> int:
+        return self.parameters
+
+    def close(self) -> None:
+        self.cleanup.close()
+
+
+class LlamaCppEngine(Engine):
+    name: ClassVar[str] = "llamacpp"
+    auto: ClassVar[bool] = False
+
+    @classmethod
+    def descriptor(cls) -> dict[str, Any]:
+        return {
+            **super().descriptor(),
+            "architectures": ["qwen3_5_text_gguf"],
+            "outputs": ["gathered"],
+            "devices": ["cpu"],
+        }
+
+    def supports(self, spec: ModelSpec, device: DeviceInfo) -> str | None:
+        if device.accelerator != "cpu":
+            return "the llama.cpp engine runs on CPU only"
+        backbone = spec.backbone
+        if (
+            spec.encoder
+            or spec.graphs
+            or spec.towers
+            or backbone.model_type != "qwen3_5_text_gguf"
+            or backbone.config.get("attention_mode") != "noncausal_full_attention"
+            or len(backbone.weight_files) != 1
+        ):
+            return "the llama.cpp engine needs one noncausal Decision 3.0 GGUF backbone"
+        try:
+            _backend()
+        except (ImportError, OSError) as exc:
+            return f"install the runtime's llamacpp extra to use llama.cpp ({exc})"
+        return None
+
+    def load(
+        self,
+        spec: ModelSpec,
+        accelerator: Accelerator,
+        device: DeviceInfo,
+        options: EngineOptions,
+    ) -> LlamaCppModel:
+        return LlamaCppModel(spec, device, options)
