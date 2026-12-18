@@ -326,7 +326,9 @@ class BackboneSpec:
         """
         from ..quantization import NVFP4, NVFP4_CAPABILITY
 
-        requires = {"cpu": ("lapack",)} if self.model_type == "qwen3_5_text" else {}
+        requires: dict[str, tuple[str, ...]] = (
+            {"cpu": ("lapack",)} if self.model_type == "qwen3_5_text" else {}
+        )
         scheme = self.quantized.scheme if self.quantized is not None else None
         capability = {FLOAT8: "float8", NVFP4: NVFP4_CAPABILITY}.get(scheme or "")
         if capability is not None:
@@ -982,9 +984,12 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     ``packs_merged_rows`` says the same of ``run_approximate``: a forward that
     merges requests then costs the sum of its rows, not its rows times its
     longest, and the planner fills it in arrival order instead of grouping
-    rows of like lengths. ``lane`` sorts items into lanes the planner never
-    mixes in one merged forward and the scheduler prices apart (text rows and
-    rows that read images, say).
+    rows of like lengths. ``length_cut_tokens`` is the padded tokens a
+    merged padded forward must hold before the planner ends it at a row of a
+    shorter power-of-two length class (``coalesced``); None never cuts by
+    length. ``lane`` sorts items into lanes the planner never mixes in one
+    merged forward and the scheduler prices apart (text rows and rows that
+    read images, say).
     ``shared_context_default`` is whether the model runs shared-context trees
     when the engine arguments leave ``enable_shared_context`` unset: on only
     where the family's records show no accuracy loss. ``merges_shared_batches``
@@ -1018,6 +1023,7 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False
+    length_cut_tokens: ClassVar[int | None] = None
     batch_invariant: bool = False
     packs_rows: bool = False
     packs_merged_rows: bool = False

@@ -178,8 +178,21 @@ const (
 	LadderMoveModelDown  = "model_down"  // another model down the ladder
 	LadderMoveKeep       = "keep"        // the held model at the held effort
 	LadderMoveEnd        = "end"         // a move that could go no further kept the held step
-	LadderMoveHold       = "hold"        // a tool turn held on its instruction's step
+	LadderMoveHold       = "hold"        // a tool turn or a harness's turn held on its instruction's step
 	LadderMoveFresh      = "fresh"       // a fresh choice of the decision that matched
+
+	// VSRTurnKind is what the request's newest user turn is: the user's own
+	// words, tool results, or a turn the agent's harness wrote. Value is one
+	// of the TurnKind* constants.
+	VSRTurnKind = "x-vsr-turn-kind"
+
+	// TurnKind* are the values of VSRTurnKind.
+	TurnKindInstruction  = "instruction"   // the user's own words
+	TurnKindTool         = "tool"          // tool results, which continue a tool loop
+	TurnKindAgentMessage = "agent_message" // another agent's message, such as a subagent's report
+	TurnKindCommand      = "command"       // the echo of a command the user ran locally
+	TurnKindContext      = "context"       // reminders, hook output, notifications or environment context
+	TurnKindInterrupt    = "interrupt"     // an interrupt marker alone
 
 	// VSRReasoningTokens is how many of the response's output tokens went to
 	// reasoning, as the provider's usage reported them. Buffered responses
@@ -244,24 +257,26 @@ const (
 // or over any other signal; a candidate passed over for one that runs the
 // hosted tools the request is made for, with its model, field and reason; a
 // call made for a hosted web search answered with the search's failure, with
-// its reason; a model that failed before the fallback candidate that
-// answered, or in a chain that ended with none answering, with its model and
-// HTTP status, and a candidate the chain skipped, with its model and why; a
-// protocol translation loss or a refused protection release, with its
-// action, reason and field; and the marker of warnings left out to keep the
-// header bounded, with their count.
+// its reason; a call made for a hosted tool answered by a hosted tool
+// executor, with its model and reason; a model that failed before the
+// fallback candidate that answered, or in a chain that ended with none
+// answering, with its model and HTTP status, and a candidate the chain
+// skipped, with its model and why; a protocol translation loss or a refused
+// protection release, with its action, reason and field; and the marker of
+// warnings left out to keep the header bounded, with their count.
 const (
-	WarningScanPartial       = "scan_partial"
-	WarningGuardOverloaded   = "guard_overloaded"
-	WarningHallucination     = "hallucination"
-	WarningUnverifiedFactual = "unverified_factual"
-	WarningJailbreak         = "response_jailbreak"
-	WarningGuard             = "response_guard"
-	WarningPassedOver        = "passed_over"
-	WarningSearchUnavailable = "search_unavailable"
-	WarningFallback          = "fallback"
-	WarningProtocol          = "protocol"
-	WarningTruncated         = "truncated"
+	WarningScanPartial        = "scan_partial"
+	WarningGuardOverloaded    = "guard_overloaded"
+	WarningHallucination      = "hallucination"
+	WarningUnverifiedFactual  = "unverified_factual"
+	WarningJailbreak          = "response_jailbreak"
+	WarningGuard              = "response_guard"
+	WarningPassedOver         = "passed_over"
+	WarningSearchUnavailable  = "search_unavailable"
+	WarningHostedToolExecutor = "hosted_tool_executor"
+	WarningFallback           = "fallback"
+	WarningProtocol           = "protocol"
+	WarningTruncated          = "truncated"
 )
 
 // WarningCode records one code of x-vsr-warnings.
@@ -272,8 +287,9 @@ type WarningCode struct {
 }
 
 // WarningCodes lists the codes of x-vsr-warnings: the request's scan
-// warning, the response_guard codes, the passed-over, search-unavailable and
-// fallback members, then the protocol and truncation members.
+// warning, the response_guard codes, the passed-over, search-unavailable,
+// hosted-tool-executor and fallback members, then the protocol and
+// truncation members.
 func WarningCodes() []WarningCode { return slices.Clone(warningCodes) }
 
 var warningCodes = []WarningCode{
@@ -284,6 +300,7 @@ var warningCodes = []WarningCode{
 	{WarningGuard, "A `response_guard` rule over any other signal flagged the answer."},
 	{WarningPassedOver, "A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`."},
 	{WarningSearchUnavailable, "No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`."},
+	{WarningHostedToolExecutor, "No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`."},
 	{WarningFallback, "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."},
 	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},

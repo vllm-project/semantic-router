@@ -97,6 +97,7 @@
             "x-vsr-skip-processing",
             "x-vsr-systemone-backend",
             "x-vsr-trace",
+            "x-vsr-turn-kind",
             "x-vsr-upstream-host",
             "x-vsr-warnings"
           ]
@@ -127,6 +128,10 @@
               {
                 "name": "x-vsr-config-version",
                 "value": "1"
+              },
+              {
+                "name": "x-vsr-turn-kind",
+                "value": "instruction"
               }
             ]
           },
@@ -153,6 +158,10 @@
       {
         "name": "x-vsr-config-version",
         "value": "1"
+      },
+      {
+        "name": "x-vsr-turn-kind",
+        "value": "instruction"
       },
       {
         "name": "content-length",
