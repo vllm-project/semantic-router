@@ -177,6 +177,10 @@ that model's backends: load balancing, timeouts, retries, circuit breaking,
 outlier ejection, and active health checks. Every field is optional, and a
 field you leave out keeps the default shown below.
 
+Durations follow Go's duration syntax, and the CLI accepts the same optional
+leading sign as the Router: `connect_timeout: "+3s"` and `connect_timeout: 3s`
+set the same timeout. A negative duration such as `-1s` is still rejected.
+
 ```yaml
 providers:
   models:
