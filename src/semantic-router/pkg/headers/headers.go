@@ -146,6 +146,9 @@ const (
 	ResponsePathRateLimited  = "rate_limited"  // rejected by rate limiting
 	ResponsePathError        = "error"         // router-side error response
 	ResponsePathFallback     = "fallback"      // produced by upstream error fallback
+	// ResponsePathSearchUnavailable is a call made for a hosted web search
+	// that no model it may reach runs, answered with the search's failure.
+	ResponsePathSearchUnavailable = "search_unavailable"
 
 	// VSRSelectedRecipe identifies the isolated routing profile selected by the
 	// inbound virtual model. Concrete backend model requests omit this header.
@@ -190,8 +193,11 @@ const (
 	// VSRWarnings lists, as an RFC 8941 list, the warnings about the response:
 	// scan_partial when a request-stage guard rule read only part of a long
 	// input, the codes of the response_guard rules that annotated the answer,
-	// in rule order, then the protocol translation losses and last any refused
-	// protection release. Detail stays in the replay record.
+	// in rule order, the candidates passed over for the hosted tools the
+	// request is made for, a web search answered as unavailable and the
+	// models that failed before a fallback answered, then the protocol
+	// translation losses and last any refused protection release. Detail
+	// stays in the replay record.
 	VSRWarnings = "x-vsr-warnings"
 
 	// VSRCost is the response's cost: the provider's own charge when its
@@ -235,21 +241,29 @@ const (
 // a forward that rules unread on an overloaded decision runtime decide; a
 // response_guard rule over a hallucination signal (unverified_factual when
 // the answer could not be checked), over a response-stage jailbreak signal,
-// or over any other signal; a model that failed before the fallback candidate
-// that answered, with its model and HTTP status; a protocol translation loss
-// or a refused protection release, with its action, reason and field; and
-// the marker of warnings left out to keep the header bounded, with their
-// count.
+// or over any other signal; a candidate passed over for one that runs the
+// hosted tools the request is made for, with its model, field and reason; a
+// call made for a hosted web search answered with the search's failure, with
+// its reason; a call made for a hosted tool answered by a hosted tool
+// executor, with its model and reason; a model that failed before the
+// fallback candidate that answered, or in a chain that ended with none
+// answering, with its model and HTTP status, and a candidate the chain
+// skipped, with its model and why; a protocol translation loss or a refused
+// protection release, with its action, reason and field; and the marker of
+// warnings left out to keep the header bounded, with their count.
 const (
-	WarningScanPartial       = "scan_partial"
-	WarningGuardOverloaded   = "guard_overloaded"
-	WarningHallucination     = "hallucination"
-	WarningUnverifiedFactual = "unverified_factual"
-	WarningJailbreak         = "response_jailbreak"
-	WarningGuard             = "response_guard"
-	WarningFallback          = "fallback"
-	WarningProtocol          = "protocol"
-	WarningTruncated         = "truncated"
+	WarningScanPartial        = "scan_partial"
+	WarningGuardOverloaded    = "guard_overloaded"
+	WarningHallucination      = "hallucination"
+	WarningUnverifiedFactual  = "unverified_factual"
+	WarningJailbreak          = "response_jailbreak"
+	WarningGuard              = "response_guard"
+	WarningPassedOver         = "passed_over"
+	WarningSearchUnavailable  = "search_unavailable"
+	WarningHostedToolExecutor = "hosted_tool_executor"
+	WarningFallback           = "fallback"
+	WarningProtocol           = "protocol"
+	WarningTruncated          = "truncated"
 )
 
 // WarningCode records one code of x-vsr-warnings.
@@ -260,8 +274,9 @@ type WarningCode struct {
 }
 
 // WarningCodes lists the codes of x-vsr-warnings: the request's scan
-// warning, the response_guard codes, the fallback members, then the protocol
-// and truncation members.
+// warning, the response_guard codes, the passed-over, search-unavailable,
+// hosted-tool-executor and fallback members, then the protocol and
+// truncation members.
 func WarningCodes() []WarningCode { return slices.Clone(warningCodes) }
 
 var warningCodes = []WarningCode{
@@ -270,7 +285,10 @@ var warningCodes = []WarningCode{
 	{WarningUnverifiedFactual, "The answer was factual, but a `hallucination` rule had no context to check it against."},
 	{WarningJailbreak, "A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer."},
 	{WarningGuard, "A `response_guard` rule over any other signal flagged the answer."},
-	{WarningFallback, "A model failed before the fallback candidate that answered, with its `model` and HTTP `status`."},
+	{WarningPassedOver, "A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`."},
+	{WarningSearchUnavailable, "No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`."},
+	{WarningHostedToolExecutor, "No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`."},
+	{WarningFallback, "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."},
 	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
 }

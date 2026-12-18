@@ -1768,6 +1768,9 @@ class RouterLearningSessionMemoryConfig(BaseModel):
     ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
     max_bytes: Optional[int] = Field(default=None, ge=1024, le=16384)
     opener_excerpt_bytes: Optional[int] = Field(default=None, ge=16, le=400)
+    max_instructions: Optional[int] = Field(default=None, ge=4, le=64)
+    max_segments: Optional[int] = Field(default=None, ge=2, le=32)
+    max_warm_models: Optional[int] = Field(default=None, ge=1, le=16)
 
 
 class RouterLearningSessionPolicyQuestions(BaseModel):
@@ -3007,6 +3010,14 @@ class Model(ModelFacts):
         "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
         "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
         "Router leaves out of this model's requests, or developer_role.",
+    )
+    max_tools: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The most tools the model's backends accept in one "
+        "request, such as 512 for Gemini on Vertex AI. Auto routing passes the "
+        "model over for a request that declares more; unset, "
+        "global.router.max_tools_per_request bounds it.",
     )
     tokenizer: Optional[str] = Field(
         default=None,

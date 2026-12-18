@@ -382,11 +382,11 @@ def check_cli_kubernetes_values(chart: str) -> None:
             "nvidia.com/gpu",
         ),
     ):
-        for mode in ("standalone", "extproc"):
+        for mode, gpus in (("standalone", 1), ("extproc", 1), ("standalone", 2)):
             values = {
                 "gateway": {"mode": mode},
                 "image": {"repository": repository},
-                "resources": {"limits": {resource: 1}},
+                "resources": {"limits": {resource: gpus}, "requests": {resource: gpus}},
                 "configOverride": {"version": "v0.3", "listeners": [CLI_LISTENER]},
             }
             container = router_container(render(chart, values))
@@ -399,9 +399,15 @@ def check_cli_kubernetes_values(chart: str) -> None:
                 container["args"],
             )
             limits = container["resources"]["limits"]
-            assert limits[resource] == 1 and "memory" in limits and "cpu" in limits, (
+            assert (
+                limits[resource] == gpus and "memory" in limits and "cpu" in limits
+            ), (
                 platform,
                 limits,
+            )
+            assert container["resources"]["requests"][resource] == gpus, (
+                platform,
+                container["resources"],
             )
 
 

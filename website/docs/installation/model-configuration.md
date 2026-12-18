@@ -530,6 +530,22 @@ global:
   refusal waits for the check after the decision. When one replaces the
   client's system prompt or drops its tools (a tool policy of `none`), the
   request is refused only if it is still beyond the band without them.
+- **The output limit.** The check after the decision holds the input beside
+  the request's output limit (`max_tokens`, `max_completion_tokens` or
+  `max_output_tokens`). A request it refuses for that limit goes to a
+  candidate with a wider window, as above. On a request it sends on, a limit
+  the window cannot hold beside the counted input is lowered to what it
+  holds: the window, less `margin` of it, less the count. Each backend gets
+  its own: the decision's choice, each fallback candidate, the second call
+  for a filtered stream and a shadow. A limit is never raised, and stays as
+  sent when fewer than 1,024 tokens would remain. Toward Messages, an enabled
+  thinking budget comes down in proportion, to stay below the limit as
+  Anthropic requires. The client reads `protocol;action=approximated` in
+  `x-vsr-warnings`, under its own field's name, and the log says
+  `output_limit_fitted`. A request that carries media, or that lets the
+  backend truncate its input, keeps its limit. A proxy count more than
+  `margin` low still overruns the window, and the backend's refusal reaches
+  the client as before.
 - **What decided.** Each model's check is logged once per request as
   `context_window_checked`, with the kind of count (`exact` or `proxy`), its
   band and the verdict (`fits`, `in_band` or `exceeds`), and counted in
@@ -616,12 +632,12 @@ recipes:
 | Field | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `false` | Whether a failed attempt moves on to the next candidate. |
-| `max_attempts` | `3` | Attempts across candidates, the first one included. |
+| `max_attempts` | `3` | Attempts across candidates, the first one included. The session failover's [retry of the routed model](../tutorials/learning/session-memory.md#failover-after-a-server-error) is not one. |
 | `total_timeout` | `30s` | Time from the start of the request in which another candidate is tried. A candidate gets at most what is left, and none starts after it runs out. |
 | `per_attempt_timeout` | `10s` | Time for each candidate after the first. It cannot exceed `total_timeout`. |
 | `retryable_status_codes` | `[502, 503, 504]` | Statuses that move on to the next candidate. |
 | `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. Global and recipe policies only. |
-| `circuit_breaker.min_distinct_sessions` | `1` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. |
+| `circuit_breaker.min_distinct_sessions` | `2` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. `1` opens the breaker on any streak, whichever sessions it came from. |
 | `forward_request_headers` | none | Client request headers that a fallback attempt the Router sends itself copies; see [Carry client headers on a fallback attempt](#carry-client-headers-on-a-fallback-attempt). Global and recipe policies only. |
 
 The default timeouts suit calls that answer in seconds. A candidate that runs

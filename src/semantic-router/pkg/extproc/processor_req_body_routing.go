@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -159,6 +160,9 @@ func (r *OpenAIRouter) rejectDispatchCapabilityMismatch(
 		return err
 	}
 	err = r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected))
+	if err == nil {
+		err = r.modelToolLimitMismatch(backendModel, len(projected.Tools))
+	}
 	if err == nil {
 		// Runs after request plugins, so a request_params cap on n still applies.
 		err = protocolcodec.RequireStreamableCandidates(dispatch.targetFormat, projected)
@@ -495,6 +499,10 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = dispatch.reasoningMode, dispatch.reasoningEffort
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
+	}
+	if thread := ctx.responseThread; thread != nil {
+		// Default routes can dispatch a model without a selector decision.
+		thread.dispatch(ctx.ResponseObjectState.GeneratedResponseID, dispatch.effectiveBackendModel(), time.Now())
 	}
 	if ctx.FallbackRequest != nil {
 		if orch := r.fallbackOrchestratorForContext(ctx); orch != nil {

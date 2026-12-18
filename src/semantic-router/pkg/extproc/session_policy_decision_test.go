@@ -74,6 +74,12 @@ func TestTheSessionPolicyConfigIsChecked(t *testing.T) {
 		"{enabled: true, calibration_id: bench@1, priors_file: priors.json, priors: " + inlinePriors + "}":                          "set one",
 		"{enabled: true, calibration_id: bench@1, priors: " + strings.Replace(inlinePriors, "0.984", "1", 1) + "}":                  "priors.top.hard must be within (0, 1)",
 		"{enabled: true, calibration_id: bench@1, priors: " + strings.Replace(inlinePriors, "hard: 0.984", "extreme: 0.5", 1) + "}": "session_policy.priors.top.extreme",
+		"{enabled: true, memory: {max_instructions: 32}}":                                                                           "max_bytes 4096 cannot hold max_instructions 32, max_segments 8 and max_warm_models 8; set it to at least 8192",
+		"{enabled: true, memory: {max_instructions: 32, max_segments: 16, max_bytes: 8192}}":                                        "",
+		"{enabled: true, memory: {max_warm_models: 16, max_bytes: 4096}}":                                                           "set it to at least 8192",
+		"{enabled: true, memory: {max_segments: 1}}":                                                                                "memory.max_segments must be within [2, 32]",
+		"{enabled: true, memory: {max_instructions: 65, max_bytes: 16384}}":                                                         "memory.max_instructions must be within [4, 64]",
+		"{enabled: true, memory: {max_bytes: 2048}}":                                                                                "",
 	} {
 		_, err := config.ParseYAMLBytes([]byte(sessionMemoryConfig(t, policy)))
 		if want == "" {

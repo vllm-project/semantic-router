@@ -67,6 +67,12 @@ type CanonicalProviderModel struct {
 	// messages, and reports each change in x-vsr-warnings; other models still
 	// receive them.
 	UnsupportedCapabilities []string `yaml:"unsupported_capabilities,omitempty"`
+	// MaxTools is the most tools the model's backends accept in one request,
+	// such as 512 for Gemini on Vertex AI. Auto routing leaves the model out
+	// for a request that declares more, and a request addressed to it is
+	// refused. Unset, the model takes as many as
+	// global.router.max_tools_per_request admits.
+	MaxTools int `yaml:"max_tools,omitempty" jsonschema:"minimum=0"`
 	// Tokenizer counts the model's prompts for the context window check: a
 	// Hugging Face repo id ([org/]name[@revision]), whose tokenizer.json the
 	// Router downloads beside its models, a built-in encoding (o200k_base,

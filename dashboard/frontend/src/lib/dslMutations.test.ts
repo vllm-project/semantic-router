@@ -60,6 +60,59 @@ describe('DSL string literals written by Builder mutations', () => {
   })
 })
 
+describe('DSL numbers written by Builder mutations', () => {
+  it('writes field and nested numbers without scientific notation', () => {
+    expect(
+      serializeFields({
+        threshold: 1e-7,
+        negative: -1e-8,
+        large: 1e21,
+        nested: {
+          weight: 1.25e-9,
+          values: [2e-7, -3e-8],
+        },
+      }),
+    ).toBe(
+      [
+        '  threshold: 0.0000001',
+        '  negative: -0.00000001',
+        '  large: 1000000000000000000000.0',
+        '  nested: {',
+        '    weight: 0.00000000125',
+        '    values: [0.0000002, -0.00000003]',
+        '  }',
+      ].join('\n'),
+    )
+  })
+
+  it('writes route model weights without scientific notation', () => {
+    const updated = updateRoute('ROUTE support {\n  PRIORITY 1\n}\n', 'support', {
+      priority: 1,
+      models: [
+        { model: 'small', weight: 1e-7 },
+        { model: 'smaller', weight: 2e-8 },
+      ],
+      plugins: [],
+    })
+
+    expect(updated).toContain(
+      ['  MODEL "small" (weight = 0.0000001),', '        "smaller" (weight = 0.00000002)'].join(
+        '\n',
+      ),
+    )
+    expect(updated).not.toContain('e-')
+  })
+
+  it('rejects non-finite field numbers', () => {
+    expect(() => serializeFields({ threshold: Infinity })).toThrow(
+      'Cannot serialize a non-finite DSL number: Infinity',
+    )
+    expect(() => serializeFields({ threshold: Number.NaN })).toThrow(
+      'Cannot serialize a non-finite DSL number: NaN',
+    )
+  })
+})
+
 describe('Builder mutations of blocks whose headers contain DSL strings', () => {
   it('updates and deletes a signal whose name needs quotes', () => {
     const source =

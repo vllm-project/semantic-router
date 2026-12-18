@@ -238,6 +238,10 @@ recipe-lab loop --workspace "$WORK" record --run "$RUN" --arm speed \
   --config "$CONFIG" --public-model "$PUBLIC" --strong "$STRONG" \
   --hypothesis "Measure tool-result traffic on the strong model"
 recipe-lab loop --workspace "$WORK" next > "$WORK/next.json"
+recipe-lab loop --workspace "$WORK" tree --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/tree.json"
+recipe-lab loop --workspace "$WORK" state --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/state.json"
 recipe-lab loop --workspace "$WORK" plan-space --config "$CONFIG" \
   --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" --anchor "$HAND_TUNED"
 recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" \
@@ -249,7 +253,17 @@ recipe-lab loop --workspace "$WORK" decision-summary --card card.json
 ```
 
 `record` imports one independently graded arm behind its fingerprint; `next`
-exports development attribution with related casebook references;
+exports development attribution with related casebook references and, with
+`--memory selective`, the three-part agent context (ancestor path, Pareto
+front and recent reflections); `tree`
+derives the read-only search tree (root, edit family, equivalence class,
+completed study, cross-root ancestry) from the same ledger and cards;
+`--signal-evidence` adds each class's changed-request signature and exposure
+seconds, prunes zero-behavior classes, and lets `recipe_lab/control_map.yaml`
+declare and verify every family's ordered flag and direction; `state` turns
+that tree into the F1–F7 posture features and a rule-based
+`STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT` diagnosis (missing evidence stays `null`;
+F1 needs a headroom matrix with `mde.independent_tasks >= 8`);
 `plan-space` inventories the deployed recipe and its supported edits;
 `plan-dev` ranks candidate probes on verified request prefixes; `propose`
 materializes a bounded edit (typed `--space` values or a recipe replacement);
@@ -524,3 +538,26 @@ local HTTP fixtures, so it needs the Recipe Lab wheel on `PATH`:
 ```bash
 pytest tests/native_srbench_run.py
 ```
+
+## Configuration Self-Evolution (RSI Control Plane)
+
+`recipe_lab.rsi` provides the live closed-loop control plane driven by a single unified proposer (`d3_stage_bo`: pluggable semantic decision model + multi-constraint STAGE-BO).
+
+```bash
+# Create an IntentSpec with one of 4 presets (cost_saver | balanced | quality_first | latency_first)
+python -m recipe_lab.rsi.cli init \
+  --output .vllm-sr/rsi/intent.yaml \
+  --preset balanced \
+  --min-quality 0.78 \
+  --max-cost-per-1k 4.0 \
+  --max-p95-ms 1500 \
+  --decision-backend auto \
+  --autonomy shadow
+
+# Run one evaluation/proposal round or start the continuous live loop
+python -m recipe_lab.rsi.cli autotune --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --rounds 1
+python -m recipe_lab.rsi.cli autotune --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --every 300 --forever
+python -m recipe_lab.rsi.cli rollback --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi
+```
+
+Supported `--decision-backend` values: `auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`. See `website/docs/tutorials/learning/self-evolution.md` and `examples/rsi-live/README.md` for full details.
