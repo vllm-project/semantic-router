@@ -126,4 +126,5 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/vela3.1-fast) on Hugging Face
 - [cuda-vela3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-parity.md) record
+- [cuda-vela3-performance](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-performance.md) record
 - [Vela 3.1](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ
