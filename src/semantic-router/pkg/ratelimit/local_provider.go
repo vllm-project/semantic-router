@@ -166,7 +166,7 @@ func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 		}
 		if delta != 0 {
 			b := l.lockedBucket(key, int64(rule.TokensPerUnit), rule.Unit)
-			b.adjust(delta, time.Now())
+			b.adjust(delta, time.Now(), ctx.AdmittedAt)
 			b.mu.Unlock()
 			logging.Debugf("Rate limit report: rule=%s user=%s model=%s input_tokens=%d estimated_input_tokens=%d output_tokens=%d adjustment=%d",
 				rule.Name, ctx.UserID, ctx.Model, usage.InputTokens, ctx.TokenCount, usage.OutputTokens, delta)
@@ -275,11 +275,16 @@ func (b *bucket) tryConsume(cost int64, now time.Time) (bool, int64, time.Time) 
 // adjust settles the bucket, whose lock the caller holds, with the usage a
 // response reported, without checking: a positive delta is spend the request
 // did not reserve, a negative one is a reservation the response did not use.
-// The count never drops below zero.
-func (b *bucket) adjust(delta int64, now time.Time) {
+// A reservation is refunded only into the window that holds it, so a request
+// that settles after its window ended credits nothing to the next one. The
+// count never drops below zero.
+func (b *bucket) adjust(delta int64, now, admittedAt time.Time) {
 	if now.After(b.windowEnd) {
 		b.count = 0
 		b.windowEnd = now.Add(b.unit)
+	}
+	if delta < 0 && (admittedAt.IsZero() || admittedAt.Before(b.windowEnd.Add(-b.unit))) {
+		return
 	}
 
 	b.count = max(0, b.count+delta)

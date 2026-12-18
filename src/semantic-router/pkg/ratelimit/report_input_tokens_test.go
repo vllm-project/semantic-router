@@ -32,6 +32,7 @@ func TestReportSettlesTheInputEstimateWithTheProviderPromptTokens(t *testing.T) 
 					break
 				}
 				admitted++
+				ctx.AdmittedAt = time.Now()
 				billed += tc.billedIn + tc.out
 				if err := limiter.Report(ctx, TokenUsage{InputTokens: tc.billedIn, OutputTokens: tc.out, TotalTokens: tc.billedIn + tc.out}); err != nil {
 					t.Fatal(err)
@@ -51,6 +52,7 @@ func TestReportRefundNeverCreditsMoreThanWasCharged(t *testing.T) {
 	if decision, _ := limiter.Check(ctx); !decision.Allowed {
 		t.Fatal("first request denied")
 	}
+	ctx.AdmittedAt = time.Now()
 	if err := limiter.Report(ctx, TokenUsage{InputTokens: 1, OutputTokens: 0, TotalTokens: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -60,5 +62,27 @@ func TestReportRefundNeverCreditsMoreThanWasCharged(t *testing.T) {
 	}
 	if decision, _ := limiter.Check(Context{UserID: "u", Model: "m", TokenCount: 1}); decision.Allowed {
 		t.Fatal("the budget was credited past its limit")
+	}
+}
+
+// A request that settles after its window ended must not credit the next
+// window with the reservation it made in the old one.
+func TestReportRefundStaysInTheWindowThatChargedIt(t *testing.T) {
+	limiter := NewLocalLimiter([]Rule{{Name: "tpm", TokensPerUnit: 100, Unit: 100 * time.Millisecond}})
+	first := Context{UserID: "u", Model: "m", TokenCount: 60}
+	if decision, _ := limiter.Check(first); !decision.Allowed {
+		t.Fatal("first request denied")
+	}
+	first.AdmittedAt = time.Now()
+	time.Sleep(150 * time.Millisecond)
+	second := Context{UserID: "u", Model: "m", TokenCount: 90}
+	if decision, _ := limiter.Check(second); !decision.Allowed {
+		t.Fatal("second request denied in the new window")
+	}
+	if err := limiter.Report(first, TokenUsage{InputTokens: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if decision, _ := limiter.Check(Context{UserID: "u", Model: "m", TokenCount: 11}); decision.Allowed {
+		t.Fatal("a refund from the old window was credited to the new one")
 	}
 }
