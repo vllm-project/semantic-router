@@ -173,7 +173,7 @@ general_settings:
 ## Prerequisites
 
 - The `vllm-sr` CLI with its Docker stack, as in the
-  [Quickstart](installation.md).
+  [Quickstart](installation).
 - A LiteLLM proxy installation that provides the `litellm` command, for example
   `python3 -m pip install 'litellm[proxy]'`, or an existing LiteLLM deployment
   whose endpoint you can reach.
@@ -346,7 +346,7 @@ The example sets `scope: global` so anonymous demo requests share the cache.
 Cached responses can contain user or tenant data: in a multi-user deployment,
 use trusted identity headers and a `user`, `team` or `tenant` scope, and review
 TTL, backend security and invalidation. See
-[Response Cache](../tutorials/plugin/response-cache.md) for cache modes,
+[Response Cache](../tutorials/plugin/response-cache) for cache modes,
 backends and operational controls.
 
 ## Configuration notes
@@ -376,7 +376,7 @@ backends and operational controls.
 | Request takes `fast-route` instead of `reasoning-route` | The keyword signal reads the current user message by default and matches the listed literals case-insensitively. A prompt without those words matches the catch-all. Check `x-vsr-selected-decision`. |
 | A repeated request does not hit the cache | Exact mode requires the same normalized request, matched decision and partition within the TTL. Streaming and non-streaming requests use separate cache identities. A request naming a concrete model bypasses recipe decisions and their plugins; use `vllm-sr/auto`. |
 | A request hits the cache unexpectedly | The same request was already served within the TTL, or another client shared the `scope: global` entry. Use `x-vsr-cache-control: bypass`, change the scope, or lower the TTL. |
-| The config fails to load with a removed-field error | The example uses the current `version: v0.5` contract: `signals.keywords`, the `response_cache` plugin and `global.stores.response_cache`. Removed v0.3 names such as `semantic_cache`, `semantic-cache` or flat cache thresholds are rejected; see [Migrate to v0.5](migrate-to-v0-5.md). |
+| The config fails to load with a removed-field error | The example uses the current `version: v0.5` contract: `signals.keywords`, the `response_cache` plugin and `global.stores.response_cache`. Removed v0.3 names such as `semantic_cache`, `semantic-cache` or flat cache thresholds are rejected; see [Migrate to v0.5](migrate-to-v0-5). |
 | `x-vsr-schema-version` is absent | Router-owned endpoints such as `GET /v1/models` do not run the routing pipeline. Use a routed inference response such as `POST /v1/chat/completions`. |
 
 Support boundaries:
@@ -394,6 +394,6 @@ Support boundaries:
   it is not a LiteLLM product commitment. See the
   [LiteLLM YAML reference][litellm-config].
 - The configuration targets the repository's current `main` v0.5 contract.
-  See [Configuration](configuration.md) for the canonical top-level structure.
+  See [Configuration](configuration) for the canonical top-level structure.
 
 [litellm-config]: https://docs.litellm.ai/docs/proxy/configs
