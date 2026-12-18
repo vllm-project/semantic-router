@@ -173,7 +173,7 @@ general_settings:
 ## Prerequisites
 
 - The `vllm-sr` CLI with its Docker stack, as in the
-  [Quickstart](installation).
+  [Quickstart](../installation/).
 - A LiteLLM proxy installation that provides the `litellm` command, for example
   `python3 -m pip install 'litellm[proxy]'`, or an existing LiteLLM deployment
   whose endpoint you can reach.
