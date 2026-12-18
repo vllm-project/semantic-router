@@ -40,6 +40,9 @@ func AddUsage(left, right Usage) (Usage, error) {
 	return result, nil
 }
 
+// addBilledCost sums the charges of two calls, or reports none when either
+// call reported none. Usage carries no currency, so both charges are taken to
+// be in the same one; that holds for the calls of one request to one provider.
 func addBilledCost(left, right *float64) *float64 {
 	if left == nil || right == nil {
 		return nil
