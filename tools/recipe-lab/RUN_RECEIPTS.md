@@ -71,3 +71,65 @@ ID with `request_id`, `policy_sha256`, `endpoint_sha256`, `model` (alias),
 log and reject mixed gateway evidence. For the frozen holdout, pin both
 files as `native` and `provider` in the native run's `usage_receipts`.
 The same source checks apply to both splits.
+
+## Routed development runs and controlled stream termination
+
+Use `record --format routed` with the same bundle layout, the **actual**
+v0.5 deployment as `--config`, and a separate `router-replay.jsonl` for
+each task. Bind its bytes with `transport_sha256`. Keep the same task
+controls, budgets and judge across direct and routed runs. Both formats
+use an independent grade. Do not embed it in the result. A scheduled
+task additionally needs the normal prospective assignment in its binding
+and the original execution-start and execution-end receipts.
+
+For routed runs export `requests.jsonl` as one dispatch and one response
+per call. Use real client observations, without credentials or message
+bodies. Below is a single interrupted stream.
+
+```jsonl
+{"event":"dispatch","call":1,"request_id":"client-1","model":"public","last_role":"tool"}
+{"event":"response","call":1,"replay_id":"route-1","selected_model":"premium","returned_model":"large","http":200,"elapsed_s":1.9,"done":false,"client_canceled":true}
+```
+
+For a completed stream set `done: true`, omit `client_canceled`, and include
+the observed `usage` and `finish` when available. A client cancel must match
+a 200 response and the same selected model and ID in a Router replay with
+`lifecycle_state: aborted` and `terminal_reason: client_canceled`. Do not
+infer cancellation from a generic proxy error. For a direct request the
+client status must be `client_canceled` and the provider observation must
+confirm the same terminal reason and `done: false`. The call counts toward
+the task. Only the independent task outcome decides success.
+
+For an undelivered budget stop use `submitted: false` and the observed
+`termination` (`timeout`, `max_tokens` or `agent_step_limit`) in both
+`result.json` and `execution-end.json`. The end receipt must pin
+`result_sha256`. Omit the grade. Import counts the task as unresolved
+and preserves its elapsed time and requests. Keep infrastructure failures
+out of scored measurements.
+
+### Optional provider totals
+
+For an exclusive measurement with idle boundaries supply `counters.json`
+and its `counters_sha256` in the result. Pin the same file as `counters`
+in a holdout native run. Routed holdout inputs use `events` and `replay`.
+Example for a single aborted call with no completed responses follows.
+
+```json
+{
+  "requests_sha256": "<digest of requests.jsonl>", "isolated": true,
+  "models": {
+    "premium": {
+      "start": {"runtime":"a","pending":0,"completed":9,"input_tokens":150,"output_tokens":42},
+      "end":   {"runtime":"a","pending":0,"completed":9,"input_tokens":218,"output_tokens":45}
+    }
+  }
+}
+```
+
+Use a process identity for `runtime`, include queued and running work in
+`pending`, and count input tokens including cache hits. The model set and
+completed request deltas must match the logs. A restart, shared window,
+counter reset or inconsistent totals invalidate the proof. The report
+keeps per-call observed sums separate from the model totals. It does not
+spread a residual over canceled calls or invent a price. Without adequate
+coverage the missing total stays unknown.

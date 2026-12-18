@@ -637,7 +637,7 @@ def build_parser(*, prog=None):
         record.add_argument("--" + flag, required=True)
     record.add_argument(
         "--format",
-        choices=("legacy", "endpoint"),
+        choices=("legacy", "endpoint", "routed"),
         default="legacy",
         help="Import a benchmark receipt bundle or the original run layout",
     )

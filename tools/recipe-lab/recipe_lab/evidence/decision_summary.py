@@ -54,6 +54,9 @@ def requests_and_terminal(row, task):
             and outcome["correct"] is False
             and result["termination"] in UNDELIVERED_STOPS
         )
+    elif row.get("format") == "routed":
+        # The independent score is bound to the result hash, not embedded in it.
+        agrees = grade is None
     else:
         agrees = isinstance(grade, dict) and grade.get("correct") is outcome["correct"]
     check(

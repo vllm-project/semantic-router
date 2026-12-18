@@ -568,13 +568,16 @@ def verify_holdout_sources(
         )
     refs = native.get("usage_receipts", {})
     check(
-        isinstance(refs, dict) and set(refs) <= {"dsh", "native", "replay", "provider"},
+        isinstance(refs, dict)
+        and set(refs) <= {"dsh", "native", "replay", "provider", "events", "counters"},
         "unknown native usage receipt",
     )
     sources = {name: pinned_path(folder, ref)[1] for name, ref in refs.items()}
     receipt = execution_usage.receipt(
         **sources, roles=roles, config=row["policy_sha256"]
     )
+    if "events" in refs and valid:
+        check(receipt["requests_complete"], "unverified routed holdout receipts")
     policy_error = (
         baselines.direct_receipt(receipt, sources.get("replay"), direct_policy)
         if direct_policy

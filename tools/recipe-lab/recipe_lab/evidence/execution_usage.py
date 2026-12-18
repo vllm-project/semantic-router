@@ -49,7 +49,7 @@ def _call(model, identity):
     }
 
 
-def _dsh(rows):
+def _dispatches(rows):
     """A dispatch spent a request even if the stream or the whole attempt failed."""
     calls = {}
     for row in rows:
@@ -64,6 +64,8 @@ def _dsh(rows):
                 call[name] = row[name]
         if row["event"] == "response":
             call["model"] = row.get("selected_model")
+            if row.get("client_canceled") is True:
+                call["cancel_requested"] = True
             call["returned_model"] = row.get("returned_model")
             call["partial_usage"] = row.get("done") is False
             call["status_code"] = row.get("http")
@@ -161,8 +163,19 @@ def _provider_calls(calls, native, provider, config):
             or observed.get("endpoint_sha256") != _pin(upstream.rstrip("/").encode())
             or observed.get("policy_sha256") != config
             or call["status_code"] != HTTPStatus.OK
-            or call["status"] != "success"
+        ):
+            return None
+        if call["status"] == "client_canceled":
+            if (
+                observed.get("done") is not False
+                or observed.get("terminal_reason") != "client_canceled"
+            ):
+                return None
+            call.update(client_canceled=True, partial_usage=True)
+        elif (
+            call["status"] != "success"
             or observed.get("done") is not True
+            or observed.get("terminal_reason") == "client_canceled"
         ):
             return None
         call["model"] = observed.get("model")
@@ -354,12 +367,123 @@ def native_sources(run_root, task, single, read):
     return {}
 
 
+def _routed_calls(events, replay, version):
+    """A stopped stream still has a routing decision. Never infer intent from an error string."""
+    pairs = set()
+    for event in events:
+        key = event.get("event"), event.get("call")
+        if (
+            key[0] not in ("dispatch", "response")
+            or type(key[1]) not in (int, str)
+            or key in pairs
+        ):
+            return None
+        if key[0] == "dispatch" and (
+            not isinstance(event.get("request_id"), str) or not event["request_id"]
+        ):
+            return None
+        if key[0] == "response" and (
+            ("dispatch", key[1]) not in pairs
+            or type(event.get("done")) is not bool
+            or not isinstance(event.get("replay_id"), str)
+            or not event.get("replay_id")
+        ):
+            return None
+        pairs.add(key)
+    calls = _dispatches(events)
+    rows = _rows(replay) if replay else None
+    if (
+        not calls
+        or not rows
+        or len(calls) != len(rows)
+        or len(pairs) != len(calls) * 2
+        or len({c.get("request_id") for c in calls}) != len(calls)
+    ):
+        return None
+    remaining = {r["id"]: r for r in rows if isinstance(r.get("id"), str) and r["id"]}
+    for call in calls:
+        row = remaining.pop(call.get("replay_id"), None)
+        if (
+            not row
+            or not call.get("model")
+            or row.get("selected_model") != call["model"]
+            or row.get("response_status") != HTTPStatus.OK
+            or call["status_code"] != HTTPStatus.OK
+        ):
+            return None
+        if call.get("cancel_requested"):
+            if (
+                not call.get("partial_usage")
+                or row.get("lifecycle_state") != "aborted"
+                or row.get("terminal_reason") != "client_canceled"
+            ):
+                return None
+            call["client_canceled"] = True
+        elif (
+            call.get("partial_usage")
+            or row.get("lifecycle_state") != "completed"
+            or row.get("terminal_reason") == "client_canceled"
+        ):
+            return None
+    _join_replay(calls, rows, version)
+    return calls
+
+
+def _delta(start, end, field):
+    a, b = _count(start[field]), _count(end[field])
+    if a is None or b is None or b < a:
+        raise ValueError("invalid or reset provider counters")
+    return b - a
+
+
+def _counter_totals(raw, requests_hash, calls):
+    """Use isolated monotonic deltas for totals only. Do not allocate missing usage to calls."""
+    proof = json.loads(raw)
+    if (
+        not calls
+        or proof.get("isolated") is not True
+        or proof.get("requests_sha256") != requests_hash
+    ):
+        raise ValueError("unbound or shared provider counters")
+    groups = defaultdict(list)
+    for call in calls:
+        groups[call["model"]].append(call)
+    if set(proof["models"]) != set(groups):
+        raise ValueError("counter model coverage mismatch")
+    totals = {}
+    for model, group in groups.items():
+        pair = proof["models"][model]
+        start, end = pair["start"], pair["end"]
+        if (
+            not start.get("runtime")
+            or start["runtime"] != end["runtime"]
+            or any(_count(p["pending"]) != 0 for p in (start, end))
+        ):
+            raise ValueError("provider changed or not idle at counter boundary")
+
+        if _delta(start, end, "completed") != sum(
+            not c.get("client_canceled") for c in group
+        ):
+            raise ValueError("provider completion count differs from requests")
+        totals[model] = {}
+        for field in ("input_tokens", "output_tokens"):
+            total = _delta(start, end, field)
+            known = sum(c[field] or 0 for c in group)
+            missing = any(c[field] is None or c.get("partial_usage") for c in group)
+            if total < known or (not missing and total != known):
+                raise ValueError("provider totals contradict request usage")
+            totals[model][field] = total
+    return totals
+
+
 def receipt(
     *,
     dsh=None,
+    events=None,
     native=None,
     replay=None,
     provider=None,
+    counters=None,
     roles=None,
     config=None,
     pricing=None,
@@ -368,9 +492,11 @@ def receipt(
         k: _pin(v)
         for k, v in (
             ("dsh", dsh),
+            ("events", events),
             ("native", native),
             ("replay", replay),
             ("provider", provider),
+            ("counters", counters),
         )
         if v is not None
     }
@@ -384,12 +510,17 @@ def receipt(
             if row is None:
                 break
             dispatch_rows.extend(row)
-    calls = _dsh(dispatch_rows) if dispatch_rows else None
+    calls = _dispatches(dispatch_rows) if dispatch_rows else None
     if not calls:
         calls = None
     status = "dispatch_receipts" if calls is not None else "missing"
     if dsh is not None and calls is None:
         status = "unreadable_dispatch_receipts"
+    if events is not None:
+        if any(v is not None for v in (native, provider, dsh)):
+            raise ValueError("ambiguous event and request logs")
+        calls = _routed_calls(_rows(events) or [], replay, config)
+        status = "routed_receipts" if calls else "unverified_routed_receipts"
     if native is not None:
         native_rows = _rows(native)
         observed = _native_requests(native_rows) if native_rows else None
@@ -421,7 +552,17 @@ def receipt(
             and not call.get("unpriced_reason")
         ):
             call["charge"] = _estimate(call, (pricing or {}).get(call["model"]), config)
+    observed = {}
+    if counters is not None:
+        if status != "routed_receipts" and not (
+            provider is not None and status == "native_receipts"
+        ):
+            raise ValueError("counters require verified transport receipts")
+        observed["counter_totals"] = _counter_totals(
+            counters, sources.get("events", sources.get("native")), calls
+        )
     return {
+        **observed,
         "source_sha256": sources,
         "status": "partial_dispatch_receipts" if partial else status,
         "requests_complete": calls is not None and not partial,
@@ -484,10 +625,13 @@ def summarize(attempts):
     """Cost per solved task-repeat includes failed attempts and retries in its numerator."""
     attempts = list(attempts)
     by_model = defaultdict(list)
+    reconciled = defaultdict(list)
     complete = True
     for a in attempts:
         receipt = a.get("usage") or {}
         calls = receipt.get("calls")
+        for model, totals in receipt.get("counter_totals", {}).items():
+            reconciled[model].append((sum(c["model"] == model for c in calls), totals))
         if calls is None or not receipt.get("requests_complete", True):
             complete = False
         for call in calls or []:
@@ -503,8 +647,20 @@ def summarize(attempts):
         }
         if len(models[model]["input_bases"]) > 1:
             models[model]["input_tokens"]["total"] = None
+        if any(c.get("client_canceled") for c in group):
+            models[model]["input_tokens"]["total"] = None
         if any(c.get("partial_usage") for c in group):
             models[model]["output_tokens"]["total"] = None
+        if (
+            complete
+            and model in reconciled
+            and sum(n for n, _ in reconciled[model]) == len(group)
+        ):
+            for field in ("input_tokens", "output_tokens"):
+                models[model][field]["total"] = sum(
+                    t[field] for _, t in reconciled[model]
+                )
+            models[model]["total_source"] = "isolated_provider_counters"
     charges = [c["charge"] for c in calls if c["charge"] is not None]
     currency = {v["currency"] for v in charges}
     priced = complete and len(charges) == len(calls) and len(currency) == 1

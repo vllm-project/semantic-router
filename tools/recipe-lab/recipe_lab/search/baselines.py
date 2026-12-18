@@ -124,7 +124,7 @@ def direct_receipt(usage, replay, policy):
     if "endpoint_sha256" in policy:
         if (
             replay is not None
-            or set(usage["source_sha256"]) != {"native", "provider"}
+            or set(usage["source_sha256"]) - {"counters"} != {"native", "provider"}
             or any(c.get("provider") != policy for c in calls)
         ):
             return "missing or mismatched endpoint evidence"

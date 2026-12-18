@@ -550,7 +550,9 @@ def measurements_for(ledger, attempt, parent, config_hash):
         "valid": True,
         "strict": case["correct"],
         "seconds": case["seconds"],
-        "timing_source": "dsh_agent_seconds",
+        "timing_source": (
+            "agent_seconds" if row.get("format") == "routed" else "dsh_agent_seconds"
+        ),
         "termination": case["termination"],
         "usage": case.get("usage")
         or execution_usage.receipt(

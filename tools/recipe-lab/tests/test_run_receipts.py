@@ -21,8 +21,14 @@ def lines(rows):
     return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
 
 
-def bundle(root, *, change=None):
-    policy = put(root / "policy.yaml", b"model: large\n")
+def bundle(root, *, change=None, routed=False, counters=False, stopped=False):
+    config = {
+        "version": "v0.5",
+        "providers": {"models": [{"name": "strong", "provider_model_id": "large"}]},
+        "entrypoints": [{"model_names": ["public"], "recipe": "test"}],
+        "recipes": [{"name": "test"}],
+    }
+    policy = put(root / "policy.yaml", config if routed else b"model: large\n")
     controls = {"client_window": 4096, "runner_sha256": "1" * 64}
     task = {
         "instruction_sha256": "2" * 64,
@@ -75,19 +81,51 @@ def bundle(root, *, change=None):
         dict(request_id=k, policy_sha256=policy, done=True, **settings)
         for k in ("r2", "r1")
     ]
+    if routed:
+        native, proof = routed_events()
     if change:
         change(native, proof)
+    request_hash = put(folder / "requests.jsonl", lines(native))
+    extra = {}
+    if counters:
+        start = {
+            "runtime": "id",
+            "pending": 0,
+            "input_tokens": 30,
+            "output_tokens": 9,
+            "completed": 7,
+        }
+        end = {**start, "completed": 8, "input_tokens": 40, "output_tokens": 15}
+        extra["counters_sha256"] = put(
+            folder / "counters.json",
+            {
+                "isolated": True,
+                "requests_sha256": request_hash,
+                "models": {"strong": {"start": start, "end": end}},
+            },
+        )
     result = put(
         folder / "result.json",
         {
             "binding_sha256": binding,
             "model_requests": 2,
             "agent_seconds": 18,
-            "termination": "completed",
-            "requests_sha256": put(folder / "requests.jsonl", lines(native)),
-            "transport_sha256": put(folder / "provider.jsonl", lines(proof)),
+            "termination": "timeout" if stopped else "completed",
+            "submitted": not stopped,
+            "requests_sha256": request_hash,
+            "transport_sha256": put(
+                folder / ("router-replay.jsonl" if routed else "provider.jsonl"),
+                lines(proof),
+            ),
+            **extra,
         },
     )
+    if stopped:
+        put(
+            folder / "execution-end.json",
+            {"submitted": False, "termination": "timeout", "result_sha256": result},
+        )
+        return settings
     put(
         folder / "grade/score.json",
         {
@@ -216,3 +254,127 @@ def test_holdout_endpoint_requires_matching_proof(tmp_path):
     assert baselines.direct_receipt(
         receipt, None, {**policy, "returned_model": "other"}
     )
+
+
+def routed_events():
+    events, rows = [], []
+    for i in (1, 2):
+        events.extend(
+            [
+                {
+                    "event": "dispatch",
+                    "call": i,
+                    "request_id": f"r{i}",
+                    "model": "public",
+                    "last_role": "user",
+                },
+                {
+                    "event": "response",
+                    "call": i,
+                    "replay_id": f"s{i}",
+                    "http": 200,
+                    "done": i == 2,
+                    "client_canceled": i == 1,
+                    "elapsed_s": 2,
+                    "selected_model": "strong",
+                    "returned_model": "large",
+                    "usage": (
+                        {"prompt_tokens": 7, "completion_tokens": 4} if i == 2 else None
+                    ),
+                },
+            ]
+        )
+        rows.append(
+            {
+                "id": f"s{i}",
+                "request_id": f"req{i}",
+                "selected_model": "strong",
+                "decision": "answer",
+                "duration_ms": 2000,
+                "response_status": 200,
+                "lifecycle_state": "aborted" if i == 1 else "completed",
+                "terminal_reason": "client_canceled" if i == 1 else "stop",
+            }
+        )
+    return events, rows
+
+
+def test_routed_recovery_keeps_the_grade_and_accounts_for_both_streams(tmp_path):
+    bundle(tmp_path, routed=True, counters=True)
+    row = record(tmp_path, "routed")
+    assert row["cases"]["one"]["correct"] is True
+    call = row["cases"]["one"]["usage"]["calls"][0]
+    assert call["client_canceled"] and call["input_tokens"] is None
+    assert row["execution_usage"]["requests"] == 2
+    model = row["execution_usage"]["by_model"]["strong"]
+    assert model["input_tokens"] == {"known": 1, "total": 10, "observed_sum": 7}
+    assert model["output_tokens"]["total"] == 6
+    assert model["total_source"] == "isolated_provider_counters"
+    assert len(loop.next_context(loop.Ledger(tmp_path), [])["measurements"]) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda events, rows: events[1].update(client_canceled=False),
+        lambda events, rows: rows[0].update(terminal_reason="upstream_timeout"),
+        lambda events, rows: rows[1].update(id="s1"),
+        lambda events, rows: rows[1].update(selected_model="other"),
+        lambda events, rows: rows[1].update(response_status=500),
+    ],
+)
+def test_errors_are_not_recoveries(tmp_path, change):
+    bundle(tmp_path, routed=True, change=change)
+    with pytest.raises(ValueError, match="transport evidence"):
+        record(tmp_path, "routed")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"runtime": "restart"},
+        {"pending": 1},
+        {"completed": 14},
+        {"input_tokens": 31},
+        {"output_tokens": 8},
+    ],
+)
+def test_counter_boundary_must_be_isolated_and_consistent(tmp_path, change):
+    bundle(tmp_path, routed=True, counters=True)
+    folder = tmp_path / "runs/one/trial/main"
+    counters = json.loads((folder / "counters.json").read_bytes())
+    counters["models"]["strong"]["end"].update(change)
+    with pytest.raises(ValueError, match="provider"):
+        execution_usage.receipt(
+            events=(folder / "requests.jsonl").read_bytes(),
+            replay=(folder / "router-replay.jsonl").read_bytes(),
+            counters=json.dumps(counters).encode(),
+        )
+
+
+def test_budget_stop_and_unknown_usage_are_not_an_invented_grade_or_zero(tmp_path):
+    bundle(tmp_path, routed=True, stopped=True)
+    row = record(tmp_path, "routed")
+    assert row["execution_usage"]["resolved"] == 0
+    assert row["cases"]["one"]["grade_status"] == "not_run_no_submission"
+    assert (
+        row["execution_usage"]["by_model"]["strong"]["output_tokens"]["total"] is None
+    )
+
+
+def test_provider_cancel_needs_matching_client_and_server(tmp_path):
+    def stop(native, proof):
+        native[0].update(status="client_canceled", output_tokens=None)
+        proof[1].update(done=False, terminal_reason="client_canceled")
+
+    bundle(tmp_path, change=stop)
+    row = record(tmp_path)
+    assert row["cases"]["one"]["usage"]["calls"][0]["client_canceled"]
+    assert row["execution_usage"]["requests"] == 2
+    assert row["execution_usage"]["by_model"]["strong"]["input_tokens"]["total"] is None
+    bundle(
+        tmp_path,
+        change=lambda native, proof: native[0].update(status="client_canceled"),
+    )
+    with pytest.raises(ValueError, match="transport evidence"):
+        record(tmp_path)

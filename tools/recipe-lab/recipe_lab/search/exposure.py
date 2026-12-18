@@ -133,6 +133,12 @@ def request_scope(measurement):
     """
     scope = {}
     cases = measurement.get("cases") or {}
+    if measurement.get("format") == "routed":
+        return {
+            call["replay_id"]: task
+            for task, case in cases.items()
+            for call in case["usage"]["calls"]
+        }
     for name in measurement.get("evidence") or {}:
         path = Path(name)
         if path.name != "requests.jsonl" or len(path.parents) < 1:
