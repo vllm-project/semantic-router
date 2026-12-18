@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -138,6 +137,15 @@ func handleAdminUserGet(w http.ResponseWriter, r *http.Request, svc *Service, us
 	respondJSON(w, user)
 }
 
+func optionalTrimmedString(raw string) *string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return nil
+	}
+
+	return &value
+}
+
 func handleAdminUserPatch(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -150,63 +158,47 @@ func handleAdminUserPatch(
 		return
 	}
 
-	target, err := svc.store.GetUserByID(r.Context(), userID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "user not found", http.StatusNotFound)
-			return
-		}
-		log.Printf("failed to load user: %v", err)
-		http.Error(w, "failed to load user", http.StatusInternalServerError)
-		return
-	}
-
 	var req UpdateUserRequest
 	if decodeErr := json.NewDecoder(r.Body).Decode(&req); decodeErr != nil {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
 
-	normalizedRole, normalizedStatus, err := normalizeUserUpdate(target, req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if userID == ac.UserID && (normalizedRole != target.Role || normalizedStatus != target.Status) {
-		http.Error(w, "cannot change your own role or status", http.StatusConflict)
-		return
-	}
-
-	if validationErr := validateRemainingUserManagers(
-		r.Context(),
-		svc,
-		target,
-		normalizedRole,
-		normalizedStatus,
-	); validationErr != nil {
-		if errors.Is(validationErr, ErrLastUserManager) {
-			http.Error(w, validationErr.Error(), http.StatusConflict)
-			return
-		}
-		log.Printf("user manager validation error: %v", validationErr)
-		http.Error(w, "failed to update user", http.StatusInternalServerError)
-		return
+	patch := UserUpdatePatch{
+		Role:   optionalTrimmedString(req.Role),
+		Status: optionalTrimmedString(req.Status),
 	}
 
 	if RejectRevokedMutation(w, r) {
 		return
 	}
-	user, err := svc.store.UpdateUserRoleOrStatusAuthorized(r.Context(), ac, userID, normalizedRole, normalizedStatus)
+
+	user, err := svc.store.PatchUserAuthorized(
+		r.Context(),
+		ac,
+		userID,
+		patch,
+		auditOriginFromRequest(r),
+	)
 	if err != nil {
 		if writeAdminMutationAuthorizationError(w, err) {
 			return
 		}
-		log.Printf("failed to update user: %v", err)
-		http.Error(w, "failed to update user", http.StatusInternalServerError)
+
+		switch {
+		case errors.Is(err, ErrInvalidRole), errors.Is(err, ErrInvalidUserStatus):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, ErrSelfUpdateForbidden), errors.Is(err, ErrLastUserManager):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, sql.ErrNoRows) && !errors.Is(err, ErrAuditWrite):
+			http.Error(w, "user not found", http.StatusNotFound)
+		default:
+			log.Printf("failed to update user: %v", err)
+			http.Error(w, "failed to update user", http.StatusInternalServerError)
+		}
 		return
 	}
 
-	writeAudit(r, svc, "user.update", "/api/admin/users/", ac.UserID)
 	respondJSON(w, user)
 }
 
@@ -221,113 +213,38 @@ func handleAdminUserDelete(
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
+
 	if userID == ac.UserID {
-		http.Error(w, "cannot delete your own account", http.StatusConflict)
-		return
-	}
-
-	target, err := svc.store.GetUserByID(r.Context(), userID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "user not found", http.StatusNotFound)
-			return
-		}
-		log.Printf("failed to load user: %v", err)
-		http.Error(w, "failed to load user", http.StatusInternalServerError)
-		return
-	}
-
-	if err := validateRemainingUserManagers(
-		r.Context(),
-		svc,
-		target,
-		target.Role,
-		"inactive",
-	); err != nil {
-		if errors.Is(err, ErrLastUserManager) {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		log.Printf("user manager validation error: %v", err)
-		http.Error(w, "failed to delete user", http.StatusInternalServerError)
+		http.Error(w, ErrSelfDeleteForbidden.Error(), http.StatusConflict)
 		return
 	}
 
 	if RejectRevokedMutation(w, r) {
 		return
 	}
-	if err := svc.store.DeleteUserAuthorized(r.Context(), ac, userID); err != nil {
+
+	err := svc.store.DeleteUserWithAudit(
+		r.Context(),
+		ac,
+		userID,
+		auditOriginFromRequest(r),
+	)
+	if err != nil {
 		if writeAdminMutationAuthorizationError(w, err) {
 			return
 		}
-		log.Printf("failed to delete user: %v", err)
-		http.Error(w, "failed to delete user", http.StatusInternalServerError)
+
+		switch {
+		case errors.Is(err, ErrSelfDeleteForbidden), errors.Is(err, ErrLastUserManager):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, sql.ErrNoRows) && !errors.Is(err, ErrAuditWrite):
+			http.Error(w, "user not found", http.StatusNotFound)
+		default:
+			log.Printf("failed to delete user: %v", err)
+			http.Error(w, "failed to delete user", http.StatusInternalServerError)
+		}
 		return
 	}
 
-	writeAudit(r, svc, "user.delete", "/api/admin/users/", ac.UserID)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func normalizeUserUpdate(target *User, req UpdateUserRequest) (string, string, error) {
-	nextRole := strings.TrimSpace(req.Role)
-	if nextRole == "" {
-		nextRole = target.Role
-	}
-	normalizedRole, err := normalizeRole(nextRole)
-	if err != nil {
-		return "", "", err
-	}
-
-	nextStatus := strings.TrimSpace(req.Status)
-	if nextStatus == "" {
-		nextStatus = target.Status
-	}
-	if nextStatus != "active" && nextStatus != "inactive" {
-		return "", "", errors.New("status must be active or inactive")
-	}
-
-	return normalizedRole, nextStatus, nil
-}
-
-func validateRemainingUserManagers(
-	ctx context.Context,
-	svc *Service,
-	target *User,
-	nextRole string,
-	nextStatus string,
-) error {
-	currentlyManagesUsers, err := userHasPermission(
-		ctx,
-		svc,
-		target.ID,
-		target.Role,
-		target.Status,
-		PermUsersManage,
-	)
-	if err != nil || !currentlyManagesUsers {
-		return err
-	}
-
-	willManageUsers, err := userHasPermission(
-		ctx,
-		svc,
-		target.ID,
-		nextRole,
-		nextStatus,
-		PermUsersManage,
-	)
-	if err != nil || willManageUsers {
-		return err
-	}
-
-	remainingManagers, err := svc.store.CountActiveUsersWithPermission(ctx, PermUsersManage, target.ID)
-	if err != nil {
-		return err
-	}
-	if remainingManagers == 0 {
-		return ErrLastUserManager
-	}
-
-	return nil
 }
