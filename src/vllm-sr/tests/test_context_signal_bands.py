@@ -504,7 +504,7 @@ def test_context_anchor_preserves_quoted_priority_validation(tmp_path):
         encoding="utf-8",
     )
 
-    with pytest.raises(ConfigParseError, match="priority.*is not of type 'integer'"):
+    with pytest.raises(ConfigParseError, match=r"priority.*is not of type 'integer'"):
         parse_user_config(str(config_path), log_summary=False)
 
 
