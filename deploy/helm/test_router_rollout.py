@@ -1,4 +1,4 @@
-"""Helm render assertions for the Router's model claim rollout strategy."""
+"""Helm render assertions for Router rollouts and rollout strategy."""
 
 from __future__ import annotations
 
@@ -24,18 +24,19 @@ EXTERNAL_CLAIM = "external-models"
 FORBIDDEN = f'persistentvolumeclaims "{EXTERNAL_CLAIM}" is forbidden'
 
 
-def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> dict:
+def render(values: dict, *args: str, templates: tuple[str, ...]) -> list[dict]:
+    selected_templates = []
+    for template in templates:
+        selected_templates.extend(("--show-only", f"templates/{template}"))
     result = subprocess.run(
         [
             "helm",
             "template",
             RELEASE,
             str(CHART),
-            "--is-upgrade",
             "--namespace",
             "default",
-            "--show-only",
-            f"templates/{template}",
+            *selected_templates,
             "-f",
             "-",
             *args,
@@ -48,14 +49,21 @@ def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> 
     )
     if result.returncode:
         raise AssertionError(result.stderr)
-    return yaml.safe_load(result.stdout)["spec"]
+    return list(yaml.safe_load_all(result.stdout))
+
+
+def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> dict:
+    return render(values, "--is-upgrade", *args, templates=(template,))[0]["spec"]
 
 
 @contextmanager
-def claim_kubeconfig(
-    directory: Path, access_mode: str | list[str] | None = None
+def lookup_kubeconfig(
+    directory: Path,
+    access_mode: str | list[str] | None = None,
+    *,
+    config_map: dict | None = None,
 ) -> Iterator[Path]:
-    """Expose discovery, a migrated Router Deployment, and an optional claim."""
+    """Expose discovery and the live objects read by Helm during an upgrade."""
     apps_version = {"groupVersion": "apps/v1", "version": "v1"}
     discovery = {
         "/version": {"major": "1", "minor": "34", "gitVersion": "v1.34.3"},
@@ -97,6 +105,7 @@ def claim_kubeconfig(
     deployment_name = f"{RELEASE}-semantic-router"
     deployment_path = f"/apis/apps/v1/namespaces/default/deployments/{deployment_name}"
     claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{EXTERNAL_CLAIM}"
+    config_path = f"/api/v1/namespaces/default/configmaps/{deployment_name}-config"
 
     class KubernetesAPI(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -115,6 +124,8 @@ def claim_kubeconfig(
                         }
                     },
                 }
+            elif path == config_path and config_map is not None:
+                status, body = HTTPStatus.OK, config_map
             elif path == claim_path and access_mode:
                 status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",
@@ -285,7 +296,7 @@ class ModelClaimRolloutTest(unittest.TestCase):
     ) -> None:
         with (
             TemporaryDirectory() as directory,
-            claim_kubeconfig(Path(directory)) as config,
+            lookup_kubeconfig(Path(directory)) as config,
         ):
             args = ("--dry-run=server", "--kubeconfig", str(config))
             for mode, strategy in (
@@ -320,14 +331,89 @@ class ModelClaimRolloutTest(unittest.TestCase):
             ):
                 with (
                     self.subTest(mode=mode),
-                    claim_kubeconfig(Path(directory), mode) as config,
+                    lookup_kubeconfig(Path(directory), mode) as config,
                 ):
                     args = ("--dry-run=server", "--kubeconfig", str(config))
                     self.assertEqual(
                         render_spec(values, *args).get("strategy"), expected
                     )
             with (
-                claim_kubeconfig(Path(directory)) as config,
+                lookup_kubeconfig(Path(directory)) as config,
                 self.assertRaisesRegex(AssertionError, FORBIDDEN),
             ):
                 render_spec(values, "--dry-run=server", "--kubeconfig", str(config))
+
+
+class ConfigMapRolloutTest(unittest.TestCase):
+    def test_router_rolls_out_only_when_configmap_data_changes(self) -> None:
+        values = {"dashboard": {"enabled": False}, "persistence": {"enabled": False}}
+        templates = ("configmap.yaml", "deployment.yaml")
+        installed = {doc["kind"]: doc for doc in render(values, templates=templates)}
+        config_map = installed["ConfigMap"]
+        installed_template = installed["Deployment"]["spec"]["template"]
+        installed_annotations = installed_template["metadata"]["annotations"]
+
+        with (
+            TemporaryDirectory() as directory,
+            lookup_kubeconfig(Path(directory), config_map=config_map) as kubeconfig,
+        ):
+            upgrade_args = (
+                "--is-upgrade",
+                "--dry-run=server",
+                "--kubeconfig",
+                str(kubeconfig),
+            )
+            unchanged = {
+                doc["kind"]: doc
+                for doc in render(values, *upgrade_args, templates=templates)
+            }
+            self.assertEqual(unchanged["ConfigMap"]["data"], config_map["data"])
+            self.assertEqual(
+                unchanged["Deployment"]["spec"]["template"], installed_template
+            )
+
+            # Reapply the same data under a new chart-config revision.
+            metadata_only = {
+                doc["kind"]: doc
+                for doc in render(
+                    {**values, "configMap": {"applyValuesRevision": "same-data"}},
+                    *upgrade_args,
+                    templates=templates,
+                )
+            }
+            updated_config_map = metadata_only["ConfigMap"]
+            annotations = updated_config_map["metadata"]["annotations"]
+            self.assertEqual(
+                annotations["semantic-router.vllm.ai/chart-config-revision"],
+                "same-data",
+            )
+            self.assertEqual(updated_config_map["data"], config_map["data"])
+            self.assertEqual(
+                metadata_only["Deployment"]["spec"]["template"], installed_template
+            )
+
+            # Update the chart-managed tools database while keeping the live router config.
+            changed_tools = render(
+                {**values, "toolsDb": []}, *upgrade_args, templates=templates
+            )
+            config = yaml.safe_load(config_map["data"]["config.yaml"])
+            skip_processing = config["global"]["router"]["skip_processing"]
+            skip_processing["enabled"] = not skip_processing["enabled"]
+            config_map["data"]["config.yaml"] = yaml.safe_dump(config)
+            changed_router_config = render(values, *upgrade_args, templates=templates)
+
+        for docs, changed_key, unchanged_key in (
+            (changed_tools, "tools_db.json", "config.yaml"),
+            (changed_router_config, "config.yaml", "tools_db.json"),
+        ):
+            with self.subTest(changed_key=changed_key):
+                upgraded = {doc["kind"]: doc for doc in docs}
+                data = upgraded["ConfigMap"]["data"]
+                unchanged_data = unchanged["ConfigMap"]["data"]
+                self.assertNotEqual(data[changed_key], unchanged_data[changed_key])
+                self.assertEqual(data[unchanged_key], unchanged_data[unchanged_key])
+                pod_template = upgraded["Deployment"]["spec"]["template"]
+                self.assertNotEqual(
+                    pod_template["metadata"]["annotations"]["checksum/config"],
+                    installed_annotations["checksum/config"],
+                )
