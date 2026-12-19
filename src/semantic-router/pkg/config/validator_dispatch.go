@@ -51,6 +51,7 @@ var (
 		validateGlobalPluginContracts,
 		validateMaskingIdentity,
 		validateObservabilityContracts,
+		validateBackendTelemetryConfig,
 	}
 
 	// These contracts need the complete routing graph, including all recipes.

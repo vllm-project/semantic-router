@@ -130,6 +130,7 @@ func catalogProviderBinding(
 		Credentials: modelcatalog.CredentialsRef{APIKey: backend.APIKey},
 		Headers:     copyStringMap(backend.Headers), APIVersion: backend.APIVersion, ChatPath: backend.ChatPath,
 		ReasoningTransport: modelcatalog.ReasoningTransport(strings.TrimSpace(backend.ReasoningTransport)),
+		Telemetry:          instanceTelemetryFromBackendRef(backend),
 	}
 	if auth := backend.Auth; auth != nil {
 		instance.Credentials.APIKeyEnv, instance.Credentials.APIKeyFile = auth.APIKeyEnv, auth.APIKeyFile
