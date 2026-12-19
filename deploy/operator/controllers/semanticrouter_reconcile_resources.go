@@ -776,16 +776,22 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "Pending",
 				Message:            "No replicas are ready",
 			})
-			meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			if rollout := deploymentDeadlineExceeded(deployment); rollout != nil {
+				setProgressingCondition(sr, rollout)
+			} else {
+				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			}
 		} else if deployment.Status.ReadyReplicas < deployment.Status.Replicas {
 			sr.Status.Phase = "Progressing"
-			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-				ObservedGeneration: sr.Generation,
-				Type:               typeProgressingSemanticRouter,
-				Status:             metav1.ConditionTrue,
-				Reason:             "Progressing",
-				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
-			})
+			rollout := deploymentDeadlineExceeded(deployment)
+			if rollout == nil {
+				rollout = &deploymentRollout{
+					status:  metav1.ConditionTrue,
+					reason:  "Progressing",
+					message: fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
+				}
+			}
+			setProgressingCondition(sr, rollout)
 			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 		} else {
 			// Every remaining Pod is ready, but there may be fewer of them
@@ -797,13 +803,7 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 			// true, but the current generation has not rolled out yet.
 			if rollout := deploymentRolloutState(deployment); rollout != nil {
 				sr.Status.Phase = "Progressing"
-				meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-					ObservedGeneration: sr.Generation,
-					Type:               typeProgressingSemanticRouter,
-					Status:             rollout.status,
-					Reason:             rollout.reason,
-					Message:            rollout.message,
-				})
+				setProgressingCondition(sr, rollout)
 			} else {
 				sr.Status.Phase = "Running"
 				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
@@ -832,14 +832,8 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 			message: "Waiting for the Deployment controller to observe the latest spec",
 		}
 	}
-	for _, c := range deployment.Status.Conditions {
-		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
-			return &deploymentRollout{
-				status:  metav1.ConditionFalse,
-				reason:  "ProgressDeadlineExceeded",
-				message: c.Message,
-			}
-		}
+	if rollout := deploymentDeadlineExceeded(deployment); rollout != nil {
+		return rollout
 	}
 	status := deployment.Status
 	if deployment.Spec.Replicas != nil && status.UpdatedReplicas < *deployment.Spec.Replicas {
@@ -864,6 +858,35 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 		}
 	}
 	return nil
+}
+
+// deploymentDeadlineExceeded returns the Deployment's ProgressDeadlineExceeded
+// condition, unless it predates a spec the Deployment controller has not yet
+// observed.
+func deploymentDeadlineExceeded(deployment *appsv1.Deployment) *deploymentRollout {
+	if deployment.Generation > deployment.Status.ObservedGeneration {
+		return nil
+	}
+	for _, c := range deployment.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
+			return &deploymentRollout{
+				status:  metav1.ConditionFalse,
+				reason:  "ProgressDeadlineExceeded",
+				message: c.Message,
+			}
+		}
+	}
+	return nil
+}
+
+func setProgressingCondition(sr *vllmv1alpha1.SemanticRouter, rollout *deploymentRollout) {
+	meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+		ObservedGeneration: sr.Generation,
+		Type:               typeProgressingSemanticRouter,
+		Status:             rollout.status,
+		Reason:             rollout.reason,
+		Message:            rollout.message,
+	})
 }
 
 // availableCondition reports Available for a Deployment with at least one ready
