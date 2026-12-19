@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Projections contains derived routing constructs that coordinate or synthesize
 // routing outputs from base signals without redefining the detector surface.
@@ -60,8 +63,18 @@ func ProjectionCatalog() []ProjectionCatalogEntry {
 // ProjectionInputImageFeatures reads built-in current-turn image evidence.
 const ProjectionInputImageFeatures = "image_features"
 
+// imageFeatureNames lists the image_features inputs in evidence order.
+var imageFeatureNames = []string{
+	"blur", "edge_density", "skew", "blankness", "small_dimensions", "low_contrast", "sparsity",
+	"noise", "block_artifacts", "glare", "uneven_lighting", "mixed_sharpness", "grayscale_entropy",
+}
+
+func ImageFeatureNames() []string {
+	return append([]string(nil), imageFeatureNames...)
+}
+
 func IsImageFeatureProjectionInput(name, source string) bool {
-	return (name == "blur" || name == "edge_density") && strings.EqualFold(strings.TrimSpace(source), ProjectionValueSourceRaw)
+	return slices.Contains(imageFeatureNames, name) && strings.EqualFold(strings.TrimSpace(source), ProjectionValueSourceRaw)
 }
 
 var supportedProjectionInputTypes = []string{
