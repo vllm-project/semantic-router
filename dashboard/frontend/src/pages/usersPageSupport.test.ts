@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   createLatestUsersRequest,
+  createPasswordResetKeys,
   describeUserUpdateFailure,
   isUsersRequestAbortError,
   MAX_PASSWORD_BYTES,
@@ -71,7 +72,44 @@ describe('user update failure reporting', () => {
     expect(message).toContain('Unauthorized')
   })
 
+  it('does not claim the password is unchanged when the reset outcome is unknown', () => {
+    const message = describeUserUpdateFailure(new TypeError('Failed to fetch'), true, true)
+
+    expect(message).toContain('may or may not have changed')
+    expect(message).toContain('Failed to fetch')
+    expect(message).not.toContain('was not changed')
+  })
+
   it('describes non-Error rejections without losing the reason', () => {
     expect(describeUserUpdateFailure('connection reset', true)).toContain('connection reset')
+  })
+})
+
+describe('password reset idempotency keys', () => {
+  it('reuses the key when the same reset is retried', () => {
+    let next = 0
+    const keys = createPasswordResetKeys(() => `key-${++next}`)
+
+    expect(keys.keyFor('user-1', 'first-password')).toBe('key-1')
+    expect(keys.keyFor('user-1', 'first-password')).toBe('key-1')
+  })
+
+  it('uses a new key for an edited password, another user or after rotation', () => {
+    let next = 0
+    const keys = createPasswordResetKeys(() => `key-${++next}`)
+
+    expect(keys.keyFor('user-1', 'first-password')).toBe('key-1')
+    expect(keys.keyFor('user-1', 'second-password')).toBe('key-2')
+    expect(keys.keyFor('user-2', 'second-password')).toBe('key-3')
+    keys.rotate()
+    expect(keys.keyFor('user-2', 'second-password')).toBe('key-4')
+  })
+
+  it('generates distinct keys by default', () => {
+    const first = createPasswordResetKeys().keyFor('user-1', 'password')
+    const second = createPasswordResetKeys().keyFor('user-1', 'password')
+
+    expect(first).toMatch(/^dashboard-password-reset-[0-9a-f]{32}$/)
+    expect(second).not.toBe(first)
   })
 })

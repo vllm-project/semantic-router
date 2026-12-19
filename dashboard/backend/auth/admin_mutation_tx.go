@@ -24,13 +24,21 @@ func optionalAdminActor(actors []AuthContext) *AuthContext {
 // Direct in-process callers without a Dashboard session retain the existing
 // store API behavior.
 func (s *Store) withAdminMutation(ctx context.Context, actor *AuthContext, mutate func(*sql.Tx) error) error {
+	return s.withAuthorizedMutation(ctx, adminActorAuthorizer(actor), mutate)
+}
+
+// txAuthorizer checks the caller inside the write transaction, before any
+// read or write that depends on the caller's authority.
+type txAuthorizer func(ctx context.Context, tx *sql.Tx) error
+
+func (s *Store) withAuthorizedMutation(ctx context.Context, authorize txAuthorizer, mutate func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if actor != nil && actor.SessionID != "" {
-		if err := checkAdminActorInTransaction(ctx, tx, *actor); err != nil {
+	if authorize != nil {
+		if err := authorize(ctx, tx); err != nil {
 			return err
 		}
 	}
@@ -38,6 +46,15 @@ func (s *Store) withAdminMutation(ctx context.Context, actor *AuthContext, mutat
 		return err
 	}
 	return tx.Commit()
+}
+
+func adminActorAuthorizer(actor *AuthContext) txAuthorizer {
+	return func(ctx context.Context, tx *sql.Tx) error {
+		if actor == nil || actor.SessionID == "" {
+			return nil
+		}
+		return checkAdminActorInTransaction(ctx, tx, *actor)
+	}
 }
 
 func checkAdminActorInTransaction(ctx context.Context, tx *sql.Tx, actor AuthContext) error {

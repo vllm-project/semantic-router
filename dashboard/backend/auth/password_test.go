@@ -75,10 +75,10 @@ func TestPasswordRotationRejectsOversizedPasswordWithBadRequest(t *testing.T) {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 
+	request := newAuthenticatedRequest(t, svc, admin, http.MethodPost, "/api/admin/users/password", string(body))
+	request.Header.Set("Idempotency-Key", "password-limit-test")
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, newAuthenticatedRequest(
-		t, svc, admin, http.MethodPost, "/api/admin/users/password", string(body),
-	))
+	handler.ServeHTTP(recorder, request)
 
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
@@ -108,10 +108,10 @@ func TestPasswordRotationAcceptsPasswordAtTheLimit(t *testing.T) {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 
+	request := newAuthenticatedRequest(t, svc, admin, http.MethodPost, "/api/admin/users/password", string(body))
+	request.Header.Set("Idempotency-Key", "password-limit-test")
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, newAuthenticatedRequest(
-		t, svc, admin, http.MethodPost, "/api/admin/users/password", string(body),
-	))
+	handler.ServeHTTP(recorder, request)
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())

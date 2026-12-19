@@ -30,14 +30,53 @@ export const validateUserPassword = (password: string, mode: 'create' | 'edit') 
 }
 
 // The role write can commit and the password write still fail, so the message
-// has to say which of the two happened.
-export const describeUserUpdateFailure = (error: unknown, roleAndStatusSaved: boolean) => {
+// has to say which of the two happened. A 4xx means the server refused the
+// reset. A lost response or a 5xx can follow a reset that committed, so its
+// outcome is unknown.
+export const describeUserUpdateFailure = (
+  error: unknown,
+  roleAndStatusSaved: boolean,
+  passwordOutcomeUnknown = false,
+) => {
   const reason = error instanceof Error ? error.message : String(error)
+  if (passwordOutcomeUnknown) {
+    return `Role and status were saved. The password may or may not have changed: ${reason}. Save again without editing the password to finish. The retry reuses this request, so the password is reset at most once.`
+  }
   if (!roleAndStatusSaved) {
     return reason
   }
 
   return `Role and status were saved. The password was not changed: ${reason}`
+}
+
+export const SELF_PASSWORD_RESET_SESSION_ENDED =
+  'Your session ended. The password may or may not have changed. Sign in again to check.'
+
+// crypto.randomUUID needs a secure context; getRandomValues also works over
+// plain HTTP, where a self-hosted Dashboard is often served.
+const newPasswordResetKey = () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `dashboard-password-reset-${hex}`
+}
+
+// One Idempotency-Key per user and password draft. A retry after a failed or
+// lost response reuses it, so the server replays the first reset instead of
+// applying a second one. A new user or a new password gets a new key.
+export const createPasswordResetKeys = (newKey: () => string = newPasswordResetKey) => {
+  let current: { userId: string; password: string; key: string } | null = null
+
+  return {
+    keyFor(userId: string, password: string) {
+      if (!current || current.userId !== userId || current.password !== password) {
+        current = { userId, password, key: newKey() }
+      }
+      return current.key
+    },
+    rotate() {
+      current = null
+    },
+  }
 }
 
 export const isUsersRequestAbortError = (error: unknown) =>

@@ -202,6 +202,18 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- One row per committed credential lifecycle request, kept for the retry
+-- window. It holds no password, hash, token or request body.
+CREATE TABLE IF NOT EXISTS credential_lifecycle_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  idem_key TEXT NOT NULL UNIQUE,
+  actor_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  result_status INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS playground_feedback_replays (
   replay_id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
@@ -259,6 +271,7 @@ CREATE INDEX IF NOT EXISTS idx_dashboard_signup_events_created_at ON dashboard_s
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_id ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at ON auth_sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked_at ON auth_sessions(revoked_at);
+CREATE INDEX IF NOT EXISTS idx_credential_lifecycle_requests_created_at ON credential_lifecycle_requests(created_at);
 CREATE INDEX IF NOT EXISTS idx_playground_feedback_session_claimed ON playground_feedback_replays(session_id, claimed_at);
 CREATE INDEX IF NOT EXISTS idx_playground_feedback_expires_at ON playground_feedback_replays(expires_at);
 CREATE INDEX IF NOT EXISTS idx_dashboard_invitations_email ON dashboard_invitations(email);

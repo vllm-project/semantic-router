@@ -16,7 +16,7 @@ func HandleCORSPreflight(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 	}
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, Accept, Origin")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, Accept, Origin, Idempotency-Key")
 	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range")
 
 	// Add Private Network Access (PNA) headers to allow public pages to access private network resources

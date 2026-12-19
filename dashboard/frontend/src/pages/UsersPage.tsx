@@ -74,11 +74,13 @@ import {
   ROLE_META,
   absoluteTime,
   createLatestUsersRequest,
+  createPasswordResetKeys,
   describeUserUpdateFailure,
   isUsersRequestAbortError,
   relativeTime,
   responseText,
   roleLabel,
+  SELF_PASSWORD_RESET_SESSION_ENDED,
   validateUserPassword,
   type AdminUser,
   type UsersPagePayload,
@@ -219,10 +221,12 @@ const UsersPage: React.FC = () => {
   const [pendingInvites, setPendingInvites] = useState(0)
   const [sheetSubmitting, setSheetSubmitting] = useState(false)
   const [sheetError, setSheetError] = useState<string | null>(null)
+  const [sheetSaveCount, setSheetSaveCount] = useState(0)
   const [deleteTargets, setDeleteTargets] = useState<AdminUser[] | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [actors, setActors] = useState<Record<string, AuditActor>>({})
   const [userRequests] = useState(createLatestUsersRequest)
+  const [passwordResetKeys] = useState(() => createPasswordResetKeys())
 
   const requestedView = params.get('tab')
   const activeView: UsersView =
@@ -428,6 +432,8 @@ const UsersPage: React.FC = () => {
     setSheetSubmitting(true)
     setSheetError(null)
     let roleAndStatusSaved = false
+    let selfResetSessionEnded = false
+    let passwordOutcomeUnknown = false
     try {
       if (
         values.role !== activeUser.role ||
@@ -439,19 +445,40 @@ const UsersPage: React.FC = () => {
       // Role and status are committed on the server from here.
       roleAndStatusSaved = true
       if (values.password.trim()) {
+        // Until a response arrives, the reset may have committed.
+        passwordOutcomeUnknown = true
         const passwordResponse = await fetch('/api/admin/users/password', {
           method: 'POST',
-          headers: JSON_HEADERS,
+          headers: {
+            ...JSON_HEADERS,
+            'Idempotency-Key': passwordResetKeys.keyFor(activeUser.id, values.password),
+          },
           body: JSON.stringify({ userId: activeUser.id, password: values.password }),
         })
-        if (!passwordResponse.ok) throw new Error(await responseText(passwordResponse))
+        if (!passwordResponse.ok) {
+          // A self-reset revokes this session, so a 401 can follow a reset that committed.
+          selfResetSessionEnded = passwordResponse.status === 401 && isSelf(activeUser)
+          passwordOutcomeUnknown = passwordResponse.status >= 500
+          throw new Error(await responseText(passwordResponse))
+        }
+        passwordOutcomeUnknown = false
+        passwordResetKeys.rotate()
       }
       toast.success(values.password.trim() ? 'User updated and password rotated' : 'User updated', {
-        description: `${activeUser.name || activeUser.email} · takes effect on their next request.`,
+        description:
+          values.password.trim() && isSelf(activeUser)
+            ? 'Your sessions ended. Sign in again with the new password.'
+            : `${activeUser.name || activeUser.email} · takes effect on their next request.`,
       })
       await fetchUsers()
+      setSheetSaveCount((count) => count + 1)
     } catch (err) {
-      setSheetError(describeUserUpdateFailure(err, roleAndStatusSaved))
+      if (selfResetSessionEnded) {
+        setSheetError(SELF_PASSWORD_RESET_SESSION_ENDED)
+        toast.error(SELF_PASSWORD_RESET_SESSION_ENDED)
+        return
+      }
+      setSheetError(describeUserUpdateFailure(err, roleAndStatusSaved, passwordOutcomeUnknown))
       // A failed request does not prove nothing changed.
       void fetchUsers()
     } finally {
@@ -869,9 +896,11 @@ const UsersPage: React.FC = () => {
         loadingPermissions={loadingRolePermissions}
         submitting={sheetSubmitting}
         error={sheetError}
+        resetKey={sheetSaveCount}
         onOpenChange={(open) => {
           if (!open) {
             setSheetError(null)
+            passwordResetKeys.rotate()
             updateParams({ user: null })
           }
         }}

@@ -19,6 +19,7 @@ func TestAdminMutationRevalidatesActorInsideWriteTransaction(t *testing.T) {
 		{"delete", "session"},
 		{"password", "permission"},
 		{"password", "session"},
+		{"password", "disabled"},
 	} {
 		t.Run(test.operation+"/"+test.revoke, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "auth.db")
@@ -69,7 +70,8 @@ func TestAdminMutationRevalidatesActorInsideWriteTransaction(t *testing.T) {
 				case "delete":
 					finished <- store.DeleteUserAuthorized(ctx, actor, target.ID)
 				case "password":
-					finished <- store.UpdatePasswordAuthorized(ctx, actor, target.ID, "new-hash")
+					_, mutationErr := store.ResetPasswordAtomically(ctx, actor, target.ID, "new-hash", "race-"+test.revoke, CredentialAuditOrigin{})
+					finished <- mutationErr
 				}
 			}()
 			deadline := time.Now().Add(5 * time.Second)
@@ -79,9 +81,12 @@ func TestAdminMutationRevalidatesActorInsideWriteTransaction(t *testing.T) {
 			if store.db.Stats().WaitCount == waitBefore {
 				t.Fatal("admin mutation did not wait for the held connection")
 			}
-			if test.revoke == "session" {
+			switch test.revoke {
+			case "session":
 				err = revoker.RevokeSession(ctx, claims.ID)
-			} else {
+			case "disabled":
+				_, err = revoker.UpdateUserRoleOrStatus(ctx, admin.ID, "", "inactive")
+			default:
 				_, err = revoker.UpdateUserRoleOrStatus(ctx, admin.ID, RoleRead, "")
 			}
 			if err != nil {
@@ -93,7 +98,7 @@ func TestAdminMutationRevalidatesActorInsideWriteTransaction(t *testing.T) {
 			select {
 			case mutationErr := <-finished:
 				want := ErrPermissionDenied
-				if test.revoke == "session" {
+				if test.revoke != "permission" {
 					want = errAdminSessionInvalid
 				}
 				if !errors.Is(mutationErr, want) {
