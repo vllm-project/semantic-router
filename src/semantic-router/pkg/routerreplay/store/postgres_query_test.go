@@ -43,14 +43,17 @@ func TestPostgresRoutingMemoryQueryWindow(t *testing.T) {
 	}
 }
 
-// The runs list's scan filters its window on the indexed timestamp in SQL and
-// reads neither the provider cache nor the session policy; the metadata scan
-// keeps both, in the same place, so one row decoder reads either.
+// The runs list's scan filters its window on the indexed timestamp in SQL,
+// reads neither the provider cache nor the session policy, and adds the lean
+// tool trace, route diagnostics and outcomes projections; the metadata scan
+// keeps provider cache and session policy and reads those three as NULL::jsonb,
+// while both scans project the four guard booleans in the same column positions
+// so one row decoder reads either.
 func TestPostgresRunListQueryWindow(t *testing.T) {
 	since := time.Date(2026, 12, 14, 2, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	filters := QueryFilters{HasSession: true, Since: since}
 	runs, args := postgresMetadataQuery("replay", filters, true)
-	for _, expression := range []string{"FROM replay WHERE", "COALESCE(session_id, '') <> ''", "timestamp >= $1", "baseline_model,\n\t\tNULL::jsonb, timestamp", "''),\n\t\tNULL::jsonb, cached_prompt_tokens"} {
+	for _, expression := range []string{"FROM replay WHERE", "COALESCE(session_id, '') <> ''", "timestamp >= $1"} {
 		if !strings.Contains(runs, expression) {
 			t.Fatalf("missing %q in %s", expression, runs)
 		}
@@ -62,8 +65,91 @@ func TestPostgresRunListQueryWindow(t *testing.T) {
 		t.Fatalf("args = %#v, want the window's start in UTC", args)
 	}
 	metadata, _ := postgresMetadataQuery("replay", filters, false)
-	if strings.Count(metadata, ",") != strings.Count(runs, ",") || !strings.Contains(metadata, "provider_cache, timestamp") || !strings.Contains(metadata, "session_policy, cached_prompt_tokens") {
-		t.Fatalf("the metadata scan's columns moved: %s", metadata)
+	selectColumns := func(query string) []string {
+		proj, _, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(query), "SELECT "), "FROM replay")
+		if !ok {
+			t.Fatalf("missing FROM replay in query: %s", query)
+		}
+		return postgresTopLevelColumns(strings.TrimSpace(proj))
+	}
+	runCols := selectColumns(runs)
+	metaCols := selectColumns(metadata)
+	if len(metaCols) != len(runCols) {
+		t.Fatalf("metadata scan has %d top-level columns, runs scan has %d", len(metaCols), len(runCols))
+	}
+	// provider_cache and session_policy stay aligned and are NULL::jsonb only in ScanRunList.
+	var sawProviderCache, sawSessionPolicy bool
+	for i := range metaCols {
+		metaCol, runCol := strings.TrimSpace(metaCols[i]), strings.TrimSpace(runCols[i])
+		switch metaCol {
+		case "provider_cache":
+			sawProviderCache = true
+			if runCol != "NULL::jsonb" {
+				t.Fatalf("runs scan column %d = %q, want NULL::jsonb for provider_cache", i, runCol)
+			}
+		case "session_policy":
+			sawSessionPolicy = true
+			if runCol != "NULL::jsonb" {
+				t.Fatalf("runs scan column %d = %q, want NULL::jsonb for session_policy", i, runCol)
+			}
+		}
+	}
+	if !sawProviderCache || !sawSessionPolicy {
+		t.Fatalf("metadata scan lost provider_cache (%v) or session_policy (%v)", sawProviderCache, sawSessionPolicy)
+	}
+
+	// Both scans project the 4 guard booleans directly before the 3 lean JSONB columns.
+	guardStart := len(metaCols) - 7
+	wantGuards := []string{
+		"safety_evidence->'pii_blocked' = 'true'::jsonb",
+		"safety_evidence->'pii_detected' = 'true'::jsonb",
+		"safety_evidence->'jailbreak_detected' = 'true'::jsonb",
+		"COALESCE(hallucination_detected, false)",
+	}
+	for offset, want := range wantGuards {
+		metaCol := strings.TrimSpace(metaCols[guardStart+offset])
+		runCol := strings.TrimSpace(runCols[guardStart+offset])
+		if metaCol != runCol || !strings.Contains(metaCol, want) {
+			t.Fatalf("guard column %d mismatch: meta=%q run=%q want substring %q", guardStart+offset, metaCol, runCol, want)
+		}
+		if offset < 3 && (!strings.Contains(metaCol, "jsonb_typeof(safety_evidence) = 'object'") || strings.Contains(metaCol, "::boolean")) {
+			t.Fatalf("guard column %d must use safe JSONB boolean comparison: %q", guardStart+offset, metaCol)
+		}
+	}
+
+	// ScanMetadata leaves tool_trace, route_diagnostics, and outcomes as NULL::jsonb,
+	// while ScanRunList keeps their lean projections and strips payloads.
+	leanStart := len(metaCols) - 3
+	for offset, name := range []string{"tool_trace", "route_diagnostics", "outcomes"} {
+		if got := strings.TrimSpace(metaCols[leanStart+offset]); got != "NULL::jsonb" {
+			t.Fatalf("metadata scan reads %s as %q, want NULL::jsonb", name, got)
+		}
+	}
+	runToolTrace := strings.TrimSpace(runCols[leanStart])
+	for _, key := range []string{"'offered_tools'", "'tool_call_id'", "'status'", "WITH ORDINALITY"} {
+		if !strings.Contains(runToolTrace, key) {
+			t.Fatalf("runs scan tool_trace missing %s: %s", key, runToolTrace)
+		}
+	}
+	for _, stripped := range []string{"'arguments'", "'output'", "'text'", "'raw_output'"} {
+		if strings.Contains(runToolTrace, stripped) {
+			t.Fatalf("runs scan tool_trace kept %s: %s", stripped, runToolTrace)
+		}
+	}
+	runRouteDiag := strings.TrimSpace(runCols[leanStart+1])
+	for _, key := range []string{"'looper'", "'session_action'", "'session_reason'", "'hard_lock_reason'", "'decision_reason'"} {
+		if !strings.Contains(runRouteDiag, key) {
+			t.Fatalf("runs scan route_diagnostics missing %s: %s", key, runRouteDiag)
+		}
+	}
+	runOutcomes := strings.TrimSpace(runCols[leanStart+2])
+	for _, key := range []string{"jsonb_typeof(outcomes) <> 'array'", "'stop_reason'", "'attempts'", "'verdict'", "'source'", "WITH ORDINALITY"} {
+		if !strings.Contains(runOutcomes, key) {
+			t.Fatalf("runs scan outcomes missing %s: %s", key, runOutcomes)
+		}
+	}
+	if strings.Contains(runOutcomes, "'execution_record'") {
+		t.Fatalf("runs scan outcomes kept execution_record: %s", runOutcomes)
 	}
 }
 
@@ -102,9 +188,13 @@ func TestPostgresRunColumnsLeaveTheBodiesOut(t *testing.T) {
 			if !strings.Contains(column, "'looper'") || !strings.Contains(column, "'session_action'") || strings.Contains(column, "'learning'") {
 				t.Fatalf("run projection reads the route diagnostics as %s", column)
 			}
+		case "tool_trace":
+			if !strings.Contains(column, "'offered_tools'") {
+				t.Fatalf("run projection drops offered_tools from tool_trace: %s", column)
+			}
 		}
 	}
-	for _, key := range []string{"'type'", "'source'", "'tool_name'", "'tool_call_id'", "'status'", "WITH ORDINALITY"} {
+	for _, key := range []string{"'offered_tools'", "'type'", "'source'", "'tool_name'", "'tool_call_id'", "'status'", "WITH ORDINALITY"} {
 		if !strings.Contains(run, key) {
 			t.Fatalf("run projection keeps no %s of the tool steps", key)
 		}

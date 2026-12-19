@@ -559,11 +559,7 @@ func (p *PostgresStore) AppendOutcome(ctx context.Context, id string, outcome Ou
 	}
 
 	//nolint:gosec // tableName is validated during store creation
-	query := fmt.Sprintf(`
-		UPDATE %s
-		SET outcomes = COALESCE(outcomes, '[]'::jsonb) || $2::jsonb
-		WHERE id = $1
-	`, p.tableName)
+	query := fmt.Sprintf(postgresAppendOutcomeQueryTemplate, p.tableName)
 
 	fn := func() error {
 		result, err := p.db.ExecContext(ctx, query, id, outcomeJSON)
@@ -588,6 +584,12 @@ func (p *PostgresStore) AppendOutcome(ctx context.Context, id string, outcome Ou
 
 	return fn()
 }
+
+const postgresAppendOutcomeQueryTemplate = `
+		UPDATE %s
+		SET outcomes = CASE WHEN jsonb_typeof(outcomes) = 'array' THEN outcomes ELSE '[]'::jsonb END || $2::jsonb
+		WHERE id = $1
+	`
 
 // UpdateHallucinationStatus updates hallucination detection results for a record.
 func (p *PostgresStore) UpdateHallucinationStatus(ctx context.Context, id string, detected bool, confidence float32, spans []string, spanDetails []HallucinationSpan, score ...HallucinationScore) error {
@@ -689,8 +691,8 @@ func (p *PostgresStore) UpdateUsageCost(ctx context.Context, id string, usage Us
 			nullableFloat64Arg(usage.CostSavings),
 			nullableStringArg(usage.Currency),
 			nullableStringArg(usage.BaselineModel),
-			providerCacheJSON,
-			costAccountingJSON,
+			nullableJSONArg(providerCacheJSON),
+			nullableJSONArg(costAccountingJSON),
 		)
 		if err != nil {
 			return fmt.Errorf("failed to update usage cost: %w", err)
