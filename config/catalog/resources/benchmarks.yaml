@@ -119,6 +119,20 @@
       unit: proportion
       direction: higher_is_better
       range: [0, 1]
+- id: harbor/terminal-bench@4.1.0
+  display_name: Terminal-Bench 4.1
+  domain: agentic_systems
+  source: https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0
+  default_profile: independent-agent
+  profiles:
+    - id: independent-agent
+      display_name: Independent agent run
+      description: Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints retained on the evaluation record.
+  metrics:
+    - id: resolved
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
 - id: sunblaze-ucb/cybergym@1.0.0
   display_name: CyberGym
   domain: cybersecurity
