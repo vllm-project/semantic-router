@@ -1526,6 +1526,32 @@ exclusions in `evidence.behavior_history`. Without comparable evidence the
 check covers exact configuration identities only. A match describes observed
 prefixes and does not establish equivalence on unseen inputs.
 
+**Repetitions and sensitivity.** In a ranked v3 staged study with a verified
+reused parent, add `"stability": {}` to the preflight protocol. Each task gets
+one vote. The final selector averages repeated results for each task and
+configuration, including failed repeats and retry costs, then applies the same
+baseline requirements and priorities. A policy still needs a qualifying trial
+in the current study. The stage reports changes in task outcomes and repeats
+the selection with each task omitted in turn. These counts describe sensitivity
+to individual tasks. They are not confidence levels or holdout results.
+
+Optional settings inside `stability` include
+
+- `"prior_studies": [{"workspace": "/path/to/lab", "study": "earlier-dev"}]`
+  to bind previously closed trials at enrollment. Provide complete studies with
+  matching development tasks and execution controls. Recipe Lab verifies their
+  receipts and re-scores the individual observations with the current goals.
+  Reusing one physical episode twice is rejected. Only byte-identical policies
+  share results.
+- `"confirmation_trials": 1` to allow a final slot for a full-cohort repeat
+  when omitting a task changes the winner or removes all qualifiers, or a
+  task's result has flipped. The default is zero. Confirmations use existing
+  slots and episode budgets, leaving at least one exploration slot. Existing
+  stop and measurement gates take precedence. For a confirmation, use the
+  decision's stage, `receipt.parent` and `receipt.measurement.packet` to
+  reproduce the original proposal with fresh executions. The active stage
+  stays unchanged.
+
 A staged trial can still advance locally by improving on the current
 parent without meeting fixed improvement margins. This earns zero credit
 and cannot qualify the policy for freezing. Stage and freeze receipts

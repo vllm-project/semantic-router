@@ -103,6 +103,7 @@ def enroll(ledger, args):
             {
                 "baselines": report["baselines"],
                 **({"ranking": report["ranking"]} if "ranking" in report else {}),
+                **({"stability": report["stability"]} if "stability" in report else {}),
                 **(
                     {"max_concurrency": report["max_concurrency"]}
                     if "max_concurrency" in report
@@ -220,6 +221,7 @@ def load_enrollment(ledger, report):
         check(
             enrollment["baselines"] == report["baselines"]
             and enrollment.get("ranking") == report.get("ranking")
+            and enrollment.get("stability") == report.get("stability")
             and enrollment.get("max_concurrency") == report.get("max_concurrency")
             and enrollment.get("parent_evaluation")
             in (None, report.get("parent_evaluation", "reuse_verified"))
@@ -380,6 +382,10 @@ def before_trial(
             )
             check(
                 prior
+                or (
+                    mode == "MEASURE"
+                    and (binding[3].get("measurement") or {}).get("confirmation_of")
+                )
                 or not any(
                     e["parent"]["config_sha256"] == candidate_hash for e in events
                 ),
@@ -494,7 +500,8 @@ def before_trial(
         if adaptive:
             decision = stages.decide(ledger, folder, enrollment, events)
             check(
-                decision.get("receipt") == binding[3],
+                decision.get("receipt") == binding[3]
+                and decision.get("search_stage_sha256") == binding[0],
                 "card must dispatch the active stage allocator receipt",
             )
         check(
@@ -526,6 +533,7 @@ def after_trial(
     history=(),
     baseline_acceptance=None,
     feedback=None,
+    sample=None,
 ):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
@@ -545,6 +553,8 @@ def after_trial(
             )
             closed = folder / (study + ".closed.json")
             receipt = dict(start, status=status, spent_episodes=spent)
+            if sample is not None:
+                receipt["sample"] = sample
             ranked = True
             if (
                 enrollment.get("cohort_evaluation")

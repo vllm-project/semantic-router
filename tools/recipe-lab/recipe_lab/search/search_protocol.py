@@ -23,7 +23,7 @@ from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
 from recipe_lab.planning.planning_space import native_edits, window_targets
 from recipe_lab.planning.target_dev import prompt_identities
-from recipe_lab.search import baselines, qualification, ranking
+from recipe_lab.search import baselines, qualification, ranking, stability
 from recipe_lab.search.parameter_space import ACTION_FAMILY
 from recipe_lab.search.parameter_space import edit_class as _class_id
 
@@ -362,6 +362,7 @@ def preflight(ledger, args):
                     "baselines",
                     "objectives",
                     "ranking",
+                    "stability",
                     "stage_transitions",
                     "protected_tasks",
                     "parent_evaluation",
@@ -663,6 +664,17 @@ def preflight(ledger, args):
         policy = ranking.resolve(protocol, declared["baselines"])
         if policy:
             declared["ranking"] = policy
+        if "stability" in protocol:
+            check(
+                staged
+                and policy
+                and protocol.get("parent_evaluation", "reuse_verified")
+                == "reuse_verified",
+                "stability requires ranked staged search with verified parent reuse",
+            )
+            declared["stability"] = stability.resolve(
+                ledger, protocol, declared["baselines"], trials, base
+            )
     return {
         "schema": "recipe-lab-search-preflight-report-v2",
         **({"max_concurrency": width} if "max_concurrency" in protocol else {}),

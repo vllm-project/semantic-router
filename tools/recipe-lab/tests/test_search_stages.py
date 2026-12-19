@@ -116,15 +116,22 @@ def test_compare_and_swap_recovery_and_audited_rollback(study):
     }
     receipt = {"selected": {"class_id": "example"}}
     binding = (old, "example", "EXPLORE", receipt, card)
-    with patch.object(stages, "decide", return_value={"receipt": receipt}):
-        r = accounting.before_trial(
-            s.pilot.ledger,
-            "pilot",
-            card_hash,
-            s.child["config_sha256"],
-            stage=cohort,
-            binding=binding,
-        )
+
+    def dispatch(stage_id):
+        decision = {"receipt": receipt, "search_stage_sha256": stage_id}
+        with patch.object(stages, "decide", return_value=decision):
+            return accounting.before_trial(
+                s.pilot.ledger,
+                "pilot",
+                card_hash,
+                s.child["config_sha256"],
+                stage=cohort,
+                binding=binding,
+            )
+
+    with pytest.raises(ValueError, match="active stage allocator receipt"):
+        dispatch("0" * 64)
+    r = dispatch(old)
     assert r["remaining_method_episodes"] == 12
     with pytest.raises(ValueError, match="close the active"):
         s.action(parent=s.pilot.measured, from_stage=old, promote=card)

@@ -117,6 +117,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 outcome["ranking"] == enrollment["ranking"]
                 and outcome["card_sha256"] == registered["card_sha256"]
                 and registered["candidate_sha256"] == outcome["candidate_sha256"]
+                and registered.get("sample") == outcome.get("sample")
                 and registered.get("rank") == expected,
                 "closed ranking differs from replayed development evidence",
             )

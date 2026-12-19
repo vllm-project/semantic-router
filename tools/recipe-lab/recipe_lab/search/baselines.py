@@ -12,7 +12,7 @@ from recipe_lab.core.loop_evidence import (
     sha,
 )
 from recipe_lab.evidence.schedule import canonical, episode_ids
-from recipe_lab.search import objectives
+from recipe_lab.search import objectives, stability
 
 
 def _unconditional(rules):
@@ -355,7 +355,14 @@ def uses_trial_parent(item, parent_sha):
 
 
 def development_feedback(
-    ledger, baselines, parent, candidate, parent_cells, candidate_sha256
+    ledger,
+    baselines,
+    parent,
+    candidate,
+    parent_cells,
+    candidate_sha256,
+    *,
+    references=None,
 ):
     """Only comparable development cells contribute. A frozen single run has one repeat."""
     from recipe_lab.loop import verify  # noqa: PLC0415
@@ -369,6 +376,8 @@ def development_feedback(
             control = _control(ledger, item["source"], item["measurement"])
             verify(control)
             ref = measurement_attempts(control, tasks)
+        if references is not None:
+            references[key] = ref
         result[key] = objectives.assess(
             item["objective"],
             ref,
@@ -380,8 +389,16 @@ def development_feedback(
 
 
 def development_context(
-    ledger, enrollment, parent, candidate, parent_cells, candidate_sha256
+    ledger,
+    enrollment,
+    parent,
+    candidate,
+    parent_cells,
+    candidate_sha256,
+    *,
+    scheduled=False,
 ):
+    references = {}
     feedback = development_feedback(
         ledger,
         enrollment["baselines"],
@@ -389,8 +406,13 @@ def development_context(
         candidate,
         parent_cells,
         candidate_sha256,
+        references=references,
     )
     result = {"baseline_feedback": feedback}
+    if scheduled and "stability" in enrollment:
+        result["sample"] = stability.sample(
+            candidate, references, enrollment["baselines"], parent_cells
+        )
     if "ranking" in enrollment:
         result["ranking"] = enrollment["ranking"]
     if (
@@ -455,6 +477,7 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
         "starting policy evidence differs from frozen development controls",
     )
     feedback = {}
+    references = {}
     for key, baseline in enrollment["baselines"].items():
         ref = _control(ledger, baseline["source"], baseline["measurement"])
         verify(ref)
@@ -470,9 +493,10 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
                 "reason": "starting policy and baseline share a physical episode",
             }
         else:
+            references[key] = measurement_attempts(ref, tasks)
             score = objectives.assess(
                 baseline["objective"],
-                measurement_attempts(ref, tasks),
+                references[key],
                 attempts,
                 baseline["strong_model"],
                 same_policy=same_policy,
@@ -486,6 +510,15 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
         )
     acceptance = objectives.acceptance(feedback)
     return {
+        **(
+            {
+                "sample": stability.sample(
+                    attempts, references, enrollment["baselines"], initial=True
+                )
+            }
+            if "stability" in enrollment and acceptance == "met"
+            else {}
+        ),
         "baseline_feedback": feedback,
         "baseline_acceptance": acceptance,
         "task_measurements": tasks,
@@ -566,6 +599,7 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
                 by_role["candidate"],
                 by_role["baseline"],
                 candidate_sha256,
+                scheduled=True,
             )
             if complete
             else {

@@ -1219,6 +1219,7 @@ def schedule(ledger, args):
             history=replay,
             baseline_acceptance=context.get("baseline_acceptance"),
             feedback=context.get("baseline_feedback"),
+            sample=context.get("sample"),
         )
         return {
             "study": card["study"],

@@ -16,6 +16,7 @@ from recipe_lab.search import (
     search_accounting,
     search_state,
     search_tree,
+    stability,
 )
 
 
@@ -144,12 +145,20 @@ def decide(ledger, folder, enrollment, events):
     mode = mode_control.diagnose(
         state, mode_control.previous_from_tree(tree), tree=tree
     )
+    source = stability.confirmation(enrollment, summary, closed)
+    dispatch = stage
+    if source and mode["mode"] in ("EXPLORE", "EXPLOIT"):
+        row = closed[source]
+        dispatch = next(e for e in events if e["stage_sha256"] == row["stage_sha256"])
+        _read_pin(dispatch["inputs"]["packet"])
+        mode = _confirmation_mode(mode, source, row, dispatch, enrollment)
     receipt = allocator.select(tree, state, mode)
+    receipt["parent"] = dispatch["parent"]["measurement"]
     if comparison:
         receipt["behavior_history"] = comparison
     return {
         "schema": "recipe-lab-decide-v1",
-        "search_stage_sha256": stage["stage_sha256"],
+        "search_stage_sha256": dispatch["stage_sha256"],
         **({"coverage": summary["coverage"]} if "coverage" in summary else {}),
         "mode": mode,
         "receipt": receipt,
@@ -158,6 +167,39 @@ def decide(ledger, folder, enrollment, events):
             if mode["mode"] in ("EXPLORE", "EXPLOIT") and not receipt["selected"]
             else {}
         ),
+    }
+
+
+def _confirmation_mode(mode, source, row, dispatch, enrollment):
+    path = _read_pin({"path": row["card_path"], "sha256": row["card_sha256"]})
+    card = parse(path.read_bytes())
+    original = card["allocator_receipt"]
+    edit = original.get("selected") or original["measurement"]["target"]
+    check(
+        card["study"] == source
+        and card["based_on"] == dispatch["parent"]["measurement"]
+        and card["tree_node"]["config_sha256"] == row["candidate_sha256"],
+        "confirmation differs from original trial",
+    )
+    target = {
+        **{k: edit[k] for k in ("family", "class_id", "proposal")},
+        "parent": card["based_on"],
+        "candidate_sha256": row["candidate_sha256"],
+        "cases": sorted(enrollment["development_controls"]),
+    }
+    reason = "confirm a development result sensitive to task omission or replication"
+    return {
+        **mode,
+        "mode": "MEASURE",
+        "parent": target["parent"],
+        "reason": reason,
+        "overrides": [*mode["overrides"], reason],
+        "measurement": {
+            "target": target,
+            "confirmation_of": source,
+            "packet": dispatch["inputs"]["packet"],
+            "missing_evidence": None,
+        },
     }
 
 
@@ -264,6 +306,15 @@ def _selection(enrollment, stage, closed, cohort):
                     **({"origin": "trial"} if assessed is not None else {}),
                 }
             )
+    if "stability" in enrollment:
+        winner, evidence["stability"] = stability.selection(
+            enrollment, closed, candidates
+        )
+        if not winner:
+            return initial, evidence
+        if winner.get("study") == best.get("study") and best.get("measurement"):
+            winner = {**best, **winner}
+        return winner, evidence
     if not candidates:
         return best, evidence
     if "ranking" not in enrollment:
@@ -671,9 +722,18 @@ def validate_trial(folder, enrollment, stage, binding, prior):
     )
     key, class_id, mode = binding[:3]
     selected = next((e for e in events if e["stage_sha256"] == key), None)
+    expected = prior["stage_sha256"] if prior else events[-1]["stage_sha256"]
+    if not prior and mode == "MEASURE":
+        source = (binding[3].get("measurement") or {}).get("confirmation_of")
+        if source:
+            row = trial_receipts(folder, enrollment)[0].get(source)
+            check(
+                row and enrollment.get("stability", {}).get("confirmation_trials"),
+                "unregistered confirmation",
+            )
+            expected = row["stage_sha256"]
     check(
-        selected
-        and key == (prior["stage_sha256"] if prior else events[-1]["stage_sha256"]),
+        selected and key == expected,
         "trial names a stale stage",
     )
     check(
@@ -751,6 +811,7 @@ def freeze_method(folder, enrollment, policy):
                 "initial_assessment",
                 "incumbent_comparison",
                 "incumbent_assessment",
+                "stability",
             )
             if key in current
         },

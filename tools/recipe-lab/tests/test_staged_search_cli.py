@@ -558,6 +558,52 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
     )
 
 
+def test_confirmation_replays_original_edit_after_promotion(trial):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    gain = (
+        sum(c["seconds"] for c in trial.ledger.measure(trial.base)["cases"].values())
+        - 20
+    )
+    protocol, common, enrolled = enroll(
+        trial,
+        stability={"confirmation_trials": 1},
+        ranking={"priorities": ["seconds"]},
+        baselines=[
+            {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "time"}
+        ],
+        objectives={
+            "time": {
+                "guards": [{"metric": "resolved"}],
+                "improve_all": [{"metric": "seconds", "min_improvement": gain}],
+            }
+        },
+    )
+    stage = ["search-stage", "--study", STUDY]
+    first = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    promoted, card, child, _ = paired_stage(root, trial, first, evidence, "stage-one")
+    assert promoted["stability"]["no_qualifier"]
+    repeat = cli(*stage, "--decide")
+    assert repeat["receipt"]["measurement"]["confirmation_of"] == "stage-one"
+    assert repeat["search_stage_sha256"] == first["stage_sha256"]
+    second, copy_path, _ = build_card(root, trial, first, evidence, "stage-two")
+    assert copy_path.read_bytes() == child.read_bytes()
+    run_card(trial, second)
+    status = cli(*stage)
+    key = evaluation.pin(child)["sha256"]
+    assert status["stability"]["policies"][key]["observations"] == 2
+    assert status["remaining_trials"] == 0 and status["trial_episodes"] == 4
+    assert status["parent"] == promoted["parent"]
+    frozen = freeze(root, cli, enrolled, protocol, common, key, [card, second])
+    assert (
+        frozen["methods"][METHOD]["stage_history"]["stability"] == status["stability"]
+    )
+
+
 def test_ranked_stage_uses_the_enrolled_priorities_through_promotion_and_freeze(trial):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)

@@ -217,14 +217,24 @@ def assess(goal, reference, candidate, strong, *, same_policy=False):
             "status": "insufficient_evidence",
             "reason": "different task or execution controls",
         }
-    result = {"objective": goal["id"], "paired_cells": len(keys)}
+    return assess_values(
+        goal,
+        len(keys),
+        lambda rule: _values(reference, candidate, left, right, rule, strong),
+        same_policy=same_policy,
+    )
+
+
+def assess_values(goal, cells, read, *, same_policy=False):
+    """Apply the same acceptance margins to a single run or task-balanced estimates."""
+    result = {"objective": goal["id"], "paired_cells": cells}
     for kind in ("guards", "improve_any", "improve_all"):
         if kind not in goal:
             continue
         outcomes = []
         for rule in goal[kind]:
             metric = rule["metric"]
-            a, b = _values(reference, candidate, left, right, rule, strong)
+            a, b = read(rule)
             gain = passed = None
             if a is not None and b is not None:
                 gain = b - a if metric == QUALITY else a - b
@@ -267,19 +277,7 @@ def rank(attempts, feedback=None, policy=None):
         "seconds": -math.fsum(a["seconds"] for a in attempts),
     }
     if policy:
-        priorities = policy["priorities"]
-        for comparison in feedback.values():
-            for rule in rules(comparison):
-                metric = rule["metric"]
-                if metric not in priorities or rule["candidate"] is None:
-                    continue
-                score = rule["candidate"] if metric == QUALITY else -rule["candidate"]
-                check(
-                    values.setdefault(metric, score) == score,
-                    "inconsistent candidate values across baseline objectives",
-                )
-        check(set(priorities) <= values.keys(), "missing candidate ranking evidence")
-        return [values[m] for m in priorities]
+        return rank_values(values, feedback, policy)
     # A joint-success subset changes per comparison and cannot rank policies.
     # Use absolute total time instead. Only mandatory metrics have comparable
     # values across all qualified candidates.
@@ -301,6 +299,22 @@ def rank(attempts, feedback=None, policy=None):
         if key in order
     ]
     return [values[key] for key in dict.fromkeys([*order, QUALITY, "seconds"])]
+
+
+def rank_values(values, feedback, policy):
+    priorities = policy["priorities"]
+    for comparison in feedback.values():
+        for rule in rules(comparison):
+            metric = rule["metric"]
+            if metric not in priorities or rule["candidate"] is None:
+                continue
+            score = rule["candidate"] if metric == QUALITY else -rule["candidate"]
+            check(
+                values.setdefault(metric, score) == score,
+                "inconsistent candidate values across baseline objectives",
+            )
+    check(set(priorities) <= values.keys(), "missing candidate ranking evidence")
+    return [values[m] for m in priorities]
 
 
 def reward(feedback):
