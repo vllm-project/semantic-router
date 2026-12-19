@@ -129,7 +129,7 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 	if err := c.Get(ctx, predictorKey, predictor); err != nil {
 		return nil, fmt.Errorf("failed to get KServe predictor Service %s: %w", predictorKey, err)
 	}
-	port, protocol := kservePredictorPort(predictor)
+	port, protocol := serviceHTTPPort(predictor)
 	if port == 0 {
 		return nil, fmt.Errorf("KServe predictor Service %s has no HTTP or HTTPS port", predictorKey)
 	}
@@ -152,51 +152,73 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 	return endpoint, nil
 }
 
-func kservePredictorPort(service *corev1.Service) (int32, string) {
-	var httpPort, fallbackPort int32
+// serviceHTTPPort picks the Service port that serves inference traffic. A
+// protocol declared through appProtocol outranks one inferred from the port
+// name or a well-known port number, so an explicit appProtocol: http port wins
+// over a metrics port that only looks like HTTPS because it is 8443. Within the
+// same kind of evidence HTTPS beats HTTP, and the first TCP port with an
+// unknown protocol is the last resort. A port of another declared
+// protocol, such as gRPC, or a non-TCP port is never selected. It returns 0
+// when no port qualifies.
+func serviceHTTPPort(service *corev1.Service) (int32, string) {
+	// Candidates in priority order: appProtocol https, appProtocol http,
+	// inferred https, inferred http, unknown.
+	var candidates [5]int32
+	protocols := [5]string{"https", "http", "https", "http", "http"}
 	for _, port := range service.Spec.Ports {
 		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
 			continue
 		}
-		switch kservePortProtocol(port, service.Name) {
+		protocol, declared := kservePortProtocol(port, service.Name)
+		rank := -1
+		switch protocol {
 		case "https":
-			// Keep using TLS when the predictor exposes both HTTPS and HTTP.
-			return port.Port, "https"
+			rank = 2
 		case "http":
-			if httpPort == 0 {
-				httpPort = port.Port
-			}
+			rank = 3
 		case "":
-			if fallbackPort == 0 {
-				fallbackPort = port.Port
-			}
+			rank = 4
+		}
+		if rank < 0 {
+			continue
+		}
+		if declared && rank < 4 {
+			rank -= 2
+		}
+		if candidates[rank] == 0 {
+			candidates[rank] = port.Port
 		}
 	}
-	if httpPort != 0 {
-		return httpPort, "http"
+	for i, port := range candidates {
+		if port != 0 {
+			return port, protocols[i]
+		}
 	}
-	return fallbackPort, "http"
+	return 0, "http"
 }
 
-func kservePortProtocol(port corev1.ServicePort, serviceName string) string {
+// kservePortProtocol returns the protocol of a Service port and whether it is
+// declared through appProtocol rather than inferred from the port name or a
+// well-known port number.
+func kservePortProtocol(port corev1.ServicePort, serviceName string) (string, bool) {
 	if protocol := ptr.Deref(port.AppProtocol, ""); protocol != "" {
-		return protocol
+		return protocol, true
 	}
 	// KServe uses the Service name for the port when the container declares none.
 	if port.Name != serviceName {
 		prefix, _, _ := strings.Cut(port.Name, "-")
 		switch prefix {
 		case "http", "https", "grpc":
-			return prefix
+			return prefix, false
 		}
 	}
 	switch port.Port {
 	case 443, 8443:
-		return "https"
+		return "https", false
 	case 80, 8080:
-		return "http"
+		return "http", false
 	default:
-		return ""
+		return "", false
 	}
 }
 
@@ -232,16 +254,21 @@ func discoverLlamaStackBackend(ctx context.Context, c client.Client, namespace s
 		return nil, fmt.Errorf("service %s has no ports defined", service.Name)
 	}
 
-	port := service.Spec.Ports[0].Port
+	// Prefer the port that declares HTTP(S) over Spec.Ports order, so a
+	// metrics port listed first is not used as the inference endpoint.
+	port, protocol := serviceHTTPPort(&service)
+	if port == 0 {
+		return nil, fmt.Errorf("service %s has no HTTP or HTTPS port", service.Name)
+	}
 	address := backendServiceFQDN(service.Name, namespace, clusterDNSDomain())
 
 	endpoint := &BackendEndpoint{
 		Address:  address,
 		Port:     port,
-		Protocol: "http",
+		Protocol: protocol,
 	}
 
-	logger.Info("Discovered Llama Stack backend", "address", address, "port", port, "service", service.Name)
+	logger.Info("Discovered Llama Stack backend", "address", address, "port", port, "protocol", protocol, "service", service.Name)
 	return endpoint, nil
 }
 
