@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -187,6 +188,10 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 			return nil, r.createErrorResponse(503, "retained response history is unavailable")
 		}
 		ctx.ResponseObjectState = state
+		// Snapshot the request echo with the rest of the ingress state: the
+		// envelope is replaced on later looper/retry paths, and a stored
+		// response must keep the settings the client sent at creation.
+		state.RequestEcho = append(json.RawMessage(nil), envelope.ResponseRender.RequestEcho...)
 	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
