@@ -77,7 +77,10 @@ class GatedLinear(nn.Module):
         self.factors[name] = (a.float(), b.float(), float(scaling))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y: torch.Tensor = self.base(x)
+        return self.add_delta(x, self.base(x))
+
+    def add_delta(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """``y``, the base output for ``x``, plus the gated adapter's update on its rows."""
         name = self.gate.name
         if name is None or name not in self.factors:
             return y

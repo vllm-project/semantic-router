@@ -126,8 +126,9 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
 
     ``describe()`` sees no device, so the policy carries the scope and the
     engine applies it: on any other accelerator the CUDA and ROCm approximate
-    kernels (``cuda-fused-approximate.md``) keep the base's consent, which is
-    off -- no GPU record covers this family. The scope leaves the CPU consent
+    kernels keep the base's consent, which is off -- on CUDA they change span
+    answers of vela3-lite and a decision of vela3-mini
+    (``cuda-fused-approximate.md``). The scope leaves the CPU consent
     alone: zentorch's FP32 linear, which ``cpu-zentorch-d3.md`` measured on
     these sizes.
     """
