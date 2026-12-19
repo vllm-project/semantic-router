@@ -396,6 +396,11 @@ type Request struct {
 	Safeguards json.RawMessage
 	// CacheSalt isolates backend prefix-cache entries; it is never prompt text.
 	CacheSalt *string
+	// Watermarking asks a vLLM backend to watermark the text it generates
+	// (true) or not to (false); nil leaves the server's default. Only a model
+	// that declares watermarking receives it. The tag keeps a request without
+	// it serialized, and so cache-keyed, exactly as before the field existed.
+	Watermarking *bool `json:",omitempty"`
 	// PromptCacheKey is an OpenAI cache-routing hint. It never changes model
 	// output, but targets that cannot carry it must reject it, not drop it.
 	PromptCacheKey string

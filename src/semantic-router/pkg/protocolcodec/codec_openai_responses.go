@@ -61,6 +61,7 @@ type responsesRequestWire struct {
 	StreamOptions        *responsesStreamOptionsWire `json:"stream_options,omitempty"`
 	TopLogprobs          json.RawMessage             `json:"top_logprobs,omitempty"`
 	ClientMetadata       map[string]string           `json:"client_metadata,omitempty"`
+	Watermarking         *bool                       `json:"watermarking,omitempty"`
 }
 
 type responsesReasoningWire struct {
@@ -626,6 +627,7 @@ func decodeResponsesRequestOptions(wire responsesRequestWire, request *llmprotoc
 		return err
 	}
 	request.ToolChoice = choice
+	request.Watermarking = wire.Watermarking
 	if wire.Text != nil {
 		if err := decodeTextVerbosity(wire.Text.Verbosity, &request.TextVerbosity); err != nil {
 			return err

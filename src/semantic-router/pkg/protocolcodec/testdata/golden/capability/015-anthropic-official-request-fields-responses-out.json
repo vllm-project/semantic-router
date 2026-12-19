@@ -418,6 +418,29 @@
           "top_p": 0.9
         }
       }
+    },
+    {
+      "name": "watermarking",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "hello",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "max_output_tokens": 2048,
+          "model": "routed-model",
+          "watermarking": false
+        }
+      }
     }
   ]
 }

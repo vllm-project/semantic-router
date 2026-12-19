@@ -73,6 +73,14 @@ type CanonicalProviderModel struct {
 	// refused. Unset, the model takes as many as
 	// global.router.max_tools_per_request admits.
 	MaxTools int `yaml:"max_tools,omitempty" jsonschema:"minimum=0"`
+	// Watermarking declares that the model's backends are vLLM servers that
+	// accept the request field watermarking (vLLM text watermarking, turned
+	// on with --watermark-config). The Router cannot discover that server
+	// setting, so only a model that declares it receives the field; another
+	// model gets the request without it, reported in x-vsr-warnings. It is
+	// separate from capabilities on purpose: any entry there turns on that
+	// model's task-capability checks.
+	Watermarking bool `yaml:"watermarking,omitempty"`
 	// Tokenizer counts the model's prompts for the context window check: a
 	// Hugging Face repo id ([org/]name[@revision]), whose tokenizer.json the
 	// Router downloads beside its models, a built-in encoding (o200k_base,

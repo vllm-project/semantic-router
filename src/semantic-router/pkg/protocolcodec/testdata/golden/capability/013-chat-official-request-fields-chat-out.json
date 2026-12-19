@@ -678,6 +678,22 @@
       }
     },
     {
+      "name": "watermarking",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "watermarking": false
+        }
+      }
+    },
+    {
       "name": "web_search_options",
       "outcome": {
         "status": "error",

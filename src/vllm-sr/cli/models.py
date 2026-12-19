@@ -3019,6 +3019,12 @@ class Model(ModelFacts):
         "model over for a request that declares more; unset, "
         "global.router.max_tools_per_request bounds it.",
     )
+    watermarking: Optional[bool] = Field(
+        default=None,
+        description="The model's backends are vLLM servers that accept the "
+        "request field watermarking (vLLM text watermarking); only such a "
+        "model receives it.",
+    )
     tokenizer: Optional[str] = Field(
         default=None,
         description="Counts the model's prompts for the context window check: "
