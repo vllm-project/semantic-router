@@ -259,7 +259,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      routingSessionKey(reqCtx, recipeName, sessionID),
+		SessionStateKey:      sessionKey(reqCtx, recipeName, routingSessionComponents(reqCtx, sessionID)...),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
@@ -300,7 +300,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 		return nil
 	}
 	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		routingSessionKey(reqCtx, reqCtx.Routing.RecipeName(), sessionID))
+		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), routingSessionComponents(reqCtx, sessionID)...))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(

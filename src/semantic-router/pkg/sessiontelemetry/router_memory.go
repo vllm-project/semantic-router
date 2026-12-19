@@ -154,8 +154,8 @@ type SessionUsageParams struct {
 	// CacheReported is true when the backend reported cache reads or writes.
 	CacheReported bool
 	// Apart marks the usage of a request held under a key of its own in the
-	// session, a subagent's or a side request's. It counts in the session's
-	// usage but neither sets the session's model nor replaces its receipt.
+	// session, such as a side request's. It counts in the session's usage but
+	// neither sets the session's model nor replaces its receipt.
 	Apart     bool
 	Timestamp time.Time
 }
