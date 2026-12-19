@@ -1,6 +1,9 @@
 from dataclasses import replace
 from shutil import copytree
+from types import SimpleNamespace
+from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from vllm_srun.errors import PackageError
 from vllm_srun.families.decision3 import gguf
@@ -89,3 +92,43 @@ def test_unknown_gguf_format(package):
         gguf.weight_name(
             ref, replace(family.options, model_options={"gguf_format": "auto"})
         )
+
+
+def test_gguf_readout_skips_source_weights(package):
+    family, ref = package
+    (ref.root / "source/readout.safetensors").unlink()
+    selected = Decision3Family(
+        replace(family.options, model_options={"gguf_readout": True})
+    )
+    verified = selected.verify(ref)
+    assert "readout.safetensors" not in verified.manifest["files_sha256"]
+
+
+def test_gguf_readout_uses_output_type_and_code_order(tmp_path, monkeypatch):
+    tensor = SimpleNamespace(
+        name="output.weight",
+        shape=[2, 256, 1, 1],
+        data=np.arange(512, dtype=np.float32).reshape(256, 2),
+        tensor_type="Q6_K",
+    )
+    dequantize = Mock(side_effect=lambda data, kind: data)
+    reader = SimpleNamespace(tensors=[tensor])
+    monkeypatch.setattr(
+        gguf,
+        "import_module",
+        lambda name: SimpleNamespace(
+            GGUFReader=lambda path: reader, dequantize=dequantize
+        ),
+    )
+    ids = list(range(255, 0, -1))
+    rows = gguf.readout(tmp_path, ids, 256, 2)
+    assert rows.tolist() == tensor.data[ids].tolist()
+    assert dequantize.call_args.args[1] == "Q6_K"
+    with pytest.raises(PackageError, match="output.weight"):
+        gguf.readout(tmp_path, ids, 256, 3)
+
+
+@pytest.mark.parametrize("bad", [-1, 1, 256])
+def test_gguf_readout_checks_code_ids(tmp_path, bad):
+    with pytest.raises(PackageError, match="token IDs"):
+        gguf.readout(tmp_path, [bad, *range(1, 255)], 256, 2)
