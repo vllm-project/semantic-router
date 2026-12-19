@@ -28,6 +28,7 @@ from recipe_lab.search import (
     tool_policy_search,
 )
 from recipe_lab.search.allocator import MECHANISMS
+from recipe_lab.search.interventions import Interventions
 
 SCHEMA = "recipe-lab-search-tree-v1"
 FAMILIES = control_map.FAMILIES
@@ -1358,6 +1359,11 @@ def build(
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
+    interventions = (
+        Interventions(parent, parent_scope)
+        if signal_evidence is not None and parent_scope and scope == parent_scope
+        else None
+    )
     if native_tools:
         result, classes, families = tool_policy_search.project(
             doc,
@@ -1371,6 +1377,7 @@ def build(
             scope=scope,
             parent_scope=parent_scope,
             allowed_spaces=allowed_tools,
+            interventions=interventions,
         )
         excluded = []
     elif signal_evidence is not None:
@@ -1386,6 +1393,7 @@ def build(
             scope=scope,
             parent_scope=parent_scope,
             frozen=declared["pinned"],
+            interventions=interventions,
         )
     else:
         exposure.include_declared(
@@ -1565,6 +1573,7 @@ def build(
             base_sha=parent["config_sha256"],
             declared=joint_spaces,
             pinned=declared["pinned"],
+            interventions=interventions,
         )
         for fingerprint, joint in joints.items():
             class_id = f"joint:{fingerprint}"
@@ -1753,7 +1762,12 @@ def build(
             and not exposure_summary.get("unknown_conditions")
         ):
             coverage.annotate_margins(
-                classes, parent, signal_evidence, packet_sha, parent_scope
+                classes,
+                parent,
+                signal_evidence,
+                packet_sha,
+                parent_scope,
+                profiles=interventions.profiles if interventions else None,
             )
 
     for family in families:

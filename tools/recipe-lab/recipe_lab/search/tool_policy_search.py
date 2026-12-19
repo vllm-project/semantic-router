@@ -151,7 +151,7 @@ def changed_requests(
     }
 
 
-def _node(candidate, sha, routes, rows, limits, base, strong, fast):
+def _node(candidate, sha, routes, rows, limits, base, strong, fast, interventions=None):
     mask = routes[sha]["strong_mask"]
     changes = []
     suppressed = Counter()
@@ -167,6 +167,9 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast):
     directions = [k for k, v in counts.items() if v]
     seconds = round(sum(row.get("duration_ms") or 0 for row, _, _ in changes) / 1000, 3)
     proposal = candidate["proposal"]
+    route_digest = digest(mask.encode())
+    if interventions is not None:
+        interventions.record(route_digest, rows, changes)
     return {
         "family": candidate["family"],
         "class_id": candidate["class_id"],
@@ -178,7 +181,7 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast):
         "editable": True,
         "direction": directions[0] if len(directions) == 1 else "ambiguous",
         "signature": sorted(request_key(row) for row, _, _ in changes),
-        "route_digest": digest(mask.encode()),
+        "route_digest": route_digest,
         "partial": False,
         "changed_requests": len(changes),
         "directions": counts,
@@ -243,6 +246,7 @@ def project(
     scope=None,
     parent_scope=None,
     allowed_spaces=None,
+    interventions=None,
 ):
     raw, rows = load_packet(path, expected_config=base)
     candidates, routes, proof = _verified(
@@ -272,7 +276,9 @@ def project(
         for sha, candidate in candidates.items():
             if candidate["family"] != name:
                 continue
-            payload = _node(candidate, sha, routes, rows, limits, base, strong, fast)
+            payload = _node(
+                candidate, sha, routes, rows, limits, base, strong, fast, interventions
+            )
             ids.append(payload["class_id"])
             classes.append(
                 {

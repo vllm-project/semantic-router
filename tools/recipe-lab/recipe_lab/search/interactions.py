@@ -263,7 +263,18 @@ def _parent_routes(recipe, rows, scope):
 
 
 def replay(
-    doc, plan, rows, scope, *, public, strong, fast, base_sha, parent=None, singles=None
+    doc,
+    plan,
+    rows,
+    scope,
+    *,
+    public,
+    strong,
+    fast,
+    base_sha,
+    parent=None,
+    singles=None,
+    interventions=None,
 ):
     steps = plan["steps"]
     recipe = target(doc, public)
@@ -305,6 +316,15 @@ def replay(
         action["config_sha256"],
     )
     check(stats["witness_count"], "no observed unmasking on development requests")
+    if interventions is not None:
+        changes = [
+            (row, before, after)
+            for row, before, after in zip(rows, parent, vector, strict=True)
+            if before[2] != after[2]
+        ]
+        interventions.record(
+            stats["route_digest"], rows, changes, target(child, public)
+        )
     return action["config_sha256"], signature, stats
 
 
@@ -360,6 +380,7 @@ def discover(
     base_sha,
     declared=(),
     pinned=False,
+    interventions=None,
 ):
     recipe = target(doc, public)
     rows = sorted((row for row in rows if request_key(row) in scope), key=request_key)
@@ -476,6 +497,7 @@ def discover(
                 base_sha=base_sha,
                 parent=parent,
                 singles=[singles[a], singles[b]],
+                interventions=interventions,
             )
         except ValueError as exc:
             reject(str(exc), path)

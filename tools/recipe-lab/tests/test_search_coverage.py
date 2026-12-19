@@ -6,6 +6,116 @@ import pytest
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.evidence.signal_evidence import SCHEMA
 from recipe_lab.search import coverage
+from recipe_lab.search.interventions import Interventions
+
+
+def _traffic(models, *, sessions=None):
+    rows, calls = [], []
+    for i, model in enumerate(models):
+        key = f"call-{i}"
+        row = {
+            "request_id": f"req-{i}",
+            "replay_id": key,
+            "decision": "old",
+            "selected_model": model,
+        }
+        if sessions:
+            session, seq = sessions[i]
+            row["tool_window"] = {
+                "version": 1,
+                "committed": True,
+                "active": True,
+                "action": "evaluate",
+                "session": session * 64,
+                "sequence": seq,
+                "turn": 1,
+                "step": 0,
+                "limit": 0,
+            }
+        rows.append(row)
+        calls.append({"model": model, "replay_id": key})
+    parent = {
+        "split": "dev",
+        "config_sha256": "a" * 64,
+        "strong_model": "large",
+        "cases": {"case": {"correct": True, "usage": {"calls": calls}}},
+    }
+    return parent, {r["replay_id"]: "case" for r in rows}, rows
+
+
+def _observe(observer, rows, key, edits, recipe=None, n=0):
+    changes = [
+        (rows[i], ("old", rows[i]["selected_model"]), ("new", model))
+        for i, model in edits.items()
+    ]
+    observer.record(key, rows[::-1], changes, recipe)
+    models = sum(before[1] != after[1] for _, before, after in changes)
+    return {
+        "n": n,
+        "family": "trigger",
+        "route_digest": key,
+        "signature": [row["request_id"] for row, _, _ in changes],
+        "delivery": {
+            "model_changes": models,
+            "same_model_policy_changes": len(edits) - models,
+        },
+    }
+
+
+def test_first_delivery_uses_session_order_and_compares_with_scored_entries(tmp_path):
+    parent, scope, rows = _traffic(
+        ["small"] * 4, sessions=[("a", 2), ("b", 1), ("a", 1), ("b", 2)]
+    )
+    observer = Interventions(parent, scope)
+    tried = _observe(observer, rows, "past", {2: "large"}, n=1)
+    longer = _observe(observer, rows, "suffix", {0: "large", 2: "large"})
+    other = _observe(observer, rows, "other", {0: "large", 1: "large"})
+    target = _observe(observer, rows, "target", {2: "medium"})
+    packet = tmp_path / "dev.json"
+    packet.write_text(
+        json.dumps({"schema": SCHEMA, "requests": rows}), encoding="utf-8"
+    )
+    coverage.annotate_margins(
+        [longer, other, tried, target],
+        parent,
+        packet,
+        digest(packet.read_bytes()),
+        scope,
+        profiles=observer.profiles,
+    )
+    assert longer["intervention"] == tried["intervention"]
+    assert longer["intervention"]["first"][0]["request"] == "call-2"
+    assert longer["exploration_coverage"]["new_requests"] == 1
+    assert longer["exploration_coverage"]["new_first_tasks"] == 0
+    assert other["exploration_coverage"]["new_first_opportunities"] == 2
+    assert other["exploration_coverage"]["new_first_tasks"] == 1
+    assert target["exploration_coverage"]["new_first_tasks"] == 1
+
+
+def test_first_policy_change_uses_call_order_and_distinguishes_effort():
+    parent, scope, rows = _traffic(["small", "small"])
+    observer = Interventions(parent, scope)
+    for mode in ("low", "high"):
+        recipe = {
+            "decisions": [
+                {
+                    "name": "new",
+                    "modelRefs": [{"model": "small", "reasoning_effort": mode}],
+                }
+            ]
+        }
+        _observe(observer, rows, mode, {1: "small", 0: "small"}, recipe)
+    low, high = observer.profiles.values()
+    assert low["first"][0]["request"] == "call-0"
+    assert low["group"] != high["group"]
+
+
+@pytest.mark.parametrize("seq", [0, 1, 3])
+def test_invalid_sequence_never_falls_back_to_packet_order(seq):
+    parent, scope, rows = _traffic(["small"] * 2, sessions=[("a", 1), ("a", seq)])
+    observer = Interventions(parent, scope)
+    _observe(observer, rows, "a", {0: "large"})
+    assert not observer.profiles
 
 
 def test_delivery_scope_and_unknown_tasks(tmp_path):

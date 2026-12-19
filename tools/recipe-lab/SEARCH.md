@@ -72,6 +72,14 @@ delivery policy counts. A decision rename alone does not. Check `by_task`,
 that none of the eligible edits reached. A missing or ambiguous replay can
 leave a task `unknown`. An empty space has its own `no_eligible_edit` status.
 
+`first_intervention_groups` counts distinct sets of first delivery changes
+across the measured streams. Inspect each class's `intervention.first` for
+the session, dispatch position, model change and target policy fingerprint
+when available. Replay uses committed session sequences or the measured
+case's ordered call IDs, never request ID sorting. Missing or ambiguous
+order leaves this diagnostic unknown. Two edits with the same first change
+remain separate candidates when their subsequent behavior differs.
+
 Treat counts as lower bounds when `partial` is true. `exposure_seconds`
 sums recorded request durations and is null when timing is missing. It
 cannot predict time saved, later agent behavior or final grades. This

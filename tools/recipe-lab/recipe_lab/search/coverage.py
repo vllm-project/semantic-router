@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.evidence.signal_evidence import load_packet, request_key
-from recipe_lab.search import exposure, parameter_space
+from recipe_lab.search import exposure, interventions, parameter_space
 
 
 def _deliveries(node, rows, ids):
@@ -50,7 +50,7 @@ def _requests(parent, packet, packet_sha, scope):
     return rows, ids
 
 
-def annotate_margins(classes, parent, packet, packet_sha, scope):
+def annotate_margins(classes, parent, packet, packet_sha, scope, *, profiles=None):
     """Count additional delivery and task coverage relative to scored behaviors."""
     cases = parent["cases"]
     if not scope or set(scope.values()) != cases.keys():
@@ -60,10 +60,22 @@ def annotate_margins(classes, parent, packet, packet_sha, scope):
         return
     seen = set()
     pending = []
+    studied, untried = [], []
+    comparable = True
     for node in classes:
         if node.get("parent") or node.get("consumed") is False:
             continue
         keys, partial = _deliveries(node, rows, ids)
+        if keys and not partial:
+            profile = (profiles or {}).get(node.get("route_digest"))
+            if profile:
+                node["intervention"] = profile
+                if node.get("n"):
+                    studied.append(profile)
+                else:
+                    untried.append((node, profile))
+            elif node.get("n"):
+                comparable = False
         if node.get("n"):
             if partial:
                 # Unknown past coverage cannot certify that an edit is new.
@@ -83,6 +95,8 @@ def annotate_margins(classes, parent, packet, packet_sha, scope):
             "new_requests": len(keys - seen),
             "overlap_requests": len(keys & seen),
         }
+    if comparable:
+        interventions.annotate(untried, studied)
 
 
 def _trigger_state(profile, task, complete):
@@ -183,6 +197,11 @@ def summarize(tree, parent, packet, candidates, *, allowed=None):
                         parent["cases"][t]["correct"] is False for t in changes
                     ),
                     "directions": node.get("directions"),
+                    **(
+                        {"intervention": node["intervention"]}
+                        if "intervention" in node
+                        else {}
+                    ),
                     **impact,
                 }
             )
@@ -251,6 +270,11 @@ def summarize(tree, parent, packet, candidates, *, allowed=None):
             and (allowed is None or c["config_sha256"] in allowed)
         ),
         "behavior_classes": len(classes),
+        "first_intervention_groups": (
+            len({c["intervention"]["group"] for c in classes})
+            if all("intervention" in c for c in classes)
+            else None
+        ),
         "expected_requests": len(scope),
         "observed_requests": len(rows),
         "changed_requests": len(affected),

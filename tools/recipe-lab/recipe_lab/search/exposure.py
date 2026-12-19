@@ -682,6 +682,7 @@ def annotate(
     scope=None,
     parent_scope=None,
     frozen=False,
+    interventions=None,
 ):
     """Refine projection targets in space and count changed routes for each class.
 
@@ -886,6 +887,8 @@ def annotate(
                 delivery=None,
             )
             summary.pop("by_task", None)
+        if interventions is not None and not summary.get("partial"):
+            interventions.record(summary["route_digest"], rows, changed_rows, child)
         entries.append(summary)
     result = {
         "schema": SCHEMA,
