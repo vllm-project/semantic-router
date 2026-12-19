@@ -3,8 +3,7 @@
 import itertools
 
 import pytest
-
-from recipe_lab.search import objectives, ranking
+from recipe_lab.search import objectives, ranking, search_tree
 from tests.test_baseline_objectives import episode
 
 
@@ -92,3 +91,67 @@ def test_time_tolerance_compares_with_fastest_in_quality_tier_without_chained_ti
                 "resolved", "penalized_seconds", "strong_requests", tolerance=tolerance
             )
             assert ranking.choose(items, order) == contenders[expected]
+
+
+def test_no_credit_for_earlier_failure_and_no_raw_time_leak_into_mde():
+    goal = objectives.objective(
+        "delivery",
+        {
+            "delivery": {
+                "guards": [{"metric": "resolved"}],
+                "improve_all": [
+                    {"metric": "seconds"},
+                    {"metric": "penalized_seconds", "failure_seconds": 100},
+                ],
+            }
+        },
+    )
+    order = policy("resolved", "penalized_seconds")
+    first = [episode(20), episode(95, False, task="failed")]
+    other = [episode(25), episode(90, False, task="failed")]
+
+    def result(seconds, stopped, mde=None):
+        child = [episode(seconds), episode(stopped, False, task="failed")]
+        feedback = {
+            "base": objectives.assess(goal, first, child, "strong"),
+            "control": objectives.assess(goal, other, child, "strong"),
+        }
+        return objectives.development_result(
+            feedback, staged=True, local=None, policy=order, mde_seconds=mde
+        )
+
+    assert result(20, 1)[0::2] == ("revise", 0.0)
+    assert result(19, 1, 2)[0::2] == ("revise", None)
+    status, _, credit = result(15, 1)
+    assert status == "advance"
+    assert credit == result(15, 95)[2] == pytest.approx(5 / 120)
+    assert search_tree._reward({"objective_reward": credit}, {}) == credit
+
+
+def test_credit_follows_the_frozen_primary_gain_and_local_progress_stays_unranked():
+    def improvement(name, reference, gain):
+        return {"metric": name, "passed": True, "gain": gain, "reference": reference}
+
+    actual = {
+        "base": {
+            "status": "met",
+            "guards": [improvement("resolved", 4, 0)],
+            "improve_all": [
+                improvement("penalized_seconds", 100, 10),
+                improvement("strong_requests", 10, 5),
+            ],
+        }
+    }
+    for order, expected in [
+        (policy("resolved", "penalized_seconds", "strong_requests"), 0.1),
+        (policy("strong_requests", "resolved", "penalized_seconds"), 0.5),
+    ]:
+        assert (
+            objectives.development_result(
+                actual, staged=False, local=None, policy=order
+            )[2]
+            == expected
+        )
+        assert objectives.development_result(
+            {"base": {"status": "not_met"}}, staged=True, local=actual, policy=order
+        )[0::2] == ("advance", 0.0)

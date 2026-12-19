@@ -1502,6 +1502,17 @@ and raw `seconds` are available directly from the cohort. Pair-dependent
 `lost_passes` and `joint_success_seconds` cannot rank policies. Studies
 without either new option retain the previous scoring and ranking rules.
 
+In ranked studies the first priority that distinguishes a policy from
+the tightest declared reference for that metric supplies the search reward.
+A resolved-count improvement earns one unit. A resource improvement earns
+the smallest fractional saving across its references. A tolerated regression
+earns zero. A tie moves to the next priority. A time gain below the card's
+minimum detectable effect is unscored. Metrics outside the priorities still
+enforce the declared acceptance rules. In particular, requiring real elapsed
+time to improve alongside penalized time keeps a delivery constraint without
+rewarding shorter failed attempts. Local-only advancement still earns zero.
+Use the same priorities for the entire study. To change them, enroll a new study.
+
 A staged trial can still advance locally by improving on the current
 parent without meeting fixed improvement margins. This earns zero credit
 and cannot qualify the policy for freezing. Stage and freeze receipts

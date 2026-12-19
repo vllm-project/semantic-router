@@ -321,12 +321,41 @@ def reward(feedback):
     return min(gains, default=0.0)
 
 
-def development_result(feedback, *, staged, local, mde_seconds=None):
+def _ranked_credit(feedback, policy, mde_seconds):
+    """Give credit for the first improvement against the tightest reference."""
+    for metric in policy["priorities"]:
+        matched = [
+            rule
+            for comparison in feedback.values()
+            for rule in rules(comparison)
+            if rule["metric"] == metric and rule["gain"] is not None
+        ]
+        if not matched:
+            continue
+        gain = min(rule["gain"] for rule in matched)
+        if gain < 0:
+            return 0.0
+        if gain == 0:
+            continue
+        if metric == QUALITY:
+            return 1.0
+        if metric in ("seconds", PENALIZED_TIME) and mde_seconds and gain < mde_seconds:
+            return None
+        return min(rule["gain"] / rule["reference"] for rule in matched)
+    return 0.0
+
+
+def development_result(feedback, *, staged, local, mde_seconds=None, policy=None):
     """Keep exploration separate from qualification for the frozen best."""
     status = acceptance(feedback)
     if status == "insufficient_evidence":
         return "defer", "incomplete declared baseline evidence", None
     if status == "met":
+        if policy:
+            credit = _ranked_credit(feedback, policy, mde_seconds)
+            if credit is None:
+                return "revise", "paired difference within MDE", None
+            return "advance", "declared baseline objectives met", credit
         gains = [
             rule
             for comparison in feedback.values()
@@ -335,7 +364,8 @@ def development_result(feedback, *, staged, local, mde_seconds=None):
             if rule["passed"]
         ]
         if mde_seconds and all(
-            rule["metric"] in ("seconds", JOINT_TIME) and rule["gain"] < mde_seconds
+            rule["metric"] in ("seconds", JOINT_TIME, PENALIZED_TIME)
+            and rule["gain"] < mde_seconds
             for rule in gains
         ):
             return "revise", "paired difference within MDE", None

@@ -92,12 +92,35 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         path, card_bytes = pinned_path(folder, ref)
         outcome = decision_summary.summarize(ledger, path)
         parent_sha = parent["config_sha256"]
-        if adaptive:
+        if adaptive or "ranking" in enrollment:
             registered = parse(
                 (
                     stage_folder / (component(outcome["study"]) + ".closed.json")
                 ).read_bytes()
             )
+        if "ranking" in enrollment:
+            attempts = [
+                attempt
+                for item in outcome["by_task"].values()
+                for attempt in item["attempts"]
+                if attempt["role"] == "candidate"
+            ]
+            expected = (
+                objectives.rank(
+                    attempts, outcome["baseline_feedback"], enrollment["ranking"]
+                )
+                if outcome["decision"] == "advance"
+                and outcome["baseline_acceptance"] == "met"
+                else None
+            )
+            check(
+                outcome["ranking"] == enrollment["ranking"]
+                and outcome["card_sha256"] == registered["card_sha256"]
+                and registered["candidate_sha256"] == outcome["candidate_sha256"]
+                and registered.get("rank") == expected,
+                "closed ranking differs from replayed development evidence",
+            )
+        if adaptive:
             stage = stage_history[registered["stage_sha256"]]
             parent_sha = stage["parent"]["config_sha256"]
             check(

@@ -18,6 +18,7 @@ import yaml
 from recipe_lab.actions import native_action, projection_action, rule_branch_action
 from recipe_lab.core.loop_evidence import check, digest, is_number, target
 from recipe_lab.planning.planning_space import window_targets
+from recipe_lab.search import objectives
 from recipe_lab.search.parameter_space import window_class
 
 
@@ -507,7 +508,20 @@ def _decision(base, candidate, comparison):
         for stats in by_task.values()
     )
     disposition = comparison.get("disposition")
-    if disposition == "advance-to-holdout":
+    scored = {}
+    if comparison.get("ranking") and disposition in (None, "advance-to-holdout"):
+        decision, _, credit = objectives.development_result(
+            comparison["baseline_feedback"],
+            staged="local_feedback" in comparison,
+            local=comparison.get("local_feedback"),
+            policy=comparison["ranking"],
+        )
+        if disposition and (
+            decision != "advance" or comparison["baseline_acceptance"] != "met"
+        ):
+            return None, "advance disposition contradicts declared objectives", {}
+        scored["objective_reward"] = credit
+    elif disposition == "advance-to-holdout":
         missing_time = any(
             not stats["paired"] and all(a["strict"] for a in stats["attempts"])
             for stats in by_task.values()
@@ -539,7 +553,8 @@ def _decision(base, candidate, comparison):
             "by_task": by_task,
             "guard_task": guard,
             "target_task": target,
-            "guard_regressed": bool(losses),
+            "guard_regressed": bool(losses) and not scored,
+            **scored,
         },
     )
 
@@ -727,7 +742,9 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
         study["reward"] = (
             -1.0 if decision == "drop" else 0.0 if decision == "revise" else None
         )
-        if decision == "advance":
+        if "objective_reward" in detail:
+            study["reward"] = detail["objective_reward"]
+        elif decision == "advance":
             study["reward"] = {"not_met": 0.0, "insufficient_evidence": None}.get(
                 row.get("baseline_acceptance"), _advance_reward(detail, base)
             )

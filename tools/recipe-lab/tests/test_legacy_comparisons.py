@@ -272,6 +272,34 @@ class LegacyComparisonTest(unittest.TestCase):
         self.assertTrue(all(item["decision"] == "revise" for item in studies))
         self.assertEqual([item["reward"] for item in studies], [0.0, 0.0])
 
+    def test_ranked_ledger_pair_uses_declared_reward_instead_of_joint_time(self):
+        base = self.measurement("base", self.write("base.yaml", doc()), 10)
+        child = self.measurement("window", self.write("window.yaml", doc(upper=8)), 8)
+        row = self.comparison(base, child)
+        row.update(
+            ranking={"priorities": ["resolved", "penalized_seconds"]},
+            search_study="ranked",
+            baseline_acceptance="met",
+            baseline_feedback={
+                "base": {
+                    "status": "met",
+                    "guards": [],
+                    "improve_all": [
+                        {
+                            "metric": "penalized_seconds",
+                            "reference": 15,
+                            "gain": 2,
+                            "passed": True,
+                        }
+                    ],
+                }
+            },
+        )
+        self.ledger.append(row)
+        studies, _ = legacy_comparisons.normalize(self.ledger, base["record_id"])
+        self.assertEqual(studies[0]["decision"], "advance")
+        self.assertAlmostEqual(studies[0]["reward"], 2 / 15)
+
     def test_compatibility_history_preserves_executed_receipt_and_counts_once(self):
         before, after = doc(), doc(upper=8)
         base = self.measurement("base", self.write("base.yaml", before), 10)

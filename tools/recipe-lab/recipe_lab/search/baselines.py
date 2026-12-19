@@ -391,6 +391,8 @@ def development_context(
         candidate_sha256,
     )
     result = {"baseline_feedback": feedback}
+    if "ranking" in enrollment:
+        result["ranking"] = enrollment["ranking"]
     if (
         enrollment.get("cohort_evaluation")
         or enrollment.get("stage_selection") == "declared_baselines"
@@ -536,6 +538,7 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
         )
     return {
         "search_study": enrollment["study"],
+        **({"ranking": enrollment["ranking"]} if "ranking" in enrollment else {}),
         **(
             {
                 "parent_evaluation": enrollment["parent_evaluation"],

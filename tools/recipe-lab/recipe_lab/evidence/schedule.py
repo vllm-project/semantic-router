@@ -954,6 +954,7 @@ def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None
             staged=cohort["staged"],
             local=feedback.get("local_feedback"),
             mde_seconds=card.get("mde_seconds"),
+            policy=feedback.get("ranking"),
         )
         return {
             **result,

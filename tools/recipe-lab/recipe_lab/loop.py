@@ -357,6 +357,11 @@ def compare(ledger, args):
             "study lacks frozen baseline objectives",
         )
         candidate_attempts = baselines.measurement_attempts(candidate)
+        if "ranking" in enrollment:
+            check(
+                candidate["cases"].keys() == enrollment["development_controls"].keys(),
+                "ranked comparison needs the complete development cohort",
+            )
         check(
             all(
                 enrollment["development_controls"].get(a["task"])

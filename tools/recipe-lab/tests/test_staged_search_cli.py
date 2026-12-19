@@ -590,6 +590,13 @@ def test_ranked_stage_uses_the_enrolled_priorities_through_promotion_and_freeze(
     promoted, card, child, _ = paired_stage(root, trial, first, evidence, "stage-one")
     # Valid attempts use the recorded agent duration, not the driver's wall clock.
     assert promoted["best"]["rank"] == [-20, 2]
+    result = cli("decision-summary", "--card", card)
+    assert result["ranking"] == first["ranking"]
+    baseline = sum(
+        c["seconds"] for c in trial.ledger.measure(trial.base)["cases"].values()
+    )
+    assert result["objective_reward"] == pytest.approx(1 - 20 / baseline)
+    assert search_tree._reward(result, {}) == result["objective_reward"]
     frozen = freeze(
         root, cli, enrolled, protocol, common, evaluation.pin(child)["sha256"], [card]
     )
