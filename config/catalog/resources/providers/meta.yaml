@@ -37,6 +37,19 @@ models:
     status: claimed
     verified_at: 2026-11-27
     source: https://dev.meta.ai/docs/muse-wonder
+- catalog: meta/muse-ember-1.1
+  relationship: first_party
+  id: muse-ember-1.1
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  restrictions:
+    service_mode: standard
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-13
+    source: https://dev.meta.ai/docs/muse-ember
 - catalog: meta/muse-ember-1.0
   relationship: first_party
   id: muse-ember-1.0

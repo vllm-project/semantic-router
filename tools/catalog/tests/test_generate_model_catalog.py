@@ -636,17 +636,53 @@ class ModelCatalogCompilerTests(unittest.TestCase):
 
     def test_meta_muse_evidence_matches_the_api_variants(self) -> None:
         _, resources, _ = catalog.load_and_validate()
+        meta_provider = next(p for p in resources["providers"] if p["id"] == "meta")
+        ember_1_1 = next(
+            binding
+            for binding in meta_provider["models"]
+            if binding.get("catalog") == "meta/muse-ember-1.1"
+        )
+        self.assertEqual(ember_1_1["id"], "muse-ember-1.1")
+        self.assertEqual(ember_1_1["relationship"], "first_party")
+        self.assertEqual(
+            ember_1_1["protocols"],
+            ["openai/chat-completions@1", "openai/responses@1"],
+        )
+        self.assertEqual(ember_1_1["restrictions"], {"service_mode": "standard"})
+
         cases = [
             (
                 "meta/muse-wonder-1.0",
                 "muse-wonder",
                 "max",
                 {
-                    "scicode-bench/scicode@1.0.0": ("score", 0.603009259259259),
-                    "cais/humanitys-last-exam@1.0.0": ("accuracy", 0.500926784059314),
-                    "artificial-analysis/gdp-pdf@1.0.0": ("all_pass", 0.306),
-                    "artificial-analysis/critpt@1.0.0": ("score", 0.282857142857143),
-                    "artificial-analysis/lcr@1.1.0": ("score", 0.806666666666667),
+                    "scicode-bench/scicode@1.0.0": {"score": 0.603009259259259},
+                    "cais/humanitys-last-exam@1.0.0": {"accuracy": 0.500926784059314},
+                    "artificial-analysis/gdp-pdf@1.0.0": {"all_pass": 0.306},
+                    "artificial-analysis/critpt@1.0.0": {"score": 0.282857142857143},
+                    "artificial-analysis/lcr@1.1.0": {"score": 0.806666666666667},
+                },
+            ),
+            (
+                "meta/muse-ember-1.1",
+                "muse-ember-1-1-max",
+                "max",
+                {
+                    "artificial-analysis/gdp-pdf@1.0.0": {"all_pass": 0.274},
+                    "harbor/terminal-bench@4.1.0": {
+                        "resolved": 0.54040404040404,
+                    },
+                    "artificial-analysis/briefcase@1.1.0": {
+                        "elo": 1567.98,
+                        "elo_lower": 1557.22,
+                        "elo_upper": 1578.76,
+                    },
+                    "artificial-analysis/omniscience@1.1.0": {
+                        "accuracy": 0.24966666666666668,
+                        "net_score": 6.833333333333333,
+                        "hallucination_rate": 0.2416703687250111,
+                    },
+                    "cais/hle-diamond@1.0.0": {"accuracy": 0.29},
                 },
             ),
             (
@@ -654,14 +690,21 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 "muse-ember-xhigh",
                 "xhigh",
                 {
-                    "artificial-analysis/gdp-pdf@1.0.0": ("all_pass", 0.224),
-                    "harbor/terminal-bench@4.0.0": ("resolved", 0.353535353535354),
-                    "artificial-analysis/briefcase@1.1.0": ("elo", 1524.47),
-                    "artificial-analysis/omniscience@1.1.0": (
-                        "accuracy",
-                        0.21366666666666667,
-                    ),
-                    "cais/hle-diamond@1.0.0": ("accuracy", 0.236),
+                    "artificial-analysis/gdp-pdf@1.0.0": {"all_pass": 0.224},
+                    "harbor/terminal-bench@4.0.0": {
+                        "resolved": 0.353535353535354,
+                    },
+                    "artificial-analysis/briefcase@1.1.0": {
+                        "elo": 1524.47,
+                        "elo_lower": 1514.44,
+                        "elo_upper": 1535.13,
+                    },
+                    "artificial-analysis/omniscience@1.1.0": {
+                        "accuracy": 0.21366666666666667,
+                        "net_score": 7.733333333333333,
+                        "hallucination_rate": 0.17337855023314963,
+                    },
+                    "cais/hle-diamond@1.0.0": {"accuracy": 0.236},
                 },
             ),
         ]
@@ -677,8 +720,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 for record in records:
                     self.assertEqual(record["reasoning_effort"], effort)
                     self.assertEqual(record["evidence"]["provenance"], "third_party")
-                    metric, score = expected[record["benchmark"]]
-                    self.assertEqual(record["metrics"][metric], score)
+                    self.assertEqual(record["metrics"], expected[record["benchmark"]])
 
     def test_reflection_holds_a_reviewed_one_representative_exception(self) -> None:
         manifest, resources, _ = catalog.load_and_validate()
