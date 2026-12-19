@@ -442,7 +442,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	observations := ctx.projectionObservations
 	ctx.projectionObservations = nil
 	if err == nil || isDispatchBudgetError(err) || prepared != nil {
-		captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
+		r.captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
 	}
 	if err != nil {
 		if isDispatchBudgetError(err) || errors.Is(err, selection.ErrNoEligibleCandidates) && admission.ExcludedCandidates > 0 {
