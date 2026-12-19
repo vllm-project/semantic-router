@@ -224,6 +224,8 @@ domains:
     paths:
       - website/docs/installation/protocol-compatibility.md
       - website/docs/installation/storage-overview.md
+      - website/docs/installation/litellm-gateway.md
+      - website/static/files/litellm-gateway/router.yaml
       - website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/installation/storage-overview.md
       - website/docs/api/headers.md
       - website/docs/system-one/**
