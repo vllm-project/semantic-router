@@ -151,6 +151,25 @@ to holdout even if the search spends its last trial on a worse candidate.
 Read `best.config_sha256` and `selection_status` from the stage status when
 freezing. `best.origin` identifies the initial policy or a measured trial.
 The allocator's latest `selected` identifies a proposal for a trial.
+
+To evaluate tasks concurrently, set `"max_concurrency": 4` on a new v3
+study and measure the baselines under the same conditions. See
+[parallel development assignments](REFERENCE.md#parallel-development-assignments).
+An adapter can drive one card with
+`recipe_lab.evidence.batch.run_batch(plan, prepare=prepare, execute=execute, submit=submit)`.
+
+- Pass the first `schedule --card` response as `plan`. Keep one coordinator
+  per card. Leave candidate selection and retry decisions to the scheduler.
+- In the `prepare(config_sha256, width)` context manager, verify the policy
+  and cold start the participating services once. Keep them alive until all
+  workers finish. Record the batch identity, cache policy and width.
+- In `execute(resource, slot)`, isolate the session, work directory and
+  transport logs by assignment. Use request-level usage for each task and
+  keep shared provider counters at batch scope.
+- In `submit(slot, result)`, import the evidence, submit the attempt and
+  return the new schedule. On a worker error, recover saved receipts and
+  reconcile launch IDs before resuming.
+
 The final holdout evaluates the frozen
 best policy against every declared baseline. A rerun of identical policy
 bytes reports its measured differences and `same_policy`. See the
