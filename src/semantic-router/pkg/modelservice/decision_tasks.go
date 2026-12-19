@@ -155,6 +155,7 @@ func CapabilityForTask(definition TaskDefinition, card ModelCard) TaskCapability
 // family's trained question) share its one answer.
 func ExecuteTaskPlans(ctx context.Context, decider Decider, deployment string, input Request, plans []TaskPlan) (Response, map[string]TaskResult, error) {
 	started := time.Now()
+	input = attachDecisionMedia(ctx, deployment, input)
 	input.Questions = nil
 	planned := make(map[string]bool, len(plans))
 	asked := make(map[string]Question)

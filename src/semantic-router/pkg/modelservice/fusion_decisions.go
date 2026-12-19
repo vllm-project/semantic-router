@@ -1,8 +1,10 @@
 package modelservice
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,12 +96,17 @@ func stateText(request Request) string {
 			field(request.Parts[name])
 		}
 	}
-	for _, media := range [][]string{request.Images, request.Videos} {
-		key.WriteByte('m')
-		key.WriteString(strconv.Itoa(len(media)))
-		for _, item := range media {
-			field(item)
+	if len(request.Images)+len(request.Videos) > 0 {
+		digest := sha256.New()
+		for _, items := range [][]string{request.Images, request.Videos} {
+			fmt.Fprintf(digest, "%d:", len(items))
+			for _, item := range items {
+				fmt.Fprintf(digest, "%d:", len(item))
+				_, _ = io.WriteString(digest, item)
+			}
 		}
+		key.WriteByte('m')
+		key.Write(digest.Sum(nil))
 	}
 	return key.String()
 }
@@ -182,7 +189,7 @@ func fuseDecisions(limit int, calls []*bundleCall) []*bundleTask {
 		var target *bundleTask
 		if entry.group != "" {
 			for _, task := range open[key] {
-				if task.decision.fits(entry.call, entry.text, states) {
+				if task.decision.fits(entry.call, entry.text, states) && mediaFusionFits(entry.call.client, task, entry.call, entry.text) {
 					target = task
 					break
 				}
