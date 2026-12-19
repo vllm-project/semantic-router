@@ -155,7 +155,7 @@ providers:
 | `retry_after_max` | 无 | 按响应要求的 `Retry-After` 秒数等待，但不超过这个上限。 |
 | `retry_budget_percent`、`retry_budget_min_concurrency` | 同时最多三次重试 | 改为把并发重试限制在进行中请求的一定比例（设置任一项后为 20% 和 3）。 |
 | `consecutive_5xx` | 无 | 让副本退出轮转的连续失败次数。需要两个或更多副本。 |
-| `base_ejection_time`、`max_ejection_percent` | `30s`、`50` | 被剔除的副本退出多久（连续剔除时每次更长），以及同时可退出的比例。 |
+| `base_ejection_time`、`max_ejection_percent` | `30s`、`50` | 被剔除的副本退出多久（连续剔除时每次更长），以及同时可退出的比例。当池子太小，使该比例连一个副本都容不下时（例如两个副本、10%），standalone 模式仍会剔除第一个副本。Envoy 模板未设置 `always_eject_one_host`，Envoy 1.35 中该选项默认为 false，因此 Envoy 部署仍按严格上限执行，在这种小池子上可能永远不会剔除。 |
 | `health_check_path`、`health_check_interval`、`health_check_timeout` | 无、`10s`、`2s` | 主动 `GET` 检查；只有 `200` 算通过。 |
 
 无论哪个网关承载流量，重试和失败的行为都相同：

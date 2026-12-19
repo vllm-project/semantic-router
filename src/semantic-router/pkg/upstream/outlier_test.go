@@ -265,3 +265,28 @@ func TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap(t *testing.T) {
 		t.Fatalf("the cap must keep the second endpoint in rotation; rotation = %s", inRotation(c))
 	}
 }
+
+// The success-rate path shares ejectLocked's first-ejection carve-out: a
+// two-endpoint pool below the percentage cap still ejects its statistical
+// outlier instead of leaving both endpoints in rotation.
+func TestOutlierSuccessRateEjectsTheFirstEndpointBelowThePercentageCap(t *testing.T) {
+	clock := newManualClock()
+	spec := ClusterSpec{
+		Name: "outlier-success-rate-first", Endpoints: endpointSpecs("a", "b"), LBPolicy: LBRoundRobin,
+		Outlier: &OutlierSpec{
+			Consecutive5xx: 1000, MaxEjectionPercent: 10,
+			SuccessRateMinimumHosts: 2, SuccessRateRequestVolume: 10, SuccessRateStdevFactor: 0.5,
+		},
+	}
+	c := detachedCluster(t, spec, clock)
+	// a is healthy and b fails half its requests: mean 75, stdev 25, threshold
+	// 62.5, so b is the statistical outlier. Ejecting it is 1/2 = 50% > 10%,
+	// but the first ejection is always allowed.
+	observeN(c, "a", 200, 20)
+	observeN(c, "b", 200, 10)
+	observeN(c, "b", 500, 10)
+	clock.Advance(10 * time.Second)
+	if inRotation(c) != "a" {
+		t.Fatalf("the first success-rate ejection must be allowed below the cap; rotation = %s", inRotation(c))
+	}
+}
