@@ -28,6 +28,9 @@ def _backend() -> Any:
     return lib
 
 
+MAX_SEQUENCES = 4
+
+
 class LlamaCppModel(EngineModel):
     def __init__(self, spec: ModelSpec, device: DeviceInfo, options: EngineOptions):
         self.device_info = device
@@ -48,7 +51,9 @@ class LlamaCppModel(EngineModel):
                 raise ValueError("GGUF hidden size differs from the readout")
             self.parameters = int(lib.llama_model_n_params(model))
             config = lib.llama_context_default_params()
-            config.n_ctx = config.n_batch = config.n_ubatch = self.limit
+            config.n_seq_max = MAX_SEQUENCES
+            config.n_ctx = self.limit * config.n_seq_max
+            config.n_batch = config.n_ubatch = self.limit
             config.attention_type = lib.LLAMA_ATTENTION_TYPE_NON_CAUSAL
             config.pooling_type = lib.LLAMA_POOLING_TYPE_LAST
             config.embeddings = True
@@ -60,6 +65,8 @@ class LlamaCppModel(EngineModel):
             cleanup.callback(lib.llama_free, self.ctx)
             if lib.llama_get_causal_attn(self.ctx):
                 raise ValueError("the llama.cpp engine needs noncausal attention")
+            self.batch = lib.llama_batch_init(self.limit, 0, 1)
+            cleanup.callback(lib.llama_batch_free, self.batch)
             self.cleanup = cleanup.pop_all()
 
     def forward(self, batch: ForwardBatch) -> ForwardOutput:
@@ -84,19 +91,36 @@ class LlamaCppModel(EngineModel):
             raise ValueError("the llama.cpp engine needs left padding")
         out = torch.empty((len(batch.lengths), self.width), dtype=torch.float32)
         lib = self.lib
-        for i, length in enumerate(batch.lengths):
-            ids = batch.input_ids[i, -length:].tolist()
-            tokens = (lib.llama_token * length)(*ids)
+        pos = 0
+        while pos < len(batch.lengths):
+            end = pos
+            inputs = self.batch
+            inputs.n_tokens = 0
+            while end < min(pos + MAX_SEQUENCES, len(batch.lengths)):
+                length = batch.lengths[end]
+                if inputs.n_tokens + length > self.limit:
+                    break
+                for j, token in enumerate(batch.input_ids[end, -length:].tolist()):
+                    idx = inputs.n_tokens
+                    inputs.token[idx] = token
+                    inputs.pos[idx] = j
+                    inputs.n_seq_id[idx] = 1
+                    inputs.seq_id[idx][0] = end - pos
+                    inputs.logits[idx] = 1
+                    inputs.n_tokens += 1
+                end += 1
             memory = lib.llama_get_memory(self.ctx)
             if memory:
                 lib.llama_memory_clear(memory, True)
-            status = lib.llama_decode(self.ctx, lib.llama_batch_get_one(tokens, length))
+            status = lib.llama_decode(self.ctx, inputs)
             if status:
                 raise RuntimeError(f"llama.cpp decode failed with status {status}")
-            row = lib.llama_get_embeddings_seq(self.ctx, 0)
-            if not row:
-                raise RuntimeError("llama.cpp returned no last-token embedding")
-            out[i].numpy()[:] = np.ctypeslib.as_array(row, shape=(self.width,))
+            for i in range(pos, end):
+                row = lib.llama_get_embeddings_seq(self.ctx, i - pos)
+                if not row:
+                    raise RuntimeError("llama.cpp returned no last-token embedding")
+                out[i].numpy()[:] = np.ctypeslib.as_array(row, shape=(self.width,))
+            pos = end
         return ForwardOutput(gathered=out[:, None, :], query=out)
 
     def parameter_count(self) -> int:
