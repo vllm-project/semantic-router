@@ -50,7 +50,7 @@ class LlamaCppModel(EngineModel):
             config = lib.llama_context_default_params()
             config.n_ctx = config.n_batch = config.n_ubatch = self.limit
             config.attention_type = lib.LLAMA_ATTENTION_TYPE_NON_CAUSAL
-            config.pooling_type = lib.LLAMA_POOLING_TYPE_NONE
+            config.pooling_type = lib.LLAMA_POOLING_TYPE_LAST
             config.embeddings = True
             if options.threads:
                 config.n_threads = config.n_threads_batch = options.threads
@@ -93,7 +93,7 @@ class LlamaCppModel(EngineModel):
             status = lib.llama_decode(self.ctx, lib.llama_batch_get_one(tokens, length))
             if status:
                 raise RuntimeError(f"llama.cpp decode failed with status {status}")
-            row = lib.llama_get_embeddings_ith(self.ctx, -1)
+            row = lib.llama_get_embeddings_seq(self.ctx, 0)
             if not row:
                 raise RuntimeError("llama.cpp returned no last-token embedding")
             out[i].numpy()[:] = np.ctypeslib.as_array(row, shape=(self.width,))
