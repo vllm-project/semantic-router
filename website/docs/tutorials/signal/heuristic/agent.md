@@ -80,7 +80,7 @@ decides the role.
 | --- | --- | --- | --- | --- |
 | Claude Code | `x-claude-code-session-id` and no agent id | `x-claude-code-agent-id` | `x-claude-code-agent-type`: a built-in agent's name, such as `Explore`, `Plan` or `general-purpose`, or `custom` for every custom agent, `teammate` for an agent team member and `fork` for a fork | `x-claude-code-request-class`: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`, on every request |
 | Codex CLI | `thread-id` equal to `session-id` | `thread-id` not equal to `session-id` | `x-openai-subagent`: `collab_spawn` for a `spawn_agent` child, whatever its role, and `review` for a review child | none sent: its title thread (turn metadata `thread_title`) is `auxiliary`, a call without tools whose last user message opens with its checkpoint prompt, `You are performing a CONTEXT CHECKPOINT COMPACTION.`, is `compaction`, and every other call is `main` or `subagent` |
-| OpenCode | `x-session-id` and no `x-parent-session-id` | `x-parent-session-id`: the session that spawned the subagent, whose own session is in `x-session-id` | none | none sent: a call without tools that opens with OpenCode's built-in title instructions is `auxiliary`, one that opens with its summary instructions is `compaction`, and every other call is `main` or `subagent` |
+| OpenCode | its session and no parent session header | `x-opencode-parent-session-id`, else `x-parent-session-id`: the session that spawned the subagent, whose own session is in `x-opencode-session-id`, else `x-session-id` | none | none sent: a call without tools that opens with OpenCode's built-in title instructions is `auxiliary`, one that opens with its summary instructions is `compaction`, and every other call is `main` or `subagent` |
 | Antigravity | `Conversation ID: <id>` in its system prompt, and no caller | its system prompt's `invoked by a caller agent (name: "…", id: "<id>")`: the conversation that invoked the subagent, whose own conversation is its `Conversation ID` | none | none sent: a call whose last user message opens with its continuation-summary request, `You have been working on the task described above but have not yet completed it. Write a continuation summary`, is `compaction`, and every other call is `main` or `subagent` |
 
 Claude Code sends the type and the class only when
@@ -93,7 +93,12 @@ a subagent's own turns: a subagent's compaction or side request keeps its
 agent id, so its role, and carries its class but no type. These headers were
 checked with Claude Code 2.1.325 and Codex CLI 0.166.0.
 
-OpenCode is known by its User-Agent, `opencode/<version>`. A subagent runs in a
+OpenCode is known by its User-Agent, `opencode/<version>` or on 2.x
+`opencode/<channel>/<version>/<name>`. OpenCode 1.18.34 and later 1.x and 2.0.21 or later send
+`x-opencode-session-id` and `x-opencode-parent-session-id`. From 2.0.19,
+`x-session-id` carries the parent's id on a child's calls, so the Router reads
+the `x-opencode-` headers when they are sent. OpenCode 2.0.19 and 2.0.20 send
+none, so their subagents match as `role: main`. A subagent runs in a
 child session of its own, so the Router files its calls under the session that
 spawned it, with the child as the agent, unless the request pins a session in
 `x-vsr-session-id`; its subagents cannot start subagents of their own by
@@ -102,7 +107,8 @@ side requests are known by the instructions they open with: `You are a title
 generator.` for a session title and `You are an anchored context summarization
 assistant` (OpenCode 1.19: `You are a context summarization agent.`) for a
 summary of the session. A project that replaces those prompts
-sends calls that read as `main`. This was checked with OpenCode 1.18.10.
+sends calls that read as `main`. This was checked with OpenCode 1.18.10. The
+session headers were captured from OpenCode 1.18.10, 1.19.6 and 2.6.3.
 
 DeepSeek Harness is known by its User-Agent, `deepseek-harness/<version>`. It
 names no session, subagent or request class, so `request_classes` cannot go
