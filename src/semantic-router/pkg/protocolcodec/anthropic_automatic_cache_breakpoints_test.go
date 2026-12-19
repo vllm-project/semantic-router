@@ -69,8 +69,10 @@ func wireBreakpoints(t *testing.T, body []byte) []string {
 		System   []block `json:"system"`
 		Tools    []block `json:"tools"`
 		Messages []struct {
-			Role    string  `json:"role"`
-			Content []block `json:"content"`
+			Role string `json:"role"`
+			// A client's own request passes as it was sent, where a message's
+			// content may be a string, which marks nothing.
+			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
@@ -101,7 +103,14 @@ func wireBreakpoints(t *testing.T, body []byte) []string {
 		}
 	}
 	for _, message := range wire.Messages {
-		for _, content := range message.Content {
+		var contents []block
+		if len(message.Content) == 0 || message.Content[0] != '[' {
+			continue
+		}
+		if err := json.Unmarshal(message.Content, &contents); err != nil {
+			t.Fatalf("decode %s content: %v", message.Role, err)
+		}
+		for _, content := range contents {
 			if content.CacheControl != nil {
 				marks = append(marks, marked(message.Role, content))
 			}
