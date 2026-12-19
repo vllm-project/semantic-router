@@ -85,3 +85,59 @@ def test_delivery_scope_and_unknown_tasks(tmp_path):
     packet.write_bytes(packet.read_bytes() + b" ")
     with pytest.raises(ValueError, match="packet or parent changed"):
         coverage.summarize(tree, parent, packet, {})
+
+
+def test_margins_join_replay_id_and_request_id_and_require_complete_history(tmp_path):
+    parent = {
+        "split": "dev",
+        "config_sha256": "a" * 64,
+        "cases": {"one": {"correct": True}, "two": {"correct": False}},
+    }
+    scope = {"a": "one", "b": "one", "c": "two"}
+    packet = tmp_path / "packet.json"
+    packet.write_text(
+        json.dumps(
+            {
+                "schema": SCHEMA,
+                "requests": [
+                    {"request_id": "r-" + key, "replay_id": key, "decision": "work"}
+                    for key in scope
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    pin = digest(packet.read_bytes())
+
+    def edit(family, *ids, n=0):
+        return {
+            "n": n,
+            "family": family,
+            "signature": ids,
+            "delivery": {"model_changes": len(ids), "same_model_policy_changes": 0},
+        }
+
+    tried = edit("trigger", "r-a", n=1)
+    overlap = edit("joint", "a", "b", "c")
+    fresh = edit("trigger", "r-b")
+    renamed = edit("trigger")
+    nodes = [tried, overlap, fresh, renamed]
+    coverage.annotate_margins(nodes, parent, packet, pin, scope)
+    assert overlap["exploration_coverage"] == {
+        "affected_tasks": 2,
+        "new_tasks": 1,
+        "new_failed_tasks": 1,
+        "new_requests": 2,
+        "overlap_requests": 1,
+    }
+    assert fresh["exploration_coverage"]["new_tasks"] == 0
+    assert fresh["exploration_coverage"]["new_requests"] == 1
+    assert "exploration_coverage" not in renamed
+
+    for history, keys in (
+        ({**tried, "partial": True}, scope),
+        (tried, {**scope, "missing": "two"}),
+    ):
+        other = edit("joint", "a", "c")
+        coverage.annotate_margins([history, other], parent, packet, pin, keys)
+        assert "exploration_coverage" not in other

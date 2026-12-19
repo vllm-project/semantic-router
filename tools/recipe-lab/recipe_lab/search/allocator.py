@@ -421,15 +421,31 @@ def _rank_candidates(scored, classes, *, explore):
         and _size(node)
     }
     groups = {}
+    fallback = set()
+    margins = {
+        node["class_id"]: node["exploration_coverage"]
+        for node in classes
+        if node.get("exploration_coverage")
+    }
     for item in scored:
         if explore and item["timing_evidence"] == "unpaired":
             groups.setdefault(item["score"], set()).add(_size(item))
+        if (
+            item["timing_evidence"] != "unpaired"
+            or item.get("behavior_class_id") not in margins
+        ):
+            fallback.add(item["score"])
 
     # Identical sizes from several rules must not skew the initial median.
     centers = {score: median_low(sizes) for score, sizes in groups.items()}
 
     for item in scored:
         sizes = groups.get(item["score"], ())
+        if sizes and item["score"] not in fallback:
+            item["exploration_tie"] = {
+                "marginal_coverage": margins[item["behavior_class_id"]]
+            }
+            continue
         if item["timing_evidence"] != "unpaired" or len(sizes) <= 1:
             continue
         if tried:
@@ -443,6 +459,7 @@ def _rank_candidates(scored, classes, *, explore):
     def rank(item):
         size = _size(item)
         tie = item.get("exploration_tie", {})
+        gain = tie.get("marginal_coverage", {})
         if not size or item["partial"]:
             distance = size = math.inf
         elif item["timing_evidence"] == "partial":
@@ -451,7 +468,16 @@ def _rank_candidates(scored, classes, *, explore):
             distance = -tie["nearest_studied_gap"]
         else:
             distance = abs(size - tie.get("median_changed_deliveries", size))
-        return -item["score"], distance, size, item["class_id"]
+        # Count each development task once before comparing request volumes.
+        return (
+            -item["score"],
+            -gain.get("new_tasks", 0),
+            -gain.get("new_failed_tasks", 0),
+            -gain.get("new_requests", 0),
+            distance,
+            size,
+            item["class_id"],
+        )
 
     scored.sort(key=rank)
 

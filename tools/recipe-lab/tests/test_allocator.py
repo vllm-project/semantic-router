@@ -89,6 +89,38 @@ def replay_tree(nodes):
 
 
 class DeliveryEvidenceTest(unittest.TestCase):
+    def test_marginal_task_coverage_breaks_only_unpaired_exploration_ties(self):
+        narrow, broad, failed = [
+            replay_node(name, n)
+            for name, n in (
+                ("many-calls", 50),
+                ("several-tasks", 4),
+                ("failed-task", 4),
+            )
+        ]
+        for item, tasks, failures in ((narrow, 1, 1), (broad, 3, 0), (failed, 3, 1)):
+            item["exploration_coverage"] = {
+                "new_tasks": tasks,
+                "new_failed_tasks": failures,
+                "new_requests": item["changed_requests"],
+                "overlap_requests": 0,
+            }
+        source = replay_tree([narrow, broad, failed])
+        ranked = allocator.select(source, state(), mode("EXPLORE"))["candidates"]
+        self.assertEqual(
+            [x["class_id"] for x in ranked],
+            ["failed-task", "several-tasks", "many-calls"],
+        )
+        self.assertEqual(
+            ranked[0]["exploration_tie"]["marginal_coverage"]["new_tasks"], 3
+        )
+        # A real paired delta still beats any amount of unmeasured exposure.
+        narrow["delivery"]["prefix_prior"].update(
+            paired_deliveries=50, net_prefix_seconds=1
+        )
+        result = allocator.select(source, state(), mode("EXPLORE"))
+        self.assertEqual(result["selected"]["class_id"], "many-calls")
+
     def test_observed_direction_controls_bias_without_reversing_coordinates(self):
         nodes = [
             replay_node("label", 7, direction="toward_strong"),

@@ -20,6 +20,7 @@ from recipe_lab.evidence import decision_summary
 from recipe_lab.planning.planning_space import build_space, native_edits
 from recipe_lab.search import (
     control_map,
+    coverage,
     exposure,
     interactions,
     legacy_comparisons,
@@ -963,7 +964,7 @@ def _study(summary, card):
         "guard_regressed": guard_regressed and "objective_reward" not in summary,
         **(
             {"measurement_cases": list(summary["task_controls_sha256"])}
-            if len(summary.get("task_controls_sha256", {})) > 2
+            if len(summary.get("task_controls_sha256", {})) > 2  # noqa: PLR2004
             else {}
         ),
         "mechanism": mechanism if mechanism in MECHANISMS else None,
@@ -1745,6 +1746,14 @@ def build(
             mismatches=exposure_summary["parent_mismatches"],
             rows=exposure_summary.get("rows") or 0,
         )
+        if (
+            scope == parent_scope
+            and exposure_summary["evaluated_requests"] == len(parent_scope)
+            and not exposure_summary.get("unknown_conditions")
+        ):
+            coverage.annotate_margins(
+                classes, parent, signal_evidence, packet_sha, parent_scope
+            )
 
     for family in families:
         nodes = sorted(

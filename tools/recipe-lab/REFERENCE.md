@@ -643,13 +643,18 @@ still use the edit coordinates.
 
 The candidate list also reports `timing_evidence` for the changed deliveries.
 A missing or partial pair does not establish net time saved. For equal PUCT
-scores during `EXPLORE`, unpaired edits with complete replay start near the
-median distinct number of changed deliveries (lower middle for an even
-count). Once studies have been scored, prefer the count farthest from its
-nearest studied count on the current packet. The candidate field
-`exploration_tie` records the median or distance used. Resolve remaining ties by
-smaller count, then class ID. This spreads trials across different sizes
-of intervention without changing the scores or assigning a task reward.
+scores during `EXPLORE`, compare unpaired edits on the complete, fixed
+development traffic of the same parent. Subtract the union of delivery
+changes from scored behaviors. Prefer more newly reached tasks, then more
+newly reached failed tasks, then more previously untouched requests.
+`exploration_tie.marginal_coverage` reports those counts and the overlap.
+An edit reaching five tasks can therefore outrank one that changes many
+calls on a single task. This ordering assigns no reward for extra traffic.
+
+When coverage cannot be compared, the existing size tie break applies.
+It starts near the lower median distinct size and then prefers the size
+farthest from its nearest studied size. Paired timing evidence and PUCT
+scores retain priority. Remaining ties favor smaller edits, then class ID.
 `EXPLOIT` retains the smaller-intervention tie break.
 
 Inspect `tree` → `evidence.exposure.parent_choice_profile` before tuning a

@@ -34,26 +34,63 @@ def _deliveries(node, rows, ids):
     return keys, partial
 
 
-def summarize(tree, parent, packet, candidates, *, allowed=None):
-    """Aggregate the existing replay signatures without rerunning the router."""
+def _requests(parent, packet, packet_sha, scope):
     check(parent["split"] == "dev", "coverage requires development evidence")
     raw, records = load_packet(packet, expected_config=parent["config_sha256"])
-    evidence = tree["evidence"]
     check(
         json.loads(raw).get("split", "dev") == "dev",
         "coverage requires development requests",
     )
-    check(
-        evidence["signal_evidence_sha256"] == digest(raw)
-        and tree["parent"]["record_id"] == parent["record_id"],
-        "coverage packet or parent changed",
-    )
-    scope = exposure.request_scope(parent)
+    check(digest(raw) == packet_sha, "coverage packet or parent changed")
     rows = {request_key(r): r for r in records if request_key(r) in scope}
     ids = {}
     for key, row in rows.items():
         name = row["request_id"]
         ids[name] = key if name not in ids else None
+    return rows, ids
+
+
+def annotate_margins(classes, parent, packet, packet_sha, scope):
+    """Count additional delivery and task coverage relative to scored behaviors."""
+    cases = parent["cases"]
+    if not scope or set(scope.values()) != cases.keys():
+        return
+    rows, ids = _requests(parent, packet, packet_sha, scope)
+    if rows.keys() != scope.keys():
+        return
+    seen = set()
+    pending = []
+    for node in classes:
+        if node.get("parent") or node.get("consumed") is False:
+            continue
+        keys, partial = _deliveries(node, rows, ids)
+        if node.get("n"):
+            if partial:
+                # Unknown past coverage cannot certify that an edit is new.
+                return
+            seen.update(keys)
+        elif keys and not partial:
+            pending.append((node, keys))
+
+    reached = {scope[key] for key in seen}
+    for node, keys in pending:
+        tasks = {scope[key] for key in keys}
+        new = tasks - reached
+        node["exploration_coverage"] = {
+            "affected_tasks": len(tasks),
+            "new_tasks": len(new),
+            "new_failed_tasks": sum(cases[t].get("correct") is False for t in new),
+            "new_requests": len(keys - seen),
+            "overlap_requests": len(keys & seen),
+        }
+
+
+def summarize(tree, parent, packet, candidates, *, allowed=None):
+    """Aggregate the existing replay signatures without rerunning the router."""
+    evidence = tree["evidence"]
+    check(tree["parent"]["record_id"] == parent["record_id"], "coverage parent changed")
+    scope = exposure.request_scope(parent)
+    rows, ids = _requests(parent, packet, evidence["signal_evidence_sha256"], scope)
 
     def counts(keys):
         return Counter(scope[k] for k in keys)
