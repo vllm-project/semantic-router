@@ -609,6 +609,12 @@
         "recipe": {
           "type": "string"
         },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/CanonicalEntrypointTarget"
+          },
+          "type": "array"
+        },
         "default": {
           "type": "boolean"
         },
@@ -641,6 +647,18 @@
             "when_client_unset",
             "never"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CanonicalEntrypointTarget": {
+      "properties": {
+        "recipe": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,

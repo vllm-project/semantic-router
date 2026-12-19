@@ -203,3 +203,270 @@ def test_single_changed_decision_can_be_canaried_when_others_exist():
 def test_sequential_looks_keep_soaking_while_inconclusive_and_never_fail_a_safe_change():
     res, m, _, _ = run(0.9, looks=4, hist=6000)
     assert res != VerdictResult.FAIL and m["canary_n"] > 60
+
+
+def test_pick_canary_decisions_does_not_shadow_total():
+    # Regression: single record on the only changed decision with total=2 must not be cut to []
+    recs = [{"decision": "a"}]
+    assert pick_canary_decisions(recs, ["a"], 0.05, total=2) == ["a"]
+
+
+def test_changed_decisions_detects_added_and_removed():
+    from recipe_lab.rsi.live.canary import changed_decisions
+
+    base = doc({})
+    added = doc({})
+    added["recipes"][0]["decisions"].append(
+        {"name": "e", "modelRefs": [{"model": "strong"}]}
+    )
+    assert changed_decisions(base, added) == {"e"}
+
+    removed = doc({})
+    removed["recipes"][0]["decisions"] = removed["recipes"][0]["decisions"][:-1]
+    assert changed_decisions(base, removed) == {"d"}
+
+
+def test_legacy_canary_does_not_pass_when_decision_added():
+    w = World(0.9)
+    w.apply(doc({}))
+    base = Version(
+        id="v0",
+        parent_id=None,
+        candidate_id=None,
+        verdict_ids=[],
+        config_digest="",
+        resolved_goal_digest="",
+        document=doc({}),
+    )
+    added = doc({})
+    added["recipes"][0]["decisions"].append(
+        {"name": "e", "modelRefs": [{"model": "cheap"}]}
+    )
+
+    class C:
+        document = added
+
+    res, _, _ = ScopedCanary(apply=w.apply, records=lambda: w.out).run(C, base, goal())
+    assert res == VerdictResult.INCONCLUSIVE
+
+
+class RecipeSplitWorld:
+    """Simulates a router serving weighted targets 'rsi' vs 'rsi~canary'."""
+
+    def __init__(self, canary_quality: float, base_quality: float = 0.9) -> None:
+        self.base_doc: dict | None = None
+        self.cand_doc: dict | None = None
+        self.pct: float = 0.0
+        self.n = 0
+        self.rng = random.Random(7)
+        self.canary_q = canary_quality
+        self.base_q = base_quality
+        self.out: list[dict] = []
+        self.apply_calls: list[tuple[str, float]] = []
+
+    def apply_full(self, d: dict) -> None:
+        self.base_doc = d
+        self.cand_doc = None
+        self.pct = 0.0
+        self.apply_calls.append(("full", 100.0))
+
+    def apply_canary(
+        self, d: dict, pct: float, *, base_document: dict | None = None
+    ) -> None:
+        if base_document is not None:
+            self.base_doc = base_document
+        self.cand_doc = d
+        self.pct = pct
+        self.apply_calls.append(("canary", pct))
+
+    def serve(self, k: int = 100) -> None:
+        for _ in range(k):
+            is_canary = self.cand_doc is not None and (
+                self.rng.random() * 100.0 < self.pct
+            )
+            recipe = "rsi~canary" if is_canary else "rsi"
+            q_rate = self.canary_q if is_canary else self.base_q
+            model = "cheap" if is_canary else "strong"
+            cost = 1.0 if is_canary else 4.0
+            ok = self.rng.random() < q_rate
+            self.n += 1
+            self.out.append(
+                {
+                    "id": f"rs{self.n}",
+                    "recipe": recipe,
+                    "decision": "default",
+                    "selected_model": model,
+                    "actual_cost": cost,
+                    "outcomes": [
+                        {
+                            "target": "model",
+                            "target_ref": model,
+                            "verdict": "good_fit" if ok else "underpowered",
+                        }
+                    ],
+                }
+            )
+
+
+def test_recipe_canary_topology_and_strategy():
+    base_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "strategy": "priority",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "strong"}]}],
+            }
+        ]
+    }
+    cand_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "strategy": "confidence",
+                "fallback": {"strategy": "sequential"},
+                "decisions": [
+                    {"name": "a", "modelRefs": [{"model": "cheap"}]},
+                    {"name": "b", "modelRefs": [{"model": "cheap"}]},
+                ],
+            }
+        ]
+    }
+    base = Version(
+        id="v0",
+        parent_id=None,
+        candidate_id=None,
+        verdict_ids=[],
+        config_digest="",
+        resolved_goal_digest="",
+        document=base_doc,
+    )
+
+    class Cand:
+        document = cand_doc
+
+    # Pass case: non-inferior quality & lower cost
+    w_pass = RecipeSplitWorld(canary_quality=0.92, base_quality=0.90)
+    w_pass.apply_full(base_doc)
+    w_pass.serve(40)
+    cn_pass = ScopedCanary(
+        apply=w_pass.apply_full,
+        apply_canary=w_pass.apply_canary,
+        restore=w_pass.apply_full,
+        records=lambda: w_pass.out,
+        tick=lambda: w_pass.serve(200),
+        min_n=30,
+        looks=1,
+        timeout_s=100,
+        poll_s=1,
+        sleep=lambda _s: None,
+    )
+    res, metrics, _ = cn_pass.run(Cand, base, goal())
+    assert res == VerdictResult.PASS
+    assert metrics["cost_gain"] > 0
+    assert w_pass.cand_doc is None and w_pass.apply_calls[-1] == ("full", 100.0)
+
+    # Fail case: canary hurts quality
+    w_fail = RecipeSplitWorld(canary_quality=0.45, base_quality=0.90)
+    w_fail.apply_full(base_doc)
+    cn_fail = ScopedCanary(
+        apply=w_fail.apply_full,
+        apply_canary=w_fail.apply_canary,
+        restore=w_fail.apply_full,
+        records=lambda: w_fail.out,
+        tick=lambda: w_fail.serve(200),
+        min_n=30,
+        looks=1,
+        timeout_s=100,
+        poll_s=1,
+        sleep=lambda _s: None,
+    )
+    res_f, metrics_f, _ = cn_fail.run(Cand, base, goal())
+    assert res_f == VerdictResult.FAIL
+    assert metrics_f["dq"] < -0.1
+    assert w_fail.cand_doc is None and w_fail.apply_calls[-1] == ("full", 100.0)
+
+    # Global top-level diff returns INCONCLUSIVE without applying canary
+    global_cand_doc = {
+        **cand_doc,
+        "global": {"router": {"learning": {"protection": {"scope": "session"}}}},
+    }
+
+    class GlobalCand:
+        document = global_cand_doc
+
+    w_glob = RecipeSplitWorld(canary_quality=0.92)
+    cn_glob = ScopedCanary(
+        apply=w_glob.apply_full,
+        apply_canary=w_glob.apply_canary,
+        restore=w_glob.apply_full,
+        records=lambda: w_glob.out,
+    )
+    res_g, _, detail_g = cn_glob.run(GlobalCand, base, goal())
+    assert res_g == VerdictResult.INCONCLUSIVE
+    assert "global" in detail_g.lower()
+    assert w_glob.apply_calls == []
+
+
+def test_recipe_canary_passes_explicit_base_document_on_subsequent_rounds():
+    v0_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m0"}]}],
+            }
+        ]
+    }
+    v1_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m1"}]}],
+            }
+        ]
+    }
+    v2_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m2"}]}],
+            }
+        ]
+    }
+    v1 = Version(
+        id="v1",
+        parent_id="v0",
+        candidate_id="c1",
+        verdict_ids=[],
+        config_digest="d1",
+        resolved_goal_digest="",
+        document=v1_doc,
+        traffic_mode="canary",
+        traffic_percent=10.0,
+    )
+
+    class CandV2:
+        document = v2_doc
+
+    w = RecipeSplitWorld(canary_quality=0.92, base_quality=0.90)
+    w.apply_full(v0_doc)  # simulates actuator._baseline frozen on v0
+    seen_bases: list[dict | None] = []
+
+    def apply_canary(d, pct, *, base_document=None):
+        seen_bases.append(base_document)
+        w.apply_canary(d, pct, base_document=base_document)
+
+    cn = ScopedCanary(
+        apply=w.apply_full,
+        apply_canary=apply_canary,
+        restore=w.apply_full,
+        records=lambda: w.out,
+        tick=lambda: w.serve(200),
+        min_n=30,
+        looks=1,
+        timeout_s=100,
+        poll_s=1,
+        sleep=lambda _s: None,
+    )
+    res, _, _ = cn.run(CandV2, v1, goal())
+    assert res == VerdictResult.PASS
+    assert seen_bases == [v1_doc]

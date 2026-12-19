@@ -129,7 +129,9 @@ class MemoryActuator:
         *,
         mode: str = "full",
         traffic_percent: float = 100.0,
+        base_document: dict | None = None,
     ) -> dict:
+        del base_document
         self._config = copy.deepcopy(document)
         rec = {
             "mode": mode,

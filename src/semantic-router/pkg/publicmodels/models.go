@@ -103,11 +103,12 @@ func (b *modelListBuilder) appendEntrypointAliases(cfg *config.RouterConfig) {
 		if cfg != nil && cfg.EntrypointsOnly && entrypoint.Source != config.EntrypointExplicit {
 			continue
 		}
+		primary := entrypoint.PrimaryRecipe()
 		description := "Entrypoint for the default routing recipe"
 		if cfg != nil {
-			description = cfg.EntrypointRecipeDescription(entrypoint.Recipe)
+			description = cfg.EntrypointRecipeDescription(primary)
 		}
-		metadata := selectableVirtualRoute(entrypoint.Recipe, cfg.IsDefaultRecipe(entrypoint.Recipe))
+		metadata := selectableVirtualRoute(primary, cfg.IsDefaultRecipe(primary))
 		metadata.API, metadata.Source = entrypoint.API, entrypoint.Source
 		if len(entrypoint.ModelNames) > 0 {
 			metadata.Delegates = cfg.DelegateRoles(config.ChatAPI, entrypoint.ModelNames[0])

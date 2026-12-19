@@ -3290,14 +3290,32 @@ class CandidateRequirements(BaseModel):
     context: Optional[Literal["known_limits"]] = None
 
 
+class EntrypointTarget(BaseModel):
+    """Weighted target recipe inside a chat entrypoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recipe: str = Field(min_length=1)
+    weight: int = Field(gt=0)
+
+    @field_validator("recipe")
+    @classmethod
+    def normalize_target_recipe(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("recipe must not be empty")
+        return normalized
+
+
 class Entrypoint(BaseModel):
-    """Request-facing virtual model names mapped to one routing recipe."""
+    """Request-facing virtual model names mapped to one routing recipe or weighted targets."""
 
     model_config = ConfigDict(extra="forbid")
 
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
-    recipe: str = Field(min_length=1)
+    recipe: Optional[str] = Field(default=None, min_length=1)
+    targets: Optional[List[EntrypointTarget]] = None
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)
@@ -3326,6 +3344,40 @@ class Entrypoint(BaseModel):
         if not normalized:
             raise ValueError(f"{info.field_name} must not be empty")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_recipe_or_targets(self) -> "Entrypoint":
+        if self.targets is not None and len(self.targets) == 0:
+            raise ValueError("targets must not be empty")
+        has_recipe = self.recipe is not None
+        has_targets = self.targets is not None
+        if has_recipe and has_targets:
+            raise ValueError("cannot set both recipe and targets")
+        if not has_recipe and not has_targets:
+            raise ValueError("recipe or targets must be set")
+        if has_targets:
+            if self.api == "systemone":
+                raise ValueError("only chat entrypoints support weighted targets")
+            seen: set[str] = set()
+            for target in self.targets or []:
+                if target.recipe in seen:
+                    raise ValueError(f"duplicate target recipe '{target.recipe}'")
+                seen.add(target.recipe)
+        return self
+
+    @property
+    def primary_recipe(self) -> Optional[str]:
+        if self.targets:
+            return self.targets[0].recipe
+        return self.recipe
+
+    @property
+    def target_recipes(self) -> List[str]:
+        if self.targets:
+            return [target.recipe for target in self.targets]
+        if self.recipe:
+            return [self.recipe]
+        return []
 
 
 class Recipe(BaseModel):
@@ -3403,8 +3455,9 @@ class UserConfig(BaseModel):
             return self.recipes[0]
         for entrypoint in self.entrypoints:
             if entrypoint.default:
+                primary = entrypoint.primary_recipe
                 for recipe in self.recipes:
-                    if recipe.name == entrypoint.recipe:
+                    if recipe.name == primary:
                         return recipe
         for recipe in self.recipes:
             if recipe.name == DEFAULT_RECIPE_NAME:

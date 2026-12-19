@@ -193,6 +193,30 @@ func TestConfigSummaryAndCachedReadsOfALargeConfig(t *testing.T) {
 		t.Fatalf("revalidation status %d", again.Code)
 	}
 
+	weightedSummary, err := summarizeConfig([]byte(`
+entrypoints:
+  - model_names: ["vllm-sr/auto"]
+    default: true
+    targets:
+      - recipe: rsi
+        weight: 85
+      - recipe: rsi~canary
+        weight: 15
+recipes:
+  - name: rsi
+    decisions: []
+  - name: rsi~canary
+    decisions: []
+`))
+	if err != nil {
+		t.Fatalf("summarizeConfig weighted: %v", err)
+	}
+	if len(weightedSummary.Recipes) != 2 ||
+		len(weightedSummary.Recipes[0].Entrypoints) != 1 || weightedSummary.Recipes[0].Entrypoints[0] != "vllm-sr/auto" ||
+		len(weightedSummary.Recipes[1].Entrypoints) != 1 || weightedSummary.Recipes[1].Entrypoints[0] != "vllm-sr/auto" {
+		t.Fatalf("unexpected weighted summary: %+v", weightedSummary.Recipes)
+	}
+
 	for _, read := range []struct {
 		name    string
 		handler http.HandlerFunc

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"hash/fnv"
 	"net/url"
 	"strings"
 
@@ -71,12 +72,19 @@ type RoutingRecipe struct {
 	Profile     RoutingProfile
 }
 
+// EntrypointTarget binds one weighted target recipe inside an EntrypointMapping.
+type EntrypointTarget struct {
+	Recipe RecipeName `yaml:"recipe"`
+	Weight int        `yaml:"weight"`
+}
+
 // EntrypointMapping binds request-facing virtual model names to a named
-// recipe. The virtual names never reach a backend; they only select which
-// routing profile evaluates the request.
+// recipe (or weighted target recipes). The virtual names never reach a backend;
+// they only select which routing profile evaluates the request.
 type EntrypointMapping struct {
 	ModelNames []string
 	Recipe     RecipeName
+	Targets    []EntrypointTarget `yaml:"targets,omitempty"`
 	API        InferenceAPI
 	Source     EntrypointSource
 	// ClientAuth, when set, requires a client key for every name of the
@@ -94,6 +102,84 @@ type EntrypointMapping struct {
 	// ReasoningEffortPolicy, when set, replaces the global one for requests to
 	// this entrypoint. RouterConfig.ReasoningEffortPolicyFor reads it.
 	ReasoningEffortPolicy string
+}
+
+// TargetRecipes returns every recipe reachable through this entrypoint.
+func (e EntrypointMapping) TargetRecipes() []RecipeName {
+	if len(e.Targets) > 0 {
+		recipes := make([]RecipeName, 0, len(e.Targets))
+		for _, target := range e.Targets {
+			if target.Recipe != "" {
+				recipes = append(recipes, target.Recipe)
+			}
+		}
+		return recipes
+	}
+	if e.Recipe != "" {
+		return []RecipeName{e.Recipe}
+	}
+	return nil
+}
+
+// PrimaryRecipe returns the first target recipe for weighted entrypoints, or
+// the single Recipe when unsplit.
+func (e EntrypointMapping) PrimaryRecipe() RecipeName {
+	if len(e.Targets) > 0 {
+		return e.Targets[0].Recipe
+	}
+	return e.Recipe
+}
+
+// SelectRecipe chooses a target recipe for a request. Sticky keys hash
+// deterministically via FNV-1a; stateless requests draw via draw (or fall back
+// to slot 0 when draw is nil).
+func (e EntrypointMapping) SelectRecipe(stickyKey string, draw func(total int) int) RecipeName {
+	if len(e.Targets) == 0 {
+		return e.Recipe
+	}
+	if len(e.Targets) == 1 {
+		return e.Targets[0].Recipe
+	}
+	totalWeight := 0
+	for _, target := range e.Targets {
+		if target.Weight > 0 {
+			totalWeight += target.Weight
+		}
+	}
+	if totalWeight <= 0 {
+		return e.PrimaryRecipe()
+	}
+	var slot uint64
+	if stickyKey != "" {
+		h := fnv.New64a()
+		canonicalModel := ""
+		if len(e.ModelNames) > 0 {
+			canonicalModel = e.ModelNames[0]
+		}
+		_, _ = h.Write([]byte(canonicalModel))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(stickyKey))
+		slot = h.Sum64() % uint64(totalWeight)
+	} else if draw != nil {
+		drawn := draw(totalWeight)
+		if drawn < 0 {
+			drawn = 0
+		} else if drawn >= totalWeight {
+			drawn = totalWeight - 1
+		}
+		slot = uint64(drawn)
+	}
+	var cumulative uint64
+	for _, target := range e.Targets {
+		if target.Weight <= 0 {
+			continue
+		}
+		cumulative += uint64(target.Weight)
+		if slot < cumulative {
+			return target.Recipe
+		}
+	}
+	return e.PrimaryRecipe()
 }
 
 // RoutingDecisionRef identifies a decision inside its owning recipe. The
@@ -213,12 +299,34 @@ func (c *RouterConfig) RecipeForRequestModel(modelName string) (*RoutingRecipe, 
 		return nil, false
 	}
 	if entrypoint, ok := c.ResolveEntrypoint(ChatAPI, trimmed); ok {
-		if c.IsDefaultRecipe(entrypoint.Recipe) {
+		primary := entrypoint.PrimaryRecipe()
+		if c.IsDefaultRecipe(primary) {
 			return c.DefaultRecipe(), true
 		}
-		return c.RecipeByName(entrypoint.Recipe)
+		return c.RecipeByName(primary)
 	}
 	return nil, false
+}
+
+// ResolveEntrypointRecipe resolves a request model name through the entrypoint
+// table, selecting among weighted targets when present using stickyKey or draw.
+func (c *RouterConfig) ResolveEntrypointRecipe(api InferenceAPI, model string, stickyKey string, draw func(int) int) (*RoutingRecipe, bool) {
+	if c == nil {
+		return nil, false
+	}
+	trimmed := strings.TrimSpace(model)
+	if trimmed == "" {
+		return nil, false
+	}
+	entrypoint, ok := c.ResolveEntrypoint(api, trimmed)
+	if !ok {
+		return nil, false
+	}
+	selected := entrypoint.SelectRecipe(stickyKey, draw)
+	if c.IsDefaultRecipe(selected) {
+		return c.DefaultRecipe(), true
+	}
+	return c.RecipeByName(selected)
 }
 
 // UseDefaultRecipe makes the recipe name the default of a programmatically
@@ -264,14 +372,18 @@ func (c *RouterConfig) ReachableRoutingRecipes() []*RoutingRecipe {
 	reachable := make(map[RecipeName]struct{}, len(c.Entrypoints)+1)
 	for _, entrypoint := range c.EffectiveEntrypoints(ChatAPI) {
 		if len(normalizeEntrypointNames(entrypoint.ModelNames)) > 0 {
-			reachable[entrypoint.Recipe] = struct{}{}
+			for _, recipeName := range entrypoint.TargetRecipes() {
+				reachable[recipeName] = struct{}{}
+			}
 		}
 	}
 
 	for _, listener := range c.Listeners {
 		for _, model := range c.SystemOneModels(listener) {
 			if entrypoint, ok := c.ResolveEntrypoint(SystemOneAPI, model); ok {
-				reachable[entrypoint.Recipe] = struct{}{}
+				for _, recipeName := range entrypoint.TargetRecipes() {
+					reachable[recipeName] = struct{}{}
+				}
 			}
 		}
 	}

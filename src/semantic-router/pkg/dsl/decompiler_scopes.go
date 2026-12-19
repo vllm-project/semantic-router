@@ -79,7 +79,19 @@ func writeEntrypoints(sb *strings.Builder, entrypoints []config.EntrypointMappin
 			fmt.Fprintf(sb, "  api: %q\n", entrypoint.API)
 		}
 		fmt.Fprintf(sb, "  model_names: %s\n", formatStringArray(entrypoint.ModelNames))
-		fmt.Fprintf(sb, "  recipe: %q\n", entrypoint.Recipe)
+		if len(entrypoint.Targets) > 0 {
+			sb.WriteString("  targets: [\n")
+			for i, target := range entrypoint.Targets {
+				comma := ","
+				if i == len(entrypoint.Targets)-1 {
+					comma = ""
+				}
+				fmt.Fprintf(sb, "    { recipe: %q, weight: %d }%s\n", target.Recipe, target.Weight, comma)
+			}
+			sb.WriteString("  ]\n")
+		} else {
+			fmt.Fprintf(sb, "  recipe: %q\n", entrypoint.Recipe)
+		}
 		if entrypoint.ReviewModel != "" {
 			fmt.Fprintf(sb, "  review_model: %q\n", entrypoint.ReviewModel)
 		}
@@ -155,10 +167,23 @@ func appendConfigScopesToAST(prog *Program, cfg *config.RouterConfig) {
 		return
 	}
 	for _, entrypoint := range cfg.Entrypoints {
+		var targets []EntrypointTargetDecl
+		recipe := string(entrypoint.Recipe)
+		if len(entrypoint.Targets) > 0 {
+			recipe = ""
+			targets = make([]EntrypointTargetDecl, 0, len(entrypoint.Targets))
+			for _, target := range entrypoint.Targets {
+				targets = append(targets, EntrypointTargetDecl{
+					Recipe: string(target.Recipe),
+					Weight: target.Weight,
+				})
+			}
+		}
 		prog.Entrypoints = append(prog.Entrypoints, &EntrypointDecl{
 			API:         string(entrypoint.API),
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
-			Recipe:      string(entrypoint.Recipe),
+			Recipe:      recipe,
+			Targets:     targets,
 			Default:     entrypoint.Default,
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,

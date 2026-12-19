@@ -279,7 +279,16 @@ def _patched_recipe(document: dict[str, Any]) -> dict[str, Any]:
         return next(iter(named.values()))
     for entrypoint in document.get("entrypoints") or []:
         if isinstance(entrypoint, dict) and entrypoint.get("default"):
-            return named.get(entrypoint.get("recipe"), {})
+            recipe = entrypoint.get("recipe")
+            if (
+                not recipe
+                and isinstance(entrypoint.get("targets"), list)
+                and entrypoint["targets"]
+            ):
+                first = entrypoint["targets"][0]
+                if isinstance(first, dict):
+                    recipe = first.get("recipe")
+            return named.get(recipe, {})
     return named.get(DEFAULT_RECIPE_NAME, {})
 
 

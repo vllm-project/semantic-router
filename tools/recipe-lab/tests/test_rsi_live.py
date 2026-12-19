@@ -504,3 +504,386 @@ def test_feasible_best_ignores_inconclusive():
         ),
     ]
     assert feasible_best([c], vs_fail, goal) is None
+
+
+def test_management_actuator_canary_renders_weighted_targets_and_restores(monkeypatch):
+    import copy
+    import os
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from recipe_lab.rsi.live.mgmt_actuator import ManagementActuator
+    from recipe_lab.rsi.live.renderer import (
+        CANARY_RECIPE,
+        RECIPE_NAME,
+        render_router_config,
+    )
+
+    vllm_sr_dir = str(Path(__file__).resolve().parents[3] / "src" / "vllm-sr")
+    if vllm_sr_dir not in sys.path:
+        sys.path.insert(0, vllm_sr_dir)
+    from cli.models import UserConfig
+    from cli.validator_recipe_contracts import validate_recipe_contracts
+
+    base_router_cfg = {
+        "version": "v0.5",
+        "providers": {
+            "models": [
+                {
+                    "name": "strong",
+                    "backend_refs": [
+                        {"endpoint": "127.0.0.1:8000", "provider": "vllm"}
+                    ],
+                },
+                {
+                    "name": "mid",
+                    "backend_refs": [
+                        {"endpoint": "127.0.0.1:8001", "provider": "vllm"}
+                    ],
+                },
+                {
+                    "name": "cheap",
+                    "backend_refs": [
+                        {"endpoint": "127.0.0.1:8002", "provider": "vllm"}
+                    ],
+                },
+            ]
+        },
+        "recipes": [
+            {
+                "name": "default",
+                "decisions": [{"name": "d1", "modelRefs": [{"model": "strong"}]}],
+            }
+        ],
+        "entrypoints": [
+            {"model_names": ["vllm-sr/auto"], "recipe": "default", "default": True}
+        ],
+    }
+    base_doc = {
+        "recipes": [
+            {
+                "name": RECIPE_NAME,
+                "decisions": [{"name": "d1", "modelRefs": [{"model": "strong"}]}],
+            }
+        ]
+    }
+    v1_doc = {
+        "recipes": [
+            {
+                "name": RECIPE_NAME,
+                "decisions": [{"name": "d1", "modelRefs": [{"model": "mid"}]}],
+            }
+        ]
+    }
+    cand_doc = {
+        "recipes": [
+            {
+                "name": RECIPE_NAME,
+                "decisions": [{"name": "d1", "modelRefs": [{"model": "cheap"}]}],
+            }
+        ]
+    }
+
+    applied_yamls: list[str] = []
+    client_tokens: list[str | None] = []
+    plan_error: list[Exception | None] = [None]
+
+    class FakeClient:
+        def __init__(self, *_args, token=None, **_kwargs):
+            client_tokens.append(token)
+            self._cfg = copy.deepcopy(base_router_cfg)
+
+        def get_config(self):
+            return SimpleNamespace(etag="etag-1", payload=copy.deepcopy(self._cfg))
+
+        def plan_config(self, _yaml_text, _mode):
+            if plan_error[0] is not None:
+                raise plan_error[0]
+            return SimpleNamespace(etag="etag-2")
+
+        def apply_config(self, yaml_text, _mode, _etag):
+            applied_yamls.append(yaml_text)
+            self._cfg = yaml.safe_load(yaml_text)
+            return SimpleNamespace(etag="etag-3", payload={"ok": True})
+
+    fake_mod = SimpleNamespace(RouterManagementClient=FakeClient)
+    monkeypatch.setitem(sys.modules, "cli.router_management_client", fake_mod)
+    monkeypatch.delenv("VSR_MGMT_TOKEN", raising=False)
+
+    act = ManagementActuator(
+        "http://127.0.0.1:8080",
+        token="secret-token-123",
+        render=lambda d, *, canary_document=None, canary_percent=0.0: render_router_config(
+            base_router_cfg,
+            d,
+            canary_document=canary_document,
+            canary_percent=canary_percent,
+        ),
+    )
+    assert client_tokens == ["secret-token-123"]
+    assert "VSR_MGMT_TOKEN" not in os.environ
+
+    shadow_res = act.apply(cand_doc, mode="shadow", traffic_percent=5)
+    assert shadow_res["status"] == "skipped_non_full"
+    assert applied_yamls == []
+
+    full_res = act.apply(base_doc, mode="full", traffic_percent=100)
+    assert full_res["status"] == "applied"
+    pushed_full = yaml.safe_load(applied_yamls[-1])
+    assert sum(1 for e in pushed_full["entrypoints"] if e.get("default")) == 1
+    assert validate_recipe_contracts(UserConfig.model_validate(pushed_full)) == []
+
+    can_res = act.apply(cand_doc, mode="canary", traffic_percent=15)
+    assert can_res["status"] == "applied"
+    pushed_canary = yaml.safe_load(applied_yamls[-1])
+    assert sum(1 for e in pushed_canary["entrypoints"] if e.get("default")) == 1
+    assert validate_recipe_contracts(UserConfig.model_validate(pushed_canary)) == []
+    rec_names = {r["name"] for r in pushed_canary["recipes"]}
+    assert {RECIPE_NAME, CANARY_RECIPE} <= rec_names
+    ep = next(e for e in pushed_canary["entrypoints"] if "targets" in e)
+    assert ep["targets"] == [
+        {"recipe": RECIPE_NAME, "weight": 85},
+        {"recipe": CANARY_RECIPE, "weight": 15},
+    ]
+    assert "recipe" not in ep
+
+    # Explicit base_document overrides cached v0 _baseline for subsequent canary rounds.
+    act.apply(cand_doc, mode="canary", traffic_percent=20, base_document=v1_doc)
+    pushed_round2 = yaml.safe_load(applied_yamls[-1])
+    base_rec_round2 = next(
+        r for r in pushed_round2["recipes"] if r["name"] == RECIPE_NAME
+    )
+    assert base_rec_round2["decisions"][0]["modelRefs"][0]["model"] == "mid"
+    assert validate_recipe_contracts(UserConfig.model_validate(pushed_round2)) == []
+
+    # /plan 400 validation error must propagate instead of being swallowed.
+    class FakeHTTPError(RuntimeError):
+        def __init__(self, status: int) -> None:
+            super().__init__(f"HTTP {status}")
+            self.status = status
+
+    plan_error[0] = FakeHTTPError(400)
+    with pytest.raises(FakeHTTPError):
+        act.apply(cand_doc, mode="canary", traffic_percent=10)
+
+    # /plan 404 (unsupported on older router) falls back to apply_config.
+    plan_error[0] = FakeHTTPError(404)
+    assert act.apply(cand_doc, mode="canary", traffic_percent=10)["status"] == "applied"
+    plan_error[0] = None
+
+    # Full restore removes canary recipe and targets
+    act.apply(base_doc, mode="full", traffic_percent=100)
+    pushed_restored = yaml.safe_load(applied_yamls[-1])
+    assert all(r["name"] != CANARY_RECIPE for r in pushed_restored["recipes"])
+    assert validate_recipe_contracts(UserConfig.model_validate(pushed_restored)) == []
+    restored_ep = next(
+        e for e in pushed_restored["entrypoints"] if e.get("recipe") == RECIPE_NAME
+    )
+    assert "targets" not in restored_ep
+
+    # Canary without any baseline raises instead of overwriting live
+    empty_act = ManagementActuator("http://127.0.0.1:8080")
+    empty_act.current_config = lambda: {}  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        empty_act.apply(cand_doc, mode="canary", traffic_percent=10)
+
+
+def test_live_settings_and_file_actuator_canary_defaults(tmp_path):
+    import sys
+    from pathlib import Path
+
+    from recipe_lab.rsi.cli import main as rsi_cli_main
+    from recipe_lab.rsi.live.renderer import (
+        CANARY_RECIPE,
+        RECIPE_NAME,
+        render_router_config,
+    )
+
+    vllm_sr_dir = str(Path(__file__).resolve().parents[3] / "src" / "vllm-sr")
+    if vllm_sr_dir not in sys.path:
+        sys.path.insert(0, vllm_sr_dir)
+    from cli.models import UserConfig
+    from cli.validator_recipe_contracts import validate_recipe_contracts
+
+    # router_mgmt_url without explicit actuator defaults to "management"
+    intent_mgmt = IntentSpec.from_mapping(
+        {
+            "apiVersion": "rsi/v1alpha1",
+            "kind": "IntentSpec",
+            "metadata": {"name": "t"},
+            "spec": {
+                "profile": "balanced",
+                "runtime_bindings": {"router_mgmt_url": "http://127.0.0.1:8080"},
+            },
+        }
+    )
+    assert LiveSettings.from_intent(intent_mgmt).actuator == "management"
+
+    # Explicit actuator: file is preserved even when router_mgmt_url is set
+    intent_file = IntentSpec.from_mapping(
+        {
+            "apiVersion": "rsi/v1alpha1",
+            "kind": "IntentSpec",
+            "metadata": {"name": "t"},
+            "spec": {
+                "profile": "balanced",
+                "runtime_bindings": {
+                    "router_mgmt_url": "http://127.0.0.1:8080",
+                    "actuator": "file",
+                },
+            },
+        }
+    )
+    assert LiveSettings.from_intent(intent_file).actuator == "file"
+
+    # rsi init writes actuator: management alongside router_mgmt_url
+    init_path = tmp_path / "init-intent.yaml"
+    assert rsi_cli_main(["init", "--output", str(init_path)]) == 0
+    init_doc = yaml.safe_load(init_path.read_text(encoding="utf-8"))
+    assert init_doc["spec"]["runtime_bindings"]["actuator"] == "management"
+
+    # FileActuator with render writes weighted canary config to active path and runs reload
+    marker = tmp_path / "reloaded.txt"
+    active_cfg = tmp_path / "router.yaml"
+    base_router_cfg = {
+        "version": "v0.5",
+        "providers": {
+            "models": [
+                {
+                    "name": "m1",
+                    "backend_refs": [
+                        {"endpoint": "127.0.0.1:8000", "provider": "vllm"}
+                    ],
+                },
+                {
+                    "name": "m2",
+                    "backend_refs": [
+                        {"endpoint": "127.0.0.1:8001", "provider": "vllm"}
+                    ],
+                },
+            ]
+        },
+        "recipes": [
+            {
+                "name": "default",
+                "decisions": [{"name": "d1", "modelRefs": [{"model": "m1"}]}],
+            }
+        ],
+        "entrypoints": [
+            {"model_names": ["vllm-sr/auto"], "recipe": "default", "default": True}
+        ],
+    }
+    base_doc = {
+        "recipes": [
+            {
+                "name": RECIPE_NAME,
+                "decisions": [{"name": "d1", "modelRefs": [{"model": "m1"}]}],
+            }
+        ]
+    }
+    cand_doc = {
+        "recipes": [
+            {
+                "name": RECIPE_NAME,
+                "decisions": [{"name": "d1", "modelRefs": [{"model": "m2"}]}],
+            }
+        ]
+    }
+    fa = FileActuator(
+        active_cfg,
+        reload_command=f"echo reloaded >> {marker}",
+        render=lambda d, *, canary_document=None, canary_percent=0.0: render_router_config(
+            base_router_cfg,
+            d,
+            canary_document=canary_document,
+            canary_percent=canary_percent,
+        ),
+    )
+    fa.apply(base_doc, mode="full", traffic_percent=100)
+    res = fa.apply(cand_doc, mode="canary", traffic_percent=10, base_document=base_doc)
+    assert res["status"] == "applied"
+    assert res["path"] == str(active_cfg)
+    assert not active_cfg.with_name("router.yaml.canary").exists()
+    assert len(marker.read_text(encoding="utf-8").splitlines()) == 2
+    live_doc = yaml.safe_load(active_cfg.read_text(encoding="utf-8"))
+    assert validate_recipe_contracts(UserConfig.model_validate(live_doc)) == []
+    assert {RECIPE_NAME, CANARY_RECIPE} <= {r["name"] for r in live_doc["recipes"]}
+    assert live_doc["entrypoints"][0]["targets"] == [
+        {"recipe": RECIPE_NAME, "weight": 90},
+        {"recipe": CANARY_RECIPE, "weight": 10},
+    ]
+
+
+def test_build_orchestrator_live_canary_wires_split_and_drops_protection(tmp_path):
+    from recipe_lab.rsi.live.canary import LiveCanaryEvaluator
+    from recipe_lab.rsi.live.renderer import CANARY_RECIPE, RECIPE_NAME
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=120)
+    # Add a session_id so backend.capabilities includes "session".
+    rows = [json.loads(line) for line in replay.read_text().splitlines() if line]
+    rows[0]["session_id"] = "s1"
+    replay.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+
+    intent = _intent(replay, config)
+    settings = LiveSettings.from_intent(intent)
+    settings.live_canary = True
+    settings.domains = None
+    settings.internal_llm = False
+    orch = build_orchestrator(
+        intent,
+        tmp_path / "w",
+        settings=settings,
+        client=ScriptedClient(_scripted),
+    )
+    assert isinstance(orch.evaluator, LiveCanaryEvaluator)
+    assert orch.evaluator.canary.apply_canary is not None
+    assert orch.evaluator.canary.restore is not None
+    assert orch.evaluator.canary.base_recipe == RECIPE_NAME
+    assert orch.evaluator.canary.canary_recipe == CANARY_RECIPE
+    assert "protection" not in orch.telemetry["d3"].space.names()
+
+
+def test_build_orchestrator_canary_restore_preserves_canary_split(tmp_path):
+    from recipe_lab.rsi.live.canary import LiveCanaryEvaluator
+    from recipe_lab.rsi.models import AutonomyMode, Version
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=120)
+    intent = _intent(replay, config)
+    intent.autonomy = AutonomyMode.CANARY
+    settings = LiveSettings.from_intent(intent)
+    settings.live_canary = True
+    settings.internal_llm = False
+    orch = build_orchestrator(
+        intent,
+        tmp_path / "w",
+        settings=settings,
+        client=ScriptedClient(_scripted),
+    )
+
+    calls: list[tuple[str, float, dict | None]] = []
+    orch.actuator.apply = lambda doc, *, mode="full", traffic_percent=100.0, base_document=None: (  # type: ignore[method-assign]
+        calls.append((mode, float(traffic_percent), base_document))
+        or {"status": "applied"}
+    )
+
+    active = orch.versions.get_active()
+    assert active is not None
+    v1 = Version(
+        id="v1",
+        parent_id=active.id,
+        candidate_id="c1",
+        verdict_ids=[],
+        config_digest="d1",
+        resolved_goal_digest=active.resolved_goal_digest,
+        document=active.document,
+        traffic_mode="canary",
+        traffic_percent=12.0,
+    )
+    orch.versions.put(v1, activate=True)
+
+    assert isinstance(orch.evaluator, LiveCanaryEvaluator)
+    orch.evaluator.canary.restore(v1.document)  # type: ignore[misc]
+    assert calls == [("canary", 12.0, active.document)]

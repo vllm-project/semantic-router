@@ -316,3 +316,77 @@ func TestEntrypointReasoningEffortPolicyRoundTrip(t *testing.T) {
 		t.Fatalf("invalid policy accepted: %v", errs)
 	}
 }
+
+func TestWeightedEntrypointTargetsRoundTripAndErrors(t *testing.T) {
+	source := `
+MODEL model_a { backend_refs: [{ provider: "vllm", endpoint: "127.0.0.1:8000" }] }
+MODEL model_b { backend_refs: [{ provider: "vllm", endpoint: "127.0.0.1:8001" }] }
+
+ROUTE fallback (description = "default") {
+  PRIORITY 1
+  MODEL model_a
+}
+
+RECIPE "alpha" {
+  ROUTE r1 (description = "alpha") {
+    PRIORITY 1
+    MODEL model_a
+  }
+}
+
+RECIPE "beta" {
+  ROUTE r2 (description = "beta") {
+    PRIORITY 1
+    MODEL model_b
+  }
+}
+
+ENTRYPOINT {
+  model_names: ["router/canary"]
+  targets: [
+    { recipe: "alpha", weight: 85 },
+    { recipe: "beta", weight: 15 }
+  ]
+  default: true
+}
+`
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatalf("Compile weighted entrypoint failed: %v", errs)
+	}
+	ep, ok := cfg.ResolveEntrypoint(config.ChatAPI, "router/canary")
+	if !ok || len(ep.Targets) != 2 || ep.Targets[0].Recipe != "alpha" || ep.Targets[0].Weight != 85 {
+		t.Fatalf("unexpected compiled weighted entrypoint: %+v (ok=%v)", ep, ok)
+	}
+	dslText, err := Decompile(cfg)
+	if err != nil {
+		t.Fatalf("Decompile weighted entrypoint failed: %v", err)
+	}
+	recompiled, errs := Compile(dslText)
+	if len(errs) > 0 {
+		t.Fatalf("Recompile weighted entrypoint failed: %v\n%s", errs, dslText)
+	}
+	if !reflect.DeepEqual(cfg.Entrypoints, recompiled.Entrypoints) {
+		t.Fatalf("weighted entrypoints changed after round trip:\n%+v\n%+v", cfg.Entrypoints, recompiled.Entrypoints)
+	}
+	prog, parseErrs := Parse(source)
+	if len(parseErrs) > 0 {
+		t.Fatalf("Parse weighted entrypoint failed: %v", parseErrs)
+	}
+	epJSON := ProgramToJSON(prog).Entrypoints[0]
+	if !epJSON.Default || len(epJSON.Targets) != 2 {
+		t.Fatalf("ProgramToJSON lost Default or Targets: %+v", epJSON)
+	}
+	progAPI, parseErrs := Parse(strings.Replace(source, `model_names: ["router/canary"]`, "api: \"chat\"\n  model_names: [\"router/canary\"]", 1))
+	if len(parseErrs) > 0 {
+		t.Fatalf("Parse explicit chat api failed: %v", parseErrs)
+	}
+	if got := ProgramToJSON(progAPI).Entrypoints[0].API; got != "chat" {
+		t.Fatalf("ProgramToJSON Entrypoint.API = %q, want chat", got)
+	}
+	// Reject targets on systemone.
+	_, errList := Compile(strings.Replace(source, `model_names: ["router/canary"]`, "api: \"systemone\"\n  model_names: [\"router/canary\"]", 1))
+	if len(errList) == 0 || !strings.Contains(errList[0].Error(), "only supported on chat") {
+		t.Fatalf("expected systemone targets rejection, got %v", errList)
+	}
+}
