@@ -1287,6 +1287,17 @@ providers:
       status: claimed
       verified_at: '2026-09-07'
       source: https://docs.deepinfra.com/chat/reasoning
+  - catalog: thinking-machines/inkling-2-mini
+    relationship: gateway
+    id: thinkingmachines/Inkling-2-Mini
+    protocols:
+    - openai/chat-completions@1
+    reasoning_transport: top_level_effort
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-15'
+      source: https://deepinfra.com/thinkingmachines/Inkling-2-Mini
 - id: deepseek
   display_name: DeepSeek
   description: DeepSeek chat and reasoning models.
@@ -5899,6 +5910,19 @@ reasoning_families:
   modes:
   - enabled
   - disabled
+  default_mode: enabled
+- id: inkling-2-mini
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels:
+  - none
+  - low
+  - medium
+  - high
+  - xhigh
+  default: high
+  modes:
+  - enabled
   default_mode: enabled
 - id: muse-spark-open
   type: reasoning_effort
@@ -12445,6 +12469,49 @@ models:
   - open_weights
   - multimodal
   - moe
+- id: thinking-machines/inkling-2-mini
+  display_name: Inkling 2 Mini
+  description: Instruction-tuned multimodal mixture-of-experts model that runs its middle 12 layers three times per token.
+  kind: physical
+  publisher: Thinking Machines Lab
+  presentation:
+    logo: monogram
+    monogram: TM
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/thinkingmachines/Inkling-2-Mini
+    license: Apache-2.0
+  family: inkling
+  generation: 2
+  parameter_size: 26.4B (5.4B active)
+  released_at: '2026-11-20'
+  reasoning_family: inkling-2-mini
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - text
+  verification:
+    authority: Thinking Machines Lab
+    status: claimed
+    verified_at: '2026-12-15'
+    source: https://thinkingmachines.ai/model-card/inkling-2-mini/
+  tags:
+  - open_weights
+  - multimodal
+  - moe
 - id: tii/falcon-h1r-7b
   display_name: Falcon-H1R 7B
   description: TII's 7B hybrid Falcon model designed for efficient test time scaling and advanced reasoning.
@@ -13755,6 +13822,23 @@ benchmarks:
   - id: independent-agent
     display_name: Independent agent run
     description: Independently measured full 66-task Terminal-Bench 4.0 pass@1, with the agent, repeat count, and constraints
+      retained on the evaluation record.
+  metrics:
+  - id: resolved
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: harbor/terminal-bench@4.1.0
+  display_name: Terminal-Bench 4.1
+  domain: agentic_systems
+  source: https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0
+  default_profile: independent-agent
+  profiles:
+  - id: independent-agent
+    display_name: Independent agent run
+    description: Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints
       retained on the evaluation record.
   metrics:
   - id: resolved
@@ -48068,6 +48152,169 @@ evaluations:
     provenance: vendor_claimed
     verification: claimed
     source: https://thinkingmachines.ai/model-card/inkling-2-small/#5-evaluations
+    redistributable: true
+- id: independent/inkling-2-mini-briefcase@1.1.0
+  model: thinking-machines/inkling-2-mini
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: unspecified
+  subject:
+    source_model: Inkling 2 Mini
+    source_model_slug: inkling-2-mini
+    source_model_id: da3ba2f4-f4f1-43b6-95dc-8e9fa2a48402
+    run_kind: independent
+    reasoning_model: true
+    loop_count: 3
+    architecture_source: https://artificialanalysis.ai/articles/inkling-2-mini
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    sandbox: E2B
+    internet_access: false
+    grading: Crowd-BT Elo across rubric, analysis and presentation comparisons
+    confidence_interval: 0.95
+    interval_source: https://artificialanalysis.ai/evaluations/aa-briefcase
+    displayed_elo_interval: 1263 (-10, +10)
+  metrics:
+    elo: 1263.39
+  status: available
+  observed_at: '2026-12-15'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/inkling-2-mini
+    redistributable: true
+- id: independent/inkling-2-mini-omniscience@1.1.0
+  model: thinking-machines/inkling-2-mini
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: Inkling 2 Mini
+    source_model_slug: inkling-2-mini
+    source_model_id: da3ba2f4-f4f1-43b6-95dc-8e9fa2a48402
+    run_kind: independent
+    reasoning_model: true
+    loop_count: 3
+    architecture_source: https://artificialanalysis.ai/articles/inkling-2-mini
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.20533333333333334
+    net_score: -8.566666666666666
+    hallucination_rate: 0.3661912751677852
+  status: available
+  observed_at: '2026-12-15'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/inkling-2-mini
+    redistributable: true
+- id: independent/inkling-2-mini-gdp-pdf@1.0.0
+  model: thinking-machines/inkling-2-mini
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: Inkling 2 Mini
+    source_model_slug: inkling-2-mini
+    source_model_id: da3ba2f4-f4f1-43b6-95dc-8e9fa2a48402
+    run_kind: independent
+    reasoning_model: true
+    loop_count: 3
+    architecture_source: https://artificialanalysis.ai/articles/inkling-2-mini
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    max_turns: 1
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 text with OCR and page images where supported
+    judge: GPT-5.6 Luna (medium)
+    grading: All rubric criteria must pass for a successful attempt
+  metrics:
+    all_pass: 0.168
+  status: available
+  observed_at: '2026-12-15'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/inkling-2-mini
+    redistributable: true
+- id: independent/inkling-2-mini-hle-diamond@1.0.0
+  model: thinking-machines/inkling-2-mini
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: unspecified
+  subject:
+    source_model: Inkling 2 Mini
+    source_model_slug: inkling-2-mini
+    source_model_id: da3ba2f4-f4f1-43b6-95dc-8e9fa2a48402
+    run_kind: independent
+    reasoning_model: true
+    loop_count: 3
+    architecture_source: https://artificialanalysis.ai/articles/inkling-2-mini
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.152
+  status: available
+  observed_at: '2026-12-15'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/inkling-2-mini
+    redistributable: true
+- id: independent/inkling-2-mini-terminal-bench@4.1.0
+  model: thinking-machines/inkling-2-mini
+  benchmark: harbor/terminal-bench@4.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: unspecified
+  subject:
+    source_model: Inkling 2 Mini
+    source_model_slug: inkling-2-mini
+    source_model_id: da3ba2f4-f4f1-43b6-95dc-8e9fa2a48402
+    run_kind: independent
+    reasoning_model: true
+    loop_count: 3
+    architecture_source: https://artificialanalysis.ai/articles/inkling-2-mini
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini prompts and native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.0555555555555556
+  status: available
+  observed_at: '2026-12-15'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/inkling-2-mini
     redistributable: true
 - id: tii/falcon-h1r-7b-aime-2025@1.0.0
   model: tii/falcon-h1r-7b
