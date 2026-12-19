@@ -21,7 +21,7 @@ def package(tmp_path, d3_text_package, monkeypatch):
     )
     weight = tmp_path / gguf.WEIGHT
     weight.write_bytes(b"GGUF")
-    monkeypatch.setattr(gguf, "DIGEST", sha256_file(weight))
+    monkeypatch.setitem(gguf.DIGESTS, gguf.WEIGHT, sha256_file(weight))
     return Decision3Family(RegistryOptions(base_path=str(root))), PackageRef(tmp_path)
 
 
@@ -63,4 +63,29 @@ def test_gguf_requires_pinned_revision(tmp_path):
     with pytest.raises(PackageError, match=gguf.REVISION):
         Decision3Family(RegistryOptions()).fetch(
             PackageRef(tmp_path, gguf.REPO, "main")
+        )
+
+
+@pytest.mark.parametrize("fmt", ["BF16", "Q4_K_M"])
+def test_explicit_format(package, monkeypatch, fmt):
+    family, ref = package
+    name = f"d3-nano-{fmt}.gguf"
+    weight = ref.root / name
+    weight.write_bytes(fmt.encode())
+    monkeypatch.setitem(gguf.DIGESTS, name, sha256_file(weight))
+    with pytest.raises(PackageError, match="gguf_format"):
+        family.verify(ref)
+    selected = Decision3Family(
+        replace(family.options, model_options={"gguf_format": fmt})
+    )
+    spec = selected.describe(selected.verify(ref))
+    assert spec.backbone.weight_files == (weight,)
+    assert spec.name == weight.stem
+
+
+def test_unknown_gguf_format(package):
+    family, ref = package
+    with pytest.raises(PackageError, match="gguf_format"):
+        gguf.weight_name(
+            ref, replace(family.options, model_options={"gguf_format": "auto"})
         )
