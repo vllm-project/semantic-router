@@ -109,25 +109,38 @@ def _numeric(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _comparator(row: dict[str, Any], signal_name: str) -> float | None:
+def _comparator(
+    row: dict[str, Any], signal_name: str, *, label: str = ""
+) -> float | None:
     """The signal value a rule predicate is tested against on one row.
 
-    Score-type signals keep one numeric value under `decision:<name>`.
-    Choice/set signals keep one value per choice under
-    `decision:<name>:<choice>`; the predicate is evaluated against the
-    strongest choice's confidence.
+    When ``label`` is given (e.g. a choice/set predicate like ``needs`` with
+    ``label: tools``), only the exact ``<type>:<name>:<label>`` key is
+    checked (``systemone:`` before legacy ``decision:``), without falling
+    back to unrelated labels. Without a label, bare ``<type>:<name>`` wins
+    (``systemone:`` before ``decision:``), then the strongest choice across
+    ``systemone:<name>:*``, then across ``decision:<name>:*``.
     """
     values = row.get("signal_values")
     if not isinstance(values, dict):
         return None
-    raw = values.get(f"decision:{signal_name}")
-    if _numeric(raw):
-        return float(raw)
-    prefix = f"decision:{signal_name}:"
-    candidates = [
-        float(v) for k, v in values.items() if str(k).startswith(prefix) and _numeric(v)
-    ]
-    return max(candidates) if candidates else None
+    suffix = f":{label}" if label else ""
+    for prefix in ("systemone", "decision"):
+        raw = values.get(f"{prefix}:{signal_name}{suffix}")
+        if _numeric(raw):
+            return float(raw)
+    if label:
+        return None
+    for prefix in ("systemone", "decision"):
+        key_prefix = f"{prefix}:{signal_name}:"
+        candidates = [
+            float(v)
+            for k, v in values.items()
+            if str(k).startswith(key_prefix) and _numeric(v)
+        ]
+        if candidates:
+            return max(candidates)
+    return None
 
 
 def decision_coverage(
@@ -296,7 +309,7 @@ def threshold_reachability(
     for site in sites:
         satisfied = evaluated = 0
         for row in rows:
-            value = _comparator(row, site.signal)
+            value = _comparator(row, site.signal, label=site.label)
             if value is None:
                 continue
             evaluated += 1
@@ -314,6 +327,7 @@ def threshold_reachability(
             {
                 "decision": site.decision,
                 "signal": site.signal,
+                **({"label": site.label} if site.label else {}),
                 "op": site.op,
                 "value": site.value,
                 "negated": site.negated,
@@ -329,12 +343,18 @@ def threshold_reachability(
                 ),
             }
         )
-    groups: dict[tuple[str, str, float], dict[str, Any]] = {}
+    groups: dict[tuple[str, str, str, float], dict[str, Any]] = {}
     for site, record in zip(sites, records, strict=False):
-        key = (site.signal, site.op, site.value)
+        key = (site.signal, site.label, site.op, site.value)
         group = groups.setdefault(
             key,
-            {"signal": site.signal, "op": site.op, "value": site.value, "sites": []},
+            {
+                "signal": site.signal,
+                **({"label": site.label} if site.label else {}),
+                "op": site.op,
+                "value": site.value,
+                "sites": [],
+            },
         )
         group["sites"].append(record)
     group_list = []
@@ -349,6 +369,7 @@ def threshold_reachability(
         group_list.append(
             {
                 "signal": group["signal"],
+                **({"label": group["label"]} if group.get("label") else {}),
                 "op": group["op"],
                 "value": group["value"],
                 "status": status,
@@ -454,12 +475,12 @@ def phase_distributions(rows: list[dict[str, Any]]) -> dict[str, Any]:
             if not isinstance(values, dict):
                 continue
             for key, value in values.items():
-                # score-type decision signals only (decision:<name>); the
-                # per-choice keys (decision:<name>:<choice>) ride the
-                # full-signal section unchanged
+                # score-type decision signals only (systemone:<name> or legacy
+                # decision:<name>); the per-choice keys (<type>:<name>:<choice>)
+                # ride the full-signal section unchanged
                 if (
                     _numeric(value)
-                    and key.startswith("decision:")
+                    and key.startswith(("systemone:", "decision:"))
                     and key.count(":") == 1
                 ):
                     values_by_signal.setdefault(key, []).append(float(value))
@@ -518,6 +539,11 @@ def _protection_identity_hash(row: dict[str, Any]) -> str | None:
         return None
     hash_value = identity.get("memory_key_hash")
     return str(hash_value) if hash_value else None
+
+
+def _row_conversation(row: dict[str, Any]) -> str:
+    session = row.get("session") if isinstance(row.get("session"), dict) else {}
+    return str(session.get("conversation_id") or session.get("session_id") or "")
 
 
 def agent_separation(
@@ -620,13 +646,68 @@ def agent_separation(
     agent_rows = [row for row in judged if row.get("agent_id")]
     missing = [row for row in judged if _identity_missing(row)]
     if agent_rows:
+        if any(_protection_identity_hash(row) for row in judged):
+            by_conv: dict[str, list[dict[str, Any]]] = {}
+            for row in judged:
+                by_conv.setdefault(_row_conversation(row), []).append(row)
+            shared_set: set[str] = set()
+            unverifiable_convs: list[str] = []
+            agent_missing = 0
+            for conv, conv_rows in by_conv.items():
+                conv_agents = [row for row in conv_rows if row.get("agent_id")]
+                if not conv_agents:
+                    continue
+                conv_main = [row for row in conv_rows if not row.get("agent_id")]
+                main_hashes = {
+                    h
+                    for row in conv_main
+                    for h in [_protection_identity_hash(row)]
+                    if h
+                }
+                if any(_protection_identity_hash(row) is None for row in conv_main):
+                    unverifiable_convs.append(conv)
+                hash_to_agents: dict[str, set[str]] = {}
+                for row in conv_agents:
+                    h = _protection_identity_hash(row)
+                    if h is None:
+                        agent_missing += 1
+                        continue
+                    if h in main_hashes:
+                        shared_set.add(conv)
+                    hash_to_agents.setdefault(h, set()).add(str(row["agent_id"]))
+                if any(len(markers) > 1 for markers in hash_to_agents.values()):
+                    shared_set.add(conv)
+            if shared_set or agent_missing:
+                return {
+                    "status": "not_separate",
+                    "agent_requests": len(agent_rows),
+                    "shared_identity_conversations": sorted(shared_set),
+                    "agent_requests_missing_identity": agent_missing,
+                    "reason": (
+                        "agent-marked requests share a protection identity "
+                        f"({len(shared_set)} conversation(s)) or carry none "
+                        f"({agent_missing} request(s))"
+                    ),
+                }
+            if unverifiable_convs:
+                return {
+                    "status": "unverifiable",
+                    "agent_requests": len(agent_rows),
+                    "reason": (
+                        "unmarked sibling requests lack a protection identity "
+                        "hash; cannot verify separation from main traffic"
+                    ),
+                }
+            return {
+                "status": "separate",
+                "agent_requests": len(agent_rows),
+                "reason": "every agent-marked request carries its own protection identity",
+            }
         identities: dict[str, set[str]] = {}
         for row in agent_rows:
-            session = row.get("session") if isinstance(row.get("session"), dict) else {}
-            conversation = str(
-                session.get("conversation_id") or session.get("session_id") or ""
+            identities.setdefault(_row_conversation(row), set()).add(
+                str(row["agent_id"])
             )
-            identities.setdefault(conversation, set()).add(str(row["agent_id"]))
         shared = sorted(
             conversation
             for conversation, markers in identities.items()
@@ -643,6 +724,18 @@ def agent_separation(
                     "agent-marked requests share the main conversation identity "
                     f"({len(shared)} conversation(s)) or carry none "
                     f"({agent_missing} request(s))"
+                ),
+            }
+        unmarked_convs = {
+            _row_conversation(row) for row in judged if not row.get("agent_id")
+        }
+        if any(conv in unmarked_convs for conv in identities):
+            return {
+                "status": "unverifiable",
+                "agent_requests": len(agent_rows),
+                "reason": (
+                    "agent-marked and unmarked requests share a conversation "
+                    "without memory_key_hash to prove isolation"
                 ),
             }
         return {
@@ -755,6 +848,7 @@ def build_diagnosis(
             {
                 "type": "unreachable_threshold",
                 "signal": group["signal"],
+                **({"label": group["label"]} if group.get("label") else {}),
                 "op": group["op"],
                 "value": group["value"],
                 "sites": len(group["sites"]),
@@ -791,6 +885,7 @@ def build_diagnosis(
             {
                 "decision": site["decision"],
                 "signal": site["signal"],
+                **({"label": site["label"]} if site.get("label") else {}),
                 "op": site["op"],
                 "threshold": site["value"],
             }
@@ -834,6 +929,11 @@ def write_diagnosis(
     return json_path, md_path
 
 
+def _signal_ref(item: dict[str, Any]) -> str:
+    label = item.get("label")
+    return f"{item['signal']}:{label}" if label else str(item["signal"])
+
+
 def _alert_text(alert: dict[str, Any]) -> str:
     kind = alert.get("type")
     if kind == "dead_decision":
@@ -843,7 +943,7 @@ def _alert_text(alert: dict[str, Any]) -> str:
     if kind == "compressed_range":
         return f"`{alert['key']}` uses only {_fmt(alert['range_utilization'])} of its range"
     if kind == "unreachable_threshold":
-        return f"`{alert['signal']} {alert['op']} {_fmt(alert['value'])}` is never satisfied ({alert['sites']} site(s))"
+        return f"`{_signal_ref(alert)} {alert['op']} {_fmt(alert['value'])}` is never satisfied ({alert['sites']} site(s))"
     if kind == "small_sample":
         return f"{alert['samples']} samples is below the recommended {alert['min_recommended']}"
     return json.dumps(alert, ensure_ascii=False, sort_keys=True)
@@ -918,7 +1018,7 @@ def render_markdown(diagnosis: dict[str, Any]) -> str:
         "|---|---|---|---|---|---|---|",
     ]
     for site in reachability.get("sites", []):
-        predicate = f"{site['signal']} {site['op']} {_fmt(site['value'])}"
+        predicate = f"{_signal_ref(site)} {site['op']} {_fmt(site['value'])}"
         lines.append(
             f"| `{site['decision']}` | `{predicate}` | {str(site['negated']).lower()} "
             f"| {site['satisfied']} | {site['evaluated']} | {_fmt(site['satisfied_pct'])} | {site['status']} |"
@@ -928,7 +1028,7 @@ def render_markdown(diagnosis: dict[str, Any]) -> str:
     if groups:
         for group in groups:
             lines.append(
-                f"- `{group['signal']}` `{group['op']}` `{_fmt(group['value'])}`: {group['status']} "
+                f"- `{_signal_ref(group)}` `{group['op']}` `{_fmt(group['value'])}`: {group['status']} "
                 f"({len(group['sites'])} site(s))"
             )
     else:

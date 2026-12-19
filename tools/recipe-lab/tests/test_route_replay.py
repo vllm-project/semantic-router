@@ -20,6 +20,7 @@ from recipe_lab.run.runner import (
     RunnerEnv,
     evaluate_route_replay,
     route_replay_evidence,
+    route_replay_phases,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -864,3 +865,262 @@ def test_route_replay_missing_session_is_incomplete(monkeypatch, tmp_path):
     assert result["missing_requests"] == [f"{prefix}s2-{index}" for index in range(3)]
     assert result["statuses"] == statuses
     assert all(not gate.evaluated for gate in result["gate_results"])
+
+
+# ---- Go llmprotocol.Request PascalCase body & privacy-trimmed replay records ----
+
+
+def _go_request_body(messages: list[dict]) -> str:
+    """Serialize a Go `llmprotocol.Request` JSON payload (cache.MarshalSemanticRequest)."""
+    return json.dumps({"Model": "vllm-sr/auto", "Messages": messages})
+
+
+def _go_tool_result(call_id: str, *texts: str) -> dict:
+    return {
+        "Kind": "tool_result",
+        "ToolResult": {
+            "CallID": call_id,
+            "Content": [{"Kind": "text", "Text": t} for t in texts],
+        },
+    }
+
+
+def test_go_llmprotocol_request_body_normalizes_and_triggers_tool_loop_gate():
+    source_records = [
+        {
+            **_record("orig-0", "conv-go-1", 0, "fix parser", body=False, ts="01"),
+            "request_body": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [
+                            {"Kind": "text", "Text": "fix parser"},
+                            {"Kind": "text", "Text": "include tests"},
+                        ],
+                    }
+                ]
+            ),
+        },
+        {
+            **_record("orig-1", "conv-go-1", 0, "fix parser", body=False, ts="02"),
+            "RequestBody": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [{"Kind": "text", "Text": "fix parser"}],
+                    },
+                    {
+                        "Role": "assistant",
+                        "Content": [
+                            {"Kind": "text", "Text": "Inspecting file."},
+                            {
+                                "Kind": "tool_call",
+                                "ToolCall": {
+                                    "ID": "call_1",
+                                    "Name": "read_file",
+                                    "Arguments": '{"path":"parser.py"}',
+                                },
+                            },
+                            {
+                                "Kind": "tool_call",
+                                "ToolCall": {
+                                    "Kind": "custom",
+                                    "ID": "call_patch",
+                                    "Name": "apply_patch",
+                                    "Arguments": "*** Begin Patch\n*** End Patch",
+                                },
+                            },
+                        ],
+                    },
+                    {
+                        "Role": "tool",
+                        "Content": [
+                            _go_tool_result("call_1", "def parse():", "    pass")
+                        ],
+                    },
+                ]
+            ),
+        },
+        {
+            **_record("orig-2", "conv-go-1", 0, "fix parser", body=False, ts="03"),
+            "request_body": _go_request_body(
+                [
+                    {
+                        "Role": "tool",
+                        "Content": [_go_tool_result("call_2", "1 failed")],
+                    },
+                    {
+                        "Role": "user",
+                        "Content": [
+                            {"Kind": "text", "Text": "<reminder>keep going</reminder>"}
+                        ],
+                        "WithToolResults": True,
+                    },
+                ]
+            ),
+        },
+    ]
+
+    cases, provenance = cases_from_replays(source_records, "session")
+    assert provenance["cases"] == 1
+    reqs = cases[0]["requests"]
+    assert [req["phase"] for req in reqs] == [
+        USER_TURN_PHASE,
+        TOOL_LOOP_PHASE,
+        TOOL_LOOP_PHASE,
+    ]
+    assert reqs[0]["messages"] == [
+        {"role": "user", "content": "fix parser\ninclude tests"}
+    ]
+    assert reqs[1]["messages"] == [
+        {"role": "user", "content": "fix parser"},
+        {
+            "role": "assistant",
+            "content": "Inspecting file.",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "read_file",
+                        "arguments": '{"path":"parser.py"}',
+                    },
+                },
+                {
+                    "id": "call_patch",
+                    "type": "custom",
+                    "custom": {
+                        "name": "apply_patch",
+                        "input": "*** Begin Patch\n*** End Patch",
+                    },
+                },
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "def parse():\n    pass"},
+    ]
+    assert reqs[2]["messages"] == [
+        {"role": "tool", "tool_call_id": "call_2", "content": "1 failed"},
+        {"role": "user", "content": "<reminder>keep going</reminder>"},
+    ]
+
+    prefix, case_id = "rl-rt-go-", cases[0]["case_id"]
+    replayed = [
+        {
+            **_record(
+                f"{prefix}{case_id}-0",
+                "conv-go-1",
+                0,
+                "fix parser",
+                body=False,
+                ts="01",
+            ),
+            "route_diagnostics": {"session_action": "establish_baseline"},
+        },
+        {
+            **_record(
+                f"{prefix}{case_id}-1",
+                "conv-go-1",
+                0,
+                "fix parser",
+                "local/model-b",
+                body=False,
+                ts="02",
+            ),
+            "route_diagnostics": {
+                "session_action": "switch",
+                "selection_reasoning": "session_aware: unprotected_switch",
+            },
+        },
+        {
+            **_record(
+                f"{prefix}{case_id}-2",
+                "conv-go-1",
+                0,
+                "fix parser",
+                "local/model-b",
+                body=False,
+                ts="03",
+            ),
+            "route_diagnostics": {"session_action": "stay"},
+        },
+    ]
+    evidence = route_replay_evidence(
+        replayed,
+        phases_by_request_id=route_replay_phases(cases, prefix),
+        gates={"max_unprotected_tool_loop_switches": 0},
+    )
+    assert evidence["summary"]["tool_loop_switches"] == 1
+    assert evidence["summary"]["decision_drift_switches"] == 0
+    assert evidence["gate_results"][0].passed is False
+    flap = evidence["analysis"]["events"][0]["detail"]
+    assert flap["session_action"] == "switch"
+    assert flap["selection_reasoning"] == "session_aware: unprotected_switch"
+
+
+def test_go_with_tool_results_combined_and_single_message_edge_cases():
+    records = [
+        {
+            **_record(
+                "r-combined", "conv-edge", 0, "check output", body=False, ts="01"
+            ),
+            "request_body": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [
+                            {"Kind": "text", "Text": "check output"},
+                            _go_tool_result("toolu_1", "exit 0"),
+                        ],
+                        "WithToolResults": True,
+                    }
+                ]
+            ),
+        },
+        {
+            **_record(
+                "r-single-wtr", "conv-edge", 0, "reminder only", body=False, ts="02"
+            ),
+            "request_body": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [{"Kind": "text", "Text": "reminder only"}],
+                        "WithToolResults": True,
+                    }
+                ]
+            ),
+        },
+    ]
+    cases, _ = cases_from_replays(records, "session")
+    reqs = cases[0]["requests"]
+    assert [(req["messages"], req["phase"]) for req in reqs] == [
+        (
+            [
+                {"role": "tool", "tool_call_id": "toolu_1", "content": "exit 0"},
+                {"role": "user", "content": "check output"},
+            ],
+            TOOL_LOOP_PHASE,
+        ),
+        ([{"role": "user", "content": "reminder only"}], TOOL_LOOP_PHASE),
+    ]
+
+
+def test_privacy_trimmed_record_preserves_recorded_phase_in_cases_from_replays():
+    records = [
+        {
+            **_record("r-priv-1", "conv-priv", 0, "apply patch", body=False, ts="01"),
+            "request_body": "",
+            "route_diagnostics": {"session_phase": "tool_loop"},
+        },
+        {
+            **_record("r-priv-2", "conv-priv", 0, "retry patch", body=False, ts="02"),
+            "request_body": "",
+            "session_policy": {"phase": "tool_loop"},
+        },
+    ]
+    cases, _ = cases_from_replays(records, "session")
+    reqs = cases[0]["requests"]
+    assert [(req["messages"], req["phase"]) for req in reqs] == [
+        ([{"role": "user", "content": "apply patch"}], TOOL_LOOP_PHASE),
+        ([{"role": "user", "content": "retry patch"}], TOOL_LOOP_PHASE),
+    ]

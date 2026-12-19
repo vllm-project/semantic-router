@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 from recipe_lab.cli import main
-from recipe_lab.core.contract import dataset_content_hash
+from recipe_lab.core.contract import ContractError, dataset_content_hash
 from recipe_lab.evidence.insights import resolve_insight_refs
 from recipe_lab.proposers import distribution_calibration, rule_threshold
 from recipe_lab.report import diagnose
@@ -338,3 +338,133 @@ def test_proposal_edits_the_recipe_the_diagnosis_names(tmp_path):
     balanced, speedy = moved.config["recipes"]
     assert balanced == base["recipes"][0]
     assert speedy != base["recipes"][1]
+
+
+def test_systemone_bare_key_disambiguates_over_choice_and_legacy():
+    choices = [
+        {"key": "systemone:needs:code", "signal": "needs", "values": [0.9]},
+        {"key": "systemone:needs:tools", "signal": "needs", "values": [0.8]},
+    ]
+    legacy = {"key": "decision:needs", "signal": "needs", "values": [0.6]}
+    bare = {"key": "systemone:needs", "signal": "needs", "values": [0.4]}
+
+    def diag(signals):
+        return {"signal_distribution": {"signals": signals}}
+
+    assert (
+        distribution_calibration._signal_entry(diag([*choices, legacy, bare]), "needs")[
+            "key"
+        ]
+        == "systemone:needs"
+    )
+    assert (
+        distribution_calibration._signal_entry(diag([*choices, legacy]), "needs")["key"]
+        == "decision:needs"
+    )
+    with pytest.raises(ContractError, match="ambiguous"):
+        distribution_calibration._signal_entry(diag(choices), "needs")
+
+
+@pytest.mark.parametrize(
+    ("op", "expected_q", "expected_label"),
+    [
+        ("lte", 0.25, "p25 (target-share 0.25)"),
+        ("lt", 0.25, "p25 (target-share 0.25)"),
+        ("gte", 0.75, "p75 (target-share 0.25)"),
+        (None, 0.75, "p75 (target-share 0.25)"),
+    ],
+)
+def test_calibrated_quantiles_tail_direction(op, expected_q, expected_label):
+    assert distribution_calibration.calibrated_quantiles(None, 0.25, op=op) == [
+        (expected_q, expected_label)
+    ]
+
+
+def test_target_share_lower_tail_for_lt_and_lte_vs_upper_tail_for_gte(tmp_path):
+    cfg_hash = "sha256:" + "0" * 64
+    diagnosis = {
+        "kind": "recipe-lab-diagnosis-v1",
+        "inputs": {"config_hash": cfg_hash, "recipe": "default"},
+        "signal_distribution": {
+            "signals": [
+                {
+                    "key": "systemone:difficulty",
+                    "signal": "difficulty",
+                    "n": 5,
+                    "values": [0.0, 1.0, 2.0, 3.0, 4.0],  # p25=1.0, p75=3.0
+                }
+            ]
+        },
+    }
+    diag_path = tmp_path / "diagnosis.json"
+    diag_path.write_text(json.dumps(diagnosis), encoding="utf-8")
+    diag_ref = f"diag:{diag_path}@{dataset_content_hash(diag_path)}"
+
+    def _propose_for(predicates: list[tuple[str, dict[str, float]]], **kwargs):
+        cfg = {
+            "version": "v0.5",
+            "recipes": [
+                {
+                    "name": "default",
+                    "signals": {
+                        "systemone": [
+                            {
+                                "name": "difficulty",
+                                "question": {
+                                    "type": "score",
+                                    "levels": ["0", "1", "2", "3", "4"],
+                                },
+                            }
+                        ]
+                    },
+                    "decisions": [
+                        {
+                            "name": name,
+                            "rules": {
+                                "operator": "AND",
+                                "conditions": [
+                                    {
+                                        "type": "systemone",
+                                        "name": "difficulty",
+                                        "predicate": pred,
+                                    }
+                                ],
+                            },
+                            "modelRefs": [{"model": "m"}],
+                        }
+                        for name, pred in predicates
+                    ],
+                }
+            ],
+        }
+        return [
+            p.basis
+            for p in distribution_calibration.propose_calibrated(
+                diagnosis,
+                cfg,
+                "difficulty",
+                diagnosis_ref=diag_ref,
+                config_hash=cfg_hash,
+                target_share=0.25,
+                **kwargs,
+            )
+        ]
+
+    assert _propose_for([("easy", {"lte": 3.5})]) == [
+        "difficulty lte 3.5 -> 1 (p25 (target-share 0.25) of n=5)"
+    ]
+    assert _propose_for([("easy", {"lt": 3.5})]) == [
+        "difficulty lt 3.5 -> 1 (p25 (target-share 0.25) of n=5)"
+    ]
+    mixed = [("easy", {"lte": 0.5}), ("hard", {"gte": 2.5})]
+    with pytest.raises(ContractError, match="mixed operators"):
+        _propose_for(mixed)
+    assert _propose_for(mixed, op="lte") == [
+        "difficulty lte 0.5 -> 1 (p25 (target-share 0.25) of n=5)"
+    ]
+    assert _propose_for(mixed, op="gte") == [
+        "difficulty gte 2.5 -> 3 (p75 (target-share 0.25) of n=5)"
+    ]
+    assert _propose_for(mixed, from_value=0.5) == [
+        "difficulty lte 0.5 -> 1 (p25 (target-share 0.25) of n=5)"
+    ]

@@ -47,6 +47,7 @@ class ThresholdSite:
     value: float
     negated: bool
     path: tuple
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -139,6 +140,7 @@ def _walk(
                 value=float(value),
                 negated=negated,
                 path=(*path, "predicate"),
+                label=str(node.get("label") or ""),
             )
         )
 
@@ -146,10 +148,11 @@ def _walk(
 def group_sites(
     sites: list[ThresholdSite],
 ) -> dict[tuple[str, str, float], list[ThresholdSite]]:
-    """Group by (signal, op, value): the variables a candidate can move."""
+    """Group by (signal[:label], op, value): the variables a candidate can move."""
     groups: dict[tuple[str, str, float], list[ThresholdSite]] = {}
     for site in sites:
-        groups.setdefault((site.signal, site.op, site.value), []).append(site)
+        signal_key = f"{site.signal}:{site.label}" if site.label else site.signal
+        groups.setdefault((signal_key, site.op, site.value), []).append(site)
     return groups
 
 

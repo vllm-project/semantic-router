@@ -67,8 +67,9 @@ def verify_diagnosis_config(diagnosis: dict[str, Any], config_hash: str) -> None
 
 
 def _signal_entry(diagnosis: dict[str, Any], signal_name: str) -> dict[str, Any]:
-    """The distribution entry for one signal; the bare `decision:<name>` key
-    wins over per-choice keys, which stay ambiguous on purpose."""
+    """The distribution entry for one signal; bare `systemone:<name>` (then
+    legacy `decision:<name>`) wins over per-choice keys, which stay ambiguous
+    on purpose."""
     entries = (diagnosis.get("signal_distribution") or {}).get("signals") or []
     candidates = [e for e in entries if e.get("signal") == signal_name]
     if not candidates:
@@ -76,9 +77,10 @@ def _signal_entry(diagnosis: dict[str, Any], signal_name: str) -> dict[str, Any]
             f"diagnosis has no distribution for signal {signal_name!r}; "
             "check the signal name or re-run diagnose"
         )
-    exact = [e for e in candidates if e.get("key") == f"decision:{signal_name}"]
-    if len(exact) == 1:
-        return exact[0]
+    for prefix in ("systemone", "decision"):
+        exact = [e for e in candidates if e.get("key") == f"{prefix}:{signal_name}"]
+        if len(exact) == 1:
+            return exact[0]
     if len(candidates) == 1:
         return candidates[0]
     keys = ", ".join(str(e.get("key")) for e in candidates)
@@ -89,7 +91,10 @@ def _signal_entry(diagnosis: dict[str, Any], signal_name: str) -> dict[str, Any]
 
 
 def calibrated_quantiles(
-    quantiles: list[float] | None, target_share: float | None
+    quantiles: list[float] | None,
+    target_share: float | None,
+    *,
+    op: str | None = None,
 ) -> list[tuple[float, str]]:
     """[(quantile, basis note)] from one of the two calibration intents."""
     if quantiles is not None:
@@ -104,7 +109,11 @@ def calibrated_quantiles(
     if target_share is not None:
         if not 0.0 < target_share < 1.0:
             raise ContractError(f"target share {target_share} is outside (0, 1)")
-        q = round(1.0 - target_share, 6)
+        q = (
+            round(target_share, 6)
+            if op in ("lt", "lte")
+            else round(1.0 - target_share, 6)
+        )
         return [(q, f"p{q * 100:g} (target-share {target_share:g})")]
     raise ContractError("one of quantiles or target_share is required")
 
@@ -177,9 +186,20 @@ def propose_calibrated(
             "regenerate the diagnosis with a compatible 'recipe-lab diagnose'"
         )
     sample = sorted(float(v) for v in stored)
+    effective_op = op
+    if effective_op is None and target_share is not None:
+        matched_sites = [
+            s
+            for s in rule_threshold.find_threshold_sites(base_config, recipe=recipe)
+            if s.signal == signal_name
+            and (from_value is None or s.value == float(from_value))
+        ]
+        matched_ops = {s.op for s in matched_sites}
+        if matched_ops and matched_ops <= {"lt", "lte"}:
+            effective_op = "lte"
     targets: list[tuple[float, str]] = []
     seen: set[float] = set()
-    for q, note in calibrated_quantiles(quantiles, target_share):
+    for q, note in calibrated_quantiles(quantiles, target_share, op=effective_op):
         target = round(percentile(sample, q * 100.0), 2)
         if target not in seen:
             seen.add(target)
