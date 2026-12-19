@@ -100,7 +100,10 @@ The integer sets how many attempts are visible at the checkpoint. Give each agen
 
 To improve one recipe with `tree_guided`, use the v3 staged protocol.
 Declare the fixed acceptance baselines before enrollment. Each development
-trial compares the challenger to the current parent. An advancing trial can
+trial compares the challenger to the current parent. New v3 searches reuse
+the verified parent measurement by default. Set
+`"parent_evaluation": "fresh_paired"` in the protocol to run both policies
+on each task. Check `minimum_trial_episodes` before dispatch. An advancing trial can
 supply a new parent for the next edit. New enrollments also check every fixed
 objective before crediting that advance or recording a new best policy.
 When a staged study starts from a measured seed, new enrollments also score

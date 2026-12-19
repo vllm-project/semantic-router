@@ -801,6 +801,10 @@ def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None
         for task in tasks
     }
     result["paired_by_task"] = stats
+    # Reference observations supply comparison cells only. They never become
+    # assignments, physical attempts, retry costs or new ledger evidence.
+    for row in (cohort or {}).get("reference") or ():
+        cases[row["repeat"], row["task"], "baseline"] = row
     for rep in range(1, card["repeats"] + 1):
         for task_idx, task in enumerate(tasks):
             roles = (

@@ -1,6 +1,7 @@
 """Resolve fixed policy controls before search and validate direct-model execution."""
 
 import json
+import math
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import (
@@ -321,7 +322,31 @@ def measurement_attempts(row, tasks=None):
     ]
 
 
-def uses_fresh_parent(item, parent_sha):
+def parent_reference(parent, controls):
+    """Read one verified development observation per task, outside the trial ledger."""
+    from recipe_lab.loop import verify  # noqa: PLC0415
+
+    check(parent["split"] == "dev", "parent reference requires development evidence")
+    verify(parent)
+    rows = measurement_attempts(parent, controls)
+    check(
+        {row["task"]: row["controls_sha256"] for row in rows} == controls,
+        "parent reference differs from enrolled development tasks or controls",
+    )
+    check(
+        all(
+            type(row["strict"]) is bool
+            and type(row["seconds"]) in (int, float)
+            and math.isfinite(row["seconds"])
+            and row["seconds"] > 0
+            for row in rows
+        ),
+        "parent reference lacks a valid grade or duration",
+    )
+    return rows
+
+
+def uses_trial_parent(item, parent_sha):
     return item["policy_sha256"] == parent_sha and item["source"]["kind"] not in (
         "direct_model",
         "provider_endpoint",
@@ -329,7 +354,7 @@ def uses_fresh_parent(item, parent_sha):
 
 
 def development_feedback(
-    ledger, baselines, parent, candidate, fresh_parent, candidate_sha256
+    ledger, baselines, parent, candidate, parent_cells, candidate_sha256
 ):
     """Only comparable development cells contribute. A frozen single run has one repeat."""
     from recipe_lab.loop import verify  # noqa: PLC0415
@@ -337,8 +362,8 @@ def development_feedback(
     tasks = {a["task"] for a in candidate}
     result = {}
     for key, item in baselines.items():
-        if uses_fresh_parent(item, parent["config_sha256"]):
-            ref = fresh_parent
+        if uses_trial_parent(item, parent["config_sha256"]):
+            ref = parent_cells
         else:
             control = _control(ledger, item["source"], item["measurement"])
             verify(control)
@@ -354,14 +379,14 @@ def development_feedback(
 
 
 def development_context(
-    ledger, enrollment, parent, candidate, fresh_parent, candidate_sha256
+    ledger, enrollment, parent, candidate, parent_cells, candidate_sha256
 ):
     feedback = development_feedback(
         ledger,
         enrollment["baselines"],
         parent,
         candidate,
-        fresh_parent,
+        parent_cells,
         candidate_sha256,
     )
     result = {"baseline_feedback": feedback}
@@ -386,7 +411,7 @@ def development_context(
                 if group in goal
             }
             local[key] = objectives.assess(
-                {**goal, **relaxed}, fresh_parent, candidate, item["strong_model"]
+                {**goal, **relaxed}, parent_cells, candidate, item["strong_model"]
             )
         result["local_feedback"] = local
     return result
@@ -484,6 +509,9 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
         return {}
     enrollment = match[1]
     by_role = {"candidate": [], "baseline": []}
+    reference = card.get("_cohort", {}).get("reference")
+    if reference:
+        by_role["baseline"] = [dict(row, valid=True) for row in reference]
     for item in history:
         case = parent["cases"][item["task"]]
         by_role[item["role"]].append(
@@ -502,6 +530,22 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
         )
     return {
         "search_study": enrollment["study"],
+        **(
+            {
+                "parent_evaluation": enrollment["parent_evaluation"],
+                "reused_parent": (
+                    {
+                        "measurement": parent["record_id"],
+                        "config_sha256": parent["config_sha256"],
+                        "tasks": len(reference),
+                    }
+                    if reference
+                    else None
+                ),
+            }
+            if "parent_evaluation" in enrollment
+            else {}
+        ),
         "baseline_policies": {
             k: v["policy_sha256"] for k, v in enrollment["baselines"].items()
         },

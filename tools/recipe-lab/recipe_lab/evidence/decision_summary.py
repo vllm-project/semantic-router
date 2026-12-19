@@ -358,7 +358,9 @@ def summarize(ledger, card_path):
         }
         if status == "run":
             result["next_action"] = (
-                "Finish the scheduled paired development comparison."
+                "Finish the scheduled development comparison."
+                if result.get("reused_parent")
+                else "Finish the scheduled paired development comparison."
             )
         else:
             result.update(
@@ -371,6 +373,10 @@ def summarize(ledger, card_path):
             if "repeat_tasks" in plan:
                 result["repeat_tasks"] = plan["repeat_tasks"]
             result["by_task"] = actual_observations(ledger, history, tasks)
+            for row in card.get("_cohort", {}).get("reference") or ():
+                result["by_task"][row["task"]]["parent_reference"] = {
+                    key: row[key] for key in ("strict", "seconds", "controls_sha256")
+                }
             if any(
                 output_limit_symptom(attempt["strict"], attempt["terminal"])
                 for stats in result["by_task"].values()

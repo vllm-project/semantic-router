@@ -1315,12 +1315,27 @@ in the rule and in the charge evidence. Bounds use the metric's units unless
 The built-in goals are `preserve_guards_improve_delivery_or_time` and
 `preserve_quality_reduce_strong_usage`.
 
-New v3 enrollments compare every allocated development task, including all
-repeats, before scoring a candidate. The card's guard and target name the
-first pair of tasks. The remaining tasks follow in sorted order. Budget for
-two policies per task per repeat. Provide complete prefix and control
-evidence for that cohort at every stage. Older enrollments keep their
-original paired decisions.
+New v3 searches compare every allocated development task before scoring a
+candidate. Set `parent_evaluation` in the search protocol before enrollment.
+The guard and target run first, followed by the other tasks in sorted order.
+
+| Parent evaluation | Development assignments | Minimum budget for 12 tasks |
+| --- | --- | ---: |
+| `reuse_verified` (default) | Candidate only, one repeat | 12 |
+| `fresh_paired` | Alternate the order of parent and candidate on each task | 24 per repeat |
+
+Reuse requires a verified development measurement of the current parent,
+including a valid grade, duration and matching frozen controls for every
+task. A mismatch blocks dispatch. The adapter must fingerprint all relevant
+conditions, including the runtime and cache policy. Choose `fresh_paired`
+for independent confirmation or multiple repeats. Fixed external controls
+still support a single repeat. Older enrollments retain their paired schedule.
+
+The schedule and decision summary identify `reused_parent`. The summary
+reports `parent_reference` per task separately from new attempts. Only new
+attempts consume trial budget, including invalid runs. Promotion switches
+the local reference to the verified new parent. Fixed acceptance baselines
+and independent holdout evaluation retain their own evidence.
 
 For a batch objective, declare a guard on `resolved` and require an
 improvement in `seconds` for each baseline. A gain on one task can then
@@ -1459,7 +1474,8 @@ slots and remaining budget. To resume from an ancestor, add
 best and all consumed slots and episodes. Freeze the best policy for the
 independent holdout with the same `search-freeze` entry point.
 
-A new staged trial needs two episodes per task per repeat. If the balance falls below that minimum, `--decide`
+The stage reports `minimum_trial_episodes` for the enrolled parent evaluation
+mode. If the balance falls below that minimum, `--decide`
 returns `budget_exhausted` with the unused balance. With no eligible edit
 or completed improvement, freeze the initial policy for holdout. A study
 with no started trials can do this before opening a stage.

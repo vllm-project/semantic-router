@@ -261,6 +261,11 @@ def status(folder, enrollment, events):
         "remaining_trials": len(enrollment["methods"]["tree_guided"])
         - len(closed)
         - len(open_slots),
+        **(
+            {"parent_evaluation": enrollment["parent_evaluation"]}
+            if "parent_evaluation" in enrollment
+            else {}
+        ),
         "minimum_trial_episodes": minimum_trial_episodes(
             repeats,
             (
@@ -268,6 +273,7 @@ def status(folder, enrollment, events):
                 if enrollment.get("cohort_evaluation")
                 else 2
             ),
+            enrollment=enrollment,
         ),
         "trial_episodes": spent,
         "prefix_episodes": prefix_cost(events),
@@ -630,8 +636,11 @@ def check_signature_scope(stage, report):
             )
 
 
-def minimum_trial_episodes(repeats, tasks=2):
-    """Each repeat measures both policies on every allocated task."""
+def minimum_trial_episodes(repeats, tasks=2, *, enrollment=None):
+    """Charge only the physical assignments required by this enrollment."""
+    if (enrollment or {}).get("parent_evaluation") == "reuse_verified":
+        check(repeats == 1, "multiple repeats require parent_evaluation=fresh_paired")
+        return tasks
     return 2 * tasks * repeats
 
 

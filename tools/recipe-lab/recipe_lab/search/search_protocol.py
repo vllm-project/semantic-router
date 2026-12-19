@@ -348,7 +348,13 @@ def preflight(ledger, args):
             or (
                 configurable
                 and set(protocol)
-                - {"baselines", "objectives", "stage_transitions", "protected_tasks"}
+                - {
+                    "baselines",
+                    "objectives",
+                    "stage_transitions",
+                    "protected_tasks",
+                    "parent_evaluation",
+                }
                 == V2_FIELDS
             )
         ),
@@ -372,6 +378,11 @@ def preflight(ledger, args):
     )
     staged = protocol.get("stage_transitions", False)
     check(type(staged) is bool, "stage_transitions must be boolean")
+    check(
+        protocol.get("parent_evaluation", "reuse_verified")
+        in ("reuse_verified", "fresh_paired"),
+        "parent_evaluation must be reuse_verified or fresh_paired",
+    )
     if schema == "recipe-lab-search-preflight-v1":
         methods = list(METHODS)
     else:
@@ -622,6 +633,12 @@ def preflight(ledger, args):
     status = "target_actions_distinguished" if targets else "protocol_ready"
     return {
         "schema": "recipe-lab-search-preflight-report-v2",
+        # Preserve the preflight digest of protocols predating this option.
+        **(
+            {"parent_evaluation": protocol["parent_evaluation"]}
+            if "parent_evaluation" in protocol
+            else {}
+        ),
         **({"stage_transitions": True} if staged else {}),
         **({"protected_tasks": protected} if protected else {}),
         **(

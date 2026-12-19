@@ -322,12 +322,25 @@ def run_card(trial, card, grade=lambda slot: True, baselines=("parent",)):
     return step
 
 
-def paired_stage(root, trial, current, evidence, name):
+def paired_stage(root, trial, current, evidence, name, *, reuse=True):
     cli = trial.run.cli
     stage = ["search-stage", "--study", STUDY]
     card, candidate, next_packet = build_card(root, trial, current, evidence, name)
     step = run_card(trial, card)
-    assert step["status"] == "advance" and step["spent_episodes"] == 4
+    assert step["status"] == "advance"
+    assert step["spent_episodes"] == (2 if reuse else 4)
+    summary = cli("decision-summary", "--card", card)
+    assert summary["cost"]["spent_episodes"] == step["spent_episodes"]
+    assert summary["baseline_feedback"] == step["baseline_feedback"]
+    assert summary["reused_parent"] == step["reused_parent"]
+    if reuse:
+        assert step["reused_parent"]["measurement"] == current["parent"]["measurement"]
+        for stats in summary["by_task"].values():
+            assert [a["role"] for a in stats["attempts"]] == ["candidate"]
+            assert stats["parent_reference"]["strict"] is True
+            assert stats["paired"]["baseline_passes"] == 1
+    else:
+        assert step["reused_parent"] is None
     measured = trial.run.record("draft")
     promote = [
         *stage,
@@ -348,12 +361,18 @@ def paired_stage(root, trial, current, evidence, name):
     return promoted, card, candidate, next_packet
 
 
-def test_register_promote_resume_and_freeze(trial):
+@pytest.mark.parametrize("reuse", [True, False])
+def test_register_promote_resume_and_freeze(trial, reuse):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)
     evidence = observed_prefixes(trial, "fixed")
     trial.base = trial.run.record("fixed")
-    protocol, common, enrollment = enroll(trial)
+    options = {} if reuse else {"parent_evaluation": "fresh_paired"}
+    budget = 8 if reuse else 12
+    protocol, common, enrollment = enroll(trial, episodes=budget, **options)
+    assert enrollment["parent_evaluation"] == (
+        "reuse_verified" if reuse else "fresh_paired"
+    )
     assert set(enrollment["baselines"]) == {"parent"}
     assert enrollment["stage_selection"] == "declared_baselines"
     stage = ["search-stage", "--study", STUDY]
@@ -361,11 +380,11 @@ def test_register_promote_resume_and_freeze(trial):
         *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
     )
     second, first_card, child, evidence = paired_stage(
-        root, trial, first, evidence, "stage-one"
+        root, trial, first, evidence, "stage-one", reuse=reuse
     )
     assert second["completed_trials"] == 1 and second["prefix_episodes"] == 2
     assert second["selection_status"] == "baseline_qualified"
-    assert second["remaining_episodes"] == 6
+    assert second["remaining_episodes"] == budget // 2
     # New deployment directory preserves every byte of the first trial.
     following = copy.copy(trial)
     following.run = copy.copy(trial.run)
@@ -377,7 +396,7 @@ def test_register_promote_resume_and_freeze(trial):
     shutil.copyfile(child, following.root / "fixed/config.yaml")
     observed_prefixes(following, "fixed")
     third, second_card, grandchild, _ = paired_stage(
-        root, following, second, evidence, "stage-two"
+        root, following, second, evidence, "stage-two", reuse=reuse
     )
 
     def conditions(path):
@@ -406,7 +425,7 @@ def test_register_promote_resume_and_freeze(trial):
         third["best"]["config_sha256"],
         [first_card, second_card],
     )
-    assert frozen["methods"][METHOD]["dev_episodes"] == 12
+    assert frozen["methods"][METHOD]["dev_episodes"] == budget
     assert frozen["methods"][METHOD]["stage_history"]["stage_count"] == 4
     manifest = evaluation.ImproverEvalTest.write_holdout_matrix(root, frozen)
     report = cli("improver-eval", "--study", STUDY, "--manifest", manifest)
@@ -419,6 +438,54 @@ def test_register_promote_resume_and_freeze(trial):
         and report["conclusion_scope"] == "declared_baselines"
     )
     assert report["tried_candidates_per_method"][METHOD] == 2
+
+
+def test_reuse_binds_verified_parent_and_charges_only_new_attempts(trial, capsys):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    with pytest.raises(SystemExit):
+        enroll(trial, parent_evaluation="unknown")
+    assert "parent_evaluation" in capsys.readouterr().err
+    _, _, enrollment = enroll(trial, episodes=3, parent_evaluation="reuse_verified")
+    stage = ["search-stage", "--study", STUDY]
+    current = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    assert current["minimum_trial_episodes"] == 2
+    card, _, _ = build_card(root, trial, current, evidence, "stage-one")
+    bad = root / "duplicate-parent.json"
+    put(bad, {**get(card), "repeats": 2})
+    with pytest.raises(SystemExit):
+        cli("schedule", "--card", bad)
+    assert "fresh_paired" in capsys.readouterr().err
+    parent = trial.ledger.measure(trial.base)
+    with pytest.raises(ValueError, match="controls"):
+        baselines.parent_reference(parent, {"task": "0" * 64})
+    schedule = ["schedule", "--card", card]
+    initial = cli(*schedule)
+    assert initial["next"]["role"] == "candidate"
+    assert initial["baseline_acceptance"] == "insufficient_evidence"
+    assert (
+        initial["reused_parent"]["config_sha256"] == enrollment["initial_parent_sha256"]
+    )
+    invalid = trial.fresh_run(initial["next"], status="grader_error", seconds=4)
+    put(trial.attempt, invalid)
+    step = cli(*schedule, "--attempt", trial.attempt)
+    assert step["next"]["task"] == initial["next"]["task"]
+    assert step["next"]["assignment_id"] != initial["next"]["assignment_id"]
+    assert step["spent_episodes"] == step["invalid_attempts"] == 1
+    assert step == cli(*schedule)
+    step = run_card(trial, card)
+    assert step["spent_episodes"] == 3 and step["invalid_attempts"] == 1
+    assert cli(*stage)["remaining_episodes"] == 0
+    state = get(trial.run.workspace / "schedules" / "stage-one" / "state.json")
+    assert [a["role"] for a in state["attempts"]] == ["candidate"] * 3
+    assert (
+        cli("decision-summary", "--card", card)["baseline_feedback"]
+        == step["baseline_feedback"]
+    )
 
 
 def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
@@ -729,7 +796,7 @@ def test_frozen_parent_without_a_trial(trial, initialized):
     put(config, recipe)
     evidence = observed_prefixes(trial, "fixed")
     trial.base = trial.run.record("fixed")
-    protocol, common, enrollment = enroll(trial, episodes=4 if initialized else 3)
+    protocol, common, enrollment = enroll(trial, episodes=2 if initialized else 1)
     stage = ["search-stage", "--study", STUDY]
     if initialized:
         cli(
@@ -739,7 +806,7 @@ def test_frozen_parent_without_a_trial(trial, initialized):
     else:
         idle = cli(*stage, "--decide")
         assert (
-            idle["status"] == "budget_exhausted" and idle["minimum_trial_episodes"] == 4
+            idle["status"] == "budget_exhausted" and idle["minimum_trial_episodes"] == 2
         )
     parent = evaluation.pin(config)["sha256"]
     frozen = freeze(root, cli, enrollment, protocol, common, parent, [])
@@ -826,7 +893,7 @@ def test_requested_measurement_runs_against_the_exact_candidate_and_cases(
     evidence = observed_prefixes(trial, "fixed")
     trial.base = trial.run.record("fixed")
     slots = ["first", "second", "repeat", "next"]
-    enroll(trial, episodes=24, slots=slots)
+    enroll(trial, episodes=24, slots=slots, parent_evaluation="fresh_paired")
     stage = ["search-stage", "--study", STUDY]
     current = cli(
         *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
@@ -894,6 +961,7 @@ def test_development_cohort_can_trade_a_pass_unless_explicitly_protected(
     protocol, common, enrollment = enroll(
         trial,
         slots=("cohort",),
+        parent_evaluation="fresh_paired",
         baselines=[
             {
                 "id": "original",

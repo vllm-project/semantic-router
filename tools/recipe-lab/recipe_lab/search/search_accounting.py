@@ -166,6 +166,7 @@ def enroll(ledger, args):
                         "stage_selection",
                         "initial_assessment",
                         "cohort_evaluation",
+                        "parent_evaluation",
                     }
                 }
                 == identity,
@@ -190,6 +191,9 @@ def enroll(ledger, args):
         # Pin selection semantics at first enrollment so old closed trials can replay.
         if "baselines" in identity:
             result["cohort_evaluation"] = True
+            result["parent_evaluation"] = report.get(
+                "parent_evaluation", "reuse_verified"
+            )
         if "stage_transitions" in identity and "baselines" in identity:
             result["stage_selection"] = "declared_baselines"
             result["initial_assessment"] = _initial_assessment(ledger, result, report)
@@ -208,6 +212,8 @@ def load_enrollment(ledger, report):
     if enrollment.get("cohort_evaluation"):
         check(
             enrollment["baselines"] == report["baselines"]
+            and enrollment.get("parent_evaluation")
+            in (None, report.get("parent_evaluation", "reuse_verified"))
             and enrollment.get("protected_tasks", [])
             == report.get("protected_tasks", []),
             "enrolled baseline objective or protected tasks changed",
@@ -253,10 +259,26 @@ def bind_cohort(ledger, card):
         anchors[0] != anchors[1] and set(anchors) <= tasks,
         "invalid development anchors",
     )
+    reference = None
+    if enrollment.get("parent_evaluation") == "reuse_verified":
+        check(
+            type(card["repeats"]) is int and card["repeats"] == 1,
+            "multiple repeats require parent_evaluation=fresh_paired",
+        )
+        parent = ledger.measure(card["based_on"])
+        check(
+            enrollment.get("stage_transitions")
+            or parent["config_sha256"] == enrollment["initial_parent_sha256"],
+            "fixed-root trial uses a different parent",
+        )
+        reference = baselines.parent_reference(
+            parent, enrollment["development_controls"]
+        )
     return dict(
         card,
         _cohort={
             "tasks": [*anchors, *sorted(tasks.difference(anchors))],
+            "reference": reference,
             "protected": enrollment.get("protected_tasks", []),
             "staged": "stage_transitions" in enrollment,
             "strict_parents": [
@@ -422,7 +444,9 @@ def before_trial(
         check(remaining >= 0, "previous trials exceeded the enrolled episode budget")
         if adaptive or enrollment.get("cohort_evaluation"):
             controls = stage["controls_sha256"]
-            required = stages.minimum_trial_episodes(stage["repeats"], len(controls))
+            required = stages.minimum_trial_episodes(
+                stage["repeats"], len(controls), enrollment=enrollment
+            )
             check(
                 min(remaining, stage["episode_cap"]) >= required,
                 f"trial needs at least {required} episodes for its paired repeats",
@@ -438,7 +462,7 @@ def before_trial(
                 "trial must cover all enrolled development tasks and controls",
             )
             for ref in enrollment["baselines"].values():
-                if baselines.uses_fresh_parent(ref, parent_sha):
+                if baselines.uses_trial_parent(ref, parent_sha):
                     continue
                 check(
                     stage["repeats"] == 1,
