@@ -18,6 +18,7 @@ import {
 import { benchApi } from '../components/sr-bench/api'
 import { active } from '../components/sr-bench/model'
 import { canReuseBaseline } from '../components/sr-bench/baselineReuse'
+import WorkloadWorkspace from '../components/sr-bench/WorkloadWorkspace'
 import RunsView from '../components/sr-bench/RunsView'
 import RunSheet from '../components/sr-bench/RunSheet'
 import CompareSheet from '../components/sr-bench/CompareSheet'
@@ -88,13 +89,14 @@ export default function EvaluationPage() {
     'experiments',
     'compare',
     'datasets',
+    'workload',
     'new',
     'preview',
     'estimate',
   ].includes(requestedView)
     ? requestedView
     : 'runs'
-  const tab = view === 'datasets' ? 'datasets' : 'runs'
+  const tab = view === 'datasets' || view === 'workload' ? view : 'runs'
   const shownTab = useRef(tab)
   shownTab.current = tab
   const composerMode = COMPOSER_VIEWS[view]
@@ -340,6 +342,7 @@ export default function EvaluationPage() {
                   </span>
                 ) : null}
               </TabsTrigger>
+              <TabsTrigger value="workload">Workload evaluation</TabsTrigger>
             </TabsList>
           </Tabs>
         </PageHeader>
@@ -356,7 +359,9 @@ export default function EvaluationPage() {
             </div>
           </Notice>
         )}
-        {tab === 'runs' ? (
+        {tab === 'workload' ? (
+          <WorkloadWorkspace key={user?.id ?? ''} canWrite={canWrite} canRun={canRun} />
+        ) : tab === 'runs' ? (
           <RunsView
             runs={runs}
             loaded={!!loaded.runs}
