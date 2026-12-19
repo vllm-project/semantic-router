@@ -126,7 +126,18 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched)."
+      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn, or a turn the agent's harness wrote, held on its instruction's step) or `fresh` (a fresh choice of the decision that matched)."
+    },
+    {
+      "name": "x-vsr-turn-kind",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "What the request's newest user turn is: `instruction` (the user's own words), `tool` (tool results, which continue a tool loop), or a turn the agent's harness wrote: `agent_message` (another agent's message, such as a subagent's report), `command` (the echo of a command the user ran locally), `context` (reminders, hook output, notifications or environment context) or `interrupt` (an interrupt marker alone). Under Router Learning protection with `hold_decision_on_tool_turns`, a turn the harness wrote is held on its instruction's step, as a tool turn is."
     },
     {
       "name": "x-vsr-reasoning-tokens",
@@ -1147,6 +1158,7 @@
     "x-vsr-selected-model",
     "x-vsr-selected-reasoning-effort",
     "x-vsr-ladder-move",
+    "x-vsr-turn-kind",
     "x-vsr-reasoning-tokens",
     "x-vsr-replay-id",
     "x-vsr-cost",
@@ -1285,7 +1297,7 @@
     {
       "key": "prompt_cache",
       "owner": "prompt_cache",
-      "doc": "Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts."
+      "doc": "Outcome of the `prompt_cache` plugin, or of the selected model's automatic prompt-cache breakpoints (`reason=automatic`), with its `reason` and the `inserted` and `preserved` marker counts."
     },
     {
       "key": "tools",

@@ -492,8 +492,7 @@ export default function ConfigPageDecisionSheet({
                     )}
                     <DropdownMenuItem
                       onSelect={() => {
-                        copy(savedYaml ?? yaml)
-                        toast.success('Decision YAML copied')
+                        void copy(savedYaml ?? yaml, { success: 'Decision YAML copied' })
                       }}
                     >
                       <FileDown />

@@ -65,6 +65,7 @@ func applyEffectiveModelRegistry(
 			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
 			params.MaxTools = params.AuthoredModel.MaxTools
 			params.Tokenizer = params.AuthoredModel.Tokenizer
+			params.PromptCache = params.AuthoredModel.PromptCache
 		}
 		if model.BindingDefaults.Protocol != "" {
 			apiFormat, err := apiFormatForProtocol(model.BindingDefaults.Protocol)

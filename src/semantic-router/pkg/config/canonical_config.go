@@ -441,6 +441,9 @@ func validateCanonicalProviderModelMetadata(model CanonicalProviderModel) error 
 	if model.MaxTools < 0 {
 		return fmt.Errorf("providers.models[%s].max_tools must not be negative, got %d", model.Name, model.MaxTools)
 	}
+	if err := validateModelPromptCache(model.Name, model.PromptCache); err != nil {
+		return err
+	}
 	if model.Tokenizer != "" {
 		if _, err := tokenizerspec.Parse(model.Tokenizer); err != nil {
 			return fmt.Errorf("providers.models[%s].tokenizer: %w", model.Name, err)

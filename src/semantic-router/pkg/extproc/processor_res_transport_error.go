@@ -30,6 +30,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	body []byte,
 	ctx *RequestContext,
 ) *ext_proc.ProcessingResponse {
+	r.noteUpstreamError(ctx, redactCallerCredential(ctx, body))
 	if r.shouldAttemptFallback(ctx) {
 		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
 			return fallbackResp
@@ -67,7 +68,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 				"error":      err.Error(),
 			})
 		}
-		protocolError := upstreamTransportFallback(ctx.UpstreamStatusCode, body, err)
+		protocolError := upstreamTransportFallback(ctx.UpstreamStatusCode, body, ctx.UpstreamContentType, err)
 		encoded, encodeErr := engine.EncodeError(target, protocolError)
 		if encodeErr != nil {
 			return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid error response")
@@ -109,9 +110,11 @@ func responseWireFormats(ctx *RequestContext) (llmprotocol.WireFormat, llmprotoc
 }
 
 // upstreamTransportFallback is the client's error for an upstream error body
-// its protocol cannot carry: the upstream status and what came back, never
-// the body's text, which may repeat the prompt.
-func upstreamTransportFallback(status int, body []byte, cause error) *llmprotocol.ProtocolError {
+// its protocol cannot carry: the upstream status and what came back, with the
+// error type, code and param the body names, else its top-level keys, never
+// the body's text, which may repeat the prompt. contentType is the reply's,
+// empty when unknown.
+func upstreamTransportFallback(status int, body []byte, contentType string, cause error) *llmprotocol.ProtocolError {
 	category, code := llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_error"
 	switch status {
 	case 429:
@@ -125,7 +128,8 @@ func upstreamTransportFallback(status int, body []byte, cause error) *llmprotoco
 	}
 	message := fmt.Sprintf("the model service answered HTTP %d with an empty body", status)
 	if len(bytes.TrimSpace(body)) > 0 {
-		message = fmt.Sprintf("the model service answered HTTP %d with a reply that is not a readable error (%d bytes)", status, len(body))
+		message = fmt.Sprintf("the model service answered HTTP %d with a reply that is not a readable error (%s)",
+			status, clientUpstreamErrorDetail(body, contentType))
 	}
 	return llmprotocol.NewError(category, code, message, cause)
 }
