@@ -1817,11 +1817,19 @@ OpenAI-compatible provider:
   rather than the provider-prefixed `vllm-sr/vllm-sr/auto`. `limit.context` is
   the window OpenCode compacts the session at: give it the entrypoint's context
   window. `limit.output` is the output limit it asks for.
-- OpenCode sends its session in `x-session-id` on every call, so session
-  protection holds the model for the session. A subagent runs in a child
-  session and also sends the session that spawned it in `x-parent-session-id`:
-  protection holds each subagent on its own model under that session, and
-  Replay shows it in the same run.
+- OpenCode names its session on every call, so session protection holds the
+  model for the session. A subagent runs in a child session and also names
+  the session that spawned it. OpenCode 1.x and 2.0.0 to 2.0.18 send the
+  session in `x-session-id` and the parent in `x-parent-session-id`. OpenCode
+  1.18.34 and later 1.x and 2.0.21 or later also send `x-opencode-session-id` and
+  `x-opencode-parent-session-id`. From 2.0.19, `x-session-id` names the
+  session OpenCode shares a prompt cache with: the parent for a subagent and
+  the source for a fork. The Router reads `x-opencode-session-id` and
+  `x-opencode-parent-session-id` when they are sent and falls back to the
+  older headers. Protection holds each subagent on its own model under the
+  parent session. Replay shows it in the same run. A fork is a session of its
+  own. OpenCode 2.0.19 and 2.0.20 send no `x-opencode-` headers, so their
+  subagents read as the main agent and their forks join the source session.
 - The [`agent`](../tutorials/signal/heuristic/agent) signal matches OpenCode as
   `harness: opencode`, its subagents as `role: subagent`, its session titles as
   the `auxiliary` request class and its session summaries as `compaction`, so
@@ -1829,7 +1837,8 @@ OpenAI-compatible provider:
   response text, it names the run with the title OpenCode asked for.
 
 The Router settings are those of [Pi](#router-settings-for-pi). These settings
-were checked with OpenCode 1.18.10.
+were checked with OpenCode 1.18.10. The session headers were captured from
+OpenCode 1.18.10, 1.19.6 and 2.6.3.
 
 ## Antigravity
 

@@ -17,7 +17,8 @@ func protectionSessionID(ctx *RequestContext, cfg config.RouterLearningProtectio
 	if cfg.HeaderName("session") == "" {
 		if sessionID, header := pinnedSessionID(ctx); sessionID != "" {
 			if parent, _ := openCodeSubagentSessions(ctx); parent != "" && header != headers.VSRSessionID {
-				return parent, headers.XParentSessionID
+				_, parentHeader := openCodeParentSession(ctx)
+				return parent, parentHeader
 			}
 			return sessionID, header
 		}
@@ -45,7 +46,8 @@ func protectionAgentID(ctx *RequestContext, cfg config.RouterLearningProtectionC
 	}
 	if agentID == "" && cfg.HeaderName("agent") == "" {
 		if _, child := openCodeSubagentSessions(ctx); child != "" {
-			return child, headers.XSessionID
+			_, childHeader := openCodeSession(ctx)
+			return child, childHeader
 		}
 		if child := antigravitySubagent(ctx); child != "" {
 			return child, ""

@@ -62,8 +62,17 @@ const (
 
 	// XParentSessionID names the session that spawned an OpenCode subagent's
 	// session. OpenCode sends it on every call of the child session, whose
-	// own id travels in x-session-id.
+	// own id travels in x-session-id before 2.0.19 and in
+	// x-opencode-session-id on 1.18.34+ and 2.0.21+.
 	XParentSessionID = "x-parent-session-id"
+
+	// XOpenCodeSessionID and XOpenCodeParentSessionID are the session an
+	// OpenCode call belongs to and, for a subagent's, the session that spawned
+	// it. OpenCode 1.18.34 and later 1.x and 2.0.21+ send them; from 2.0.19 x-session-id
+	// carries the session OpenCode shares a prompt cache with instead, the
+	// parent for a child and the source for a fork.
+	XOpenCodeSessionID       = "x-opencode-session-id"
+	XOpenCodeParentSessionID = "x-opencode-parent-session-id"
 
 	// UserAgent names the client; OpenCode sends opencode/<version>.
 	UserAgent = "user-agent"
