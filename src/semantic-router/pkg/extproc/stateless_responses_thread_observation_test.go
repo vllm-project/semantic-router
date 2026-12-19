@@ -42,9 +42,9 @@ func TestStatelessResponsesKeepThreadRoutingObservations(t *testing.T) {
 				f.send(t, observationTurn{thread: f.run, model: "model-a", previous: "model-a", fields: `"input":"Resume from the summary"`})
 				rootFinished := time.Now()
 				// A child thread is a subagent, which routes in a session of
-				// its own: it neither reads the root's model nor moves it.
+				// its own: its selection reads none of the root's models
+				// (start checks what the selector saw), and it moves none.
 				child := f.send(t, observationTurn{thread: "review", model: "model-b"})
-				require.Empty(t, child.PreviousModel, "the child thread read the root's model")
 				if pin {
 					require.Equal(t, sessiontelemetry.RoutingSessionKey("codex", f.run, "agent", "review"), routingSessionStateKey(child))
 				}
