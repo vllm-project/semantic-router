@@ -377,5 +377,5 @@ def test_a_plus_signed_listener_timeout_renders_unsigned(tmp_path, monkeypatch):
 
 
 def test_a_negative_listener_timeout_is_refused(tmp_path, monkeypatch):
-    with pytest.raises(ConfigParseError, match="timeout: .*must not be negative"):
+    with pytest.raises(ConfigParseError, match=r"timeout: .*must not be negative"):
         _render(tmp_path, monkeypatch, _BARE, _listener("-5s"))
