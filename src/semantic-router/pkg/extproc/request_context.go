@@ -159,6 +159,7 @@ type RequestContext struct {
 	// asked for a stream gets IsStreamingResponse even when the provider
 	// answered with one JSON object, and that body has to be read whole.
 	UpstreamBodyStreamed bool
+	LastStreamChunkTime  time.Time // timestamp of the most recent streaming body chunk
 
 	// Semi-streaming body handler (non-nil when Envoy sends STREAMED body chunks)
 	StreamedBody          *StreamedBodyHandler
@@ -187,7 +188,8 @@ type RequestContext struct {
 	// UpstreamResponseGzip is set at every response-header phase from that
 	// reply's Content-Encoding. The response-body phase decodes a gzip reply
 	// before any phase reads it.
-	UpstreamResponseGzip bool
+	UpstreamResponseGzip        bool
+	UpstreamErrorMetricRecorded bool
 	// UpstreamContentType is that reply's Content-Type, which describes an
 	// error reply the Router cannot read.
 	UpstreamContentType string
