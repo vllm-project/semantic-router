@@ -177,6 +177,9 @@ that model's backends: load balancing, timeouts, retries, circuit breaking,
 outlier ejection, and active health checks. Every field is optional, and a
 field you leave out keeps the default shown below.
 
+The CLI and Router accept an optional leading `+` on a duration. For example,
+`connect_timeout: "+3s"` and `connect_timeout: 3s` set the same timeout.
+
 ```yaml
 providers:
   models:
