@@ -1360,7 +1360,7 @@ def build(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
     interventions = (
-        Interventions(parent, parent_scope)
+        Interventions(parent, parent_scope, doc)
         if signal_evidence is not None and parent_scope and scope == parent_scope
         else None
     )

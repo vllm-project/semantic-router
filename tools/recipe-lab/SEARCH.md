@@ -80,6 +80,15 @@ case's ordered call IDs, never request ID sorting. Missing or ambiguous
 order leaves this diagnostic unknown. Two edits with the same first change
 remain separate candidates when their subsequent behavior differs.
 
+`intervention.cost` separates added and removed strong calls. Check the
+per-task distribution, peak, changes on previously passing cases, switch
+delta within streams and longest strong run. Input counts use the parent's
+recorded usage including cache buckets. Missing inputs leave the total
+null and the observed subtotal visible. When both providers declare
+comparable prices, `fixed_usage_price_delta` reprices the same observed
+token buckets, reporting gross additions and net change. It cannot predict
+new outputs, cache reuse, actual bills or the cost of later agent steps.
+
 Treat counts as lower bounds when `partial` is true. `exposure_seconds`
 sums recorded request durations and is null when timing is missing. It
 cannot predict time saved, later agent behavior or final grades. This

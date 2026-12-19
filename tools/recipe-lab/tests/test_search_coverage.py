@@ -83,7 +83,7 @@ def test_first_delivery_uses_session_order_and_compares_with_scored_entries(tmp_
         scope,
         profiles=observer.profiles,
     )
-    assert longer["intervention"] == tried["intervention"]
+    assert longer["intervention"]["group"] == tried["intervention"]["group"]
     assert longer["intervention"]["first"][0]["request"] == "call-2"
     assert longer["exploration_coverage"]["new_requests"] == 1
     assert longer["exploration_coverage"]["new_first_tasks"] == 0
@@ -116,6 +116,73 @@ def test_invalid_sequence_never_falls_back_to_packet_order(seq):
     observer = Interventions(parent, scope)
     _observe(observer, rows, "a", {0: "large"})
     assert not observer.profiles
+
+
+def test_cost_separates_additions_from_removals_and_respects_sessions():
+    parent, scope, rows = _traffic(
+        ["small", "large", "small", "small"],
+        sessions=[("a", 1), ("a", 2), ("a", 3), ("b", 1)],
+    )
+    calls = parent["cases"]["case"]["usage"]["calls"]
+    for call in calls:
+        call.update(
+            input_basis="excludes_cache",
+            input_tokens=10,
+            output_tokens=5,
+            cache_read_tokens=7,
+            cache_write_tokens=3,
+        )
+    doc = {
+        "providers": {
+            "models": [
+                {
+                    "name": name,
+                    "pricing": {
+                        "prompt_per_1m": rate,
+                        "completion_per_1m": rate,
+                        "cached_input_per_1m": rate,
+                    },
+                }
+                for name, rate in (("small", 1), ("large", 3))
+            ]
+        }
+    }
+    observer = Interventions(parent, scope, doc)
+    _observe(observer, rows, "mixed", {0: "large", 1: "small", 2: "large", 3: "large"})
+    cost = observer.profiles["mixed"]["cost"]
+    assert cost["added_strong_calls"] == cost["max_added_strong_per_task"] == 3
+    assert cost["removed_strong_calls"] == 1
+    assert cost["added_strong_on_passed_tasks"] == 3
+    assert cost["passed_task_changes"] == 4
+    assert cost["added_strong_input_tokens"] == 60
+    assert cost["switch_delta"] == 0 and cost["longest_strong_run"] == 1
+    price = cost["fixed_usage_price_delta"]
+    assert price["currency"] == "USD"
+    assert price["added"] == pytest.approx(150 / 1_000_000)
+    assert price["net"] == pytest.approx(100 / 1_000_000)
+
+    doc["providers"]["models"][0]["pricing"]["currency"] = "EUR"
+    observer = Interventions(parent, scope, doc)
+    _observe(observer, rows, "currency", {0: "large"})
+    assert observer.profiles["currency"]["cost"]["fixed_usage_price_delta"] is None
+
+
+def test_missing_usage_is_not_a_zero_cost_or_a_complete_token_total():
+    parent, scope, rows = _traffic(["small"] * 4)
+    calls = parent["cases"]["case"]["usage"]["calls"]
+    for call in calls:
+        call.update(input_tokens=8, input_basis="includes_cache")
+    calls[1]["partial_usage"] = True
+    calls[2]["model"] = "unknown"
+    calls[3]["input_basis"] = "excludes_cache"
+    observer = Interventions(parent, scope)
+    _observe(observer, rows, "partial", dict.fromkeys(range(4), "large"))
+    cost = observer.profiles["partial"]["cost"]
+    assert cost["unknown_input_calls"] == 3
+    assert cost["observed_added_strong_input_tokens"] == 8
+    assert cost["added_strong_input_tokens"] is None
+    assert cost["fixed_usage_price_delta"] is None
+    assert cost["longest_strong_run"] == 4
 
 
 def test_delivery_scope_and_unknown_tasks(tmp_path):

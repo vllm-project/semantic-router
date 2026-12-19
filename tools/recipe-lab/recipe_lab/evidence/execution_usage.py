@@ -311,7 +311,7 @@ def _join_replay(calls, rows, version):
         call["router_calls"] = (row.get("cost_accounting") or {}).get("router_calls")
 
 
-def _estimate(call, rates, version):
+def estimate_charge(call, rates, version):
     """Price only disjoint, evidenced token buckets at a frozen rate schedule."""
     if (
         rates is None
@@ -551,7 +551,9 @@ def receipt(
             and not call.get("partial_usage")
             and not call.get("unpriced_reason")
         ):
-            call["charge"] = _estimate(call, (pricing or {}).get(call["model"]), config)
+            call["charge"] = estimate_charge(
+                call, (pricing or {}).get(call["model"]), config
+            )
     observed = {}
     if counters is not None:
         if status != "routed_receipts" and not (
