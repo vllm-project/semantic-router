@@ -204,7 +204,7 @@ spec:
         requestHeaderMode: Send
         requestBodyMode: FullDuplexStreamed
         responseHeaderMode: Send
-        responseBodyMode: Buffered
+        responseBodyMode: FullDuplexStreamed
         requestTrailerMode: Send
         responseTrailerMode: Send
         allowModeOverride: true
@@ -224,6 +224,30 @@ Semantic Router detects the negotiated ExtProc body mode:
   of the body and are answered last.
 - **With Envoy `STREAMED`,** it keeps the one-response-per-chunk behavior that
   mode requires.
+
+Response bodies follow the negotiated response body mode the same way:
+
+- **With `FullDuplexStreamed` response bodies,** it answers each SSE chunk
+  with a `StreamedBodyResponse` as the chunk arrives, so the client receives
+  the stream as the model writes it. A chunk larger than 64 KiB goes back as
+  several `StreamedBodyResponse` messages. A JSON answer, an error body, or a
+  streamed answer that a `response_guard` holds is read whole first: the
+  response header reply waits for it and carries the response stage's header
+  changes, followed by the body as one `StreamedBodyResponse`. A body read
+  whole that is larger than the Router reads, or a held reply that no longer
+  fits in one ExtProc message once it is decoded or rewritten, is answered
+  with 502, and the answer is not cached, stored, or recorded as delivered.
+  A held stream that outgrows the guard's hold limit while it arrives still
+  ends under HTTP 200, with the block's message as the answer, as
+  `response_guard` describes for streamed answers. When the response has trailers, they mark the end of the
+  body and are answered last; Envoy requires `responseTrailerMode: SEND` for
+  this mode.
+- **With `Buffered` response bodies,** it asks for `STREAMED` on SSE answers
+  through `mode_override`. agentgateway does not implement `Streamed`, and
+  Envoy ignores every `mode_override` while either body mode is
+  `FULL_DUPLEX_STREAMED`, so with those gateways an SSE answer reaches the
+  client only once it is complete. Use `FullDuplexStreamed` response bodies to
+  stream it.
 
 ## Configure an immediate streamed executor response
 
