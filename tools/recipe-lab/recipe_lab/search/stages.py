@@ -8,6 +8,7 @@ from recipe_lab.evidence import decision_summary, execution_usage
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.search import (
     allocator,
+    coverage,
     mode_control,
     parameter_space,
     search_accounting,
@@ -117,6 +118,7 @@ def decide(ledger, folder, enrollment, events):
     return {
         "schema": "recipe-lab-decide-v1",
         "search_stage_sha256": stage["stage_sha256"],
+        **({"coverage": summary["coverage"]} if "coverage" in summary else {}),
         "mode": mode,
         "receipt": receipt,
         **(
@@ -237,6 +239,8 @@ def status(folder, enrollment, events):
     path = folder / "stage.json"
     cohort = parse(path.read_bytes()) if path.is_file() else {}
     best, evidence = _selection(enrollment, stage, closed, cohort)
+    if "coverage" in stage.get("evidence", {}):
+        evidence["coverage"] = stage["evidence"]["coverage"]
     repeats = cohort.get("repeats", 1)
     return {
         "study": enrollment["study"],
@@ -512,13 +516,12 @@ def transition(ledger, args):
                 (tree["evidence"].get("exposure") or {}).get("sufficient") is True,
                 "stage needs replayable prefixes for this parent",
             )
-            candidates = _indices(tree)
+            visited = {e["parent"]["config_sha256"] for e in events}
+            candidates = {k: v for k, v in _indices(tree).items() if v not in visited}
+            allowed = None
             if not prev and plan["declared_initial_space"]:
-                candidates = {
-                    k: v
-                    for k, v in candidates.items()
-                    if v in enrollment["eligible_candidates"]
-                }
+                allowed = set(enrollment["eligible_candidates"])
+                candidates = {k: v for k, v in candidates.items() if v in allowed}
             profile = {"measurement": args.parent, "config_sha256": expected}
             best = summary["best"]
             if (
@@ -540,6 +543,9 @@ def transition(ledger, args):
                 len(attempts) <= summary["remaining_episodes"],
                 "new prefix executions exceed the remaining search budget",
             )
+            diagnostics = coverage.summarize(
+                tree, parent, args.signal_evidence, candidates, allowed=allowed
+            )
             stage = {
                 "kind": "promotion" if promotion else "initial",
                 "parent": profile,
@@ -549,7 +555,7 @@ def transition(ledger, args):
                 "tree_sha256": digest(
                     json.dumps(tree, sort_keys=True, ensure_ascii=False).encode()
                 ),
-                "evidence": tree["evidence"],
+                "evidence": {**tree["evidence"], "coverage": diagnostics},
                 "inputs": {
                     "fast": args.fast,
                     "packet": _pinned(args.signal_evidence),

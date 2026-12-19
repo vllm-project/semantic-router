@@ -1469,7 +1469,10 @@ Prefix episodes already paid for in the enrolled trials count once.
 The development cohort, controls and repeats stay fixed across stages.
 
 `search-stage --study tune` shows the active parent, verified best, open
-slots and remaining budget. To resume from an ancestor, add
+slots and remaining budget. For new stages, inspect the
+[coverage report](SEARCH.md#check-coverage-before-spending-a-trial)
+to identify unreachable development failures before dispatch.
+To resume from an ancestor, add
 `--from-stage CURRENT --rollback ANCESTOR`. Rollback preserves the verified
 best and all consumed slots and episodes. Freeze the best policy for the
 independent holdout with the same `search-freeze` entry point.

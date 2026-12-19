@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.evidence.schedule import episode_ids
+from recipe_lab.evidence.signal_evidence import SCHEMA
 from recipe_lab.search import search_accounting as accounting
 from recipe_lab.search import stages
 from tests import test_loop, test_schedule
@@ -36,7 +37,7 @@ def study():
     folder = accounting.enrollment_root(pilot.ledger) / "bounded"
     test_loop.put(folder / "enrollment.json", enrollment)
     packet = pilot.root / "signal-packet.json"
-    test_loop.put(packet, {"version": 1})
+    test_loop.put(packet, {"schema": SCHEMA, "requests": []})
     args = {
         "study": "bounded",
         "parent": pilot.base,
@@ -56,7 +57,9 @@ def study():
     def tree(ledger, parent_id, **kwargs):
         sha = child["config_sha256"] if parent_id == pilot.base else "c" * 64
         return {
+            "parent": {"record_id": parent_id},
             "root": {
+                "excluded_classes": [],
                 "families": [
                     {
                         "classes": [
@@ -67,9 +70,10 @@ def study():
                             }
                         ]
                     }
-                ]
+                ],
             },
             "evidence": {
+                "signal_evidence_sha256": digest(packet.read_bytes()),
                 "exposure": {"sufficient": True},
                 "correctness_headroom": parent_id,
             },
@@ -94,6 +98,8 @@ def test_compare_and_swap_recovery_and_audited_rollback(study):
     s = study
     initial = s.action()
     assert initial == s.action()
+    assert initial["coverage"]["partial"]
+    assert not initial["coverage"]["uncovered_failures"]
     assert initial["prefix_episodes"] == 0
     old = initial["stage_sha256"]
     assert len(list((s.folder / "stages").glob("*/stage.json"))) == 1

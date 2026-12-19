@@ -56,6 +56,27 @@ exceeds the destination's declared context or output limit. The router's
 provider-bound token estimate and the model card must describe the deployment
 being studied. Missing limits or demand leave the corresponding check unknown.
 
+### Check coverage before spending a trial
+
+Inspect `coverage` when opening a stage or running
+`lab search-stage --study "$STUDY" --decide`. It describes the edits
+available when that stage opened, on its fixed development requests.
+Promotion recomputes coverage on the new parent. Rollback restores the
+ancestor's snapshot. Existing stages without this field still work.
+
+Compare `eligible_edits` with `behavior_classes` to see which edits share
+a delivery pattern. `zero_behavior_edits` lists edits pruned on this packet.
+Across classes each affected request counts once. A change in model or
+delivery policy counts. A decision rename alone does not. Check `by_task`,
+`uncovered_failures` and `unchanged_by_seconds` for failures or slow tasks
+that none of the eligible edits reached. A missing or ambiguous replay can
+leave a task `unknown`. An empty space has its own `no_eligible_edit` status.
+
+Treat counts as lower bounds when `partial` is true. `exposure_seconds`
+sums recorded request durations and is null when timing is missing. It
+cannot predict time saved, later agent behavior or final grades. This
+diagnostic uses existing replays and does not change candidate scores.
+
 To include measured single-call timings, pass `--paired-timings FILE` to
 `signal-evidence`. A `recipe-lab-paired-prefix-timings-v1` file declares
 `split: dev`, the `parent_config_sha256`, and a list of `pairs`. Each pair

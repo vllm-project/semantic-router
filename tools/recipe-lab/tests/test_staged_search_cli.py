@@ -117,12 +117,12 @@ def observed_prefixes(trial, arm, mask=None):
                 }
             )
             if mask is not None:
-                rows[-1] = dict(
-                    request_id=rid,
-                    decision=decision,
-                    selected_model=model,
-                    duration_ms=100,
-                )
+                rows[-1] = {
+                    "request_id": rid,
+                    "decision": decision,
+                    "selected_model": model,
+                    "duration_ms": 100,
+                }
         (folder / "requests.jsonl").write_bytes(prefixes.encode_rows(log))
         (root / task).mkdir(exist_ok=True)
         (root / task / "requests.jsonl").write_bytes(prefixes.encode_rows(native))
@@ -379,6 +379,13 @@ def test_register_promote_resume_and_freeze(trial, reuse):
     first = cli(
         *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
     )
+    report = first["coverage"]
+    assert report == cli(*stage, "--decide")["coverage"]
+    assert report["changed_requests"] == report["observed_requests"] == 24
+    assert report["affected_tasks"] == 2 and not report["partial"]
+    assert report["exposure_seconds"] == 2.4
+    assert report["behavior_classes"] == 4
+    assert not report["uncovered_failures"]
     second, first_card, child, evidence = paired_stage(
         root, trial, first, evidence, "stage-one", reuse=reuse
     )
@@ -415,6 +422,7 @@ def test_register_promote_resume_and_freeze(trial, reuse):
         first["stage_sha256"],
     )
     assert rolled["parent"] == first["parent"] and rolled["best"] == third["best"]
+    assert rolled["coverage"] == report
     assert rolled["remaining_episodes"] == third["remaining_episodes"] == 0
     frozen = freeze(
         root,

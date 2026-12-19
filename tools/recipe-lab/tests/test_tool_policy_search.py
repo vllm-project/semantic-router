@@ -16,11 +16,13 @@ from recipe_lab.actions import native_action, tool_policy
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.search import (
     allocator,
+    coverage,
     exposure,
     mode_control,
     parameter_space,
     search_state,
     search_tree,
+    stages,
 )
 from recipe_lab.search import tool_policy_replay as replay
 
@@ -326,6 +328,23 @@ class PolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "native tool replay"):
             run()
 
+    def test_same_batch_hold_can_omit_zero_step(self):
+        row = packet(1)["requests"][0]
+        route = {"model": "small", "decision": "other", "action": "evaluate"}
+        held = {"model": "large", "decision": "assist:lane", "action": "hold"}
+        self.packet.write_text(
+            json.dumps({"routes": [route, held], "repeated": False}), encoding="utf-8"
+        )
+        recipe = self.doc["recipes"][0]
+        states = replay._read(
+            self.packet,
+            [(row, 1, None)],
+            {"parent": recipe, "child": recipe},
+            "large",
+            "small",
+        )
+        self.assertEqual(states[1]["held_steps"], {"0": 1})
+
     def fixture(self):
         # The singles are inert except for two aliases with identical delivery.
         # Both joint candidates have the same count but different destinations.
@@ -398,6 +417,20 @@ class PolicyTest(unittest.TestCase):
                 ledger, "base", fast="small", signal_evidence=self.packet
             )
             search_tree.require_sufficient_evidence(tree)
+            parent["cases"] = {"task": {"correct": False, "seconds": 3}}
+            report = coverage.summarize(
+                tree, parent, self.packet, stages._indices(tree)
+            )
+            self.assertEqual(report["eligible_edits"], 4)
+            self.assertEqual(report["behavior_classes"], 3)
+            self.assertEqual(report["changed_requests"], 3)
+            self.assertEqual(report["exposure_seconds"], 0.003)
+            self.assertEqual(report["affected_failures"], 1)
+            self.assertEqual(
+                report["zero_behavior_edits"], sorted(preview["unchanged"])
+            )
+            self.assertFalse(report["partial"])
+            parent["cases"] = {}
             pinned = self.root / "allowed.json"
             option = next(
                 c["proposal"]["space"]

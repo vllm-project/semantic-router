@@ -214,7 +214,8 @@ def _read(path, ordered, configs, strong, fast):
                 state["opens"] += route["action"] == "open"
                 if route["action"] == "hold":
                     state["holds"] += 1
-                    state["held_steps"][str(route["step"])] += 1
+                    # Same-batch holds can stay at zero, omitted by the Go encoder.
+                    state["held_steps"][str(route.get("step", 0))] += 1
                 if route.get("exit"):
                     state["exits"][route["exit"]] += 1
                 turn = (trace or {}).get("turn")
