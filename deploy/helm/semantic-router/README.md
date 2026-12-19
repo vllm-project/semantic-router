@@ -159,9 +159,7 @@ the locked chart dependencies.
 | config.recipes[0].signals.domains[0].labels[0] | string | `"other"` |  |
 | config.recipes[0].signals.domains[0].name | string | `"general"` |  |
 | config.version | string | `"v0.5"` |  |
-| dependencies.observability.grafana.adminPassword | string | `"admin"` |  |
-| dependencies.observability.grafana.adminUser | string | `"admin"` |  |
-| dependencies.observability.grafana.enabled | bool | `false` |  |
+| dependencies.observability.grafana.enabled | bool | `false` | Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`. |
 | dependencies.observability.jaeger.enabled | bool | `false` |  |
 | dependencies.observability.jaeger.otlpGrpcPort | int | `4317` |  |
 | dependencies.observability.jaeger.serviceName | string | `""` |  |
@@ -582,6 +580,12 @@ Service, Dashboard Deployment, and PVCs retain their names.
 kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
 helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
 ```
+
+`--reuse-values` also carries forward the previous chart defaults, including
+`dependencies.observability.grafana.adminUser` and `adminPassword` (`admin`).
+The chart accepts those defaults. Any other value fails the render because
+those keys were never used: set `grafana.adminUser` and `grafana.adminPassword`,
+or `grafana.admin.existingSecret`, instead.
 
 After the upgrade, check that the Router Deployment is available, its selector
 includes the component label, and the HPA targets that Deployment. Rolling
