@@ -260,12 +260,26 @@ def acceptance(results):
     return "met" if statuses == {"met"} else "not_met"
 
 
-def rank(attempts, feedback=None):
+def rank(attempts, feedback=None, policy=None):
     """Use a common cohort and denominator for every contender, including the seed."""
     values = {
         QUALITY: sum(a.get("strict") is True for a in attempts),
         "seconds": -math.fsum(a["seconds"] for a in attempts),
     }
+    if policy:
+        priorities = policy["priorities"]
+        for comparison in feedback.values():
+            for rule in rules(comparison):
+                metric = rule["metric"]
+                if metric not in priorities or rule["candidate"] is None:
+                    continue
+                score = rule["candidate"] if metric == QUALITY else -rule["candidate"]
+                check(
+                    values.setdefault(metric, score) == score,
+                    "inconsistent candidate values across baseline objectives",
+                )
+        check(set(priorities) <= values.keys(), "missing candidate ranking evidence")
+        return [values[m] for m in priorities]
     # A joint-success subset changes per comparison and cannot rank policies.
     # Use absolute total time instead. Only mandatory metrics have comparable
     # values across all qualified candidates.

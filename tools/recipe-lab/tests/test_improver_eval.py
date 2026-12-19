@@ -620,6 +620,17 @@ class ImproverEvalTest(unittest.TestCase):
             )
         elif variant == "single":
             protocol["baselines"] = [deployed]
+        elif variant == "ranked":
+            protocol["baselines"] = [dict(parent, objective="delivery")]
+            protocol["objectives"] = {
+                "delivery": {
+                    "guards": [{"metric": "resolved"}],
+                    "improve_all": [
+                        {"metric": "penalized_seconds", "failure_seconds": 120}
+                    ],
+                }
+            }
+            protocol["ranking"] = {"priorities": ["penalized_seconds", "resolved"]}
         expected = {b["id"] for b in protocol.get("baselines", [{"id": "parent"}])}
         fixtures.put(path, protocol)
         allocation = root / "config-allocation.json"
@@ -647,7 +658,7 @@ class ImproverEvalTest(unittest.TestCase):
                 self.assertEqual(set(result["baseline_policies"]), expected)
                 while result["status"] == "run":
                     result = trial.poll(trial.fresh_run(result["next"]))
-                qualified = variant == "default"
+                qualified = variant in ("default", "ranked")
                 self.assertEqual(result["status"], "advance" if qualified else "revise")
                 self.assertEqual(
                     result["baseline_acceptance"], "met" if qualified else "not_met"
@@ -694,6 +705,14 @@ class ImproverEvalTest(unittest.TestCase):
                 "holdout_repeats": 1,
             },
         )
+        if variant == "ranked":
+            wrong = fixtures.get(choices)
+            wrong["methods"]["tree_guided"]["policy_sha256"] = self.trial.report[
+                "base_config_sha256"
+            ]
+            fixtures.put(choices, wrong)
+            self.invalid("search-freeze", *common, "--selections", choices)
+            fixtures.put(choices, dict(wrong, methods=chosen))
         if not qualified:
             self.invalid("search-freeze", *common, "--selections", choices)
             chosen["tree_guided"]["policy_sha256"] = self.trial.report[
@@ -715,6 +734,11 @@ class ImproverEvalTest(unittest.TestCase):
         self.assertEqual(
             set(report["acceptance"]["tree_guided"]["by_baseline"]), expected
         )
+        if variant == "ranked":
+            self.assertEqual(frozen["ranking"], enrollment["ranking"])
+            scores = report["acceptance"]["random"]["by_baseline"]["original"]
+            retry = report["invalid_holdout"]["random"]["wall_seconds"]
+            self.assertEqual(scores["improve_all"][0]["candidate"], 120 + retry)
         if variant in ("single", "three"):
             repeated = summary["baseline_feedback"]["production"]
             self.assertEqual(
@@ -748,6 +772,9 @@ class ImproverEvalTest(unittest.TestCase):
 
     def test_two_declared_baselines(self):
         self.exercise_configured_study("dual")
+
+    def test_ranked_fixed_root_and_penalized_holdout(self):
+        self.exercise_configured_study("ranked")
 
     def test_three_declared_baselines(self):
         self.exercise_configured_study("three")

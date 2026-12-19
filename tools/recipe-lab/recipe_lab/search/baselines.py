@@ -434,15 +434,14 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
             }
         )
 
-    plan = enrollment["stage_transitions"]
+    initial = enrollment["initial_parent_sha256"]
     tasks = {task: measurements[task] for task in controls}
     attempts = []
     episodes = set()
     for ident in sorted(set(tasks.values())):
         row = ledger.measure(ident)
         check(
-            row["split"] == "dev"
-            and row["config_sha256"] == plan["initial_config_sha256"],
+            row["split"] == "dev" and row["config_sha256"] == initial,
             "starting policy measurement differs from enrollment",
         )
         verify(row)
@@ -457,7 +456,7 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
     for key, baseline in enrollment["baselines"].items():
         ref = _control(ledger, baseline["source"], baseline["measurement"])
         verify(ref)
-        same_policy = baseline["policy_sha256"] == plan["initial_config_sha256"]
+        same_policy = baseline["policy_sha256"] == initial
         if repeats != 1:
             score = {
                 "status": "insufficient_evidence",
@@ -492,7 +491,9 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
         "repeats": repeats,
         "rank": (
             objectives.rank(
-                attempts, feedback if enrollment.get("cohort_evaluation") else None
+                attempts,
+                feedback if enrollment.get("cohort_evaluation") else None,
+                enrollment.get("ranking"),
             )
             if acceptance == "met"
             else None

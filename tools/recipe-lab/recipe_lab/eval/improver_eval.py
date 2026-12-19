@@ -180,6 +180,9 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
             }
         )
     check(policy in allowed_selection, "selection lacks an advancing development trial")
+    if not adaptive and "ranking" in enrollment:
+        best = search_stages.fixed_best(stage_folder, enrollment, method)
+        check(policy == best["config_sha256"], "freeze the highest-ranked policy")
     slots = search_accounting.check_trial_slots(
         ledger, enrollment, method, [t["study"] for t in evidence]
     )
@@ -330,6 +333,7 @@ def freeze(ledger, args):
         frozen_controls = {
             "baselines": report["baselines"],
             "strong_model": parent["strong_model"],
+            **({"ranking": report["ranking"]} if "ranking" in report else {}),
         }
     else:
         direct = direct_strong_evidence(

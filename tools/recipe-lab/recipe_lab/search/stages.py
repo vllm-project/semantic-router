@@ -11,6 +11,7 @@ from recipe_lab.search import (
     coverage,
     mode_control,
     parameter_space,
+    ranking,
     search_accounting,
     search_state,
     search_tree,
@@ -165,9 +166,9 @@ def history(folder, enrollment):
     return events
 
 
-def trial_receipts(folder, enrollment):
+def trial_receipts(folder, enrollment, method="tree_guided"):
     closed, active = {}, []
-    for slot in enrollment["methods"]["tree_guided"]:
+    for slot in enrollment["methods"][method]:
         start = folder / (slot + ".started.json")
         end = folder / (slot + ".closed.json")
         if end.exists():
@@ -187,12 +188,15 @@ def prefix_cost(events):
 
 
 def _selection(enrollment, stage, closed, cohort):
-    plan = enrollment["stage_transitions"]
-    initial = {
-        "measurement": plan["initial_parent"],
-        "config_sha256": plan["initial_config_sha256"],
-        "rank": None,
-    }
+    if "stage_transitions" in enrollment:
+        plan = enrollment["stage_transitions"]
+        initial = {
+            "measurement": plan["initial_parent"],
+            "config_sha256": plan["initial_config_sha256"],
+            "rank": None,
+        }
+    else:
+        initial = {"config_sha256": enrollment["initial_parent_sha256"], "rank": None}
     evidence = {}
     assessed = enrollment.get("initial_assessment")
     if assessed is not None:
@@ -218,16 +222,27 @@ def _selection(enrollment, stage, closed, cohort):
     best = stage.get("best") or initial
     if assessed is not None and best["config_sha256"] == initial["config_sha256"]:
         best = initial
+    # Reconsider the original contender when a new best time changes the tie set.
+    seed = initial if "ranking" in enrollment else best
+    candidates = [seed] if seed["rank"] is not None else []
     for slot, record in closed.items():
-        rank = record.get("rank")
-        if rank is not None and (best["rank"] is None or rank > best["rank"]):
-            best = {
-                "config_sha256": record["candidate_sha256"],
-                "study": slot,
-                "rank": rank,
-                **({"origin": "trial"} if assessed is not None else {}),
-            }
-    return best, evidence
+        if record.get("rank") is not None:
+            candidates.append(
+                {
+                    "config_sha256": record["candidate_sha256"],
+                    "study": slot,
+                    "rank": record["rank"],
+                    **({"origin": "trial"} if assessed is not None else {}),
+                }
+            )
+    if not candidates:
+        return best, evidence
+    if "ranking" not in enrollment:
+        return max(candidates, key=lambda row: row["rank"]), evidence
+    winner = ranking.choose(candidates, enrollment["ranking"])
+    if winner.get("study") == best.get("study") and winner["rank"] == best["rank"]:
+        winner = best  # Keep the promoted measurement ID.
+    return winner, evidence
 
 
 def status(folder, enrollment, events):
@@ -241,6 +256,8 @@ def status(folder, enrollment, events):
     path = folder / "stage.json"
     cohort = parse(path.read_bytes()) if path.is_file() else {}
     best, evidence = _selection(enrollment, stage, closed, cohort)
+    if "ranking" in enrollment:
+        evidence["ranking"] = enrollment["ranking"]
     if "coverage" in stage.get("evidence", {}):
         evidence["coverage"] = stage["evidence"]["coverage"]
     repeats = cohort.get("repeats", 1)
@@ -533,6 +550,10 @@ def transition(ledger, args):
                 promotion
                 and promotion["rank"] is not None
                 and (
+                    "ranking" not in enrollment
+                    or promotion["study"] == best.get("study")
+                )
+                and (
                     best["rank"] is None
                     or (
                         best.get("origin") != "initial_parent"
@@ -653,6 +674,14 @@ def minimum_trial_episodes(repeats, tasks=2, *, enrollment=None):
         check(repeats == 1, "multiple repeats require parent_evaluation=fresh_paired")
         return tasks
     return 2 * tasks * repeats
+
+
+def fixed_best(folder, enrollment, method):
+    closed, _ = trial_receipts(folder, enrollment, method)
+    path = folder / "stage.json"
+    cohort = parse(path.read_bytes()) if path.is_file() else {}
+    best, _ = _selection(enrollment, {}, closed, cohort)
+    return best
 
 
 def freeze_method(folder, enrollment, policy):

@@ -1462,6 +1462,46 @@ resolved count then total seconds. Joint-success times use total seconds
 for ranking since the shared subset can change. Timing changes within
 the card's minimum detectable effect are unscored.
 
+#### Configure the order of qualified policies
+
+V3 supports an optional study-wide `ranking` object. This example requires
+at least the reference's pass count and fewer actual and penalized seconds.
+The strong-request guard allows up to the reference's usage. Different
+baselines may declare different constraints.
+
+```json
+{
+  "objectives": {
+    "delivery": {
+      "guards": [{"metric": "resolved"}, {"metric": "strong_requests"}],
+      "improve_all": [{"metric": "seconds"}, {"metric": "penalized_seconds"}]
+    }
+  },
+  "ranking": {
+    "priorities": ["resolved", "penalized_seconds", "strong_requests"],
+    "time_tolerance_seconds": 0
+  }
+}
+```
+
+Reference `delivery` by name from a baseline. Enrollment pins this order
+for the seed and every trial. The best qualified policy is required at
+freeze, including in fixed-root studies. Priorities run left to right.
+Maximize `resolved` and minimize each resource. With a positive time
+tolerance, retain contenders within that many seconds of the fastest
+remaining time and compare the next priority. Exact scores break remaining
+ties, then enrollment order. This tolerance compares candidates independently
+of a card's minimum detectable effect against its reference.
+
+Selecting `penalized_seconds` defaults to quality first, then penalized
+time, then any required `amount`, `strong_requests` and `requests`.
+Keep raw `seconds` as a constraint in these studies. A resource priority
+needs a guard or required improvement supplying its value, with one currency
+for `amount` and one consistent fallback for failure budgets. `resolved`
+and raw `seconds` are available directly from the cohort. Pair-dependent
+`lost_passes` and `joint_success_seconds` cannot rank policies. Studies
+without either new option retain the previous scoring and ranking rules.
+
 A staged trial can still advance locally by improving on the current
 parent without meeting fixed improvement margins. This earns zero credit
 and cannot qualify the policy for freezing. Stage and freeze receipts

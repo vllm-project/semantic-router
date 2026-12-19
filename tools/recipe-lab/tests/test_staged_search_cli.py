@@ -558,6 +558,45 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
     )
 
 
+def test_ranked_stage_uses_the_enrolled_priorities_through_promotion_and_freeze(trial):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    order = {"priorities": ["penalized_seconds", "resolved"]}
+    protocol, common, enrolled = enroll(
+        trial,
+        slots=("stage-one",),
+        ranking=order,
+        baselines=[
+            {
+                "id": "parent",
+                "source": {"kind": "initial_parent"},
+                "objective": "delivery",
+            }
+        ],
+        objectives={
+            "delivery": {
+                "guards": [{"metric": "resolved"}],
+                "improve_all": [{"metric": "seconds"}, {"metric": "penalized_seconds"}],
+            }
+        },
+    )
+    stage = ["search-stage", "--study", STUDY]
+    first = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    assert first["ranking"] == enrolled["ranking"]
+    promoted, card, child, _ = paired_stage(root, trial, first, evidence, "stage-one")
+    # Valid attempts use the recorded agent duration, not the driver's wall clock.
+    assert promoted["best"]["rank"] == [-20, 2]
+    frozen = freeze(
+        root, cli, enrolled, protocol, common, evaluation.pin(child)["sha256"], [card]
+    )
+    assert frozen["ranking"] == first["ranking"]
+    assert frozen["methods"][METHOD]["stage_history"]["best"] == promoted["best"]
+
+
 def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
     trial, capsys
 ):

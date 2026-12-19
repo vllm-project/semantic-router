@@ -102,6 +102,7 @@ def enroll(ledger, args):
         **(
             {
                 "baselines": report["baselines"],
+                **({"ranking": report["ranking"]} if "ranking" in report else {}),
                 **(
                     {"max_concurrency": report["max_concurrency"]}
                     if "max_concurrency" in report
@@ -201,6 +202,7 @@ def enroll(ledger, args):
             )
         if "stage_transitions" in identity and "baselines" in identity:
             result["stage_selection"] = "declared_baselines"
+        if "stage_selection" in result or "ranking" in result:
             result["initial_assessment"] = _initial_assessment(ledger, result, report)
         api.publish_config(path, canonical(result) + "\n")
         return result
@@ -217,6 +219,7 @@ def load_enrollment(ledger, report):
     if enrollment.get("cohort_evaluation"):
         check(
             enrollment["baselines"] == report["baselines"]
+            and enrollment.get("ranking") == report.get("ranking")
             and enrollment.get("max_concurrency") == report.get("max_concurrency")
             and enrollment.get("parent_evaluation")
             in (None, report.get("parent_evaluation", "reuse_verified"))
@@ -553,7 +556,11 @@ def after_trial(
                 )
                 receipt["baseline_acceptance"] = baseline_acceptance
                 ranked = baseline_acceptance == "met"
-            if "stage_sha256" in start and status == "advance" and ranked:
+            if (
+                ("stage_sha256" in start or "ranking" in enrollment)
+                and status == "advance"
+                and ranked
+            ):
                 cases = [a for a in history if a["valid"] and a["role"] == "candidate"]
                 check(cases, "advancing stage trial lacks paired candidate evidence")
                 timed = (
@@ -562,7 +569,9 @@ def after_trial(
                     else cases
                 )
                 receipt["rank"] = objectives.rank(
-                    timed, feedback if enrollment.get("cohort_evaluation") else None
+                    timed,
+                    feedback if enrollment.get("cohort_evaluation") else None,
+                    enrollment.get("ranking"),
                 )
             if closed.exists():
                 check(parse(closed.read_bytes()) == receipt, "closed trial changed")

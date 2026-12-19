@@ -23,7 +23,7 @@ from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
 from recipe_lab.planning.planning_space import native_edits, window_targets
 from recipe_lab.planning.target_dev import prompt_identities
-from recipe_lab.search import baselines, qualification
+from recipe_lab.search import baselines, qualification, ranking
 from recipe_lab.search.parameter_space import ACTION_FAMILY
 from recipe_lab.search.parameter_space import edit_class as _class_id
 
@@ -361,6 +361,7 @@ def preflight(ledger, args):
                 - {
                     "baselines",
                     "objectives",
+                    "ranking",
                     "stage_transitions",
                     "protected_tasks",
                     "parent_evaluation",
@@ -654,6 +655,14 @@ def preflight(ledger, args):
         if not remaining_classes and not adaptive:
             blockers.append("candidate_trials_cover_all_distinguishable_new_actions")
     status = "target_actions_distinguished" if targets else "protocol_ready"
+    declared = {}
+    if configurable:
+        declared["baselines"] = baselines.resolve(
+            ledger, protocol, base, methods, released, ids["holdout"]
+        )
+        policy = ranking.resolve(protocol, declared["baselines"])
+        if policy:
+            declared["ranking"] = policy
     return {
         "schema": "recipe-lab-search-preflight-report-v2",
         **({"max_concurrency": width} if "max_concurrency" in protocol else {}),
@@ -665,15 +674,7 @@ def preflight(ledger, args):
         ),
         **({"stage_transitions": True} if staged else {}),
         **({"protected_tasks": protected} if protected else {}),
-        **(
-            {
-                "baselines": baselines.resolve(
-                    ledger, protocol, base, methods, released, ids["holdout"]
-                )
-            }
-            if configurable
-            else {}
-        ),
+        **declared,
         "study": protocol["study"],
         "protocol_sha256": digest(raw),
         "status": "insufficient" if blockers else status,
