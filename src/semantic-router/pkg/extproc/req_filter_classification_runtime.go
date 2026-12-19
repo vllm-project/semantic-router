@@ -496,7 +496,11 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	// A held tool turn and a learning move name their model themselves.
 	if ctx.toolTurnHold == nil && !moving {
+		if held, moved := r.holdSessionContextTier(ctx, selCtx, result.Decision, selectedModelRef, eligibleModelRefs); moved {
+			selectedModelRef, usedMethod = held, selectionMethodContextTier
+		}
 		if gated, moved := r.applyFreshGate(ctx, result.Decision, selectedModelRef, eligibleModelRefs); moved {
 			selectedModelRef, usedMethod = gated, selectionMethodFreshGate
 		}

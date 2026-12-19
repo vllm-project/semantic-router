@@ -40,7 +40,9 @@ func (r *OpenAIRouter) contextEligibleModelRefs(
 // contextEligibleDecisionModelRefs filters a decision's candidates by their
 // windows. It refuses only when the Router's count rules out every candidate
 // beyond its window's margin: one that only the estimate rules out stays when
-// nothing else can serve.
+// nothing else can serve. Of the candidates left, it keeps those that also
+// hold the request's output limit, when enough of them do
+// (keepOutputReserveModelRefs).
 func (r *OpenAIRouter) contextEligibleDecisionModelRefs(
 	refs []config.ModelRef,
 	decisionName string,
@@ -70,6 +72,7 @@ func (r *OpenAIRouter) contextEligibleDecisionModelRefs(
 			contextTokens,
 		)
 	}
+	eligible = r.keepOutputReserveModelRefs(ctx, eligible, contextTokens, minimum, decisionName)
 	r.dropReservesTheCountOverrules(ctx, modelRefNames(eligible), decisionName)
 	ctx.VSREligibleModelRefs = cloneModelRefs(eligible)
 	if excluded > 0 && !ctx.contextPreview {

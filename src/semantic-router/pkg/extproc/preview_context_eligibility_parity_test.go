@@ -21,9 +21,10 @@ import (
 )
 
 // In the default mode, preview answers what live routing does for the same
-// request: its window filter on the input, then final admission, which
-// reserves the output limit in the chosen model's window and moves to the
-// next candidate, or refuses the request, when the input does not fit beside it.
+// request: its window filter, which prefers the candidates whose windows hold
+// the input beside the output limit, then final admission, which reserves the
+// output limit in the chosen model's window and moves to the next candidate,
+// or refuses the request, when the input does not fit beside it.
 func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -37,9 +38,11 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 		{"single candidate, output limit near the window", []string{"large"}, "What is 2 + 2?", false, 32_764, ""},
 		{"two candidates, small output limit", []string{"small", "large"}, "Hi!", false, 64, "small"},
 		{"two candidates, output limit near the smaller window", []string{"small", "large"}, "Hi!", false, 2_044, "large"},
-		// Media leaves no count, so the input estimate decides the filter, and
-		// final admission refuses a window only when the output limit fills it.
-		{"uncounted media, the estimate decides", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 2_000, "medium"},
+		// Media leaves no count, so the estimate beside the output limit
+		// decides the filter, and final admission refuses a window only when
+		// the output limit fills it. The estimate here is 15,846 tokens.
+		{"uncounted media, the estimate decides", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 64, "medium"},
+		{"uncounted media, the estimate beside the output limit exceeds the smaller window", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 2_000, "huge"},
 		{"uncounted media, output limit fills the smaller window", []string{"medium", "huge"}, "Describe it.", true, 16_384, "huge"},
 		{"input beyond every window", []string{"small"}, strings.Repeat("describe ", 5_000), false, 64, ""},
 	} {
