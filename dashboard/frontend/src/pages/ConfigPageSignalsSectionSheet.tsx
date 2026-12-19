@@ -287,8 +287,7 @@ export default function ConfigPageSignalSheet({
                   )}
                   <DropdownMenuItem
                     onSelect={() => {
-                      copy(savedYaml ?? yaml)
-                      toast.success('Signal YAML copied')
+                      void copy(savedYaml ?? yaml, { success: 'Signal YAML copied' })
                     }}
                   >
                     <FileDown />

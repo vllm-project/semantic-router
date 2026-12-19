@@ -133,6 +133,46 @@ func TestExternalQuotaDenialRefundsLocalReservation(t *testing.T) {
 	}
 }
 
+// An immediate check that a later provider rejects, by a denial or by an
+// error with fail_open off, releases the local quota it charged. A fail-open
+// error admits the check, so the check keeps its charge.
+func TestCheckRefundsLocalQuotaAfterProviderDenial(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failOpen bool
+		external mockProvider
+		admitted bool
+		wantErr  bool
+	}{
+		{name: "denial", external: mockProvider{decision: &Decision{Allowed: false}}},
+		{name: "fail-closed error", external: mockProvider{err: fmt.Errorf("connection refused")}, wantErr: true},
+		{name: "fail-open error", failOpen: true, external: mockProvider{err: fmt.Errorf("connection refused")}, admitted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := NewLocalLimiter([]Rule{{Name: "local", RequestsPerUnit: 1, Unit: time.Hour}})
+			external := tc.external
+			external.name = "external"
+			resolver := NewRateLimitResolver(limiter, &external)
+			resolver.SetFailOpen(tc.failOpen)
+			ctx := Context{UserID: "user", Model: "small"}
+			decision, err := resolver.Check(ctx)
+			if decision.Allowed != tc.admitted || (err != nil) != tc.wantErr {
+				t.Fatalf("first check = %+v, %v; want allowed=%v, error=%v", decision, err, tc.admitted, tc.wantErr)
+			}
+			// The one-request window has room for the next check only if the
+			// first one was rejected and released its charge.
+			external.decision, external.err = &Decision{Allowed: true}, nil
+			decision, err = resolver.Check(ctx)
+			if err != nil || decision.Allowed == tc.admitted {
+				t.Fatalf("second check = %+v, %v; want allowed=%v", decision, err, !tc.admitted)
+			}
+			if tc.admitted && decision.Provider != limiter.Name() {
+				t.Fatalf("second check denied by %q, want %q", decision.Provider, limiter.Name())
+			}
+		})
+	}
+}
+
 // ── ParseUnit ──
 
 func TestParseUnit(t *testing.T) {
@@ -590,6 +630,52 @@ func TestLocalLimiterReport(t *testing.T) {
 	d, _ = limiter.Check(ctx)
 	if d.Allowed {
 		t.Error("expected denied after report pushed usage over limit")
+	}
+}
+
+func TestLocalLimiterOverdrawnTokens(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		requestsPerUnit int
+		tokens          int
+		wantAllowed     bool
+		wantLimit       int64
+	}{
+		{"zero cost", 0, 0, true, 1000},
+		{"positive cost", 0, 1, false, 1000},
+		{"rpm exhausted", 1, 0, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := NewLocalLimiter([]Rule{{
+				Name: "budget", RequestsPerUnit: tc.requestsPerUnit, TokensPerUnit: 1000, Unit: time.Hour,
+			}})
+			ctx := Context{UserID: "alice", Model: "gpt-4", TokenCount: 10}
+			if d, err := limiter.Check(ctx); err != nil || !d.Allowed {
+				t.Fatalf("initial check = %+v, %v, want admission", d, err)
+			}
+			if err := limiter.Report(ctx, TokenUsage{OutputTokens: 1000}); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx.TokenCount = tc.tokens
+			d, err := limiter.Check(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Allowed != tc.wantAllowed || d.Remaining != 0 || d.Limit != tc.wantLimit {
+				t.Errorf("allowed=%v remaining=%d limit=%d, want allowed=%v remaining=0 limit=%d",
+					d.Allowed, d.Remaining, d.Limit, tc.wantAllowed, tc.wantLimit)
+			}
+
+			key := limiter.bucketKey("budget", ctx.UserID, ctx.Model, "tpm")
+			v, ok := limiter.buckets.Load(key)
+			if !ok {
+				t.Fatal("token bucket not found")
+			}
+			if got := v.(*bucket).count; got != 1010 {
+				t.Errorf("consumed tokens = %d, want 1010", got)
+			}
+		})
 	}
 }
 

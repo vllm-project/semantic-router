@@ -110,7 +110,7 @@ global:
 | `provider` | 对运行时提供的模型，始终为 `model_runtime`。 |
 | `artifact` | Hugging Face 仓库，或本地副本的绝对路径。 |
 | `revision` | 要加载的确切 40 字符提交。内置模型已经固定；其他仓库需要提供。 |
-| `device` | `auto`（默认）、`cpu`、`cuda:N`、`rocm:N`、`xpu:N`、`npu:N`、`mps`，或插件添加的加速器。 |
+| `device` | `auto`（默认）、`cpu`、`cuda:N`、`rocm:N`、`xpu:N`、`npu:N`、`mps`，或插件添加的加速器。`cuda:0,cuda:1` 这样的列表会把一个 worker 的模型拆到这些 GPU 上；见[把一个 worker 拆到多块 GPU](./placement-and-scaling.md#split-one-worker-across-gpus)。 |
 | `max_num_seqs`、`max_num_batched_tokens`、`batch_window_ms`、`dtype`、`enable_shared_context`、`max_model_len` | 引擎参数：worker 如何合并请求、计算使用的精度，以及 Decision 模型的输入上限。省略它们则使用运行时的默认值。`max_model_len` 适用于没有副本的托管 worker。参见[引擎参数](./engine-args.md)。 |
 | `input` | 用于任务模型：输入的最大 token 数（`max_tokens`），以及更长输入的处理方式（`overflow`：`reject`、`truncate` 或 `window`）。 |
 | `replicas` | 该模型的显式托管 `device` 放置，或附加的 `endpoint`/`model` 放置。只有一个 worker 时省略。 |

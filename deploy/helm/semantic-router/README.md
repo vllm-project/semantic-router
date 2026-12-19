@@ -159,9 +159,7 @@ the locked chart dependencies.
 | config.recipes[0].signals.domains[0].labels[0] | string | `"other"` |  |
 | config.recipes[0].signals.domains[0].name | string | `"general"` |  |
 | config.version | string | `"v0.5"` |  |
-| dependencies.observability.grafana.adminPassword | string | `"admin"` |  |
-| dependencies.observability.grafana.adminUser | string | `"admin"` |  |
-| dependencies.observability.grafana.enabled | bool | `false` |  |
+| dependencies.observability.grafana.enabled | bool | `false` | Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`. |
 | dependencies.observability.jaeger.enabled | bool | `false` |  |
 | dependencies.observability.jaeger.otlpGrpcPort | int | `4317` |  |
 | dependencies.observability.jaeger.serviceName | string | `""` |  |
@@ -249,7 +247,7 @@ the locked chart dependencies.
 | ingress.hosts | list | `[{"host":"semantic-router.local","paths":[{"path":"/","pathType":"Prefix"}]}]` | Ingress hosts configuration. A path without `servicePort` goes to the first listener without TLS in standalone mode, and to `service.api.port` in extproc mode. |
 | ingress.tls | list | `[]` | Ingress TLS configuration |
 | jaeger.allInOne.image.tag | string | `"latest"` |  |
-| lifecycle | object | `{}` | The Router container's lifecycle hooks, such as a preStop sleep that gives load balancers time to take the pod out of rotation before its listeners close. |
+| lifecycle | object | `nil` | The Router container's lifecycle hooks. Unset, a preStop hook runs `sleep 5`, so the Router keeps serving while load balancers and the Service's endpoints take the Pod out of rotation, before its listeners close; without it, a rollout can refuse new connections. Hooks set here replace it; set {} for none. |
 | livenessProbe.enabled | bool | `true` | Enable liveness probe |
 | livenessProbe.failureThreshold | int | `5` | Failure threshold |
 | livenessProbe.initialDelaySeconds | int | `30` | Initial delay seconds |
@@ -311,7 +309,8 @@ the locked chart dependencies.
 | startupProbe.failureThreshold | int | `360` | Failure threshold (360 * 10s = 60 minutes total timeout for model downloads) |
 | startupProbe.periodSeconds | int | `10` | Period seconds |
 | startupProbe.timeoutSeconds | int | `5` | Timeout seconds |
-| terminationGracePeriodSeconds | int | `nil` | Seconds Kubernetes waits, once it signals the Router to stop, before it kills it. Unset, Kubernetes waits 30 s, which fits the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it. A longer drain or a preStop delay needs at least preStop delay + drain + 5 s, with some margin. |
+| strategy | object | `{}` | Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy given here without rollingUpdate also clears server-defaulted rolling parameters. |
+| terminationGracePeriodSeconds | int | `40` | Seconds Kubernetes waits, once it begins to stop the Router's Pod, before it kills it. 40 covers the default 5 s preStop delay, the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it, with 5 s of margin. A longer drain or preStop delay needs at least preStop delay + drain + 5 s, with some margin. Set null to use Kubernetes' 30 s. |
 | tolerations | list | `[]` |  |
 | toolsDb[0].category | string | `"weather"` |  |
 | toolsDb[0].description | string | `"Get current weather information, temperature, conditions, forecast for any location, city, or place. Check weather today, now, current conditions, temperature, rain, sun, cloudy, hot, cold, storm, snow"` |  |
@@ -541,7 +540,11 @@ file catches up. The existing subPath mounts stay, so relative assets keep
 resolving under `/app/config`. A save that moves a new inline key into the
 chart's key Secret returns a warning: pods load that Secret only when they
 start, so that key still needs a rollout. The checksum rollout for Helm
-upgrades is unchanged.
+upgrades is unchanged. Rendering fails while live reload is enabled if a Router
+`extraVolumeMounts` entry mounts `/app/config-live`, or if
+`dashboard.persistence.enabled` is true and `dashboard.persistence.mountPath` is
+`/app/config-live`: either would duplicate the chart's mount at that path. Move
+the custom mount, or keep live reload disabled.
 Kubernetes CR-managed configuration remains read-only through this API. Helm
 upgrades preserve the live `config.yaml` by default, including Dashboard and
 Router API edits. Chart values seed the first install. To intentionally replace
@@ -577,6 +580,12 @@ Service, Dashboard Deployment, and PVCs retain their names.
 kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
 helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
 ```
+
+`--reuse-values` also carries forward the previous chart defaults, including
+`dependencies.observability.grafana.adminUser` and `adminPassword` (`admin`).
+The chart accepts those defaults. Any other value fails the render because
+those keys were never used: set `grafana.adminUser` and `grafana.adminPassword`,
+or `grafana.admin.existingSecret`, instead.
 
 After the upgrade, check that the Router Deployment is available, its selector
 includes the component label, and the HPA targets that Deployment. Rolling

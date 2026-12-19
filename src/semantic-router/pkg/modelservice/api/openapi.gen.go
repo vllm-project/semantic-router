@@ -253,8 +253,7 @@ const (
 
 // Defines values for RerankOptionsOverflow.
 const (
-	Reject   RerankOptionsOverflow = "reject"
-	Truncate RerankOptionsOverflow = "truncate"
+	Reject RerankOptionsOverflow = "reject"
 )
 
 // Defines values for ResponseMetaNumerics.
