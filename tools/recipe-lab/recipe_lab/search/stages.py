@@ -113,7 +113,9 @@ def decide(ledger, folder, enrollment, events):
             else:
                 node["stage_exclusion"] = "outside_active_stage_or_previously_accepted"
     state = search_state.build(tree, headroom=None)
-    mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
+    mode = mode_control.diagnose(
+        state, mode_control.previous_from_tree(tree), tree=tree
+    )
     receipt = allocator.select(tree, state, mode)
     return {
         "schema": "recipe-lab-decide-v1",

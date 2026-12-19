@@ -958,6 +958,52 @@ def test_requested_measurement_runs_against_the_exact_candidate_and_cases(
     assert following["mode"] in expected_modes
 
 
+def test_new_delivery_coverage_can_precede_confirmation_on_a_complete_cohort(trial):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    slots = ["first", "second", "third", "confirm"]
+    enroll(
+        trial,
+        slots=slots,
+        episodes=8,
+        baselines=[
+            {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "batch"}
+        ],
+        objectives={
+            "batch": {
+                "guards": [{"metric": "resolved"}],
+                "improve_all": [{"metric": "seconds"}],
+            }
+        },
+    )
+    stage = ["search-stage", "--study", STUDY]
+    current = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    tried = set()
+    for name in slots[:3]:
+        decision = cli(*stage, "--decide")
+        winner = decision["receipt"]["selected"]
+        assert decision["mode"]["mode"] == "EXPLORE"
+        assert winner["config_sha256"] not in tried
+        tried.add(winner["config_sha256"])
+        if name == "third":
+            gain = decision["mode"]["untried_coverage"]
+            assert gain["class_id"] == winner["class_id"]
+            assert gain["new_tasks"] == gain["overlap_requests"] == 0
+            assert gain["new_requests"] == 6
+        card, _, _ = build_card(root, trial, current, evidence, name)
+        step = run_card(trial, card, lambda s: False)
+        assert step["status"] == "drop" and step["spent_episodes"] == 2
+    # The longer streak still requests a confirmation and keeps the budget fixed.
+    resume = cli(*stage, "--decide")
+    assert resume["mode"]["mode"] == "MEASURE"
+    assert resume["receipt"]["measurement"]["target"]["candidate_sha256"] in tried
+    assert cli(*stage)["remaining_episodes"] == 2
+
+
 @pytest.mark.parametrize("protect", [False, True])
 def test_development_cohort_can_trade_a_pass_unless_explicitly_protected(
     trial, protect

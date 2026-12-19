@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from recipe_lab.search import allocator
+from recipe_lab.search import allocator, mode_control
 
 
 def cls(
@@ -89,6 +89,47 @@ def replay_tree(nodes):
 
 
 class DeliveryEvidenceTest(unittest.TestCase):
+    def test_repeat_guard_requires_a_verified_independent_candidate(self):
+        history = [
+            {
+                "mode": "EXPLORE",
+                "decision": "drop",
+                "baseline_acceptance": "not_met",
+                "reward": -1,
+                "candidate_sha256": key * 64,
+            }
+            for key in ("a", "b")
+        ]
+        candidate = replay_node("third", 3)
+        candidate["config_sha256"] = "c" * 64
+        tree_view = replay_tree([candidate])
+
+        def diagnose(**features):
+            inputs = {"features": {k: {"value": v} for k, v in features.items()}}
+            return mode_control.diagnose(inputs, history, tree=tree_view)["mode"]
+
+        self.assertEqual(diagnose(), "MEASURE")
+        gain = {
+            "new_tasks": 0,
+            "new_failed_tasks": 0,
+            "new_requests": 1,
+            "overlap_requests": 2,
+        }
+        candidate["exploration_coverage"] = gain
+        self.assertEqual(diagnose(), "MEASURE")
+        gain["new_tasks"] = 1
+        self.assertEqual(diagnose(), "EXPLORE")
+        self.assertEqual(diagnose(F7=1), "STOP")
+        self.assertEqual(diagnose(F4=1), "MEASURE")
+        candidate["stage_exclusion"] = "outside_active_stage_or_previously_accepted"
+        self.assertEqual(diagnose(), "MEASURE")
+        del candidate["stage_exclusion"]
+        candidate["partial"] = True
+        self.assertEqual(diagnose(), "MEASURE")
+        candidate["partial"] = False
+        history[0]["candidate_sha256"] = history[1]["candidate_sha256"]
+        self.assertEqual(diagnose(), "MEASURE")
+
     def test_marginal_task_coverage_breaks_only_unpaired_exploration_ties(self):
         narrow, broad, failed = [
             replay_node(name, n)

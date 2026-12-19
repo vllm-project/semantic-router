@@ -600,8 +600,14 @@ python recipe_lab/loop.py --workspace "$WORK" decide \
 `state` and `decide` return the same diagnosis, including its parent, ordered
 round history, matched rules and final reason. An invalid-attempt ratio above
 0.2 stops dispatch. On the current parent, two consecutive scored search
-rounds without a gain request a repeat of the second candidate and its paired
-cases. A completed repeat with no gain stops that stage. A positive result
+rounds without a gain normally request confirmation of the second candidate
+on the same cases. After two different candidates fail the declared objectives
+on the full cohort, the allocator can first try an eligible edit reaching
+a new task or a completely disjoint set of deliveries. Inspect
+`mode.untried_coverage` for the reason. This exception cannot override a
+missing-evidence request, a stop rule or a confirmed repeat. It uses the
+same slots and episode budget. A completed repeat with no gain stops that
+stage. A positive result
 clears the pending repeat. A deferred or inconclusive repeat leaves it pending.
 `MEASURE` supplies `receipt.measurement.target` or identifies the missing
 evidence. Start a repeat only when that target is complete.

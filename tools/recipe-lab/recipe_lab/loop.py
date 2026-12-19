@@ -989,7 +989,9 @@ def main(argv=None, *, prog=None):
             if args.signal_evidence is not None:
                 tree_module.require_sufficient_evidence(tree)
             state = search_state.build(tree, headroom=args.headroom)
-            mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
+            mode = mode_control.diagnose(
+                state, mode_control.previous_from_tree(tree), tree=tree
+            )
             if args.cmd == "state":
                 result = {**state, "mode": mode}
             else:

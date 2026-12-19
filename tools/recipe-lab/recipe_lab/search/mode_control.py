@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from recipe_lab.search import search_tree
+from recipe_lab.search import allocator, search_tree
 
 SCHEMA = "recipe-lab-mode-v1"
 MISSES_BEFORE_REPEAT = 2
@@ -65,6 +65,11 @@ def previous_from_tree(tree):
                 "completed_at_ns": study.get("completed_at_ns"),
                 "order_source": study["order_source"],
                 "decision": study["decision"],
+                **(
+                    {"baseline_acceptance": study["baseline_acceptance"]}
+                    if "baseline_acceptance" in study
+                    else {}
+                ),
                 "reward": study["reward"],
                 "mode": mode or "SEARCH",
                 "mode_source": "allocator_receipt" if mode else "inferred_search",
@@ -149,7 +154,36 @@ def _deferred_target(history, deferred):
     return None
 
 
-def diagnose(state, previous=()):
+def _fresh_exploration(tree, state, history):
+    """Only a legal, independent intervention can postpone a scored repeat."""
+    recent = history[-MISSES_BEFORE_REPEAT:]
+    if (
+        tree is None
+        or len({e.get("candidate_sha256") for e in recent}) != MISSES_BEFORE_REPEAT
+        or not all(
+            e.get("candidate_sha256")
+            and e.get("mode") in ("EXPLORE", "EXPLOIT")
+            and e.get("decision") == "drop"
+            and e.get("baseline_acceptance") == "not_met"
+            for e in recent
+        )
+    ):
+        return None
+    # Apply the real stage, budget, direction and eligibility rules. An
+    # untried parameter alone says nothing about which requests it can reach.
+    preview = allocator.select(tree, state, {"mode": "EXPLORE"})
+    if not preview["selected"] or preview["effective_mode"] != "EXPLORE":
+        return None
+    winner = preview["candidates"][0]
+    gain = winner.get("exploration_tie", {}).get("marginal_coverage")
+    if not gain or not gain["new_requests"]:
+        return None
+    if gain["new_tasks"] or not gain["overlap_requests"]:
+        return {"class_id": winner["class_id"], **gain}
+    return None
+
+
+def diagnose(state, previous=(), *, tree=None):
     """Keep every triggered rule and select one action in priority order."""
     parent = state.get("parent")
     history = [
@@ -202,6 +236,17 @@ def diagnose(state, previous=()):
         rules.append(
             ("EXPLORE", "insufficient evidence for a trend; start with exploration")
         )
+    opportunity = None
+    # Do not override an environment stop, a confirmed repeat, a longer
+    # losing streak or a separate request to repair missing evidence.
+    gates = [m for m, _ in rules if m in ("STOP", "MEASURE")]
+    if brake == "MEASURE" and gates == ["MEASURE"]:
+        opportunity = _fresh_exploration(tree, state, history)
+        if opportunity:
+            overrides.append(
+                "explore untouched development traffic before confirmation"
+            )
+            rules.insert(0, ("EXPLORE", overrides[-1]))
     mode, reason = rules[0]
     measurement = None
     if mode == "MEASURE":
@@ -224,6 +269,7 @@ def diagnose(state, previous=()):
         "basis": [why for _, why in rules],
         "matched_rules": [{"mode": name, "reason": why} for name, why in rules],
         "overrides": overrides,
+        **({"untried_coverage": opportunity} if opportunity else {}),
         "history": history,
         "measurement": measurement,
         "action_modes": ACTION_MODES,
