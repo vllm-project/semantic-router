@@ -84,7 +84,7 @@ func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecis
 // turn its compacted history counts, and a turn the agent's harness wrote
 // goes on with it under a turn of its own: the note moves to that turn.
 func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classification.ConversationFacts) {
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if ctx.learningPreview != nil || !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() {
 		return
 	}

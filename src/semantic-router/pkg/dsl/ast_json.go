@@ -43,6 +43,28 @@ type EntrypointDeclJSON struct {
 	// ReasoningEffortPolicy is absent when the entrypoint takes the global
 	// policy.
 	ReasoningEffortPolicy string `json:"reasoningEffortPolicy,omitempty"`
+	// Protection is absent when the entrypoint takes global protection.
+	Protection *EntrypointProtectionJSON `json:"protection,omitempty"`
+}
+
+// EntrypointProtectionJSON is the JSON form of an entrypoint's protection
+// override; an identity without headers reads the harnesses' own.
+type EntrypointProtectionJSON struct {
+	Identity *EntrypointIdentityJSON `json:"identity,omitempty"`
+}
+
+// EntrypointIdentityJSON is the JSON form of an entrypoint's protection
+// identity.
+type EntrypointIdentityJSON struct {
+	Headers EntrypointIdentityHeadersJSON `json:"headers"`
+}
+
+// EntrypointIdentityHeadersJSON names the headers an entrypoint's protection
+// identity reads.
+type EntrypointIdentityHeadersJSON struct {
+	Session      *string `json:"session,omitempty"`
+	Conversation *string `json:"conversation,omitempty"`
+	Agent        *string `json:"agent,omitempty"`
 }
 
 // RecipeDeclJSON is the JSON form of one isolated recipe program.
@@ -276,6 +298,7 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
 			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
+			Protection:            entrypointProtectionJSON(entrypoint.Protection),
 		})
 	}
 	for _, recipe := range prog.Recipes {
@@ -603,4 +626,17 @@ func marshalOptionalObjectFields(
 	}
 	result := marshalObjectFields(fields)
 	return &result
+}
+
+func entrypointProtectionJSON(protection *config.EntrypointProtection) *EntrypointProtectionJSON {
+	if protection == nil {
+		return nil
+	}
+	result := &EntrypointProtectionJSON{}
+	if identity := protection.Clone().Identity; identity != nil {
+		result.Identity = &EntrypointIdentityJSON{Headers: EntrypointIdentityHeadersJSON{
+			Session: identity.Headers.Session, Conversation: identity.Headers.Conversation, Agent: identity.Headers.Agent,
+		}}
+	}
+	return result
 }

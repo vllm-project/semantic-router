@@ -641,6 +641,9 @@
             "when_client_unset",
             "never"
           ]
+        },
+        "protection": {
+          "$ref": "#/$defs/EntrypointProtection"
         }
       },
       "additionalProperties": false,
@@ -2675,6 +2678,24 @@
       "required": [
         "deployment"
       ]
+    },
+    "EntrypointIdentityConfig": {
+      "properties": {
+        "headers": {
+          "$ref": "#/$defs/RouterLearningIdentityHeadersConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "EntrypointProtection": {
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/EntrypointIdentityConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "EscalateAccept": {
       "properties": {

@@ -86,6 +86,19 @@ func (r *OpenAIRouter) acceptedLosses(ctx *RequestContext) []string {
 	return r.Config.AcceptedLosses(entrypoint)
 }
 
+// requestProtection is the protection configuration for the request: the
+// global one, with the identity its entrypoint sets.
+func (r *OpenAIRouter) requestProtection(ctx *RequestContext) config.RouterLearningProtectionConfig {
+	if r == nil || r.Config == nil {
+		return config.RouterLearningProtectionConfig{}
+	}
+	var entrypoint *config.EntrypointMapping
+	if ctx != nil {
+		entrypoint = ctx.entrypoint
+	}
+	return r.Config.ProtectionFor(entrypoint)
+}
+
 func (r *OpenAIRouter) classifierForRequest(ctx *RequestContext) *classification.Classifier {
 	if r == nil || ctx == nil || ctx.Routing.SelectedRecipe() == nil {
 		return nil

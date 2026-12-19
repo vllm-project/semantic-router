@@ -20,6 +20,9 @@ export interface RoutingEntrypointLike {
   memory_model?: string
   allow_lossy_translation?: string[]
   reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
+  protection?: {
+    identity?: { headers?: { session?: string; conversation?: string; agent?: string } }
+  }
   api?: 'chat' | 'systemone'
   model_names: string[]
   recipe: string

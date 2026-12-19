@@ -158,7 +158,7 @@ func refsHoldingStep(refs []config.ModelRef, step config.ModelRef) []config.Mode
 // protectionHeldCandidate is the candidate Router Learning protection holds
 // for the request's key.
 func (r *OpenAIRouter) protectionHeldCandidate(ctx *RequestContext) (config.ModelRef, bool) {
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() || ctx.LooperRequest || ctx.Hop != nil {
 		return config.ModelRef{}, false
 	}

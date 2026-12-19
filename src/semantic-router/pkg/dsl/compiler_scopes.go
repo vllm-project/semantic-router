@@ -181,6 +181,7 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
 			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
+			Protection:            entrypoint.Protection.Clone(),
 		})
 	}
 	switch {
