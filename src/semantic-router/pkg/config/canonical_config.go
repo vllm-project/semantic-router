@@ -514,6 +514,9 @@ func validateCanonicalDecisions(path string, decisions []Decision, aliases map[s
 				return err
 			}
 		}
+		if err := validateOnRefusal(fmt.Sprintf("%s.decisions[%s]", path, decision.Name), decision.OnRefusal); err != nil {
+			return err
+		}
 		effective, err := effectiveDecisionPlugins(defaults, decision)
 		if err != nil {
 			return fmt.Errorf("%s.decisions[%s].plugins: %w", path, decision.Name, err)

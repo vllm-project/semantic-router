@@ -181,6 +181,14 @@ const (
 	LadderMoveHold       = "hold"        // a tool turn or a harness's turn held on its instruction's step
 	LadderMoveFresh      = "fresh"       // a fresh choice of the decision that matched
 
+	// VSRFinishReason names a provider's refusal to answer. Value is one of
+	// the FinishReason* constants; absent from every other answer.
+	VSRFinishReason = "x-vsr-finish-reason"
+
+	// FinishReason* are the values of VSRFinishReason.
+	FinishReasonRefusal        = "refusal"         // the client's answer is the provider's refusal
+	FinishReasonRefusalRetried = "refusal_retried" // another vendor's model answered in place of a refusal
+
 	// VSRTurnKind is what the request's newest user turn is: the user's own
 	// words, tool results, or a turn the agent's harness wrote. Value is one
 	// of the TurnKind* constants.

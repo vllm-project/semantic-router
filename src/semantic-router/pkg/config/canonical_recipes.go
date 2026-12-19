@@ -59,6 +59,10 @@ type CanonicalRecipe struct {
 	// NoReading is what an instruction the decision model gives no reading
 	// does. Unset, it routes the catch-all decision it matched.
 	NoReading *NoReadingPolicy `yaml:"no_reading,omitempty"`
+	// OnRefusal is what the recipe's decisions do when a provider refuses
+	// to answer: pass, the default, or switch_vendor. A decision's own
+	// replaces it.
+	OnRefusal string `yaml:"on_refusal,omitempty" jsonschema:"enum=pass,enum=switch_vendor"`
 }
 
 // recipePath is the document path of a recipe.
@@ -125,6 +129,7 @@ func routingRecipeFromCanonical(defaults RoutingDefaults, recipe CanonicalRecipe
 			Fallback:              defaults.resolveFallback(recipe.Fallback),
 			HostedToolExecutors:   cloneStringListPtr(recipe.HostedToolExecutors),
 			NoReading:             recipe.NoReading.Clone(),
+			OnRefusal:             recipe.OnRefusal,
 		},
 	}
 }
@@ -186,6 +191,9 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 			}
 		}
 		if err := validateNoReading(path, recipe); err != nil {
+			return err
+		}
+		if err := validateOnRefusal(path, recipe.OnRefusal); err != nil {
 			return err
 		}
 		if err := validatePluginLayer(path+".plugins", recipe.Plugins); err != nil {
@@ -387,6 +395,7 @@ func CanonicalRecipeFromRouting(recipe RoutingRecipe) CanonicalRecipe {
 		CandidateRequirements: recipe.Profile.CandidateRequirements.Clone(),
 		HostedToolExecutors:   cloneStringListPtr(recipe.Profile.HostedToolExecutors),
 		NoReading:             recipe.Profile.NoReading.Clone(),
+		OnRefusal:             recipe.Profile.OnRefusal,
 	}
 }
 
