@@ -93,14 +93,52 @@ func (r *OpenAIRouter) addEnvoyReliabilityHeaders(response *ext_proc.ProcessingR
 	if route == "" {
 		route = ctx.backendModelForCandidate(ctx.VSRSelectedModel)
 	}
-	mutation.SetHeaders = append(mutation.SetHeaders, envoyReliabilityHeaders(override, r.routeHasRetryPolicy(route))...)
+	routeRetries := r.routeHasRetryPolicy(route)
+	if !routeRetries && r.Config != nil {
+		override = withModelRetryConditions(override, r.Config.ModelConfig[route].Reliability)
+	}
+	mutation.SetHeaders = append(mutation.SetHeaders, envoyReliabilityHeaders(override, routeRetries)...)
+}
+
+// withModelRetryConditions adds a provider model's retry conditions to an
+// override that starts retries on its route when the route has no retry
+// policy to hold them: the model names retry_on or retriable_status_codes
+// without retries or a per-try timeout. Envoy adds the per-request conditions
+// to the route's, so without this a decision's count would retry on the
+// default conditions only, while the native merge keeps the model's.
+func withModelRetryConditions(r *routing.Reliability, model config.ProviderReliability) *routing.Reliability {
+	if model.Retries() > 0 || (r.RetryCount == nil && len(r.RetryOn) == 0 && len(r.RetriableStatusCodes) == 0) {
+		return r
+	}
+	var retryOn []string
+	for _, token := range strings.Split(model.RetryOn, ",") {
+		if token = strings.TrimSpace(token); token != "" {
+			retryOn = append(retryOn, token)
+		}
+	}
+	if len(retryOn) == 0 && len(model.RetriableStatusCodes) == 0 {
+		return r
+	}
+	if len(retryOn) == 0 {
+		retryOn = strings.Split(config.DefaultProviderRetryOn, ",")
+	}
+	out := *r
+	out.RetryOn = slices.Clone(retryOn)
+	for _, token := range r.RetryOn {
+		if !slices.Contains(out.RetryOn, token) {
+			out.RetryOn = append(out.RetryOn, token)
+		}
+	}
+	out.RetriableStatusCodes = append(slices.Clone(model.RetriableStatusCodes), r.RetriableStatusCodes...)
+	return &out
 }
 
 // envoyReliabilityHeaders renders an override as Envoy's per-request
 // headers: the route and per-try timeouts in milliseconds (0 disables them),
 // the retry count, and the retry conditions and statuses Envoy adds to the
-// route's. A route without a retry policy has no conditions for the count to
-// apply to, so it gets the default ones, as the native merge does. Envoy has
+// route's. Envoy reads the gRPC conditions from their own header. A route
+// without a retry policy has no HTTP conditions for the retries to apply to,
+// so it gets the default ones, as the native merge does. Envoy has
 // no per-request header for the other fields; validation keeps them to the
 // native gateway.
 func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.HeaderValueOption {
@@ -120,12 +158,23 @@ func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.
 	if r.RetryCount != nil {
 		set(headers.EnvoyMaxRetries, strconv.Itoa(*r.RetryCount))
 	}
-	retryOn := r.RetryOn
-	if len(retryOn) == 0 && !routeRetries && (r.RetryCount != nil || len(r.RetriableStatusCodes) > 0) {
+	var retryOn, grpcRetryOn []string
+	for _, token := range r.RetryOn {
+		if slices.Contains(config.GRPCRetryOnConditions, token) {
+			grpcRetryOn = append(grpcRetryOn, token)
+		} else {
+			retryOn = append(retryOn, token)
+		}
+	}
+	if len(retryOn) == 0 && !routeRetries &&
+		(r.RetryCount != nil || len(grpcRetryOn) > 0 || len(r.RetriableStatusCodes) > 0) {
 		retryOn = []string{config.DefaultProviderRetryOn}
 	}
 	if len(retryOn) > 0 {
 		set(headers.EnvoyRetryOn, strings.Join(retryOn, ","))
+	}
+	if len(grpcRetryOn) > 0 {
+		set(headers.EnvoyRetryGRPCOn, strings.Join(grpcRetryOn, ","))
 	}
 	if len(r.RetriableStatusCodes) > 0 {
 		codes := make([]string, len(r.RetriableStatusCodes))

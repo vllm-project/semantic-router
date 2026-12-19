@@ -169,7 +169,8 @@ func clusterTLS(host string, backend *config.DeploymentTLS) *TLSSpec {
 }
 
 // compilePolicy maps the reliability block's timeouts and retry policy. A
-// retry policy exists only with retries, as the template renders it.
+// retry policy exists with retries or a per-try timeout, as the template
+// renders it, or with conditions alone for a decision to retry on.
 func compilePolicy(spec *ClusterSpec, r config.ProviderReliability) error {
 	var timeouts Timeouts
 	var err error
@@ -195,7 +196,10 @@ func compilePolicy(spec *ClusterSpec, r config.ProviderReliability) error {
 	}
 	// The Envoy template renders a route retry policy, even with no retries,
 	// when a per-try timeout is set; a decision's retry override merges into it.
-	if r.Retries() == 0 && strings.TrimSpace(r.PerTryTimeout) == "" {
+	// Conditions named without retries are kept too, for a decision's count to
+	// retry on, as the Router sends them behind Envoy.
+	routeless := r.Retries() == 0 && strings.TrimSpace(r.PerTryTimeout) == ""
+	if routeless && strings.TrimSpace(r.RetryOn) == "" && len(r.RetriableStatusCodes) == 0 {
 		return nil
 	}
 	retryOn := r.RetryOn
@@ -206,6 +210,7 @@ func compilePolicy(spec *ClusterSpec, r config.ProviderReliability) error {
 		NumRetries:           r.Retries(),
 		On:                   ParseRetryOn(retryOn),
 		RetriableStatusCodes: slices.Clone(r.RetriableStatusCodes),
+		routeless:            routeless,
 	}
 	for _, field := range []struct {
 		name string
