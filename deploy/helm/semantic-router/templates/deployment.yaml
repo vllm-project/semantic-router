@@ -57,6 +57,14 @@
 {{- fail (printf "args must not set %s when configMap.liveReload is true: the chart starts the Router with -config=/app/config-live/config.yaml so kubelet-refreshed saves activate without a rollout" (toString .)) -}}
 {{- end -}}
 {{- end }}
+{{- $hfEndpoint := dig "hfEndpoint" "" (.Values.modelDownload | default dict) -}}
+{{- if $hfEndpoint -}}
+{{- range concat (.Values.env | default list) (.Values.extraEnv | default list) }}
+{{- if and (kindIs "map" .) (eq (toString (get . "name")) "HF_ENDPOINT") }}
+{{- fail "env and extraEnv must not set HF_ENDPOINT while modelDownload.hfEndpoint does: a second entry would leave the pod with a duplicate key" -}}
+{{- end -}}
+{{- end }}
+{{- end -}}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- if not $standalone -}}
 {{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
@@ -271,6 +279,10 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          {{- if $hfEndpoint }}
+          - name: HF_ENDPOINT
+            value: {{ $hfEndpoint | quote }}
+          {{- end }}
         {{- with .Values.env }}
           {{- toYaml . | nindent 10 }}
         {{- end }}
