@@ -8,6 +8,7 @@ from recipe_lab.evidence import decision_summary, execution_usage
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.search import (
     allocator,
+    behavior_history,
     coverage,
     mode_control,
     parameter_space,
@@ -30,6 +31,11 @@ def add_arguments(subs):
     )
     parser.add_argument("--fast")
     parser.add_argument("--signal-evidence", type=Path)
+    parser.add_argument(
+        "--replay-bin",
+        type=Path,
+        help="local replay_tool_windows executable for history checks during promotion",
+    )
     parser.add_argument("--edit-space", type=Path, action="append", default=[])
     parser.add_argument("--schedule-card", type=Path, action="append", default=[])
     parser.add_argument("--from-stage", help="expected active stage fingerprint")
@@ -100,6 +106,18 @@ def decide(ledger, folder, enrollment, events):
     )
     search_tree.require_sufficient_evidence(tree)
     visited = {e["parent"]["config_sha256"] for e in events}
+    comparison = stage["evidence"].get("behavior_history", {})
+    if comparison.get("status") == "compared":
+        _read_pin(events[0]["inputs"]["packet"])
+    duplicates = comparison.get("duplicates", {})
+    tested = {
+        row["candidate_sha256"]
+        for row in closed.values()
+        if comparison
+        and row["status"] != "defer"
+        and row["stage_sha256"]
+        not in (stage["stage_sha256"], stage.get("restored_stage"))
+    }
     for family in tree["root"]["families"]:
         for node in family["classes"]:
             coords = [
@@ -109,8 +127,17 @@ def decide(ledger, folder, enrollment, events):
                 and c.get("config_sha256")
                 and stage["candidates"].get(c["class_id"]) == c["config_sha256"]
             ]
-            if coords:
+            remaining = [
+                c
+                for c in coords
+                if c["config_sha256"] not in duplicates
+                and c["config_sha256"] not in tested
+            ]
+            if remaining:
+                node["coordinates"] = remaining
+            elif coords:
                 node["coordinates"] = coords
+                node["stage_exclusion"] = "previously_measured_behavior"
             else:
                 node["stage_exclusion"] = "outside_active_stage_or_previously_accepted"
     state = search_state.build(tree, headroom=None)
@@ -118,6 +145,8 @@ def decide(ledger, folder, enrollment, events):
         state, mode_control.previous_from_tree(tree), tree=tree
     )
     receipt = allocator.select(tree, state, mode)
+    if comparison:
+        receipt["behavior_history"] = comparison
     return {
         "schema": "recipe-lab-decide-v1",
         "search_stage_sha256": stage["stage_sha256"],
@@ -406,6 +435,11 @@ def _promote(ledger, card, previous, enrollment, folder):
 
 def _args_identity(args, previous):
     return {
+        **(
+            {"replay_sha256": digest(args.replay_bin.read_bytes())}
+            if getattr(args, "replay_bin", None)
+            else {}
+        ),
         "previous": previous,
         "parent_measurement": args.parent,
         "fast": args.fast,
@@ -572,6 +606,15 @@ def transition(ledger, args):
             diagnostics = coverage.summarize(
                 tree, parent, args.signal_evidence, candidates, allowed=allowed
             )
+            comparison = behavior_history.compare(
+                ledger,
+                events,
+                trial_receipts(folder, enrollment)[0],
+                parent,
+                args.signal_evidence,
+                getattr(args, "replay_bin", None),
+                candidates.values(),
+            )
             stage = {
                 "kind": "promotion" if promotion else "initial",
                 "parent": profile,
@@ -581,7 +624,11 @@ def transition(ledger, args):
                 "tree_sha256": digest(
                     json.dumps(tree, sort_keys=True, ensure_ascii=False).encode()
                 ),
-                "evidence": {**tree["evidence"], "coverage": diagnostics},
+                "evidence": {
+                    **tree["evidence"],
+                    "coverage": diagnostics,
+                    "behavior_history": comparison,
+                },
                 "inputs": {
                     "fast": args.fast,
                     "packet": _pinned(args.signal_evidence),

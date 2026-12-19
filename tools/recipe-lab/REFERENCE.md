@@ -1513,6 +1513,19 @@ time to improve alongside penalized time keeps a delivery constraint without
 rewarding shorter failed attempts. Local-only advancement still earns zero.
 Use the same priorities for the entire study. To change them, enroll a new study.
 
+**Cross-stage history.** A new stage excludes previously measured configurations
+from exploration, including rejected trials. To compare distinct configurations
+with native tool replay, pass `--replay-bin /path/to/replay_tool_windows` to
+`search-stage` on promotion. Use the executable that produced both packets.
+Recipe Lab checks the model choices on the promoted parent's development
+requests first. For possible matches it replays both policies on those requests
+and the initial parent's requests, including execution settings and handoff
+transitions. Only a match to the same policy on both packets excludes an edit.
+One changed request keeps it eligible. The stage saves distances, matches and
+exclusions in `evidence.behavior_history`. Without comparable evidence the
+check covers exact configuration identities only. A match describes observed
+prefixes and does not establish equivalence on unseen inputs.
+
 A staged trial can still advance locally by improving on the current
 parent without meeting fixed improvement margins. This earns zero credit
 and cannot qualify the policy for freezing. Stage and freeze receipts

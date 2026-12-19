@@ -12,7 +12,7 @@ import yaml
 from recipe_lab.actions import native_action, tool_policy, tool_search
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
 from recipe_lab.evidence.signal_evidence import load_packet, request_key, tool_window
-from recipe_lab.search import parameter_space
+from recipe_lab.search import parameter_space, rule_replay
 
 SCHEMA = "recipe-lab-tool-policy-replay-v1"
 
@@ -175,7 +175,7 @@ def _verify_parent(route, row, trace):
             )
 
 
-def _read(path, ordered, configs, strong, fast):
+def _read(path, ordered, configs, strong, fast, *, behavior=False):
     # A compact route vector aligned to packet order is sufficient for static
     # two-backend delivery. Window counts remain diagnostics, never rewards.
     # Side calls count toward backend usage, never toward a main-task handoff.
@@ -198,6 +198,13 @@ def _read(path, ordered, configs, strong, fast):
         }
         for _ in configs
     ]
+    if behavior:
+        for recipe, state in zip(configs.values(), states, strict=True):
+            state["policies"] = {
+                d["name"]: fingerprint(rule_replay.delivery_policy(d))
+                for d in recipe["decisions"]
+            }
+            state["behavior"] = hashlib.sha256()
     with path.open(encoding="utf-8") as stream:
         for line, (row, sid, trace) in zip(stream, ordered, strict=True):
             record = json.loads(line)
@@ -206,6 +213,14 @@ def _read(path, ordered, configs, strong, fast):
                 model = route["model"]
                 check(model in (strong, fast), "unknown native backend")
                 state["models"][request_key(row)] = "1" if model == strong else "0"
+                if behavior:
+                    # Include window transitions and effective execution settings.
+                    # A match in the model bitmap alone is only a shortlist.
+                    state["behavior"].update(
+                        bytes.fromhex(
+                            fingerprint([route, state["policies"][route["decision"]]])
+                        )
+                    )
                 if row["decision"] in fixed:
                     check(
                         route["decision"] == row["decision"]
@@ -254,9 +269,34 @@ def replay(
     options = tool_search.normalize(search)
     candidates = inventory(doc, public, strong, fast, base, search=options)
     configs = {base: recipe, **{k: c["recipe"] for k, c in candidates.items()}}
-    window = any(d.get("tool_turn_hold") for d in recipe["decisions"])
     helper = Path(replay_bin).resolve(strict=True)
-    ingress = _ingress(doc)
+    routes, manifest = route_vectors(
+        configs, rows, prefixes, helper, public, strong, fast, _ingress(doc)
+    )
+    packet["router_config_sha256"] = base
+    proof = {
+        "schema": SCHEMA,
+        "split": "dev",
+        "parent": base,
+        "public": public,
+        "strong": strong,
+        "fast": fast,
+        "requests_sha256": fingerprint(rows),
+        "prefixes_sha256": manifest,
+        "helper_sha256": digest(helper.read_bytes()),
+        **({"tool_search": options} if options else {}),
+        "routes": routes,
+    }
+    packet["tool_policy_replay"] = {**proof, "sha256": fingerprint(proof)}
+    return packet
+
+
+def route_vectors(
+    configs, rows, prefixes, helper, public, strong, fast, ingress, *, behavior=False
+):
+    """Replay one ordered development packet. The observed policy must come first."""
+    recipe = next(iter(configs.values()))
+    window = any(d.get("tool_turn_hold") for d in recipe["decisions"])
     header = {
         "public": public,
         "configs": [
@@ -282,31 +322,19 @@ def replay(
         check(
             process.returncode == 0, "native tool replay failed, no evidence produced"
         )
-        states = _read(path, ordered, configs, strong, fast)
+        states = _read(path, ordered, configs, strong, fast, behavior=behavior)
     routes = {}
     for sha, state in zip(configs, states, strict=True):
         state.pop("last")
         state.pop("returned")
         models = state.pop("models")
+        if behavior:
+            state.pop("policies")
+            state["behavior"] = state["behavior"].hexdigest()
         vector = "".join(models[request_key(row)] for row in rows)
         routes[sha] = {
             **state,
             "strong_calls": vector.count("1"),
             "strong_mask": vector,
         }
-    packet["router_config_sha256"] = base
-    proof = {
-        "schema": SCHEMA,
-        "split": "dev",
-        "parent": base,
-        "public": public,
-        "strong": strong,
-        "fast": fast,
-        "requests_sha256": fingerprint(rows),
-        "prefixes_sha256": manifest,
-        "helper_sha256": digest(helper.read_bytes()),
-        **({"tool_search": options} if options else {}),
-        "routes": routes,
-    }
-    packet["tool_policy_replay"] = {**proof, "sha256": fingerprint(proof)}
-    return packet
+    return routes, manifest
