@@ -193,6 +193,27 @@ Use the Milvus project's supported backup tooling for durable collections and
 test restoration into an isolated environment. Record the Milvus version,
 collection schema, embedding model, and dimension with the backup.
 
+## Router Memory updates across replicas
+
+On the first `MilvusStore.Update`, the Router creates or loads a separate
+`sr_memory_updates_<collection ID>` collection in the same Milvus database.
+Give each writer permission to describe the memory collection and to create,
+index, load, insert, query and delete rows in the claims collection. Upgrade
+all writers sharing the memory collection before allowing concurrent updates.
+
+Each update registers a unique claim for the memory ID before reading the
+record. If another claim is present, the caller receives
+`memory.ErrMemoryUpdateConflict` and can retry the original patch with backoff.
+Claims coordinate calls to `Update`. Direct Milvus writes and deletes from
+other replicas can still race with an update.
+
+Claims have no expiry because a paused writer could resume after a timeout.
+A crashed writer, an unconfirmed upsert, or a failed cleanup can leave a
+claim that blocks updates to that memory ID. If conflicts persist, pause all
+writers to that collection and verify that outstanding writes have finished.
+Read the affected memory with strong consistency, then remove the abandoned
+claim by `claim_id` from the claims collection before resuming updates.
+
 ## Troubleshooting
 
 ### `milvus configuration is required`
