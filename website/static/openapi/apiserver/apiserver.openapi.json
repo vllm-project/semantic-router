@@ -23552,6 +23552,54 @@
                                     ]
                                   }
                                 }
+                              },
+                              "upstream_error": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "bytes": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "content_type": {
+                                    "type": "string"
+                                  },
+                                  "decoded": {
+                                    "type": "boolean"
+                                  },
+                                  "keys": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "param": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  },
+                                  "wire_format": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "bytes",
+                                  "decoded"
+                                ]
                               }
                             }
                           },
@@ -31903,6 +31951,54 @@
                               ]
                             }
                           }
+                        },
+                        "upstream_error": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "bytes": {
+                              "type": "integer"
+                            },
+                            "code": {
+                              "type": "string"
+                            },
+                            "content_type": {
+                              "type": "string"
+                            },
+                            "decoded": {
+                              "type": "boolean"
+                            },
+                            "keys": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "param": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "integer"
+                            },
+                            "type": {
+                              "type": "string"
+                            },
+                            "wire_format": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "bytes",
+                            "decoded"
+                          ]
                         }
                       }
                     },

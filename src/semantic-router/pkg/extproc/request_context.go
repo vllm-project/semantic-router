@@ -188,6 +188,9 @@ type RequestContext struct {
 	// reply's Content-Encoding. The response-body phase decodes a gzip reply
 	// before any phase reads it.
 	UpstreamResponseGzip bool
+	// UpstreamContentType is that reply's Content-Type, which describes an
+	// error reply the Router cannot read.
+	UpstreamContentType string
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).
@@ -554,9 +557,12 @@ type RequestContext struct {
 	// preparedDispatchReceipt identifies the final primary payload returned to
 	// Envoy without retaining its bytes beyond the existing body mutation.
 	preparedDispatchReceipt *routerreplay.PreparedDispatchReceipt
-	projectionObservations  *[]func()
-	finalAdmission          *dispatchAdmission
-	admissionProposalModel  string
+	// upstreamError is the first upstream error reply the request got, as
+	// Replay keeps it.
+	upstreamError          *routerreplay.UpstreamError
+	projectionObservations *[]func()
+	finalAdmission         *dispatchAdmission
+	admissionProposalModel string
 
 	// Router replay context
 	RouterReplayID           string                           // ID of the router replay session, if applicable
