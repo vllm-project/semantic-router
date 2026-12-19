@@ -153,8 +153,9 @@ func assertStepHistoryProviderRequest(raw []byte, backendFormat string) error {
 		if err := json.Unmarshal(assistant.Content, &blocks); err != nil {
 			return err
 		}
-		if len(blocks) != 3 || blocks[0].Type != "thinking" || blocks[1].Type != "text" || blocks[2].Type != "tool_use" {
-			return fmt.Errorf("step history assistant turn is not thinking/text/tool_use: %s", truncateString(string(raw), 1200))
+		// The step's reasoning carries no Anthropic signature, so Messages leaves it out (#9142).
+		if len(blocks) != 2 || blocks[0].Type != "text" || blocks[1].Type != "tool_use" {
+			return fmt.Errorf("step history assistant turn is not text/tool_use: %s", truncateString(string(raw), 1200))
 		}
 		return nil
 	}
