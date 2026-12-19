@@ -685,8 +685,7 @@ export default function ConfigPageProjectionSheet({
                   )}
                   <DropdownMenuItem
                     onSelect={() => {
-                      copy(savedYaml ?? yaml)
-                      toast.success('Projection YAML copied')
+                      void copy(savedYaml ?? yaml, { success: 'Projection YAML copied' })
                     }}
                   >
                     <FileDown />
