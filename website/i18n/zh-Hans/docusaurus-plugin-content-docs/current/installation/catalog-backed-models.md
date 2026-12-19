@@ -187,6 +187,23 @@ recipes:
 
 五条已发布评测记录来自[固定版本的官方模型卡](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/262ae6830934f3512211081b8a3f16425b93a239/README.md)，推理档位为 `unspecified`，属于厂商声明而非 vLLM-SR 复测。Terminal-Bench 4.0 与 2.1 分开记录，各可选 effort 档位尚无完整 Intelligence 1.0 证据。
 
+## ERNIE 5.5 Flash Preview
+
+为使用 `vllm` 后端的模型设置 `catalog: baidu/ernie-5.5-flash-preview`。
+实验性的 Chat Completions 映射会发送 `baidu/ERNIE-5.5-Flash-Preview`。
+请确认后端的 `/v1/models` 返回的模型 ID 与此完全一致，包括大小写。
+
+请使用[固定版本的 Preview 权重](https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview/tree/32b76b6af10728554292bfc0f53e5dbb827109b4)、
+vLLM 0.32.0 和[百度的 ERNIE 插件](https://github.com/baidu/vLLM-ERNIE/blob/ba322a5634f91d3e6f96ae711df72ddaf3c38b6e/README.md#serve)。
+启用 `--trust-remote-code` 前，请先审查该版本的模型代码。
+模型卡声明的上下文窗口为 1,048,576 个 token。如果使用百度启动示例中的 131,072 个 token 的窗口，
+请在本地别名上设置 `context_window_size: 131072`。
+
+[Artificial Analysis](https://artificialanalysis.ai/models/ernie-5-5-flash)
+公布了该预览版在 AA-Briefcase v1.1、AA-Omniscience v1.1、GDP.pdf、HLE-Diamond 和
+Terminal-Bench 4.1 上的成绩。评测时使用的推理档位未披露，因此记为 `unspecified`。
+不能根据模型的默认档位 `high` 推断实际评测档位。
+
 ## 在需要时提供部署名称
 
 有些 Provider 会将目录模型映射到固定的上游 ID。另一些（例如托管部署服务）则要求你在部署模型时指定的名称。此时设置 `provider_model_id`：
