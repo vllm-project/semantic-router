@@ -13,12 +13,14 @@ reading would accept a config the Router rejects or read one differently.
 ``safe_load_router_config`` composes the document with ``yaml.SafeLoader``
 and, before construction, replaces each plain token-count scalar with the
 text yaml.v2 would hand the Router. Quoted scalars are already literal on
-both sides. Everything else loads exactly as ``yaml.safe_load`` would.
+both sides. Aliased decision priorities keep their original YAML type even
+when they share a scalar with a normalized token count.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from copy import copy
 from typing import IO, Any
 
 import yaml
@@ -55,12 +57,40 @@ def type_token_counts_like_router(root: yaml.Node, loader: yaml.SafeLoader) -> N
     those either, and PyYAML already constructs them literally. Mappings and
     sequences are left for the schema to reject on both sides.
     """
-    for rule in _context_rule_nodes(root, loader):
-        for key, value_node in _mapping_items(rule, loader):
-            if key in TOKEN_COUNT_KEYS and _is_plain_typed_scalar(value_node, loader):
-                text = router_scalar_text(value_node.value)
-                value_node.tag = _NULL_TAG if text is None else _STR_TAG
-                value_node.value = "" if text is None else text
+    token_counts = {
+        value_node
+        for rule in _context_rule_nodes(root, loader)
+        for key, value_node in _mapping_items(rule, loader)
+        if key in TOKEN_COUNT_KEYS and _is_plain_typed_scalar(value_node, loader)
+    }
+    if not token_counts:
+        return
+
+    _preserve_shared_priorities(root, loader, token_counts)
+    for value_node in token_counts:
+        text = router_scalar_text(value_node.value)
+        value_node.tag = _NULL_TAG if text is None else _STR_TAG
+        value_node.value = "" if text is None else text
+
+
+def _preserve_shared_priorities(
+    root: yaml.Node, loader: yaml.SafeLoader, token_counts: set[yaml.Node]
+) -> None:
+    # An anchor and its aliases share a node. Preserve the original YAML type
+    # for decision priorities while keeping token-count normalization visible
+    # to aliases in string fields, such as context descriptions.
+    for recipe in _sequence_items(_child(root, loader, "recipes")):
+        for decision in _sequence_items(_child(recipe, loader, "decisions")):
+            if not isinstance(decision, yaml.MappingNode):
+                continue
+            loader.flatten_mapping(decision)
+            for index, (key_node, value_node) in enumerate(decision.value):
+                if (
+                    isinstance(key_node, yaml.ScalarNode)
+                    and key_node.value == "priority"
+                    and value_node in token_counts
+                ):
+                    decision.value[index] = key_node, copy(value_node)
 
 
 def _is_plain_typed_scalar(node: yaml.Node, loader: yaml.SafeLoader) -> bool:

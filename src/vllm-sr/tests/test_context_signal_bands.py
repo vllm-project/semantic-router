@@ -457,6 +457,57 @@ def test_parse_user_config_reads_yaml_typed_token_count_like_router(tmp_path):
     assert raw["recipes"][0]["signals"]["context"][0]["min_tokens"] == "83"
 
 
+@pytest.mark.parametrize("anchor_on_priority", [False, True])
+@pytest.mark.parametrize("count_key", ["min_tokens", "max_tokens"])
+@pytest.mark.parametrize("merge_priority", [False, True])
+def test_context_anchor_preserves_numeric_decision_priority(
+    tmp_path, anchor_on_priority, count_key, merge_priority
+):
+    anchor, alias = "&count 8001", "*count"
+    count, priority = (alias, anchor) if anchor_on_priority else (anchor, alias)
+    priority_entry = (
+        f"<<: &defaults {{priority: {priority}}}"
+        if merge_priority
+        else f"priority: {priority}"
+    )
+    signals = (
+        "    signals:\n"
+        "      context:\n"
+        "        - name: probe\n"
+        f"          {count_key}: {count}\n"
+    )
+    decisions = (
+        "    decisions:\n"
+        "      - name: default-route\n"
+        f"        {priority_entry}\n"
+        "        description: *count\n"
+        "        rules: {operator: AND, conditions: []}\n"
+        "        modelRefs: [{model: demo-model}]\n"
+    )
+    header = _minimal_config_with_context_band("0", "64K").split("    signals:\n")[0]
+    sections = (decisions, signals) if anchor_on_priority else (signals, decisions)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(header + "".join(sections), encoding="utf-8")
+
+    recipe = parse_user_config(str(config_path), log_summary=False).default_recipe
+    assert recipe.decisions[0].priority == 8001
+    assert recipe.decisions[0].description == "8001"
+    assert getattr(recipe.signals.context[0], count_key) == "8001"
+
+
+def test_context_anchor_preserves_quoted_priority_validation(tmp_path):
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        _minimal_config_with_context_band('&count "8001"', "64K").replace(
+            "priority: 100", "priority: *count"
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigParseError, match="priority.*is not of type 'integer'"):
+        parse_user_config(str(config_path), log_summary=False)
+
+
 # ---------------------------------------------------------------------------
 # Environment references: the Router expands ${NAME} and $NAME in every config
 # string before it parses a token count, so the CLI defers such a limit.
