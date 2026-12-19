@@ -106,6 +106,119 @@ func TestALateWriteDoesNotRollTheMemoryBack(t *testing.T) {
 	require.Equal(t, 2, storedRoutingMemory(t, second).Instructions, "the earlier instruction's write was dropped")
 }
 
+// A session that returns to a Router after another Router served it reads
+// the memory the other Router kept, and its next instruction keeps every
+// earlier one; a late response the other Router served rolls nothing back.
+func TestASessionReturningToARouterKeepsEveryInstruction(t *testing.T) {
+	server := miniredis.RunT(t)
+	router, decider := sessionMemoryRouter(t, "{enabled: true}",
+		[2]string{"new", "neutral"}, [2]string{"continues", "positive"}, [2]string{"continues", "positive"})
+	sharedRoutingMemory(t, router, server.Addr(), "vsr:test:routing-memory:")
+	session := t.Name()
+	routerA := routerRoutingMemories
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 4000, 0)
+
+	routerB := newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	routerRoutingMemories = routerB
+	messages = append(messages, agentAssistantText("Here is the plan."), agentUserText("Good. Continue with the tests."))
+	second := answered(t, router, session, messages, 6000, 4000)
+
+	routerRoutingMemories = routerA
+	messages = append(messages, agentAssistantText("Tests added."), agentUserText("Now wire the eviction metrics."))
+	third := answered(t, router, session, messages, 8000, 6000)
+	require.Len(t, decider.states, 3)
+	require.Contains(t, decider.states[2], "Session tasks:\nActive task (2 instructions): decision=work model=fast\n"+
+		`  opened with: "Plan a TTL cache module."`)
+
+	routerRoutingMemories = routerB
+	recordRoutingMemoryUsage(second.ctx, responseUsageMetrics{promptTokens: 6000, completionTokens: 200}, 0)
+
+	routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	stored := storedRoutingMemory(t, third)
+	require.Equal(t, 3, stored.Instructions)
+	require.Len(t, stored.Records, 3)
+}
+
+// A Router that cannot reach the shared state store routes from the memory
+// it holds, and keeps it once the store is back.
+func TestARouterKeepsItsOwnMemoryWhileTheSharedStoreIsDown(t *testing.T) {
+	server := miniredis.RunT(t)
+	router, decider := sessionMemoryRouter(t, "{enabled: true}", [2]string{"new", "neutral"}, [2]string{"continues", "positive"})
+	sharedRoutingMemory(t, router, server.Addr(), "vsr:test:routing-memory:")
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 4000, 0)
+
+	server.SetError("ERR unavailable")
+	messages = append(messages, agentAssistantText("Here is the plan."), agentUserText("Good. Continue with the tests."))
+	answered(t, router, session, messages, 6000, 4000)
+	messages = append(messages, agentAssistantText("Tests added."), agentUserText("Now wire the eviction metrics."))
+	answered(t, router, session, messages, 8000, 6000)
+	require.Len(t, decider.states, 3)
+	require.Contains(t, decider.states[2], "Active task (2 instructions)")
+
+	server.SetError("")
+	messages = append(messages, agentAssistantText("Metrics wired."), agentUserText("Add a dashboard panel for them."))
+	fourth := answered(t, router, session, messages, 9000, 8000)
+	routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	require.Equal(t, 4, storedRoutingMemory(t, fourth).Instructions)
+}
+
+// A tool loop that moves between Routers counts every turn of its
+// instruction.
+func TestAToolLoopReturningToARouterCountsEveryTurn(t *testing.T) {
+	server := miniredis.RunT(t)
+	router, _ := sessionMemoryRouter(t, "{enabled: true}", [2]string{"new", "neutral"})
+	sharedRoutingMemory(t, router, server.Addr(), "vsr:test:routing-memory:")
+	session := t.Name()
+	routerA := routerRoutingMemories
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 4000, 0)
+
+	routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	messages = append(messages, agentToolCall("t1", "Bash"), agentToolResult("t1", "ok"))
+	answered(t, router, session, messages, 6000, 4000)
+
+	routerRoutingMemories = routerA
+	messages = append(messages, agentToolCall("t2", "Bash"), agentToolResult("t2", "ok"))
+	third := answered(t, router, session, messages, 8000, 6000)
+
+	routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	require.Equal(t, 3, storedRoutingMemory(t, third).Records[0].Requests)
+}
+
+// A Router whose write to the shared state store was lost keeps the later
+// memory it holds itself.
+func TestALostSharedWriteKeepsTheRoutersOwnMemory(t *testing.T) {
+	server := miniredis.RunT(t)
+	router, _ := sessionMemoryRouter(t, "{enabled: true}",
+		[2]string{"new", "neutral"}, [2]string{"continues", "positive"}, [2]string{"continues", "positive"})
+	sharedRoutingMemory(t, router, server.Addr(), "vsr:test:routing-memory:")
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 4000, 0)
+	var memos []string
+	for _, key := range server.Keys() {
+		if strings.HasPrefix(key, "vsr:test:routing-memory:memo:routing-memory:") {
+			memos = append(memos, key)
+		}
+	}
+	require.Len(t, memos, 1, "one routing memory for the session")
+	key := memos[0]
+	first, err := server.Get(key)
+	require.NoError(t, err)
+
+	messages = append(messages, agentAssistantText("Here is the plan."), agentUserText("Good. Continue with the tests."))
+	answered(t, router, session, messages, 6000, 4000)
+	require.NoError(t, server.Set(key, first))
+
+	messages = append(messages, agentAssistantText("Tests added."), agentUserText("Now wire the eviction metrics."))
+	third := answered(t, router, session, messages, 8000, 6000)
+	routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	require.Equal(t, 3, storedRoutingMemory(t, third).Instructions)
+}
+
 // StorageIntegration: redis
 func TestTheRoutingMemoryIsSharedThroughValkey(t *testing.T) {
 	storagetest.Require(t, "redis")

@@ -78,8 +78,7 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	request := &routingMemoryRequest{key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}}
 	started := time.Now()
 	loaded := routerreplay.MemoryLoadMiss
-	if entry, found := routerRoutingMemories.get(request.key, policy.TTL, started); found {
-		memory, err := sessionpolicy.Decode([]byte(entry.value))
+	if memory, found, err := loadRoutingMemory(request.key, policy.TTL, started); found {
 		loaded = routerreplay.MemoryLoadHit
 		if err != nil {
 			logging.Warnf("session routing memory: unreadable entry, starting anew: %v", err)
@@ -105,6 +104,30 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 		request.resolved = request.memory.Resolve(earlier, request.hasher)
 		facts.SessionMemory = request.memory.Summary(request.resolved, policy.ExcerptBytes)
 	}
+}
+
+// loadRoutingMemory reads a session's routing memory. The shared copy takes
+// precedence: another Router may have served a later request. The Router's
+// own copy is kept when it has seen more instructions, as when its write to
+// the shared state store was lost, or when the shared copy is unreadable.
+func loadRoutingMemory(key sessionMemoKey, ttl time.Duration, now time.Time) (*sessionpolicy.Memory, bool, error) {
+	local, hasLocal := routerRoutingMemories.getLocal(key, ttl, now)
+	shared, hasShared := routerRoutingMemories.getShared(key, ttl)
+	if !hasShared {
+		if !hasLocal {
+			return nil, false, nil
+		}
+		memory, err := sessionpolicy.Decode([]byte(local.value))
+		return memory, true, err
+	}
+	memory, err := sessionpolicy.Decode([]byte(shared.Value))
+	if hasLocal {
+		if own, ownErr := sessionpolicy.Decode([]byte(local.value)); ownErr == nil && (err != nil || own.Instructions > memory.Instructions) {
+			return own, true, nil
+		}
+	}
+	routerRoutingMemories.putLocal(key, shared.Value, shared.Model, ttl, now)
+	return memory, true, err
 }
 
 // recordRoutingMemoryInstruction records the instruction the request starts,
