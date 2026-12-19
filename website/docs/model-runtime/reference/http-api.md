@@ -192,10 +192,22 @@ vector space, so you can keep vectors of different settings apart.
 
 ## Rerank
 
+Start a worker with the reranker under the name used by the request:
+
+```bash
+vllm-srun serve vllm-sr/Vela-1.0-Encoder-307M-Reranker \
+  --device cpu --served-model-name vela-reranker
+```
+
+Send the following request to the worker's `http://127.0.0.1:8100`.
+
 ```json title="POST /v1/rerank"
 {"model": "vela-reranker", "query": "How do I reset my password?",
  "documents": ["Open Settings, then Security.", "Our offices are closed on Sunday."], "top_n": 1}
 ```
+
+The worker rejects query-document pairs that exceed the token limit.
+If you set `options.overflow`, its only supported value is `reject`.
 
 ## Bundle
 
