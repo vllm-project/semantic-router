@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,12 +25,50 @@ func (s *Store) Setting(ctx context.Context, key string) (string, bool, error) {
 	return value, err == nil, err
 }
 
+const putSettingSQL = `INSERT INTO dashboard_settings(key, value, updated_at, updated_by) VALUES(?,?,?,?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+
+func putSettingTx(ctx context.Context, tx *sql.Tx, key, value, actorID string, updatedAt int64) error {
+	return requireOneAffected(tx.ExecContext(ctx, putSettingSQL, key, value, updatedAt, actorID))
+}
+
 // PutSetting records an admin's runtime setting.
 func (s *Store) PutSetting(ctx context.Context, key, value, actorID string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO dashboard_settings(key, value, updated_at, updated_by) VALUES(?,?,?,?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-		key, value, nowUnix(), actorID)
+	_, err := s.db.ExecContext(ctx, putSettingSQL, key, value, nowUnix(), actorID)
 	return err
+}
+
+// SetSignupOpenAuthorized updates signup availability and records the audit
+// event in the same authorized transaction.
+func (s *Store) SetSignupOpenAuthorized(
+	ctx context.Context,
+	actor AuthContext,
+	open bool,
+	origin AuditOrigin,
+) error {
+	return s.withAdminMutation(ctx, &actor, func(tx *sql.Tx) error {
+		now := nowUnix()
+		value := strconv.FormatBool(open)
+
+		if settingErr := putSettingTx(ctx, tx, signupSettingOpen, value, actor.UserID, now); settingErr != nil {
+			return settingErr
+		}
+
+		auditRow, auditErr := newMutationAuditLog(
+			actor.UserID,
+			"signup.settings",
+			"signup.open="+value,
+			http.StatusOK,
+			now,
+			origin,
+			signupSettingsAuditEvent{Open: open},
+		)
+		if auditErr != nil {
+			return auditErr
+		}
+
+		return insertAuditLogTx(ctx, tx, auditRow)
+	})
 }
 
 // CheckSignupLimits refuses a sign-up past the network's hourly or daily
@@ -70,40 +110,74 @@ func (s *Store) CheckSignupLimits(ctx context.Context, network string, now time.
 	return nil
 }
 
-// CreateSignupUser creates a viewer with its sign-up record and limit event
-// in one transaction.
+// CreateSignupUser creates a viewer with its sign-up record, limit event, and
+// audit record in one transaction.
 func (s *Store) CreateSignupUser(ctx context.Context, email, name, hash, network string, now time.Time) (*User, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
+	return s.CreateSignupUserWithAudit(ctx, email, name, hash, network, now, AuditOrigin{})
+}
+
+// CreateSignupUserWithAudit creates a viewer with its sign-up record, limit
+// event, and audit event in one transaction.
+func (s *Store) CreateSignupUserWithAudit(
+	ctx context.Context,
+	email, name, hash, network string,
+	now time.Time,
+	origin AuditOrigin,
+) (*User, error) {
+	tx, beginErr := s.db.BeginTx(ctx, nil)
+	if beginErr != nil {
+		return nil, beginErr
 	}
 	defer func() { _ = tx.Rollback() }()
 	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE email = ?`, email).Scan(&exists); err != nil {
-		return nil, err
+	if checkErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE email = ?`, email).Scan(&exists); checkErr != nil {
+		return nil, checkErr
 	}
 	if exists > 0 {
 		return nil, ErrSignupEmailTaken
 	}
 	id := uuid.NewString()
 	createdAt := now.Unix()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO users(id, email, name, password_hash, role, status, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?)`, id, email, name, hash, RoleViewer, defaultUserStatusActive, createdAt, createdAt); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return nil, ErrSignupEmailTaken
-		}
-		return nil, err
+	userResult, insertErr := tx.ExecContext(ctx, `INSERT INTO users(id, email, name, password_hash, role, status, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?)`, id, email, name, hash, RoleViewer, defaultUserStatusActive, createdAt, createdAt)
+	if insertErr != nil && strings.Contains(strings.ToLower(insertErr.Error()), "unique") {
+		return nil, ErrSignupEmailTaken
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_signups(user_id, network_hash, created_at) VALUES(?,?,?)`, id, network, createdAt); err != nil {
-		return nil, err
+	if userWriteErr := requireOneAffected(userResult, insertErr); userWriteErr != nil {
+		return nil, userWriteErr
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_signup_events(network_hash, created_at) VALUES(?,?)`, network, createdAt); err != nil {
-		return nil, err
+	if signupErr := requireOneAffected(tx.ExecContext(ctx, `INSERT INTO dashboard_signups(user_id, network_hash, created_at) VALUES(?,?,?)`, id, network, createdAt)); signupErr != nil {
+		return nil, signupErr
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	if eventErr := requireOneAffected(tx.ExecContext(ctx, `INSERT INTO dashboard_signup_events(network_hash, created_at) VALUES(?,?)`, network, createdAt)); eventErr != nil {
+		return nil, eventErr
 	}
-	return &User{ID: id, Email: email, Name: name, Role: RoleViewer, Status: defaultUserStatusActive, CreatedAt: createdAt, UpdatedAt: createdAt}, nil
+	auditRow, auditErr := newMutationAuditLog(
+		id,
+		"user.signup",
+		"/api/auth/signup",
+		http.StatusCreated,
+		createdAt,
+		origin,
+		userSignupAuditEvent{
+			TargetUserID: id,
+			Role:         RoleViewer,
+		},
+	)
+	if auditErr != nil {
+		return nil, auditErr
+	}
+	if insertAuditErr := insertAuditLogTx(ctx, tx, auditRow); insertAuditErr != nil {
+		return nil, insertAuditErr
+	}
+	user, lookupErr := getUserByIDTx(ctx, tx, id)
+	if lookupErr != nil {
+		return nil, lookupErr
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return nil, commitErr
+	}
+	return user, nil
 }
 
 // Signup is one self-service account as admins see it.
@@ -176,9 +250,105 @@ func (s *Store) IsSignup(ctx context.Context, userID string) (bool, error) {
 	return n > 0, err
 }
 
-// forgetSignup removes a deleted account's sign-up record; its limit event
-// stays until it ages out.
-func (s *Store) forgetSignup(ctx context.Context, userID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM dashboard_signups WHERE user_id = ?`, userID)
-	return err
+func isSignupTx(ctx context.Context, tx *sql.Tx, userID string) (bool, error) {
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboard_signups WHERE user_id = ?`, userID).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// DeleteSignupsAuthorized deletes self-registered accounts and records each
+// deletion in one authorized transaction. Signup rate-limit events are retained.
+func (s *Store) DeleteSignupsAuthorized(
+	ctx context.Context,
+	actor AuthContext,
+	ids []string,
+	origin AuditOrigin,
+) (int, error) {
+	uniqueIDs := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+
+	var result int
+
+	mutationErr := s.withAdminMutation(ctx, &actor, func(tx *sql.Tx) error {
+		removed := 0
+		for _, id := range uniqueIDs {
+			isSignup, signupErr := isSignupTx(ctx, tx, id)
+			if signupErr != nil {
+				return signupErr
+			}
+			if !isSignup {
+				continue
+			}
+
+			target, lookupErr := getUserByIDTx(ctx, tx, id)
+			if errors.Is(lookupErr, sql.ErrNoRows) {
+				continue
+			}
+			if lookupErr != nil {
+				return lookupErr
+			}
+
+			if id == actor.UserID {
+				return ErrSelfDeleteForbidden
+			}
+
+			if managerErr := validateRemainingUserManagersTx(ctx, tx, target, target.Role, "inactive"); managerErr != nil {
+				return managerErr
+			}
+
+			// Delete membership explicitly regardless of SQLite FK settings.
+			// Preserve dashboard_signup_events for rate-limit enforcement.
+			if membershipErr := requireOneAffected(tx.ExecContext(ctx, `DELETE FROM dashboard_signups WHERE user_id = ?`, id)); membershipErr != nil {
+				return membershipErr
+			}
+
+			if deleteErr := deleteUserTx(ctx, tx, id); deleteErr != nil {
+				return deleteErr
+			}
+
+			auditRow, auditErr := newMutationAuditLog(
+				actor.UserID,
+				"user.delete",
+				"signup/"+id,
+				http.StatusOK,
+				nowUnix(),
+				origin,
+				userDeleteAuditEvent{
+					TargetUserID:   id,
+					PreviousRole:   target.Role,
+					PreviousStatus: target.Status,
+				},
+			)
+			if auditErr != nil {
+				return auditErr
+			}
+
+			if insertErr := insertAuditLogTx(ctx, tx, auditRow); insertErr != nil {
+				return insertErr
+			}
+
+			removed++
+		}
+
+		result = removed
+		return nil
+	})
+	if mutationErr != nil {
+		return 0, mutationErr
+	}
+
+	return result, nil
 }

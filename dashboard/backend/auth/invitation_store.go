@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
@@ -84,6 +86,7 @@ func (s *Store) HasUserEmail(ctx context.Context, email string) (bool, error) {
 	return exists, err
 }
 
+// CreateInvitation creates an invitation and records its audit event atomically.
 func (s *Store) CreateInvitation(
 	ctx context.Context,
 	kind, email, name, role, digest, createdBy string,
@@ -91,22 +94,93 @@ func (s *Store) CreateInvitation(
 	expiresAt int64,
 	actors ...AuthContext,
 ) (*Invitation, error) {
+	return s.createInvitation(
+		ctx, kind, email, name, role, digest, createdBy,
+		maxUses, expiresAt, optionalAdminActor(actors), AuditOrigin{},
+	)
+}
+
+// CreateInvitationWithAudit creates an invitation with request audit metadata.
+func (s *Store) CreateInvitationWithAudit(
+	ctx context.Context,
+	kind, email, name, role, digest, createdBy string,
+	maxUses int,
+	expiresAt int64,
+	actor AuthContext,
+	origin AuditOrigin,
+) (*Invitation, error) {
+	return s.createInvitation(
+		ctx, kind, email, name, role, digest, createdBy,
+		maxUses, expiresAt, &actor, origin,
+	)
+}
+
+func (s *Store) createInvitation(
+	ctx context.Context,
+	kind, email, name, role, digest, createdBy string,
+	maxUses int,
+	expiresAt int64,
+	actor *AuthContext,
+	origin AuditOrigin,
+) (*Invitation, error) {
 	now := nowUnix()
 	id := uuid.NewString()
-	err := s.withAdminMutation(ctx, optionalAdminActor(actors), func(tx *sql.Tx) error {
+
+	var item *Invitation
+
+	mutationErr := s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
 		if kind == InvitationPersonal {
 			if _, updateErr := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET status=?,revoked_at=? WHERE email=? AND kind=? AND status=?`, InvitationRevoked, now, email, InvitationPersonal, InvitationPending); updateErr != nil {
 				return updateErr
 			}
+			var remainingPending int
+			if pendingCountErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboard_invitations WHERE email=? AND kind=? AND status=?`, email, InvitationPersonal, InvitationPending).Scan(&remainingPending); pendingCountErr != nil {
+				return pendingCountErr
+			}
+			if remainingPending != 0 {
+				return fmt.Errorf("expected 0 pending personal invitations after revocation, got %d", remainingPending)
+			}
 		}
-		_, insertErr := tx.ExecContext(ctx, `INSERT INTO dashboard_invitations(id,email,name,role,kind,max_uses,used_count,token_digest,status,expires_at,created_at,created_by) VALUES(?,?,?,?,?,?,0,?,?,?,?,?)`, id, email, name, role, kind, maxUses, digest, InvitationPending, expiresAt, now, createdBy)
-		return insertErr
+		if insertErr := requireOneAffected(tx.ExecContext(ctx, `INSERT INTO dashboard_invitations(id,email,name,role,kind,max_uses,used_count,token_digest,status,expires_at,created_at,created_by) VALUES(?,?,?,?,?,?,0,?,?,?,?,?)`, id, email, name, role, kind, maxUses, digest, InvitationPending, expiresAt, now, createdBy)); insertErr != nil {
+			return insertErr
+		}
+
+		var scanErr error
+		item, _, scanErr = scanInvitation(tx.QueryRowContext(ctx, `SELECT `+invitationColumns+` FROM dashboard_invitations WHERE id=?`, id))
+		if scanErr != nil {
+			return scanErr
+		}
+
+		actorID := createdBy
+		if actor != nil && actor.UserID != "" {
+			actorID = actor.UserID
+		}
+
+		auditRow, auditErr := newMutationAuditLog(
+			actorID,
+			"invitation.create",
+			"dashboard-invitations",
+			http.StatusCreated,
+			now,
+			origin,
+			invitationCreateAuditEvent{
+				InvitationID: id,
+				Kind:         kind,
+				Role:         role,
+				MaxUses:      maxUses,
+				ExpiresAt:    expiresAt,
+			},
+		)
+		if auditErr != nil {
+			return auditErr
+		}
+
+		return insertAuditLogTx(ctx, tx, auditRow)
 	})
-	if err != nil {
-		return nil, err
+	if mutationErr != nil {
+		return nil, mutationErr
 	}
-	item, _, lookupErr := s.GetInvitationByID(ctx, id)
-	return item, lookupErr
+	return item, nil
 }
 
 func (s *Store) GetInvitationByID(ctx context.Context, id string) (*Invitation, string, error) {
@@ -134,35 +208,115 @@ func (s *Store) ListInvitations(ctx context.Context) ([]*Invitation, error) {
 	return items, rows.Err()
 }
 
+// RotateInvitation replaces a pending invitation's token and records the change.
 func (s *Store) RotateInvitation(ctx context.Context, id, digest string, expiresAt int64, actors ...AuthContext) (*Invitation, error) {
-	err := s.withAdminMutation(ctx, optionalAdminActor(actors), func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET token_digest=?,expires_at=? WHERE id=? AND status=?`, digest, expiresAt, id, InvitationPending)
-		if err != nil {
-			return err
-		}
-		if affected, _ := result.RowsAffected(); affected != 1 {
-			return ErrInvitationUnavailable
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	item, _, err := s.GetInvitationByID(ctx, id)
-	return item, err
+	return s.rotateInvitation(ctx, id, digest, expiresAt, optionalAdminActor(actors), AuditOrigin{})
 }
 
-func (s *Store) RevokeInvitation(ctx context.Context, id string, actors ...AuthContext) error {
+// RotateInvitationWithAudit rotates an invitation with request audit metadata.
+func (s *Store) RotateInvitationWithAudit(ctx context.Context, id, digest string, expiresAt int64, actor AuthContext, origin AuditOrigin) (*Invitation, error) {
+	return s.rotateInvitation(ctx, id, digest, expiresAt, &actor, origin)
+}
+
+func (s *Store) rotateInvitation(ctx context.Context, id, digest string, expiresAt int64, actor *AuthContext, origin AuditOrigin) (*Invitation, error) {
 	now := nowUnix()
-	return s.withAdminMutation(ctx, optionalAdminActor(actors), func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET status=?,revoked_at=? WHERE id=? AND status=?`, InvitationRevoked, now, id, InvitationPending)
-		if err != nil {
-			return err
+
+	var item *Invitation
+
+	mutationErr := s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
+		result, updateErr := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET token_digest=?,expires_at=? WHERE id=? AND status=?`, digest, expiresAt, id, InvitationPending)
+		if updateErr != nil {
+			return updateErr
 		}
-		if affected, _ := result.RowsAffected(); affected != 1 {
+		affected, rowsErr := result.RowsAffected()
+		if rowsErr != nil {
+			return rowsErr
+		}
+		if affected != 1 {
 			return ErrInvitationUnavailable
 		}
-		return nil
+
+		var scanErr error
+		item, _, scanErr = scanInvitation(tx.QueryRowContext(ctx, `SELECT `+invitationColumns+` FROM dashboard_invitations WHERE id=?`, id))
+		if scanErr != nil {
+			return scanErr
+		}
+
+		actorID := ""
+		if actor != nil {
+			actorID = actor.UserID
+		}
+
+		auditRow, auditErr := newMutationAuditLog(
+			actorID,
+			"invitation.rotate",
+			"dashboard-invitations/"+id,
+			http.StatusOK,
+			now,
+			origin,
+			invitationRotateAuditEvent{
+				InvitationID: id,
+				ExpiresAt:    expiresAt,
+			},
+		)
+		if auditErr != nil {
+			return auditErr
+		}
+
+		return insertAuditLogTx(ctx, tx, auditRow)
+	})
+	if mutationErr != nil {
+		return nil, mutationErr
+	}
+	return item, nil
+}
+
+// RevokeInvitation revokes a pending invitation and records its audit event.
+func (s *Store) RevokeInvitation(ctx context.Context, id string, actors ...AuthContext) error {
+	return s.revokeInvitation(ctx, id, optionalAdminActor(actors), AuditOrigin{})
+}
+
+// RevokeInvitationWithAudit revokes an invitation with request audit metadata.
+func (s *Store) RevokeInvitationWithAudit(ctx context.Context, id string, actor AuthContext, origin AuditOrigin) error {
+	return s.revokeInvitation(ctx, id, &actor, origin)
+}
+
+func (s *Store) revokeInvitation(ctx context.Context, id string, actor *AuthContext, origin AuditOrigin) error {
+	now := nowUnix()
+	return s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
+		result, updateErr := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET status=?,revoked_at=? WHERE id=? AND status=?`, InvitationRevoked, now, id, InvitationPending)
+		if updateErr != nil {
+			return updateErr
+		}
+		affected, rowsErr := result.RowsAffected()
+		if rowsErr != nil {
+			return rowsErr
+		}
+		if affected != 1 {
+			return ErrInvitationUnavailable
+		}
+
+		actorID := ""
+		if actor != nil {
+			actorID = actor.UserID
+		}
+
+		auditRow, auditErr := newMutationAuditLog(
+			actorID,
+			"invitation.revoke",
+			"dashboard-invitations/"+id,
+			http.StatusNoContent,
+			now,
+			origin,
+			invitationRevokeAuditEvent{
+				InvitationID: id,
+			},
+		)
+		if auditErr != nil {
+			return auditErr
+		}
+
+		return insertAuditLogTx(ctx, tx, auditRow)
 	})
 }
 

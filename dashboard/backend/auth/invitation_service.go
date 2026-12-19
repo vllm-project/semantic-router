@@ -58,19 +58,19 @@ func validateInvitationIdentity(email, name string) (string, string, error) {
 	return email, name, nil
 }
 
-func (s *Service) CreateInvitation(ctx context.Context, spec InvitationSpec, createdBy string, actors ...AuthContext) (*Invitation, string, error) {
+func (s *Service) prepareInvitation(ctx context.Context, spec InvitationSpec) (InvitationSpec, string, string, error) {
 	spec.Kind = strings.ToLower(strings.TrimSpace(spec.Kind))
 	if spec.Kind == "" {
 		spec.Kind = InvitationPersonal
 	}
 	if spec.Kind != InvitationPersonal && spec.Kind != InvitationShared {
-		return nil, "", ErrInvalidInvitationKind
+		return InvitationSpec{}, "", "", ErrInvalidInvitationKind
 	}
 
 	var err error
 	spec.Role, err = normalizeRole(spec.Role)
 	if err != nil {
-		return nil, "", err
+		return InvitationSpec{}, "", "", err
 	}
 	if spec.Role == "" {
 		spec.Role = RoleRead
@@ -79,39 +79,73 @@ func (s *Service) CreateInvitation(ctx context.Context, spec InvitationSpec, cre
 	if spec.Kind == InvitationPersonal {
 		spec.Email, spec.Name, err = validateInvitationIdentity(spec.Email, spec.Name)
 		if err != nil {
-			return nil, "", err
+			return InvitationSpec{}, "", "", err
 		}
 		spec.MaxUses = 1
 		exists, lookupErr := s.store.HasUserEmail(ctx, spec.Email)
 		if lookupErr != nil {
-			return nil, "", lookupErr
+			return InvitationSpec{}, "", "", lookupErr
 		}
 		if exists {
-			return nil, "", ErrInvitationUserExists
+			return InvitationSpec{}, "", "", ErrInvitationUserExists
 		}
 	} else {
 		spec.Email = ""
 		spec.Name = ""
 		if spec.MaxUses < 2 || spec.MaxUses > 100 {
-			return nil, "", ErrInvalidInvitationUses
+			return InvitationSpec{}, "", "", ErrInvalidInvitationUses
 		}
 	}
 
 	token, digest, err := newInvitationToken()
 	if err != nil {
-		return nil, "", err
+		return InvitationSpec{}, "", "", err
 	}
-	item, err := s.store.CreateInvitation(ctx, spec.Kind, spec.Email, spec.Name, spec.Role, digest, createdBy, spec.MaxUses, time.Now().Add(invitationLifetime).Unix(), actors...)
-	return item, token, err
+	return spec, token, digest, nil
 }
 
+// CreateInvitation validates and creates an invitation.
+func (s *Service) CreateInvitation(ctx context.Context, spec InvitationSpec, createdBy string, actors ...AuthContext) (*Invitation, string, error) {
+	return s.createInvitation(ctx, spec, createdBy, optionalAdminActor(actors), AuditOrigin{})
+}
+
+// CreateInvitationWithAudit creates an invitation with request audit metadata.
+func (s *Service) CreateInvitationWithAudit(ctx context.Context, spec InvitationSpec, createdBy string, actor AuthContext, origin AuditOrigin) (*Invitation, string, error) {
+	return s.createInvitation(ctx, spec, createdBy, &actor, origin)
+}
+
+func (s *Service) createInvitation(ctx context.Context, spec InvitationSpec, createdBy string, actor *AuthContext, origin AuditOrigin) (*Invitation, string, error) {
+	spec, token, digest, err := s.prepareInvitation(ctx, spec)
+	if err != nil {
+		return nil, "", err
+	}
+	item, err := s.store.createInvitation(ctx, spec.Kind, spec.Email, spec.Name, spec.Role, digest, createdBy, spec.MaxUses, time.Now().Add(invitationLifetime).Unix(), actor, origin)
+	if err != nil {
+		return nil, "", err
+	}
+	return item, token, nil
+}
+
+// RotateInvitation replaces a pending invitation's token.
 func (s *Service) RotateInvitation(ctx context.Context, id string, actors ...AuthContext) (*Invitation, string, error) {
+	return s.rotateInvitation(ctx, id, optionalAdminActor(actors), AuditOrigin{})
+}
+
+// RotateInvitationWithAudit rotates an invitation with request audit metadata.
+func (s *Service) RotateInvitationWithAudit(ctx context.Context, id string, actor AuthContext, origin AuditOrigin) (*Invitation, string, error) {
+	return s.rotateInvitation(ctx, id, &actor, origin)
+}
+
+func (s *Service) rotateInvitation(ctx context.Context, id string, actor *AuthContext, origin AuditOrigin) (*Invitation, string, error) {
 	token, digest, err := newInvitationToken()
 	if err != nil {
 		return nil, "", err
 	}
-	item, err := s.store.RotateInvitation(ctx, id, digest, time.Now().Add(invitationLifetime).Unix(), actors...)
-	return item, token, err
+	item, err := s.store.rotateInvitation(ctx, id, digest, time.Now().Add(invitationLifetime).Unix(), actor, origin)
+	if err != nil {
+		return nil, "", err
+	}
+	return item, token, nil
 }
 
 func (s *Service) InvitationInfo(ctx context.Context, token string) (*Invitation, error) {

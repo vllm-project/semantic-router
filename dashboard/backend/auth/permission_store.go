@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -208,4 +209,131 @@ func (s *Store) ListRolePermissions(ctx context.Context) (map[string][]string, e
 		return nil, err
 	}
 	return out, nil
+}
+
+func userHasPermissionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	userID, role, status, permission string,
+) (bool, error) {
+	if status != defaultUserStatusActive {
+		return false, nil
+	}
+
+	var allowed int
+	err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(
+			(
+				SELECT allowed
+				FROM user_permissions
+				WHERE user_id = ? AND permission_key = ?
+			),
+			(
+				SELECT allowed
+				FROM role_permissions
+				WHERE role = ? AND permission_key = ?
+			),
+			0
+		)
+	`, userID, permission, role, permission).Scan(&allowed)
+	if err != nil {
+		return false, err
+	}
+
+	return allowed == 1, nil
+}
+
+func countActiveUsersWithPermissionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	permission, excludeUserID string,
+) (int, error) {
+	query := `
+		SELECT COUNT(*)
+		FROM users u
+		WHERE u.status = ?
+	`
+	args := []any{defaultUserStatusActive}
+
+	if excludeUserID != "" {
+		query += ` AND u.id <> ?`
+		args = append(args, excludeUserID)
+	}
+
+	query += `
+		AND COALESCE(
+			(
+				SELECT up.allowed
+				FROM user_permissions up
+				WHERE up.user_id = u.id AND up.permission_key = ?
+			),
+			(
+				SELECT rp.allowed
+				FROM role_permissions rp
+				WHERE rp.role = u.role AND rp.permission_key = ?
+			),
+			0
+		) = 1
+	`
+	args = append(args, permission, permission)
+
+	var count int
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&count)
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
+func validateRemainingUserManagersTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	target *User,
+	nextRole, nextStatus string,
+) error {
+	currentlyManages, err := userHasPermissionTx(
+		ctx,
+		tx,
+		target.ID,
+		target.Role,
+		target.Status,
+		PermUsersManage,
+	)
+	if err != nil {
+		return err
+	}
+	if !currentlyManages {
+		return nil
+	}
+
+	stillManages, err := userHasPermissionTx(
+		ctx,
+		tx,
+		target.ID,
+		nextRole,
+		nextStatus,
+		PermUsersManage,
+	)
+	if err != nil {
+		return err
+	}
+	if stillManages {
+		return nil
+	}
+
+	remaining, err := countActiveUsersWithPermissionTx(
+		ctx,
+		tx,
+		PermUsersManage,
+		target.ID,
+	)
+	if err != nil {
+		return err
+	}
+	if remaining == 0 {
+		return ErrLastUserManager
+	}
+
+	return nil
 }

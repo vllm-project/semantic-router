@@ -3,7 +3,9 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,77 +162,424 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (id, emailOut,
 	return id, emailOut, name, role, status, createdAt, updatedAt, lastLogin, hash, err
 }
 
+var (
+	// ErrSelfUpdateForbidden indicates an attempted self-demotion or status change.
+	ErrSelfUpdateForbidden = errors.New("cannot change your own role or status")
+
+	// ErrSelfDeleteForbidden indicates an attempted deletion of the actor's account.
+	ErrSelfDeleteForbidden = errors.New("cannot delete your own account")
+
+	// ErrInvalidUserStatus indicates an unsupported account status.
+	ErrInvalidUserStatus = errors.New("status must be active or inactive")
+)
+
+const (
+	adminUsersAuditResource = "/api/admin/users/"
+
+	getUserByIDQuery = `
+		SELECT id, email, name, role, status, created_at, updated_at, last_login_at
+		FROM users
+		WHERE id = ?
+	`
+)
+
+// UserUpdatePatch specifies the user fields to change.
+// A nil field preserves its value from the transaction's current user record.
+type UserUpdatePatch struct {
+	Role   *string
+	Status *string
+}
+
 func (s *Store) GetUserByID(ctx context.Context, userID string) (*User, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, email, name, role, status, created_at, updated_at, last_login_at FROM users WHERE id = ?`, userID)
-	return scanUser(row)
+	return scanUser(s.db.QueryRowContext(ctx, getUserByIDQuery, userID))
 }
 
-func (s *Store) UpdateUserRoleOrStatus(ctx context.Context, userID, role, status string) (*User, error) {
-	return s.updateUserRoleOrStatus(ctx, nil, userID, role, status)
+func getUserByIDTx(ctx context.Context, tx *sql.Tx, userID string) (*User, error) {
+	return scanUser(tx.QueryRowContext(ctx, getUserByIDQuery, userID))
 }
 
-func (s *Store) UpdateUserRoleOrStatusAuthorized(ctx context.Context, actor AuthContext, userID, role, status string) (*User, error) {
-	return s.updateUserRoleOrStatus(ctx, &actor, userID, role, status)
-}
-
-func (s *Store) updateUserRoleOrStatus(ctx context.Context, actor *AuthContext, userID, role, status string) (*User, error) {
-	if role == "" && status == "" {
-		return s.GetUserByID(ctx, userID)
+func updateUserRoleOrStatusTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	userID, role, status string,
+	updatedAt int64,
+) error {
+	res, err := tx.ExecContext(ctx, `
+		UPDATE users
+		SET role = ?, status = ?, updated_at = ?
+		WHERE id = ?
+	`, role, status, updatedAt, userID)
+	if err != nil {
+		return err
 	}
 
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+
+	return nil
+}
+
+func deleteUserTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)
+	if err != nil {
+		return err
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+
+	return nil
+}
+
+func normalizeUserUpdateRole(raw string) (string, error) {
+	role := strings.TrimSpace(raw)
+	if role == "" {
+		return "", ErrInvalidRole
+	}
+
+	return normalizeRole(role)
+}
+
+func validUserUpdateStatus(status string) bool {
+	return status == defaultUserStatusActive || status == "inactive"
+}
+
+func resolveUserRoleOrStatus(before *User, role, status string) (string, string, error) {
+	if role == "" {
+		role = before.Role
+	}
+	if status == "" {
+		status = before.Status
+	}
+
+	nextRole, err := normalizeUserUpdateRole(role)
+	if err != nil {
+		return "", "", err
+	}
+
+	nextStatus := strings.TrimSpace(status)
+	if !validUserUpdateStatus(nextStatus) {
+		return "", "", ErrInvalidUserStatus
+	}
+
+	return nextRole, nextStatus, nil
+}
+
+func updateUserWithAuditTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	actorID string,
+	before *User,
+	nextRole, nextStatus string,
+	origin AuditOrigin,
+) (*User, error) {
 	updatedAt := nowUnix()
-	if role != "" {
-		normalizedRole, err := normalizeRole(role)
-		if err != nil {
-			return nil, err
-		}
-		role = normalizedRole
+	updateErr := updateUserRoleOrStatusTx(
+		ctx,
+		tx,
+		before.ID,
+		nextRole,
+		nextStatus,
+		updatedAt,
+	)
+	if updateErr != nil {
+		return nil, updateErr
 	}
-	err := s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
-		var res sql.Result
-		var writeErr error
-		switch {
-		case role != "" && status != "":
-			res, writeErr = tx.ExecContext(ctx, `UPDATE users SET role = ?, status = ?, updated_at = ? WHERE id = ?`, role, status, updatedAt, userID)
-		case role != "":
-			res, writeErr = tx.ExecContext(ctx, `UPDATE users SET role = ?, updated_at = ? WHERE id = ?`, role, updatedAt, userID)
-		default:
-			res, writeErr = tx.ExecContext(ctx, `UPDATE users SET status = ?, updated_at = ? WHERE id = ?`, status, updatedAt, userID)
-		}
-		if writeErr != nil {
-			return writeErr
-		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
-			return sql.ErrNoRows
-		}
-		return nil
-	})
+
+	after, err := getUserByIDTx(ctx, tx, before.ID)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetUserByID(ctx, userID)
+
+	logRow, err := newMutationAuditLog(
+		actorID,
+		"user.update",
+		adminUsersAuditResource,
+		http.StatusOK,
+		updatedAt,
+		origin,
+		userUpdateAuditEvent{
+			TargetUserID:   before.ID,
+			PreviousRole:   before.Role,
+			Role:           after.Role,
+			PreviousStatus: before.Status,
+			Status:         after.Status,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if err = insertAuditLogTx(ctx, tx, logRow); err != nil {
+		return nil, err
+	}
+
+	return after, nil
 }
 
-func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	return s.deleteUser(ctx, nil, userID)
+func deleteUserWithAuditTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	actorID string,
+	target *User,
+	origin AuditOrigin,
+) error {
+	deleteErr := deleteUserTx(ctx, tx, target.ID)
+	if deleteErr != nil {
+		return deleteErr
+	}
+
+	logRow, err := newMutationAuditLog(
+		actorID,
+		"user.delete",
+		adminUsersAuditResource,
+		http.StatusNoContent,
+		nowUnix(),
+		origin,
+		userDeleteAuditEvent{
+			TargetUserID:   target.ID,
+			PreviousRole:   target.Role,
+			PreviousStatus: target.Status,
+		},
+	)
+	if err != nil {
+		return err
+	}
+
+	return insertAuditLogTx(ctx, tx, logRow)
 }
 
-func (s *Store) DeleteUserAuthorized(ctx context.Context, actor AuthContext, userID string) error {
-	return s.deleteUser(ctx, &actor, userID)
+func requireOneAffected(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+
+	affected, rowsErr := result.RowsAffected()
+	if rowsErr != nil {
+		return rowsErr
+	}
+	if affected != 1 {
+		return fmt.Errorf("expected 1 affected row, got %d", affected)
+	}
+
+	return nil
 }
 
-func (s *Store) deleteUser(ctx context.Context, actor *AuthContext, userID string) error {
-	return s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)
+// UpdateUserRoleOrStatus updates a user's role or status without an actor
+// permission check or an actor-attributed audit event.
+func (s *Store) UpdateUserRoleOrStatus(
+	ctx context.Context,
+	userID, role, status string,
+) (*User, error) {
+	var after *User
+
+	mutationErr := s.withAdminMutation(ctx, nil, func(tx *sql.Tx) error {
+		before, err := getUserByIDTx(ctx, tx, userID)
 		if err != nil {
 			return err
 		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
-			return sql.ErrNoRows
+
+		if role == "" && status == "" {
+			after = before
+			return nil
 		}
-		return nil
+
+		nextRole, nextStatus, err := resolveUserRoleOrStatus(before, role, status)
+		if err != nil {
+			return err
+		}
+
+		err = updateUserRoleOrStatusTx(
+			ctx,
+			tx,
+			userID,
+			nextRole,
+			nextStatus,
+			nowUnix(),
+		)
+		if err != nil {
+			return err
+		}
+
+		after, err = getUserByIDTx(ctx, tx, userID)
+		return err
+	})
+	if mutationErr != nil {
+		return nil, mutationErr
+	}
+
+	return after, nil
+}
+
+// UpdateUserRoleOrStatusAuthorized checks the actor's permissions and
+// atomically commits the role or status update and its audit event.
+func (s *Store) UpdateUserRoleOrStatusAuthorized(
+	ctx context.Context,
+	actor AuthContext,
+	userID, role, status string,
+) (*User, error) {
+	var after *User
+
+	mutationErr := s.withAdminMutation(ctx, &actor, func(tx *sql.Tx) error {
+		before, err := getUserByIDTx(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+
+		nextRole, nextStatus, err := resolveUserRoleOrStatus(before, role, status)
+		if err != nil {
+			return err
+		}
+
+		after, err = updateUserWithAuditTx(
+			ctx,
+			tx,
+			actor.UserID,
+			before,
+			nextRole,
+			nextStatus,
+			AuditOrigin{},
+		)
+		return err
+	})
+	if mutationErr != nil {
+		return nil, mutationErr
+	}
+
+	return after, nil
+}
+
+// PatchUserAuthorized applies an administrator's partial user update and
+// persists its audit event in the same transaction.
+func (s *Store) PatchUserAuthorized(
+	ctx context.Context,
+	actor AuthContext,
+	userID string,
+	patch UserUpdatePatch,
+	origin AuditOrigin,
+) (*User, error) {
+	if patch.Role != nil {
+		role, roleErr := normalizeUserUpdateRole(*patch.Role)
+		if roleErr != nil {
+			return nil, roleErr
+		}
+		patch.Role = &role
+	}
+
+	if patch.Status != nil {
+		status := strings.TrimSpace(*patch.Status)
+		if !validUserUpdateStatus(status) {
+			return nil, ErrInvalidUserStatus
+		}
+		patch.Status = &status
+	}
+
+	var after *User
+
+	mutationErr := s.withAdminMutation(ctx, &actor, func(tx *sql.Tx) error {
+		before, err := getUserByIDTx(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+
+		// Resolve omitted fields against the current transactional record.
+		nextRole := before.Role
+		if patch.Role != nil {
+			nextRole = *patch.Role
+		}
+
+		nextStatus := before.Status
+		if patch.Status != nil {
+			nextStatus = *patch.Status
+		}
+
+		if userID == actor.UserID &&
+			(nextRole != before.Role || nextStatus != before.Status) {
+			return ErrSelfUpdateForbidden
+		}
+
+		err = validateRemainingUserManagersTx(ctx, tx, before, nextRole, nextStatus)
+		if err != nil {
+			return err
+		}
+
+		after, err = updateUserWithAuditTx(
+			ctx,
+			tx,
+			actor.UserID,
+			before,
+			nextRole,
+			nextStatus,
+			origin,
+		)
+		return err
+	})
+	if mutationErr != nil {
+		return nil, mutationErr
+	}
+
+	return after, nil
+}
+
+// DeleteUser deletes a user without an actor permission check or an
+// actor-attributed audit event.
+func (s *Store) DeleteUser(ctx context.Context, userID string) error {
+	return s.withAdminMutation(ctx, nil, func(tx *sql.Tx) error {
+		return deleteUserTx(ctx, tx, userID)
+	})
+}
+
+// DeleteUserAuthorized checks the actor's permissions and atomically
+// commits the user deletion and its audit event.
+func (s *Store) DeleteUserAuthorized(
+	ctx context.Context,
+	actor AuthContext,
+	userID string,
+) error {
+	return s.withAdminMutation(ctx, &actor, func(tx *sql.Tx) error {
+		target, err := getUserByIDTx(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+
+		return deleteUserWithAuditTx(ctx, tx, actor.UserID, target, AuditOrigin{})
+	})
+}
+
+// DeleteUserWithAudit validates an administrator's deletion request and
+// persists the deletion and its audit event in the same transaction.
+func (s *Store) DeleteUserWithAudit(
+	ctx context.Context,
+	actor AuthContext,
+	userID string,
+	origin AuditOrigin,
+) error {
+	return s.withAdminMutation(ctx, &actor, func(tx *sql.Tx) error {
+		if userID == actor.UserID {
+			return ErrSelfDeleteForbidden
+		}
+
+		target, err := getUserByIDTx(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+
+		err = validateRemainingUserManagersTx(ctx, tx, target, target.Role, "inactive")
+		if err != nil {
+			return err
+		}
+
+		return deleteUserWithAuditTx(ctx, tx, actor.UserID, target, origin)
 	})
 }
 
