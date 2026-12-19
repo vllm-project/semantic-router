@@ -3,6 +3,7 @@
 // inside the charts and export with them. Paths and colours are the package's
 // own; the trademarks belong to their owners and only identify their products.
 import anthropicSvg from '@lobehub/icons-static-svg/icons/anthropic.svg?raw'
+import antigravitySvg from '@lobehub/icons-static-svg/icons/antigravity.svg?raw'
 import claudeSvg from '@lobehub/icons-static-svg/icons/claude-color.svg?raw'
 import claudeCodeSvg from '@lobehub/icons-static-svg/icons/claudecode-color.svg?raw'
 import codexSvg from '@lobehub/icons-static-svg/icons/codex-color.svg?raw'
@@ -98,6 +99,7 @@ export function markProps(attrs: Record<string, string>, suffix: string): Record
 
 export type MarkId =
   | 'anthropic'
+  | 'antigravity'
   | 'claude'
   | 'claude_code'
   | 'codex'
@@ -111,6 +113,7 @@ export type MarkId =
 
 export const MARKS: Record<MarkId, Mark> = {
   anthropic: parseMark(anthropicSvg),
+  antigravity: parseMark(antigravitySvg),
   claude: parseMark(claudeSvg),
   claude_code: parseMark(claudeCodeSvg),
   codex: parseMark(codexSvg),
@@ -180,6 +183,7 @@ const HARNESS_MARKS: Record<string, MarkId> = {
   codex: 'codex',
   opencode: 'opencode',
   openclaw: 'openclaw',
+  antigravity: 'antigravity',
 }
 
 export function harnessMark(harness: string | null | undefined): MarkId | null {

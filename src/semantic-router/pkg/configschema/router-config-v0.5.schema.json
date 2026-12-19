@@ -55,7 +55,8 @@
             "opencode",
             "deepseek_harness",
             "cursor",
-            "openclaw"
+            "openclaw",
+            "antigravity"
           ]
         },
         "types": {
@@ -627,7 +628,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"
@@ -943,6 +945,10 @@
           },
           "type": "array"
         },
+        "max_tools": {
+          "type": "integer",
+          "minimum": 0
+        },
         "tokenizer": {
           "type": "string"
         },
@@ -1133,6 +1139,12 @@
         },
         "candidate_requirements": {
           "$ref": "#/$defs/CandidateRequirements"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -1187,7 +1199,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"
@@ -1197,6 +1210,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_tools_per_request": {
+          "type": "integer",
+          "maximum": 4096,
+          "minimum": 0
         },
         "routing_input": {
           "$ref": "#/$defs/RoutingInputConfig"
@@ -1917,6 +1941,12 @@
         },
         "fallback": {
           "$ref": "#/$defs/FallbackOverride"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "plugins": {
           "items": {
@@ -6536,6 +6566,9 @@
         },
         "redis": {
           "$ref": "#/$defs/RouterLearningRedisStateStoreConfig"
+        },
+        "experience_share": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,

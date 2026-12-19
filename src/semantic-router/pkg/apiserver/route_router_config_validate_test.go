@@ -49,6 +49,18 @@ func TestHandleConfigValidateRejectsUnknownYAMLFields(t *testing.T) {
 	}
 }
 
+func TestHandleConfigValidateRejectsUnknownConfigSource(t *testing.T) {
+	body := `{"yaml":"version: v0.5\nproviders:\n  defaults:\n    model: m1\n  models:\n    - name: m1\n      backend_refs:\n        - endpoint: 127.0.0.1:8000\nrecipes:\n  - name: default\nglobal:\n  router:\n    config_source: kubrenetes\n"}`
+	request := httptest.NewRequest("POST", "/api/v1/config/validate", strings.NewReader(body))
+	response := httptest.NewRecorder()
+
+	(&ClassificationAPIServer{}).handleConfigValidate(response, request)
+
+	if response.Code != 422 || !strings.Contains(response.Body.String(), `global.router.config_source: \"kubrenetes\" is not supported`) {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
 func TestConfigValidateRouteRequiresReadPermission(t *testing.T) {
 	for _, route := range apiConfigRoutes() {
 		if route.Path == "/api/v1/config/validate" && route.Method == "POST" {

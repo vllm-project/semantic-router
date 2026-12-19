@@ -48,7 +48,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
 	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
 	projected, capabilityDiagnostics := r.projectUnsupportedCapabilities(projected, model, target)
-	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(projected, model, target)
+	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(ctx, projected, model, target)
 	if err != nil {
 		return projected, nil, err
 	}

@@ -266,6 +266,7 @@ func buildReplayRoutingRecord(
 	decisionTier, decisionPriority := replayDecisionMetadata(ctx)
 	record := routerreplay.RoutingRecord{
 		RequestID:                ctx.RequestID,
+		ClientProtocol:           string(ctx.SourceFormat),
 		SessionID:                ctx.SessionID,
 		TurnIndex:                replayUserTurnIndex(ctx),
 		Decision:                 decisionName,
@@ -277,6 +278,7 @@ func buildReplayRoutingRecord(
 		SelectedModel:            replaySelectedModel(selectedModel),
 		ReasoningMode:            replayReasoningMode(ctx),
 		LadderMove:               requestLadderMove(ctx),
+		TurnKind:                 ctx.turnKind(),
 		ConfidenceScore:          ctx.VSRSelectedDecisionConfidence,
 		ConfidenceScoreAvailable: ctx.VSRSelectedDecisionConfidenceScored,
 		SelectionMethod:          ctx.VSRSelectionMethod,
