@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -291,4 +292,47 @@ func soloLadderSession(t *testing.T, instruction, model string) (func([]map[stri
 	history := []map[string]any{agentUserText(instruction + " plan the migration")}
 	require.Equal(t, []string{model}, send(history).called)
 	return send, append(history, agentAssistantText("Here is the plan."))
+}
+
+// A Codex instruction kept on the ladder's top model, whose tool turn that
+// model fails, holds the model that answered for the rest of it. When Codex
+// then compacts in the middle of the turn, its history counts other turns:
+// the request that goes on from its summary, and the tool turn after it,
+// still hold the model that answered, and the next instruction starts again
+// from the model the instruction was held on.
+func TestACodexTurnAfterItsCompactionKeepsTheModelThatAnswered(t *testing.T) {
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	h := newServedModelHarness(t, withHeldLadder)
+	thread := []routing.HeaderField{{Name: "session-id", Value: codexThread}, {Name: "thread-id", Value: codexThread}}
+	send := func(input []map[string]any, tools bool) servedCall {
+		body := map[string]any{"model": "vllm-sr/auto", "instructions": "You are Codex, a coding agent.", "input": input, "store": false}
+		if tools {
+			body["tools"] = []map[string]any{{"type": "function", "name": "exec_command", "parameters": map[string]any{"type": "object"}}}
+		}
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		return h.send(t, "/v1/responses", string(raw), thread...)
+	}
+	kept := []map[string]any{codexMessage("user", codexEnvironmentContext), codexMessage("user", "TOPTASK plan the migration")}
+	history := slices.Clone(kept)
+	require.Equal(t, []string{"flaky-model"}, send(history, true).called)
+	kept = append(kept, codexMessage("user", "KEEPGOING continue"))
+	history = append(history, codexMessage("assistant", "Here is the plan."), kept[len(kept)-1])
+	require.Equal(t, []string{"flaky-model"}, send(history, true).called)
+	history = append(history, codexShell("call_1", "cat cache.go", failingTurnMarker("flaky-model"))...)
+	require.Equal(t, []string{"flaky-model", "astra-model"}, send(history, true).called, "the held turn fails over within its rung")
+
+	checkpoint := codexMessage("user", codexCompactionPrompt+" Create a handoff summary for another LLM that will resume the task.")
+	send(append(history, checkpoint), false)
+
+	compacted := append(slices.Clone(kept), codexMessage("user", codexSummary))
+	continued := send(compacted, true)
+	require.Equal(t, http.StatusOK, continued.status)
+	require.Equal(t, []string{"astra-model"}, continued.called, "the request that goes on from the summary left the model that answered")
+	require.Equal(t, "keepladder", continued.record.Decision)
+	compacted = append(compacted, codexShell("call_2", "go test ./...", "ok")...)
+	require.Equal(t, []string{"astra-model"}, send(compacted, true).called, "the tool turn after the compaction left the model that answered")
+	compacted = append(compacted, codexMessage("assistant", "Done."), codexMessage("user", "KEEPGOING with the tests"))
+	require.Equal(t, []string{"flaky-model"}, send(compacted, true).called, "the next instruction starts from the model the instruction was held on")
 }

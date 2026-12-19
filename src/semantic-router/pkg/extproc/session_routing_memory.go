@@ -44,6 +44,8 @@ type routingMemoryRequest struct {
 	signals *classification.SignalResults
 	facts   classification.ConversationFacts
 	decided bool
+	// unscored is why the policy last scored no action for the instruction.
+	unscored string
 	// failedOver is whether a fallback served the request, failover what the
 	// session's failover did in it, and failoverNoted how many of the
 	// fallback chain's attempts it has read.
@@ -54,8 +56,9 @@ type routingMemoryRequest struct {
 
 // openRoutingMemory reads the routing memory of the request's session, when
 // the session policy is on and the request has a protection key. A request
-// that continues a tool loop counts its turn's tool results; one that starts
-// an instruction gets the summary its systemone rules read.
+// that continues a tool loop counts its turn's tool results, as one that ends
+// with a turn the agent's harness wrote after an instruction does; one that
+// starts an instruction gets the summary its systemone rules read.
 func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConversationHistory, facts *classification.RequestFacts) {
 	if r == nil || r.Config == nil || ctx == nil || !r.Config.RouterLearning.Enabled {
 		return
@@ -89,7 +92,7 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	secret, _ := stickyToolIdentitySecret()
 	request.hasher = sessionpolicy.NewOpenerHasher(secret, identity.memoryKey)
 	ctx.routingMemory = request
-	if !history.startsInstruction {
+	if !history.startsInstruction || (ctx.harnessTurn() && request.memory.Instructions > 0) {
 		request.memory.Observe(history.turn)
 		return
 	}
@@ -125,6 +128,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
 			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, FallbackCause: answers.fallbackCause,
 		})
+		trace.UnscoredReason = request.unscored
 		request.trace = &trace
 	}
 	if request.gate != nil && request.gate.Mode != "" {

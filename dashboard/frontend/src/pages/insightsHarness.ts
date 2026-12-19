@@ -1,4 +1,5 @@
 import ampLogo from '@lobehub/icons-static-svg/icons/amp-color.svg'
+import antigravityLogo from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
 import claudeCodeLogo from '@lobehub/icons-static-svg/icons/claudecode-color.svg'
 import clineLogo from '@lobehub/icons-static-svg/icons/cline.svg'
 import codexLogo from '@lobehub/icons-static-svg/icons/codex-color.svg'
@@ -56,6 +57,11 @@ const HARNESSES: Record<string, HarnessEntry> = {
     logo: deepseekLogo,
     aliases: ['dsh', 'deepseek', 'deepseekharness'],
   },
+  antigravity: {
+    label: 'Antigravity',
+    logo: antigravityLogo,
+    aliases: ['agy', 'antigravity_cli', 'google_antigravity'],
+  },
   gemini_cli: { label: 'Gemini CLI', logo: geminiCliLogo, aliases: ['geminicli', 'gemini'] },
   cline: { label: 'Cline', logo: clineLogo, monochrome: true },
   roo_code: { label: 'Roo Code', logo: rooCodeLogo, monochrome: true, aliases: ['roocode', 'roo'] },
@@ -79,6 +85,7 @@ export const PRIMARY_HARNESSES = [
   'cursor',
   'openclaw',
   'deepseek_harness',
+  'antigravity',
 ] as const
 
 /** The agent signals a harness can give the Router, as the Requests page's signals table names them. */
@@ -96,14 +103,15 @@ export type HarnessSignal = (typeof HARNESS_SIGNALS)[number]
 
 /**
  * The signals a harness's requests cannot carry, as captured from it:
- * Cursor and DeepSeek Harness name no agent or request class, and an
- * OpenClaw sub-agent's requests name no parent. A signal not listed may
- * simply not be seen yet.
+ * Cursor and DeepSeek Harness name no agent or request class, an OpenClaw
+ * sub-agent's requests name no parent, and Antigravity names no subagent
+ * type. A signal not listed may simply not be seen yet.
  */
 export const HARNESS_NEVER_SENDS: Record<string, readonly HarnessSignal[]> = {
   cursor: ['subagents', 'subagent_type', 'request_class'],
   deepseek_harness: ['subagents', 'subagent_type', 'request_class'],
   openclaw: ['subagents', 'subagent_type'],
+  antigravity: ['subagent_type'],
 }
 
 const ALIASES = new Map<string, string>(

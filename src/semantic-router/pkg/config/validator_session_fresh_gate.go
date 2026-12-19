@@ -11,6 +11,7 @@ import (
 // freshGateHarnesses are the agent harnesses fresh_gate.code_harnesses may name.
 var freshGateHarnesses = []string{
 	AgentHarnessClaudeCode, AgentHarnessCodex, AgentHarnessOpenCode, AgentHarnessDeepSeekHarness, AgentHarnessCursor, AgentHarnessOpenClaw,
+	AgentHarnessAntigravity,
 }
 
 // validateFreshGateCalibration checks the fresh gate's thresholds, that a

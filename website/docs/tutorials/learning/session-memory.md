@@ -381,6 +381,39 @@ recorded it, with the `replay.read` permission, labels and numbers only:
   policy was on, is `unrecorded`, not a fallback.
 - The fleet's `fallbacks_rate` and `unavailable_rate` are shares of its
   `recorded_turns`. `unrecorded_turns` counts the rest.
+- A session's `client_protocol` is the wire format its client called the
+  Router with: `openai.chat.v1`, `openai.responses.v1` or
+  `anthropic.messages.v1`. Each Replay record names it; a record from before
+  the Router did takes the one its tool trace's first step names, or
+  Responses when it continues an earlier response, and otherwise the field is
+  left out.
+- A session's turns are its main agent's user turns. A subagent's calls, side
+  requests (a title, compaction or probe) and Looper hops count in the turn
+  they ran in, in its `requests` and spend, and move no step, so they add no
+  switch or flap. Only a window that holds none of the main agent's calls
+  shows them as turns of their own.
+- A turn's `held_requests` counts its tool requests that protection held on
+  their instruction's decision.
+- A turn's `failover`, present only when something failed over:
+  - `moved` is the selection the session failover moved off a vendor it kept
+    off, with that `vendor`, `from` and `to`;
+  - `fallback_requests` counts the requests a fallback answered on another
+    model, and `served_by` names the model that answered the last of them;
+  - `retried_same_model` says the routed model was retried first, and
+    `anchor` is the step the session returns to once the vendor cools down.
+- A turn's `unscored_reason` says why the session policy scored no action
+  for it. It is left out on a scored turn, and where the records don't say:
+  - `first_instruction`, `no_held_step` (the session holds no step to score
+    from) or `no_decision` (the matched decision lists no models), as the
+    policy recorded it. A record from before the Router recorded a reason
+    only shows `first_instruction`, read from its instruction number.
+  - When the turn's first record has no trace of the policy: `tool_turn`
+    (protection held the request on its instruction's decision), `subagent`
+    or `side_request` (a title, compaction or probe; in a window without the
+    main agent's calls) or `policy_off` (recorded with no session policy).
+- The agent runs API (`GET /api/v1/observability/replays/runs` and
+  `/replays/run`) names each session's `routing_memory_ref`, its `ref` here,
+  so a run links to its routing memory.
 
 ## Failover After a Server Error
 
@@ -395,9 +428,10 @@ remembers:
   reset, goes once more to the same model and publisher after 250 ms, within
   the request's budget, before any fallback. A retry that answers keeps the
   session where it was routed and starts no cool-down; one that fails falls
-  back as below. The retry is the chain's second attempt, so it counts
-  against the fallback's `max_attempts`. A call that timed out waiting for
-  its answer is not retried.
+  back as below. The retry doesn't count against the fallback's
+  `max_attempts`, which counts candidates, so a retry that fails still leaves
+  the decision's other candidates. A call that timed out waiting for its
+  answer is not retried.
 - **The request's fallback** tries the candidates on another vendor first,
   nearest in rung to the step that failed, then the rest in the decision's
   order. A model's vendor is its card's publisher (`providers.models[].publisher`,
