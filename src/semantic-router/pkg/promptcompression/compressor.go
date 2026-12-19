@@ -177,10 +177,14 @@ func Compress(text string, cfg Config) Result {
 
 	n := len(sentences)
 	sentTokens := make([][]string, n)
+	sentParts := make([]tokenParts, n)
 	sentTokenCounts := make([]int, n)
 	for i, s := range sentences {
 		sentTokens[i] = TokenizeWords(s)
-		sentTokenCounts[i] = CountTokensApprox(s)
+		// The parts, not the sentence total, because a budget has to be spent on
+		// the count of the text the kept sentences join into.
+		sentParts[i] = countTokenParts(s)
+		sentTokenCounts[i] = sentParts[i].total()
 	}
 
 	// --- Score computation ---
@@ -242,18 +246,21 @@ func Compress(text string, cfg Config) Result {
 	}
 
 	// --- Sentence selection ---
-	kept := selectSentences(scored, sentTokenCounts, cfg)
+	kept := selectSentences(scored, sentParts, cfg)
 
 	sort.Ints(kept)
 
-	parts := make([]string, 0, len(kept))
-	compressedTokens := 0
+	keptSentences := make([]string, 0, len(kept))
 	for _, idx := range kept {
-		parts = append(parts, sentences[idx])
-		compressedTokens += sentTokenCounts[idx]
+		keptSentences = append(keptSentences, sentences[idx])
 	}
 
-	compressed := strings.Join(parts, " ")
+	// Report the count of the text that is returned, not the sum of the
+	// per-sentence estimates: each of those truncates on its own, so summing
+	// them undercounts short sentences and can report a size the output does
+	// not have.
+	compressed := strings.Join(keptSentences, " ")
+	compressedTokens := CountTokensApprox(compressed)
 	ratio := 0.0
 	if originalTokens > 0 {
 		ratio = float64(compressedTokens) / float64(originalTokens)
@@ -275,27 +282,34 @@ func Compress(text string, cfg Config) Result {
 //
 // GC note: uses a flat bool slice (bitset) instead of map[int]bool, and
 // pre-allocates the candidates slice with capacity n.
-func selectSentences(scored []ScoredSentence, tokenCounts []int, cfg Config) []int {
+func selectSentences(scored []ScoredSentence, parts []tokenParts, cfg Config) []int {
 	n := len(scored)
 	kept := make([]bool, n) // bitset — no map overhead
 	budget := cfg.MaxTokens
-	usedTokens := 0
+	used := tokenParts{}
 	keptCount := 0
+
+	// fits reports whether adding sentence i keeps the joined text inside the
+	// budget. The total is taken over the accumulated parts, so it matches the
+	// count of the text the kept sentences join into.
+	fits := func(i int) bool {
+		return used.add(parts[i]).total() <= budget
+	}
 
 	// Reserve first N sentences (primacy)
 	for i := 0; i < cfg.PreserveFirstN && i < n; i++ {
-		if !kept[i] && usedTokens+tokenCounts[i] <= budget {
+		if !kept[i] && fits(i) {
 			kept[i] = true
-			usedTokens += tokenCounts[i]
+			used = used.add(parts[i])
 			keptCount++
 		}
 	}
 
 	// Reserve last N sentences (recency)
 	for i := n - cfg.PreserveLastN; i < n; i++ {
-		if i >= 0 && !kept[i] && usedTokens+tokenCounts[i] <= budget {
+		if i >= 0 && !kept[i] && fits(i) {
 			kept[i] = true
-			usedTokens += tokenCounts[i]
+			used = used.add(parts[i])
 			keptCount++
 		}
 	}
@@ -317,9 +331,9 @@ func selectSentences(scored []ScoredSentence, tokenCounts []int, cfg Config) []i
 
 	// Greedily add highest-scoring sentences that fit
 	for _, c := range candidates {
-		if usedTokens+tokenCounts[c.index] <= budget {
+		if fits(c.index) {
 			kept[c.index] = true
-			usedTokens += tokenCounts[c.index]
+			used = used.add(parts[c.index])
 			keptCount++
 		}
 	}
