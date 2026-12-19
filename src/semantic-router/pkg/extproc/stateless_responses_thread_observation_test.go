@@ -41,13 +41,16 @@ func TestStatelessResponsesKeepThreadRoutingObservations(t *testing.T) {
 				}
 				f.send(t, observationTurn{thread: f.run, model: "model-a", previous: "model-a", fields: `"input":"Resume from the summary"`})
 				rootFinished := time.Now()
+				// A child thread is a subagent, which routes in a session of
+				// its own: it neither reads the root's model nor moves it.
 				child := f.send(t, observationTurn{thread: "review", model: "model-b"})
+				require.Empty(t, child.PreviousModel, "the child thread read the root's model")
 				if pin {
-					require.Equal(t, "model-a", child.PreviousModel, "the protocol saw the shared model before selection")
+					require.Equal(t, sessiontelemetry.RoutingSessionKey("codex", f.run, "agent", "review"), routingSessionStateKey(child))
 				}
 				if mode == "apply" {
 					require.NotEmpty(t, child.VSRLearningSessionID)
-					require.True(t, child.protectionKeyApart)
+					require.False(t, child.protectionKeyApart, "the child thread's usage is not its own session's")
 				}
 				f.send(t, observationTurn{thread: "review", model: "model-b", previous: "model-b"})
 				childDuration := time.Since(rootFinished)
@@ -65,14 +68,19 @@ func TestStatelessResponsesWithoutThreadReadSharedDispatch(t *testing.T) {
 			f := newThreadObservationFixture(t, mode, true)
 			f.send(t, observationTurn{model: "model-a"})
 			f.send(t, observationTurn{thread: "review", model: "model-b"})
-			f.send(t, observationTurn{model: "model-a", previous: "model-b"})
+			f.send(t, observationTurn{model: "model-a", previous: "model-a"})
 
-			// Observe mode reads switch history from the shared session.
+			// Observe mode reads switch history from the session's own
+			// requests: the child thread's turn is its own session's.
 			state, found := sessiontelemetry.GetRouterSessionSnapshot(sessiontelemetry.RoutingSessionKey("codex", f.run), time.Now())
 			require.True(t, found)
-			require.Equal(t, 3, state.TurnCount)
-			require.Equal(t, 2, state.SwitchCount)
-			require.Equal(t, int64(15), state.CumulativePromptTokens)
+			require.Equal(t, 2, state.TurnCount)
+			require.Equal(t, 0, state.SwitchCount)
+			require.Equal(t, int64(10), state.CumulativePromptTokens)
+			child, found := sessiontelemetry.GetRouterSessionSnapshot(sessiontelemetry.RoutingSessionKey("codex", f.run, "agent", "review"), time.Now())
+			require.True(t, found)
+			require.Equal(t, 1, child.TurnCount)
+			require.Equal(t, int64(5), child.CumulativePromptTokens)
 		})
 	}
 }
@@ -81,7 +89,10 @@ func TestStatelessResponsesObserveDispatchBeforeUsage(t *testing.T) {
 	f := newThreadObservationFixture(t, "disabled", true)
 	f.send(t, observationTurn{thread: f.run, model: "model-a"})
 	f.start(t, observationTurn{thread: "review", model: "model-b"})
-	f.start(t, observationTurn{model: "model-b", previous: "model-b"})
+	// The child thread's dispatch is its own session's; the root's next
+	// requests read the root's own dispatch, before any usage of it.
+	f.start(t, observationTurn{model: "model-b", previous: "model-a"})
+	f.start(t, observationTurn{model: "model-a", previous: "model-b"})
 	f.start(t, observationTurn{thread: "second", model: "model-a"})
 	f.start(t, observationTurn{thread: "review", model: "model-b", previous: "model-b"})
 	f.start(t, observationTurn{thread: f.run, model: "model-b", alternate: true})

@@ -70,7 +70,7 @@ func turnKindOf(t *testing.T, format llmprotocol.WireFormat, body map[string]any
 	t.Helper()
 	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(format, mustToolLoopJSON(t, body))
 	require.NoError(t, err)
-	return requestTurnKind(request.Messages)
+	return requestTurnKind(request.Messages, false)
 }
 
 // Each harness's own turns read as the kind of turn they are, whether a text
@@ -181,8 +181,8 @@ func TestChatHarnessesOwnUserMessagesReadAsTheyWroteThem(t *testing.T) {
 	require.Equal(t, headers.TurnKindTool, turnKindOf(t, llmprotocol.OpenAIChatV1, map[string]any{"model": "vllm-sr/auto", "messages": []map[string]any{
 		chatUser("Plan the cache migration."), chatToolCall("call_1"), chatToolResult("call_1"),
 	}}))
-	require.Empty(t, requestTurnKind(nil))
-	require.Empty(t, requestTurnKind([]llmprotocol.Message{{Role: llmprotocol.RoleSystem, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Be brief."}}}}))
+	require.Empty(t, requestTurnKind(nil, false))
+	require.Empty(t, requestTurnKind([]llmprotocol.Message{{Role: llmprotocol.RoleSystem, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Be brief."}}}}, false))
 }
 
 // harnessTurnRouter is the ladder the compaction tests route on: a session
