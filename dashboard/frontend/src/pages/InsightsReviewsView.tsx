@@ -85,6 +85,7 @@ export default function InsightsReviewsView({ initialSession = '' }: { initialSe
     held,
     sessionScope.resolving,
   )
+  const pages = Math.max(1, Math.ceil(total / pageSize))
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -100,6 +101,10 @@ export default function InsightsReviewsView({ initialSession = '' }: { initialSe
     setFilters((current) => ({ ...current, [key]: value }))
     setPage(1)
   }, [])
+
+  useEffect(() => {
+    if (!loading && page > pages) setPage(pages)
+  }, [loading, page, pages])
 
   if (unavailable) {
     return (
@@ -143,7 +148,7 @@ export default function InsightsReviewsView({ initialSession = '' }: { initialSe
         />
       </div>
       <Pager
-        page={page}
+        page={Math.min(page, pages)}
         pageSize={pageSize}
         total={total}
         noun="review"
