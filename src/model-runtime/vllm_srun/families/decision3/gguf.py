@@ -18,6 +18,8 @@ from . import prompt
 REPO = "vllm-sr/d3-nano-GGUF"
 REVISION = "56a4b83f62b792430b36cfb3a02d47fe328068de"
 WEIGHT = "d3-nano-Q8_0.gguf"
+PROJECTOR = "mmproj-d3-nano-F16.gguf"
+PROJECTOR_SHA256 = "e216b720fa749f3c5d6208779bb6be18dbfef3f1887c9e7f3a6b98b7350fb58e"
 DIGESTS = {
     "d3-nano-BF16.gguf": "24498d201c770ff1fd7b152611b54c8e59273b2a933bb410e72740ec296db528",
     "d3-nano-Q8_0.gguf": "fd4fac76e7b139d4afc4806f18df23a9fe585a03e02df77e671cd1840846d61b",
@@ -53,12 +55,22 @@ def weight_name(ref: PackageRef, options: RegistryOptions) -> str:
     return names[0]
 
 
+def weights(ref: PackageRef, options: RegistryOptions) -> list[str]:
+    vision = options.model_options.get("gguf_vision", False)
+    if not isinstance(vision, bool):
+        raise PackageError("gguf_vision must be a boolean")
+    names = [weight_name(ref, options)]
+    if vision:
+        names.append(PROJECTOR)
+    return names
+
+
 def fetch_weights(ref: PackageRef, options: RegistryOptions) -> PackageRef:
     if ref.repo_id and ref.revision != REVISION:
         raise PackageError(f"{REPO} needs revision {REVISION}")
     return fetch(
         ref,
-        [weight_name(ref, options)],
+        weights(ref, options),
         cache_dir=options.cache_dir,
         offline=options.offline,
     )
@@ -67,8 +79,13 @@ def fetch_weights(ref: PackageRef, options: RegistryOptions) -> PackageRef:
 def verify(
     ref: PackageRef, options: RegistryOptions
 ) -> tuple[pkg.Decision3Package, str]:
-    name = weight_name(ref, options)
-    if named_files(ref.root, [name])[name] != DIGESTS[name]:
+    selected = weights(ref, options)
+    name = selected[0]
+    verified = named_files(ref.root, selected)
+    vision = PROJECTOR in verified
+    if vision and verified[PROJECTOR] != PROJECTOR_SHA256:
+        raise PackageError(f"{PROJECTOR} differs from the pinned d3-nano projector")
+    if verified[name] != DIGESTS[name]:
         raise PackageError(f"{name} differs from the pinned GGUF")
     source = builtin.lookup("vllm-sr/d3-nano")
     if source is None:
@@ -77,6 +94,8 @@ def verify(
     if not isinstance(embedded, bool):
         raise PackageError("gguf_readout must be a boolean")
     names = SOURCE_FILES if embedded else [*SOURCE_FILES, "readout.safetensors"]
+    if vision:
+        names = [*names, *pkg.IMAGE_FILES]
     root = (
         Path(options.base_path)
         if options.base_path
@@ -113,9 +132,13 @@ def verify(
     prompt.check_chat_template(root)
     tokenizer, _ = prompt.load_tokenizer(root)
     prompt.check_codes(tokenizer, decision["codes"], decision["token_ids"])
-    files[name] = DIGESTS[name]
+    files.update(verified)
     parameters = manifest["parameters"]
     loaded = parameters["text"] + text["vocab_size"] * hidden + parameters["readout"]
+    processor = None
+    if vision:
+        processor = pkg.check_processor(read_json(root / pkg.IMAGE_FILES[0]))
+        loaded += parameters["vision"]
     identity = sha256_json(files)
     return (
         pkg.Decision3Package(
@@ -124,15 +147,18 @@ def verify(
                 "model_name": Path(name).stem,
                 "gguf_readout": embedded,
                 "licence": manifest["licence"],
-                "parameters": {"loaded": loaded},
+                "parameters": {
+                    "loaded": loaded,
+                    "vision": parameters["vision"] if vision else 0,
+                },
                 "files_sha256": files,
             },
             decision_config=decision,
             config=config,
-            weights=(name,),
+            weights=tuple(selected),
             text_prefix="",
-            vision_prefix=None,
-            processor_config=None,
+            vision_prefix="" if vision else None,
+            processor_config=processor,
             video_config=None,
             model_sha256=identity,
             max_input_tokens=1024,
@@ -173,11 +199,11 @@ def readout(path: Path, ids: list[int], vocab: int, hidden: int) -> torch.Tensor
     return torch.from_numpy(rows).float()
 
 
-def golden(identity: str, weight: str) -> dict[str, Any]:
+def golden(identity: str, weight: str, *, images: bool = False) -> dict[str, Any]:
     records = read_json(
         REGISTRY_DIR / "golden_answers_decision3_gguf.json", mapping=True
     )
     record = records.get(identity)
     if not record or record["revision"] != REVISION or record["file"] != weight:
         return {}
-    return dict(record["answers"])
+    return dict(record.get("images" if images else "answers", {}))
