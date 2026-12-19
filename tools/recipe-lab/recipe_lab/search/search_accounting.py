@@ -103,6 +103,11 @@ def enroll(ledger, args):
             {
                 "baselines": report["baselines"],
                 **(
+                    {"max_concurrency": report["max_concurrency"]}
+                    if "max_concurrency" in report
+                    else {}
+                ),
+                **(
                     {"protected_tasks": report["protected_tasks"]}
                     if "protected_tasks" in report
                     else {}
@@ -212,6 +217,7 @@ def load_enrollment(ledger, report):
     if enrollment.get("cohort_evaluation"):
         check(
             enrollment["baselines"] == report["baselines"]
+            and enrollment.get("max_concurrency") == report.get("max_concurrency")
             and enrollment.get("parent_evaluation")
             in (None, report.get("parent_evaluation", "reuse_verified"))
             and enrollment.get("protected_tasks", [])
@@ -260,6 +266,13 @@ def bind_cohort(ledger, card):
         "invalid development anchors",
     )
     reference = None
+    width = enrollment.get("max_concurrency", 1)
+    check(
+        type(width) is int
+        and width > 0
+        and (width == 1 or enrollment.get("parent_evaluation") == "reuse_verified"),
+        "invalid enrolled max_concurrency or parent evaluation",
+    )
     if enrollment.get("parent_evaluation") == "reuse_verified":
         check(
             type(card["repeats"]) is int and card["repeats"] == 1,
@@ -274,11 +287,14 @@ def bind_cohort(ledger, card):
         reference = baselines.parent_reference(
             parent, enrollment["development_controls"]
         )
+        if "max_concurrency" in enrollment:
+            search_protocol.check_concurrency(parent, width)
     return dict(
         card,
         _cohort={
             "tasks": [*anchors, *sorted(tasks.difference(anchors))],
             "reference": reference,
+            "max_concurrency": width,
             "protected": enrollment.get("protected_tasks", []),
             "staged": "stage_transitions" in enrollment,
             "strict_parents": [

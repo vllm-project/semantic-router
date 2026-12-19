@@ -496,6 +496,68 @@ def test_reuse_binds_verified_parent_and_charges_only_new_attempts(trial, capsys
     )
 
 
+def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    for bad in (0, True, -1, 1.5, "2"):
+        with pytest.raises(SystemExit):
+            enroll(trial, max_concurrency=bad)
+        assert "positive integer" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        enroll(trial, parent_evaluation="fresh_paired", max_concurrency=2)
+    assert "reuse_verified" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        enroll(trial, max_concurrency=2)
+    assert "frozen development controls" in capsys.readouterr().err
+
+    for arm in ("fixed", "draft"):
+        for task in ("guard", "task"):
+            path = root / arm / "dsh/runs" / task / arm / "main/protocol.json"
+            put(path, {**get(path), "concurrency": 2})
+    trial.base = trial.run.record("fixed")
+    _, _, enrollment = enroll(trial, episodes=3, max_concurrency=2)
+    stage = ["search-stage", "--study", STUDY]
+    current = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    assert current["max_concurrency"] == enrollment["max_concurrency"] == 2
+    card, _, _ = build_card(root, trial, current, evidence, "stage-one")
+    schedule = ["schedule", "--card", card]
+    initial = cli(*schedule)
+    assert "next" not in initial and initial["reserved_episodes"] == 2
+    first, second = initial["assignments"]
+    assert first["role"] == second["role"] == "candidate"
+    assert first["task"] != second["task"]
+    assert cli(*schedule) == initial
+
+    def submit(slot, **kwargs):
+        put(trial.attempt, trial.fresh_run(slot, **kwargs))
+        return cli(*schedule, "--attempt", trial.attempt)
+
+    step = submit(second, status="grader_error", seconds=4)
+    assert step == cli(*schedule, "--attempt", trial.attempt) == cli(*schedule)
+    outstanding, retry = step["assignments"]
+    assert outstanding == first and retry["task"] == second["task"]
+    assert retry["assignment_id"] != second["assignment_id"]
+    assert step["spent_episodes"] + step["reserved_episodes"] == 3
+    with pytest.raises(SystemExit):
+        submit(dict(retry, assignment_id="1" * 64), strict=True, fresh_replay_ids=True)
+    assert "scheduled slot" in capsys.readouterr().err
+    assert cli(*schedule) == step
+    step = submit(retry, strict=True, fresh_replay_ids=True)
+    assert step["assignments"] == [first]
+    step = submit(first, strict=True, fresh_replay_ids=True)
+    assert step["status"] == "advance" and not step["assignments"]
+    assert step["spent_episodes"] == 3 and step["invalid_attempts"] == 1
+    assert cli(*stage)["remaining_episodes"] == 0
+    assert (
+        cli("decision-summary", "--card", card)["baseline_feedback"]
+        == step["baseline_feedback"]
+    )
+
+
 def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
     trial, capsys
 ):

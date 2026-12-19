@@ -7,6 +7,7 @@ import re
 import secrets
 import tempfile
 import time
+from collections import deque
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
@@ -744,6 +745,56 @@ def collect(ledger, attempt, parent, report):
     }
 
 
+def _parallel_window(card, report, history, strict):
+    """Reconstruct issued work in completion order. Each issue reserves one episode."""
+    cohort = card["_cohort"]
+    width = cohort["max_concurrency"]
+    check(
+        cohort["reference"] and card["repeats"] == 1,
+        "parallel trials require a verified parent",
+    )
+    protected = {
+        ref["task"]
+        for ref in cohort["reference"]
+        if ref["strict"] and (strict or ref["task"] in cohort["protected"])
+    }
+    queue = deque(trial_tasks(card))
+    pending = {}
+    issued = 0
+    draining = False
+
+    def fill():
+        nonlocal issued
+        while queue and len(pending) < width and issued < card["budget_episodes"]:
+            task = queue.popleft()
+            issued += 1
+            pending[task] = {
+                "ordinal": issued,
+                "repeat": 1,
+                "task": task,
+                "role": "candidate",
+                "config_sha256": report["candidate_sha256"],
+            }
+
+    fill()
+    for attempt in history:
+        task = attempt["task"]
+        check(task in pending, "completion outside reserved assignments")
+        del pending[task]
+        if not attempt["valid"]:
+            queue.appendleft(task)
+        elif task in protected and not attempt["strict"]:
+            draining = True
+        if not draining:
+            fill()
+    return {
+        "max_concurrency": width,
+        "assignments": list(pending.values()),
+        "draining": draining,
+        "reserved_episodes": len(pending),
+    }
+
+
 def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None):
     from recipe_lab.search import objectives  # noqa: PLC0415
 
@@ -805,8 +856,14 @@ def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None
     # assignments, physical attempts, retry costs or new ledger evidence.
     for row in (cohort or {}).get("reference") or ():
         cases[row["repeat"], row["task"], "baseline"] = row
+    parallel = (cohort or {}).get("max_concurrency", 1) > 1
+    if parallel:
+        result.update(_parallel_window(card, report, history, strict))
+    regression = None
     for rep in range(1, card["repeats"] + 1):
         for task_idx, task in enumerate(tasks):
+            if parallel and (rep, task, "candidate") not in cases:
+                continue
             roles = (
                 ("baseline", "candidate")
                 if (rep + task_idx) % 2
@@ -853,13 +910,25 @@ def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None
                 and rep == card["repeats"]
                 and (stat["candidate_passes"] < stat["baseline_passes"])
             ):
-                return {
-                    **result,
+                regression = regression or {
                     "status": "drop",
                     "reason": f"strict regression on {task}",
                     "regressed_task": task,
                     "consequence": card["decisions"]["drop"],
                 }
+                if not parallel:
+                    return {**result, **regression}
+    if parallel:
+        if result["reserved_episodes"]:
+            return {**result, "status": "run"}
+        if regression:
+            return {**result, **regression}
+        if any((1, task, "candidate") not in cases for task in tasks):
+            return {
+                **result,
+                "status": "defer",
+                "reason": "episode budget exhausted before complete pairs",
+            }
     gains = sum(s["candidate_passes"] - s["baseline_passes"] for s in stats.values())
     if strict and stats[guard]["baseline_passes"] == 0:
         return {
@@ -936,11 +1005,18 @@ def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None
 def assigned_plan(card, report, history, enrollment, **options):
     plan = decision(card, report, history, **options)
     if plan["status"] == "run":
-        slot = plan["next"]
-        slot["assignment_id"] = digest(
-            canonical([enrollment, len(history) + 1, slot]).encode()
-        )
+        for slot in _slots(plan):
+            ordinal = slot.pop("ordinal", len(history) + 1)
+            slot["assignment_id"] = digest(
+                canonical([enrollment, ordinal, slot]).encode()
+            )
     return plan
+
+
+def _slots(plan):
+    if "assignments" in plan:
+        return plan["assignments"]
+    return [plan["next"]]
 
 
 def episode_ids(row):
@@ -1015,7 +1091,9 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
         plan = assigned_plan(card, report, replay, enrollment)
         check(
             plan["status"] == "run"
-            and all(item[k] == v for k, v in plan["next"].items()),
+            and any(
+                all(item[k] == v for k, v in slot.items()) for slot in _slots(plan)
+            ),
             "attempt does not match next scheduled slot",
         )
         physical[identity] = item

@@ -12,6 +12,7 @@ import test_signature
 import test_window_action
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.evidence.schedule import (
+    assigned_plan,
     canonical,
     checked_protocol,
     decision,
@@ -21,6 +22,54 @@ from recipe_lab.evidence.schedule import (
 from recipe_lab.evidence.signature import signature
 from recipe_lab.loop import Ledger
 from recipe_lab.search.stages import check_signature_scope
+
+
+def test_parallel_drain_and_budget():
+    tasks = ["guard", "target", "third", "fourth", "last"]
+    card = {
+        "guard_task": tasks[0],
+        "target_task": tasks[1],
+        "decisions": {"drop": "discard"},
+        "budget_episodes": 5,
+        "repeats": 1,
+        "_cohort": {
+            "max_concurrency": 3,
+            "tasks": tasks,
+            "protected": ["target"],
+            "strict_parents": [],
+            "reference": [
+                {"task": t, "repeat": 1, "seconds": 4, "strict": True} for t in tasks
+            ],
+        },
+    }
+    report = {
+        "base_config_sha256": "a" * 64,
+        "candidate_sha256": "b" * 64,
+        "by_task": {t: {"changed": 1} for t in tasks},
+    }
+
+    def plan(*history):
+        return assigned_plan(card, report, history, "e" * 64)
+
+    def done(slot, **changes):
+        return {**slot, "seconds": 2, "valid": True, "strict": True, **changes}
+
+    a, b, c = plan()["assignments"]
+    loss = done(b, strict=False)
+    waiting = plan(loss)
+    assert waiting["draining"] and waiting["assignments"] == [a, c]
+    assert plan(loss, done(c, valid=False))["assignments"] == [a]
+    final = plan(loss, done(c), done(a))
+    assert final["status"] == "drop" and final["regressed_task"] == "target"
+    assert final["spent_episodes"] == 3 and not final["reserved_episodes"]
+    assert final["paired_by_task"]["third"]["joint_successes"] == 1
+    # A non-protected loss does not stop a batch objective.
+    partial = plan(done(c, strict=False))
+    assert not partial["draining"] and partial["assignments"][-1]["task"] == "fourth"
+    card["budget_episodes"] = 2
+    assert plan()["assignments"] == [a, b]
+    assert plan(done(b, valid=False))["assignments"] == [a]
+    assert plan(done(b, valid=False), done(a))["status"] == "defer"
 
 
 class ScheduleTest(unittest.TestCase):
@@ -712,19 +761,24 @@ def test_full_development_cohort_is_covered_before_scoring():
     from recipe_lab.search import stages
 
     tasks = ["one", "two", "three"]
-    card = dict(
-        guard_task="one",
-        target_task="two",
-        repeats=2,
-        budget_episodes=12,
-        decisions={"advance": "keep", "revise": "retry", "drop": "stop"},
-        _cohort=dict(tasks=tasks, strict_parents=[], protected=[], staged=True),
-    )
-    report = dict(
-        base_config_sha256="base",
-        candidate_sha256="child",
-        by_task={t: {"changed": int(t == "three"), "observed": 1} for t in tasks},
-    )
+    card = {
+        "guard_task": "one",
+        "target_task": "two",
+        "repeats": 2,
+        "budget_episodes": 12,
+        "decisions": {"advance": "keep", "revise": "retry", "drop": "stop"},
+        "_cohort": {
+            "tasks": tasks,
+            "strict_parents": [],
+            "protected": [],
+            "staged": True,
+        },
+    }
+    report = {
+        "base_config_sha256": "base",
+        "candidate_sha256": "child",
+        "by_task": {t: {"changed": int(t == "three"), "observed": 1} for t in tasks},
+    }
     history = []
     for _ in range(stages.minimum_trial_episodes(2, len(tasks))):
         step = schedule.decision(card, report, history)

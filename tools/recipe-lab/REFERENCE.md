@@ -1406,6 +1406,33 @@ attempts consume trial budget, including invalid runs. Promotion switches
 the local reference to the verified new parent. Fixed acceptance baselines
 and independent holdout evaluation retain their own evidence.
 
+### Parallel development assignments
+
+Set `"max_concurrency": 4` in a v3 preflight protocol to allow up to four
+tasks from **one candidate** at once. The default is 1. Parallel evaluation
+requires `reuse_verified` and one repeat. Keep `fresh_paired` serial so the
+order of the two policies stays fixed. Record the same positive integer
+as `concurrency` in each measurement's frozen controls, along with the
+execution and cache policy. An absent width only establishes serial
+evidence. Changing the width requires matching baseline measurements
+and a new enrollment. Holdout assignments are unaffected.
+
+For width 1, `schedule` retains its single `next` assignment. For larger
+widths, a `run` response contains `assignments`, the complete list of
+outstanding slots. One coordinator owns the card. Launch only unseen
+`assignment_id` values and bind each one before execution. Polling or
+resuming returns the same IDs for pending work. Recover existing launches
+and receipts before starting workers after a restart. Submit one
+`--attempt` per completion in any order. A verified invalid attempt spends
+one episode and its retry gets a fresh ID if budget permits.
+
+`spent_episodes + reserved_episodes` never exceeds the effective budget.
+On a strict regression, `draining` stops new assignments. Finish and submit
+every outstanding slot before closing the trial. Record wall time for the
+batch separately from the sum of task durations used by the objective.
+
+### Batch objectives
+
 For a batch objective, declare a guard on `resolved` and require an
 improvement in `seconds` for each baseline. A gain on one task can then
 offset a loss on another. To protect specific development tasks, set

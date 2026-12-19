@@ -320,6 +320,16 @@ def empty_report():
     }
 
 
+def check_concurrency(measurement, width):
+    """A legacy receipt without a batch width cannot establish a parallel baseline."""
+    for case in measurement["cases"].values():
+        actual = case["controls"].get("concurrency", 1)
+        check(
+            type(actual) is int and actual == width,
+            "max_concurrency differs from frozen development controls",
+        )
+
+
 def preflight(ledger, args):
     from recipe_lab.loop import (  # noqa: PLC0415
         baseline_config,
@@ -354,6 +364,7 @@ def preflight(ledger, args):
                     "stage_transitions",
                     "protected_tasks",
                     "parent_evaluation",
+                    "max_concurrency",
                 }
                 == V2_FIELDS
             )
@@ -382,6 +393,15 @@ def preflight(ledger, args):
         protocol.get("parent_evaluation", "reuse_verified")
         in ("reuse_verified", "fresh_paired"),
         "parent_evaluation must be reuse_verified or fresh_paired",
+    )
+    width = protocol.get("max_concurrency", 1)
+    check(
+        type(width) is int and width > 0, "max_concurrency must be a positive integer"
+    )
+    check(
+        width == 1
+        or protocol.get("parent_evaluation", "reuse_verified") == "reuse_verified",
+        "parallel assignment requires parent_evaluation=reuse_verified",
     )
     if schema == "recipe-lab-search-preflight-v1":
         methods = list(METHODS)
@@ -465,6 +485,9 @@ def preflight(ledger, args):
         instruction_ids(prefixes).values()
     )
     targets = [ledger.measure(ref) for ref in getattr(args, "target_prefixes", [])]
+    if configurable:
+        for row in [base, *targets]:
+            check_concurrency(row, width)
     check(
         not known.intersection(ids["holdout"]), "holdout overlaps observed development"
     )
@@ -633,6 +656,7 @@ def preflight(ledger, args):
     status = "target_actions_distinguished" if targets else "protocol_ready"
     return {
         "schema": "recipe-lab-search-preflight-report-v2",
+        **({"max_concurrency": width} if "max_concurrency" in protocol else {}),
         # Preserve the preflight digest of protocols predating this option.
         **(
             {"parent_evaluation": protocol["parent_evaluation"]}

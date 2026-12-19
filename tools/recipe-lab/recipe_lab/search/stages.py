@@ -268,7 +268,10 @@ def status(folder, enrollment, events):
         - len(closed)
         - len(open_slots),
         **(
-            {"parent_evaluation": enrollment["parent_evaluation"]}
+            {
+                "parent_evaluation": enrollment["parent_evaluation"],
+                "max_concurrency": enrollment.get("max_concurrency", 1),
+            }
             if "parent_evaluation" in enrollment
             else {}
         ),

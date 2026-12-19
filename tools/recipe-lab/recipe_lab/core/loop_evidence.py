@@ -664,6 +664,8 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
             "storage",
         )
     }
+    if "concurrency" in protocol:
+        controls["concurrency"] = protocol["concurrency"]
     controls.update(
         client_window=window,
         case={
