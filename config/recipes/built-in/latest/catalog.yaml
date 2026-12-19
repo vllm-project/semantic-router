@@ -1957,6 +1957,19 @@ providers:
     status: fixture_verified
     verified_at: '2026-09-04'
   models:
+  - catalog: minimax/minimax-m4
+    relationship: first_party
+    id: MiniMax-M4
+    protocols:
+    - openai/chat-completions@1
+    reasoning_transport: top_level_effort
+    reasoning_modes:
+    - adaptive
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-13'
+      source: https://platform.minimax.io/docs/api-reference/text-openai-api
   - catalog: minimax/minimax-m3.1-flash
     relationship: first_party
     id: MiniMax-M3.1-Flash
@@ -5822,6 +5835,19 @@ reasoning_families:
   modes:
   - enabled
   default_mode: enabled
+- id: minimax-m4
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels:
+  - low
+  - medium
+  - high
+  - xhigh
+  - max
+  default: max
+  modes:
+  - adaptive
+  default_mode: adaptive
 - id: minimax-m3.1-flash
   type: reasoning_effort
   parameter: reasoning_effort
@@ -9332,6 +9358,49 @@ models:
   - open_weights
   - reasoning
   - dense
+- id: minimax/minimax-m4
+  display_name: MiniMax M4
+  description: Multimodal reasoning model available through the MiniMax API.
+  kind: physical
+  publisher: MiniMax
+  presentation:
+    logo: package:minimax
+    monogram: M
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://platform.minimax.io/docs/api-reference/text-openai-api
+  family: minimax-m4
+  reasoning_family: minimax-m4
+  parameter_size: 2.74T (66B active)
+  lifecycle: active
+  limits:
+    context_window_size: 1000000
+    max_output_tokens: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - vision
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  verification:
+    authority: MiniMax
+    status: claimed
+    verified_at: '2026-12-15'
+    source: https://platform.minimax.io/docs/guides/text-models-matrix
+  tags:
+  - multimodal
+  - moe
+  - agentic
+  released_at: '2026-12-03'
 - id: minimax/minimax-m3.1-flash
   display_name: MiniMax M3.1 Flash
   description: Open-weight multimodal MiniMax model for coding and agentic workloads with tunable reasoning depth.
@@ -13755,6 +13824,23 @@ benchmarks:
   - id: independent-agent
     display_name: Independent agent run
     description: Independently measured full 66-task Terminal-Bench 4.0 pass@1, with the agent, repeat count, and constraints
+      retained on the evaluation record.
+  metrics:
+  - id: resolved
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: harbor/terminal-bench@4.1.0
+  display_name: Terminal-Bench 4.1
+  domain: agentic_systems
+  source: https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0
+  default_profile: independent-agent
+  profiles:
+  - id: independent-agent
+    display_name: Independent agent run
+    description: Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints
       retained on the evaluation record.
   metrics:
   - id: resolved
@@ -31256,6 +31342,124 @@ evaluations:
     provenance: vendor_claimed
     verification: claimed
     source: https://arxiv.org/pdf/2504.21318v1
+    redistributable: true
+- id: independent/minimax-m4-max-briefcase@1.1.0
+  model: minimax/minimax-m4
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: max
+  subject:
+    source_model: MiniMax-M4 (Max)
+    source_model_slug: minimax-m4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/aa-briefcase
+    agent_harness: Stirrup
+    task_count: 91
+    scenario_count: 4
+    sandbox: E2B
+  metrics:
+    elo: 1627.05
+    elo_lower: 1616.27
+    elo_upper: 1637.95
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/minimax-m4
+    redistributable: true
+- id: independent/minimax-m4-max-omniscience@1.1.0
+  model: minimax/minimax-m4
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: max
+  subject:
+    source_model: MiniMax-M4 (Max)
+    source_model_slug: minimax-m4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/omniscience
+    sample_count: 3000
+    topic_count: 42
+  metrics:
+    accuracy: 0.4096666666666667
+    net_score: 16.4
+    hallucination_rate: 0.4161490683229814
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/minimax-m4
+    redistributable: true
+- id: independent/minimax-m4-max-gdp-pdf@1.0.0
+  model: minimax/minimax-m4
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: max
+  subject:
+    source_model: MiniMax-M4 (Max)
+    source_model_slug: minimax-m4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/gdp-pdf
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+  metrics:
+    all_pass: 0.274
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/minimax-m4
+    redistributable: true
+- id: independent/minimax-m4-max-hle-diamond@1.0.0
+  model: minimax/minimax-m4
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: max
+  subject:
+    source_model: MiniMax-M4 (Max)
+    source_model_slug: minimax-m4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/hle-diamond
+    sample_count: 1000
+    image_questions: 272
+    tool_policy: no_tools
+    scoring: pass@1
+  metrics:
+    accuracy: 0.437
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/minimax-m4
+    redistributable: true
+- id: independent/minimax-m4-max-terminal-bench@4.1.0
+  model: minimax/minimax-m4
+  benchmark: harbor/terminal-bench@4.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: max
+  subject:
+    source_model: MiniMax-M4 (Max)
+    source_model_slug: minimax-m4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/terminalbench-4-1
+    agent_harness: mini-swe-agent
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    context_compaction: false
+  metrics:
+    resolved: 0.560606060606061
+  status: available
+  observed_at: '2026-12-13'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/minimax-m4
     redistributable: true
 - id: minimax/minimax-m3.1-flash-model-card-automation-bench@1.0.0
   model: minimax/minimax-m3.1-flash
