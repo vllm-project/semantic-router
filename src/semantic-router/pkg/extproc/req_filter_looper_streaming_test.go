@@ -1237,7 +1237,7 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIResponsesV1},
 			request:   &llmprotocol.Request{Stream: true},
 			decision:  fusionDecision,
-			want:      false,
+			want:      true,
 		},
 		{
 			name:      "stage ownership requires buffering",
