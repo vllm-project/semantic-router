@@ -38,9 +38,10 @@ def _leaves(decision):
         set(rule) == {"operator", "conditions"}
         and rule["operator"] in ("OR", "AND")
         and isinstance(leaves, list)
-        and (rule["operator"] == "OR" or len(leaves) <= 1)
         and all(
-            set(leaf) == {"type", "name"} and leaf["type"] == "conversation"
+            isinstance(leaf, dict)
+            and set(leaf) == {"type", "name"}
+            and leaf["type"] == "conversation"
             for leaf in leaves
         ),
         "expected flat positive tool triggers or an explicit fallback",
@@ -242,7 +243,7 @@ def proposals(doc, public, strong, fast, base_sha, *, search=None):
         }
 
     if options:
-        extra = tool_search.additions(recipe, lanes, options)
+        extra = tool_search.additions(recipe, lanes, uses, options)
         for name, field, key, before, after in islice(extra, options["max_extra"]):
             proposal = single(name, field, before, after, key)
             proposal["space"]["tool_search"] = options
@@ -317,9 +318,22 @@ def apply(doc, space, value, *, public_model, config_sha256):
     draft = deepcopy(doc)
     recipe = require_isolated(draft, public_model)
     decisions = recipe["decisions"]
-    decision = next(d for d in decisions if d["name"] == space["decision"])
     field, key = space["field"], space["signal"]
-    if field == "gte":
+    if field in ("branch", "pair"):
+        tool_search.insert_branch(recipe, space)
+    else:
+        decision = next(d for d in decisions if d["name"] == space["decision"])
+        _apply_field(recipe, decision, field, key, value)
+    return draft, {
+        **{k: space[k] for k in ("action", "decision", "field", "signal", "before")},
+        "after": value,
+    }
+
+
+def _apply_field(recipe, decision, field, key, value):
+    if field == "operator":
+        decision["rules"]["operator"] = value
+    elif field == "gte":
         signal = next(s for s in recipe["signals"]["conversation"] if s["name"] == key)
         signal["predicate"]["gte"] = value
     elif field in ("trigger", "activate"):
@@ -328,18 +342,14 @@ def apply(doc, space, value, *, public_model, config_sha256):
             if field == "activate":
                 key = tool_search.declare(recipe, key)
             decision["rules"] = {
-                "operator": "OR",
+                "operator": decision["rules"]["operator"] if len(leaves) > 1 else "OR",
                 "conditions": [*leaves, {"type": "conversation", "name": key}],
             }
         elif len(leaves) == 1:
-            decisions.remove(decision)
+            recipe["decisions"].remove(decision)
         else:
             leaves.remove({"type": "conversation", "name": key})
     elif field == "steps" and not value:
         decision.pop("tool_turn_hold")
     else:
         decision.setdefault("tool_turn_hold", {})[field] = value
-    return draft, {
-        **{k: space[k] for k in ("action", "decision", "field", "signal", "before")},
-        "after": value,
-    }

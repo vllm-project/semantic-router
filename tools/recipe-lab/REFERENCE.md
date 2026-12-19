@@ -745,7 +745,7 @@ policy. Stateless candidate replay still reports `stateful_tool_turn_hold`.
 Use this opt-in path for a development parent with two static backends, a
 lower-priority fast fallback and positive conversation triggers. Supported
 triggers include repeated tool results or replies, timeouts and failures.
-Use individual leaves or flat disjunctions. The replay evaluates the target
+Use individual leaves or flat AND or OR rules. The replay evaluates the target
 recipe in an isolated local process. It never calls a backend.
 
 [One recipe for work and compaction](examples/tool-takeover.yaml) shows a
@@ -753,7 +753,7 @@ fixed, higher-priority branch. Its single agent signal matches only
 `compaction` or `auxiliary` request classes. It can bind either static model
 and optionally use the tools plugin in `none` mode with history preserved.
 Tool edits leave these branches intact. Other plugins, model-backed signals,
-dynamic selectors and compound guards remain unsupported. Replay compares
+dynamic selectors and nested guards remain unsupported. Replay compares
 dispatches, so it cannot measure the quality of a generated summary.
 
 To try a source that the measured parent did not declare, pass
@@ -762,6 +762,7 @@ belongs to Recipe Lab. Leave the deployed parent and its hash intact.
 
 ```yaml
 standby: [tool_failure_event, recent_tool_error]
+structures: [operator, branch, pair]
 max_extra: 12
 ```
 
@@ -772,6 +773,17 @@ existing unused signals remain eligible for the regular trigger editor.
 The cap applies to extra candidates before replay (default 16, maximum 32).
 The verified packet carries these options through planning and signatures.
 Omitting the file keeps the original inventory.
+
+The optional `structures` list enables independent alternatives. `operator`
+switches one multi-condition strong rule between AND and OR. A `branch`
+adds a single standby source and a `pair` requires two standby sources
+together. Both insert one new strong decision without a hold, one priority
+above the fast fallback, only if that priority is free. The lab skips used
+or ambiguous sources when building branches. It does not renumber rules.
+Structure edits and standby attachments take turns under the same cap.
+Each candidate changes one rule or adds one branch. There is no product
+with hold lengths or other edits. A promoted branch can be tuned on a
+subsequent stage with new parent evidence.
 
 Use the same `global.router.routing_input` class sources and
 `allow_request_extension_fields` as the measured deployment. Keep metadata

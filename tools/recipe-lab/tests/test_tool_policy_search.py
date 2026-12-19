@@ -139,7 +139,7 @@ class PolicyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.apply(stale)
 
-    def test_shared_threshold_is_not_a_local_edit_and_guards_are_rejected(self):
+    def test_shared_threshold_is_not_a_local_edit_and_nested_guards_are_rejected(self):
         decisions = self.doc["recipes"][0]["decisions"]
         other = deepcopy(decisions[0])
         other.update(
@@ -157,7 +157,10 @@ class PolicyTest(unittest.TestCase):
         )
         child, _ = self.apply(remove)
         self.assertEqual(child["recipes"][0]["decisions"], decisions[:2])
-        decisions[0]["rules"]["operator"] = "AND"
+        decisions[0]["rules"] = {
+            "operator": "AND",
+            "conditions": [decisions[0]["rules"]],
+        }
         with self.assertRaises(ValueError):
             list(tool_policy.proposals(self.doc, "chat", "large", "small", self.base))
 
@@ -387,6 +390,70 @@ class PolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid or stale"):
             self.apply(proposal)
 
+    def test_bounded_structural_edits_remain_searchable_after_promotion(self):
+        search = {
+            "structures": ["operator", "pair", "branch"],
+            "standby": [
+                "tool_failure_event",
+                "recent_tool_error",
+                "failed_test_result",
+            ],
+            "max_extra": 4,
+        }
+        options = replay.inventory(
+            self.doc, "chat", "large", "small", self.base, search=search
+        )
+        extra = [v["proposal"] for k, v in options.items() if k not in self.candidates]
+        self.assertEqual(
+            [p["space"]["field"] for p in extra],
+            ["operator", "pair", "branch", "activate"],
+        )
+        for proposal in extra:
+            child, edit = self.apply(proposal)
+            recipe = child["recipes"][0]
+            original = self.doc["recipes"][0]["decisions"]
+            decisions = recipe["decisions"]
+            self.assertEqual(decisions[-1], original[-1])
+            next_edits = replay.inventory(
+                child,
+                "chat",
+                "large",
+                "small",
+                native_action.config_hash(child),
+                search=search,
+            )
+            if edit["field"] == "operator":
+                self.assertEqual(decisions[0]["rules"]["operator"], "AND")
+                self.assertTrue(
+                    any(c["proposal"]["value"] == "OR" for c in next_edits.values())
+                )
+                for c in next_edits.values():
+                    if c["proposal"]["space"].get("field") == "activate":
+                        self.assertEqual(
+                            c["recipe"]["decisions"][0]["rules"]["operator"], "AND"
+                        )
+            if edit["field"] in ("branch", "pair"):
+                self.assertEqual(decisions[0], original[0])
+                lane = decisions[1]
+                self.assertEqual(lane["priority"], 2)
+                self.assertEqual(lane["rules"]["operator"], "AND")
+                self.assertEqual(
+                    len(lane["rules"]["conditions"]),
+                    2 if edit["field"] == "pair" else 1,
+                )
+                self.assertEqual(lane["modelRefs"], [{"model": "large"}])
+                self.assertNotIn("tool_turn_hold", lane)
+        self.assertEqual(self.doc, document())
+        self.doc["recipes"][0]["decisions"][0]["priority"] = 2
+        no_slot = list(
+            tool_policy.proposals(
+                self.doc, "chat", "large", "small", self.base, search=search
+            )
+        )
+        self.assertFalse(
+            any(p["space"].get("field") in ("branch", "pair") for p in no_slot)
+        )
+
     def fixture(self, search=None):
         # The singles are inert except for two aliases with identical delivery.
         # Both joint candidates have the same count but different destinations.
@@ -547,7 +614,12 @@ class PolicyTest(unittest.TestCase):
         from recipe_lab.evidence.signature import _declared_value
         from recipe_lab.planning.planning_space import native_edits
 
-        packet = self.fixture({"standby": ["tool_failure_event"]})
+        packet = self.fixture(
+            {
+                "standby": ["tool_failure_event", "recent_tool_error"],
+                "structures": ["operator", "pair", "branch"],
+            }
+        )
         scope = {r["request_id"]: str(i % 2) for i, r in enumerate(packet["requests"])}
 
         def changed(proposal, scope):

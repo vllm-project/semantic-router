@@ -1123,6 +1123,10 @@ def test_native_policy_receipt_survives_schedule_feedback_and_freeze(trial):
         "public",
         "A",
         "B",
+        search={
+            "structures": ["operator", "branch", "pair"],
+            "standby": ["tool_failure_event", "recent_tool_error"],
+        },
     )
     evidence = root / "tool-packet.json"
     put(evidence, packet)
