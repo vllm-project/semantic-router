@@ -1,4 +1,4 @@
-"""Gated LoRA (Vela 3.0 d3 sizes): one adapter on per forward, on some rows only, base(x) bit for bit elsewhere."""
+"""Gated LoRA (Vela 3.0 d3 sizes): at most one adapter on per row, base(x) bit for bit on the others."""
 
 from __future__ import annotations
 
@@ -73,10 +73,51 @@ def test_a_layer_without_that_adapter_is_the_base(linear) -> None:
         assert torch.equal(layer(x), base(x))
 
 
+def test_each_row_takes_its_own_adapter(linear) -> None:
+    base, gate, layer, a, b, x = linear
+    a2, b2, _scaling = layer.factors["two"]
+    with gate.on(("two", None, "one")):
+        out = layer(x)
+    assert torch.equal(out[0], reference(base, x, a2, b2, 0.5)[0])
+    assert torch.equal(out[1], base(x)[1])
+    assert torch.equal(out[2], reference(base, x, a, b, 1.5)[2])
+    with gate.on(("one", "one", "one")):
+        assert torch.equal(layer(x), reference(base, x, a, b, 1.5))
+    with gate.on((None, None, None)):
+        assert torch.equal(layer(x), base(x))
+
+
 def test_a_row_gate_must_cover_the_batch(linear) -> None:
     _base, gate, layer, _a, _b, x = linear
     with gate.on(AdapterGate("one", (True, False))), pytest.raises(ValueError):
         layer(x)
+    with gate.on(("one", None)), pytest.raises(ValueError):
+        layer(x)
+
+
+def test_a_held_buffer_gates_its_rows(linear) -> None:
+    """A graphed forward reads the gated rows from a buffer its replays rewrite."""
+    base, gate, layer, a, b, x = linear
+    expected = reference(base, x, a, b, 1.5)
+    with gate.on(AdapterGate("one")):
+        every = gate.buffer(3, x.device)
+        assert every.tolist() == [[True, True, True]]
+        with gate.holding(every):
+            assert torch.equal(layer(x), expected)
+        held = torch.tensor([[False, True, False]])
+        with gate.holding(held):
+            out = layer(x)
+            held.copy_(torch.tensor([[True, False, True]]))
+            again = layer(x)
+    assert torch.equal(out[1], expected[1]) and torch.equal(out[0], base(x)[0])
+    assert torch.equal(again[0], expected[0]) and torch.equal(again[1], base(x)[1])
+    with gate.on(AdapterGate("one", (True, False, True))):
+        assert gate.buffer(3, x.device).tolist() == [[True, False, True]]
+    with gate.on(("two", None, "one")):
+        assert gate.buffer(3, x.device).tolist() == [
+            [False, False, True],
+            [True, False, False],
+        ]
 
 
 @pytest.fixture(scope="module")
@@ -101,7 +142,7 @@ def load(written: Path, gated: bool):
     )
 
 
-def batch(adapter: AdapterGate | None = None) -> ForwardBatch:
+def batch(adapter: AdapterGate | tuple[str | None, ...] | None = None) -> ForwardBatch:
     ids = torch.tensor([[5, 9, 12, 7, 3, 4], [0, 0, 8, 11, 6, 2]])
     mask = torch.tensor([[1, 1, 1, 1, 1, 1], [0, 0, 1, 1, 1, 1]])
     return ForwardBatch(
@@ -139,10 +180,24 @@ def test_engine_gates_rows(engines) -> None:
     assert not torch.equal(other, every)
 
 
+def test_engine_runs_each_row_with_its_own_adapter(engines) -> None:
+    """One forward with an adapter per row equals one forward per adapter, row by row, bit for bit."""
+    _plain, gated = engines
+    mixed = gated.forward(batch(("decision_df", "decision")))
+    first = gated.forward(batch(AdapterGate("decision_df", (True, False))))
+    second = gated.forward(batch(AdapterGate("decision", (False, True))))
+    assert torch.equal(mixed.query[0], first.query[0])
+    assert torch.equal(mixed.gathered[0], first.gathered[0])
+    assert torch.equal(mixed.query[1], second.query[1])
+    assert torch.equal(mixed.gathered[1], second.gathered[1])
+
+
 def test_engine_refuses_an_unknown_adapter_and_packed_gates(engines) -> None:
     _plain, gated = engines
     with pytest.raises(ValueError, match="adapter"):
         gated.forward(batch(AdapterGate("missing")))
+    with pytest.raises(ValueError, match="adapter"):
+        gated.forward(batch(("decision", "missing")))
     packed = batch(AdapterGate("decision", (True, False)))
     packed.packed = True
     with pytest.raises(ValueError, match="adapter"):

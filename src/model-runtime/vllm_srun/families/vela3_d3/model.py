@@ -6,11 +6,10 @@ questions itself, marks each decision row with the adapter that answers it
 rows, then any replays, then the span questions).
 
 ``GatedDecisions`` (vela3-lite, -mini, -flash) runs gated rows inside the
-base's own forward: a forward with gated rows runs once per adapter in the
-package's order over the same rows, the adapter on for its own rows only, and
-each row keeps its own adapter's pass; rows of no adapter keep the first pass,
-where every layer returns the base's values. A forward with every adapter off
-is the base's, unchanged, and gated rows never pack.
+base's own forward, each row with its own adapter on: one forward answers each
+row as a pass with its adapter alone would, and rows of no adapter get the
+base's values in every layer. A forward with every adapter off is the base's,
+unchanged, and gated rows never pack.
 
 ``TurboDecisions`` (vela3-turbo) answers every row on d3-turbo's state-once
 path and then replays each gated row alone, noncausally, with its adapter on.
@@ -353,8 +352,8 @@ class Vela3D3Model(Decision3Model):
 class GatedDecisions(Vela3D3Model):
     """vela3-lite, -mini and -flash: the base's own batches, each gated row with its adapter on.
 
-    A batch with gated rows runs once per adapter in pass order over the same
-    rows, each row keeping its own adapter's pass, and is never packed.
+    A batch with gated rows runs one forward, each row with its own adapter
+    on, and is never packed.
     """
 
     def _packs(self, items: list[Item]) -> bool:
@@ -371,34 +370,18 @@ class GatedDecisions(Vela3D3Model):
         images: ImageInputs | None,
         states: list[int] | None = None,
         packed: bool = False,
-        adapter: AdapterGate | None = None,
+        adapter: AdapterGate | tuple[str | None, ...] | None = None,
         noncausal: bool = False,
     ) -> list[list[float] | None]:
-        """The base's readout, once per adapter its rows name; a gate the caller sets runs as set."""
-        adapters = [adapter_of(item) for item in items]
-        order = Gates.pass_order(adapters)
-        if not order or adapter is not None or noncausal:
+        """The base's readout, each row with the adapter it names on; a gate the caller sets runs as set."""
+        adapters = tuple(adapter_of(item) for item in items)
+        if all(name is None for name in adapters) or adapter is not None or noncausal:
             return super()._readout(
                 items, ids, mask, last, images, states, packed, adapter, noncausal
             )
         if images is not None or packed:
             raise RuntimeError("rows with a gated adapter run text-only and unpacked")
-        out: list[list[float] | None] | None = None
-        for name in order:
-            rows = tuple(adapter == name for adapter in adapters)
-            probabilities = super()._readout(
-                items, ids, mask, last, None, states, adapter=AdapterGate(name, rows)
-            )
-            out = (
-                probabilities
-                if out is None
-                else [
-                    new if mine else old
-                    for new, old, mine in zip(probabilities, out, rows, strict=True)
-                ]
-            )
-        assert out is not None
-        return out
+        return super()._readout(items, ids, mask, last, None, states, adapter=adapters)
 
 
 # Question types d3-turbo answers alone (``system_one`` of the released runtime): a request with one runs adapters off.
