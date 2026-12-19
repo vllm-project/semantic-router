@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from ..accel.kernels import KernelSet
     from ..quantization import QuantizedWeights
+    from ..split import Split
 
 # The API surfaces a model may serve (``/v1/<surface>``).
 SURFACES = ("decisions", "classify", "embeddings", "rerank")
@@ -418,6 +419,7 @@ class EngineOptions:
     reduced_precision: bool = False
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()
+    split: Split | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -727,6 +729,7 @@ class Engine(ABC):
     name: ClassVar[str]
     auto_priority: ClassVar[int | None] = None
     auto: ClassVar[bool] = True
+    splits: ClassVar[bool] = False
     dtypes: ClassVar[tuple[str, ...]] = ("auto",)
 
     @classmethod
@@ -984,9 +987,12 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     ``packs_merged_rows`` says the same of ``run_approximate``: a forward that
     merges requests then costs the sum of its rows, not its rows times its
     longest, and the planner fills it in arrival order instead of grouping
-    rows of like lengths. ``lane`` sorts items into lanes the planner never
-    mixes in one merged forward and the scheduler prices apart (text rows and
-    rows that read images, say).
+    rows of like lengths. ``length_cut_tokens`` is the padded tokens a
+    merged padded forward must hold before the planner ends it at a row of a
+    shorter power-of-two length class (``coalesced``); None never cuts by
+    length. ``lane`` sorts items into lanes the planner never mixes in one
+    merged forward and the scheduler prices apart (text rows and rows that
+    read images, say).
     ``shared_context_default`` is whether the model runs shared-context trees
     when the engine arguments leave ``enable_shared_context`` unset: on only
     where the family's records show no accuracy loss. ``merges_shared_batches``
@@ -1020,6 +1026,7 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False
+    length_cut_tokens: ClassVar[int | None] = None
     batch_invariant: bool = False
     packs_rows: bool = False
     packs_merged_rows: bool = False

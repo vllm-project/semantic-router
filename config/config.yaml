@@ -394,6 +394,14 @@ recipes:
     strategy: priority
     # Replaces global.router.hosted_tool_executors for this recipe's decisions.
     hosted_tool_executors: [qwen3-32b]
+    # An instruction whose request_kind the decision model could not read (its
+    # call failed, or no option reached the threshold) keeps the session's
+    # model and effort instead of the catch-all decision; a session that holds
+    # none starts on this step of static_business_route.
+    no_reading:
+      action: hold
+      rules: [request_kind]
+      start: {decision: static_business_route, model: qwen3-32b, reasoning_effort: low}
 
     signals:
       keywords:

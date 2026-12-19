@@ -58,6 +58,13 @@ func recordSessionLastModel(ctx *RequestContext) {
 		thread.served(ctx.backendModelForCandidate(ctx.RequestModel), time.Now())
 	}
 	sessiontelemetry.RecordLastModel(routingSessionStateKey(ctx), ctx.RequestModel)
+	// A response-cache hit makes no provider call, so it must not refresh
+	// provider cache affinity. Leave the prompt_cache_key's last model and the
+	// warm set as the last real call left them, otherwise the next selection is
+	// biased toward a model that only answered from cache.
+	if ctx.VSRCacheHit {
+		return
+	}
 	key := promptCacheKeyStateKey(ctx)
 	sessiontelemetry.RecordLastModel(key, ctx.RequestModel)
 	if key != "" && ctx.RequestModel != "" {

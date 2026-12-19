@@ -357,6 +357,7 @@ type Record struct {
 	ReasoningEffort          string                 `json:"reasoning_effort,omitempty"`
 	ReasoningEffortSource    string                 `json:"reasoning_effort_source,omitempty"`
 	LadderMove               string                 `json:"ladder_move,omitempty"`
+	TurnKind                 string                 `json:"turn_kind,omitempty"`
 	ConfidenceScore          float64                `json:"confidence_score,omitempty"`
 	SelectionMethod          string                 `json:"selection_method,omitempty"`
 	RouteDiagnostics         *RouteDiagnostics      `json:"route_diagnostics,omitempty"`
