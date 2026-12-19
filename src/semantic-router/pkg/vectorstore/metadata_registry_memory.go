@@ -22,20 +22,22 @@ import (
 	"sync"
 )
 
-// MemoryMetadataRegistry is an ephemeral StoreRegistry/FileRegistry
+// MemoryMetadataRegistry keeps store, file and attachment metadata
 // backed by in-memory maps. Data does not survive process restarts.
 type MemoryMetadataRegistry struct {
-	mu     sync.RWMutex
-	stores map[string]*VectorStore
-	files  map[string]*FileRecord
+	mu               sync.RWMutex
+	stores           map[string]*VectorStore
+	files            map[string]*FileRecord
+	vectorStoreFiles map[string]*VectorStoreFile
 }
 
 // NewMemoryMetadataRegistry creates a registry that keeps metadata in
 // process memory only (no durability).
 func NewMemoryMetadataRegistry() *MemoryMetadataRegistry {
 	return &MemoryMetadataRegistry{
-		stores: make(map[string]*VectorStore),
-		files:  make(map[string]*FileRecord),
+		stores:           make(map[string]*VectorStore),
+		files:            make(map[string]*FileRecord),
+		vectorStoreFiles: make(map[string]*VectorStoreFile),
 	}
 }
 
@@ -104,5 +106,45 @@ func (r *MemoryMetadataRegistry) DeleteFile(_ context.Context, id string) error 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.files, id)
+	return nil
+}
+
+func (r *MemoryMetadataRegistry) SaveVectorStoreFile(_ context.Context, vsf *VectorStoreFile) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, existing := range r.vectorStoreFiles {
+		if id != vsf.ID && existing.VectorStoreID == vsf.VectorStoreID && existing.FileID == vsf.FileID {
+			return fmt.Errorf("%w: file %s in store %s", ErrFileAlreadyAttached, vsf.FileID, vsf.VectorStoreID)
+		}
+	}
+	r.vectorStoreFiles[vsf.ID] = cloneVectorStoreFile(vsf)
+	return nil
+}
+
+func (r *MemoryMetadataRegistry) ListVectorStoreFiles(_ context.Context) ([]*VectorStoreFile, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	files := make([]*VectorStoreFile, 0, len(r.vectorStoreFiles))
+	for _, vsf := range r.vectorStoreFiles {
+		files = append(files, cloneVectorStoreFile(vsf))
+	}
+	return files, nil
+}
+
+func (r *MemoryMetadataRegistry) DeleteVectorStoreFile(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.vectorStoreFiles, id)
+	return nil
+}
+
+func (r *MemoryMetadataRegistry) DeleteVectorStoreFilesByStore(_ context.Context, vectorStoreID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, vsf := range r.vectorStoreFiles {
+		if vsf.VectorStoreID == vectorStoreID {
+			delete(r.vectorStoreFiles, id)
+		}
+	}
 	return nil
 }
