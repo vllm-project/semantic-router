@@ -87,7 +87,7 @@ def translate_config_to_helm_values(
         mapped = policy_map.get(pull_policy.lower(), pull_policy)
         values.setdefault("image", {})["pullPolicy"] = mapped
 
-    _translate_observability(enable_observability, values)
+    _translate_observability(enable_observability, values, profile_values)
 
     if profile_values:
         values = _deep_merge(profile_values, values)
@@ -614,12 +614,18 @@ def _environment_reference_names(
     return names
 
 
-def _translate_observability(enable: bool, values: dict) -> None:
-    """Toggle the observability dependency flags."""
+def _translate_observability(
+    enable: bool, values: dict, profile_values: dict | None = None
+) -> None:
+    """Toggle the observability flags, keeping a profile's own flags when enabling."""
     deps = values.setdefault("dependencies", {}).setdefault("observability", {})
-    deps.setdefault("jaeger", {})["enabled"] = enable
-    deps.setdefault("prometheus", {})["enabled"] = enable
-    deps.setdefault("grafana", {})["enabled"] = enable
+    profile_deps = ((profile_values or {}).get("dependencies") or {}).get(
+        "observability"
+    ) or {}
+    for name in ("jaeger", "prometheus", "grafana"):
+        if enable and "enabled" in (profile_deps.get(name) or {}):
+            continue
+        deps.setdefault(name, {})["enabled"] = enable
 
 
 def _deep_merge(base: dict, overrides: dict) -> dict:
