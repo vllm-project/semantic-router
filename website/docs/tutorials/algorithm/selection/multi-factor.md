@@ -13,6 +13,9 @@ weighted or lexicographic objective.
 | Cost | Input/output pricing applied to this request's token budget | Lower is better |
 | Load | Current in-flight requests in this Router process, or an explicit fleet metrics adapter | Lower is better |
 
+Local latency and in-flight observations use the served name, so LoRA candidates
+with the same adapter name share those observations across base models.
+
 Quality is resolved for the candidate's exact reasoning effort. A score from a
 different effort is never borrowed. Coverage is not part of the objective; when
 both the final objective value and intelligence score tie, higher coverage is

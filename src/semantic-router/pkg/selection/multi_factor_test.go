@@ -50,6 +50,66 @@ func candidates(names ...string) []config.ModelRef {
 	return out
 }
 
+func TestMultiFactorUsesLocalObservationsForEachLoRA(t *testing.T) {
+	slow := config.ModelRef{Model: "base", LoRAName: "slow"}
+	fast := config.ModelRef{Model: "base", LoRAName: "fast"}
+	adapters := []config.ModelRef{slow, fast}
+	sharedName := []config.ModelRef{slow, {Model: "other-base", LoRAName: "slow"}, fast}
+	tpot := map[string]float64{"slow": 0.9, "fast": 0.02}
+	ttft := map[string]float64{"slow": 1.2, "fast": 0.8}
+	inflight := map[string]int{"slow": 5, "fast": 0}
+
+	for _, tc := range []struct {
+		name    string
+		refs    []config.ModelRef
+		weights MultiFactorWeights
+		metric  string
+		slo     MultiFactorSLO
+	}{
+		{"TPOT ranking", adapters, MultiFactorWeights{Latency: 1}, "tpot", MultiFactorSLO{}},
+		{"TTFT ranking", adapters, MultiFactorWeights{Latency: 1}, "ttft", MultiFactorSLO{}},
+		{"load ranking", adapters, MultiFactorWeights{Load: 1}, "", MultiFactorSLO{}},
+		{"TPOT ceiling", adapters, MultiFactorWeights{Latency: 1}, "", MultiFactorSLO{MaxTPOTMs: 400}},
+		{"TTFT ceiling", adapters, MultiFactorWeights{Latency: 1}, "ttft", MultiFactorSLO{MaxTTFTMs: 1000}},
+		{"load ceiling", adapters, MultiFactorWeights{Load: 1}, "", MultiFactorSLO{MaxInflight: 3}},
+		{"same adapter name across bases", sharedName, MultiFactorWeights{Latency: 1}, "tpot", MultiFactorSLO{MaxTPOTMs: 400}},
+		{"base model control", candidates("slow", "fast"), MultiFactorWeights{Load: 1}, "", MultiFactorSLO{MaxInflight: 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultMultiFactorConfig()
+			cfg.Weights = tc.weights
+			cfg.LatencyMetric = tc.metric
+			cfg.SLO = tc.slo
+			cfg.OnNoCandidates = "fail"
+			selector := buildMFSelector(cfg, nil,
+				func(model string) int { return inflight[model] },
+				func(model string, _ int) (float64, bool) {
+					value, ok := tpot[model]
+					return value, ok
+				},
+				func(model string, _ int) (float64, bool) {
+					value, ok := ttft[model]
+					return value, ok
+				},
+			)
+			input := &SelectionContext{CandidateModels: tc.refs}
+			want := tc.refs[len(tc.refs)-1]
+			result, err := selector.Select(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.SelectedCandidate == nil || *result.SelectedCandidate != want {
+				t.Errorf("selected %+v, want %+v", result.SelectedCandidate, want)
+			}
+			if tc.slo != (MultiFactorSLO{}) {
+				if eligible := result.EligibleModels; len(eligible) != 1 || eligible[0] != want {
+					t.Errorf("eligible candidates = %+v, want only %+v", eligible, want)
+				}
+			}
+		})
+	}
+}
+
 func TestMultiFactor_PicksHighestQualityWhenQualityDominant(t *testing.T) {
 	cfg := DefaultMultiFactorConfig()
 	cfg.Weights = MultiFactorWeights{Quality: 1.0}
