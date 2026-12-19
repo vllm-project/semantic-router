@@ -158,28 +158,37 @@ func (r *SemanticRouterReconciler) buildSemanticRouterContainer(sr *vllmv1alpha1
 		traffic = corev1.ContainerPort{Name: DefaultListenerName, ContainerPort: DefaultListenerPort, Protocol: corev1.ProtocolTCP}
 	}
 
+	// Generated flags precede spec.args, which may override them (#7822): the
+	// declared metrics target reaches the Router's listener, and an explicit
+	// -metrics-port in spec.args keeps the last word.
+	args := routerGatewayArgs(gatewayMode)
+	args = append(args, routerMetricsArgs(sr)...)
+	args = append(args, sr.Spec.Args...)
+
+	ports := []corev1.ContainerPort{traffic}
+	if metricsPort := effectiveMetricsPort(sr); metricsPort != 0 {
+		ports = append(ports, corev1.ContainerPort{
+			Name:          "metrics",
+			ContainerPort: metricsPort,
+			Protocol:      corev1.ProtocolTCP,
+		})
+	}
+	ports = append(ports, corev1.ContainerPort{
+		Name:          "api",
+		ContainerPort: DefaultAPIPort,
+		Protocol:      corev1.ProtocolTCP,
+	})
+
 	return corev1.Container{
 		Name:            "semantic-router",
 		Image:           semanticRouterImage(sr),
 		ImagePullPolicy: pullPolicy,
-		Args:            append(routerGatewayArgs(gatewayMode), sr.Spec.Args...),
+		Args:            args,
 		SecurityContext: r.getContainerSecurityContext(sr),
-		Ports: []corev1.ContainerPort{
-			traffic,
-			{
-				Name:          "metrics",
-				ContainerPort: DefaultMetricsPort,
-				Protocol:      corev1.ProtocolTCP,
-			},
-			{
-				Name:          "api",
-				ContainerPort: DefaultAPIPort,
-				Protocol:      corev1.ProtocolTCP,
-			},
-		},
-		Env:          sr.Spec.Env,
-		Resources:    sr.Spec.Resources,
-		VolumeMounts: r.generateVolumeMounts(sr),
+		Ports:           ports,
+		Env:             sr.Spec.Env,
+		Resources:       sr.Spec.Resources,
+		VolumeMounts:    r.generateVolumeMounts(sr),
 	}
 }
 
