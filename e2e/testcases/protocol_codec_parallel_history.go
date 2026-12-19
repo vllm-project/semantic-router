@@ -89,7 +89,8 @@ func assertParallelHistoryProviderRequest(raw []byte) error {
 
 // One Responses step (reasoning, a message and a call) must reach Chat and
 // Messages backends as one assistant turn: a model shown each item as its own
-// turn ends its turns in text without a call.
+// turn ends its turns in text without a call. A Messages backend gets it
+// without the reasoning, which carries no signature.
 func runResponsesStepHistory(ctx context.Context, router, provider *fixtures.ServiceSession, model, backendFormat string) error {
 	for _, stream := range []bool{false, true} {
 		sessionID := "step-history-" + uuid.NewString()
@@ -153,7 +154,9 @@ func assertStepHistoryProviderRequest(raw []byte, backendFormat string) error {
 		if err := json.Unmarshal(assistant.Content, &blocks); err != nil {
 			return err
 		}
-		// The step's reasoning carries no Anthropic signature, so Messages leaves it out (#9142).
+		// A Messages backend takes back only thinking its own model signed, so
+		// the step's unsigned reasoning is left out and its message and call
+		// stay one turn.
 		if len(blocks) != 2 || blocks[0].Type != "text" || blocks[1].Type != "tool_use" {
 			return fmt.Errorf("step history assistant turn is not text/tool_use: %s", truncateString(string(raw), 1200))
 		}

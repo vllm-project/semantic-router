@@ -314,6 +314,7 @@ type RouterOptions struct {
 	SkipProcessing              SkipProcessingConfig `yaml:"skip_processing,omitempty"`
 	AllowLossyTranslation       []string             `yaml:"allow_lossy_translation,omitempty"`
 	AllowRequestExtensionFields []string             `yaml:"allow_request_extension_fields,omitempty"`
+	HostedToolExecutors         []string             `yaml:"hosted_tool_executors,omitempty"`
 	MaxToolsPerRequest          int                  `yaml:"max_tools_per_request,omitempty"`
 	RoutingInput                RoutingInputConfig   `yaml:"routing_input,omitempty"`
 	Headers                     RouterHeadersConfig  `yaml:"headers,omitempty"`

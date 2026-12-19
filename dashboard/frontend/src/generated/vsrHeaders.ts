@@ -223,6 +223,9 @@ export const X_VSR_DELEGATED_CREDENTIAL = 'x-vsr-delegated-credential'
 /** Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. Surface: control. */
 export const X_VSR_EARLY_HINTS = 'x-vsr-early-hints'
 
+/** A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, and on a stream refused before any of its answer; Router Replay records every refusal. Absent from every other answer. Surface: public. */
+export const X_VSR_FINISH_REASON = 'x-vsr-finish-reason'
+
 /** In-process request authentication; the Router drops it from every client request. Surface: internal. */
 export const X_VSR_INTERNAL_AUTH = 'x-vsr-internal-auth'
 
@@ -235,7 +238,7 @@ export const X_VSR_KV_MAPPER_ID = 'x-vsr-kv-mapper-id'
 /** Address of the pod that holds the source model's KV cache. Surface: internal. */
 export const X_VSR_KV_SOURCE_POD = 'x-vsr-kv-source-pod'
 
-/** What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched). Surface: public. */
+/** What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn, or a turn the agent's harness wrote, held on its instruction's step) or `fresh` (a fresh choice of the decision that matched). Surface: public. */
 export const X_VSR_LADDER_MOVE = 'x-vsr-ladder-move'
 
 /** Listener an Envoy gateway received the request on; the generated Envoy listener sets it ahead of ext_proc, replacing a client's value, and the Router applies that listener's `apis`. The standalone gateway ignores it. Surface: internal. */
@@ -294,6 +297,9 @@ export const X_VSR_SYSTEMONE_BACKEND = 'x-vsr-systemone-backend'
 
 /** Routing details as an RFC 8941 dictionary of at most 4 KB, for a caller `global.router.headers.debug` allows. Surface: debug. */
 export const X_VSR_TRACE = 'x-vsr-trace'
+
+/** What the request's newest user turn is: `instruction` (the user's own words), `tool` (tool results, which continue a tool loop), or a turn the agent's harness wrote: `agent_message` (another agent's message, such as a subagent's report), `command` (the echo of a command the user ran locally), `context` (reminders, hook output, notifications or environment context) or `interrupt` (an interrupt marker alone). Under Router Learning protection with `hold_decision_on_tool_turns`, a turn the harness wrote is held on its instruction's step, as a tool turn is. Surface: public. */
+export const X_VSR_TURN_KIND = 'x-vsr-turn-kind'
 
 /** Endpoint Envoy reports on the provider response for KV registry writes; removed before the client. Surface: internal. */
 export const X_VSR_UPSTREAM_HOST = 'x-vsr-upstream-host'
@@ -372,7 +378,7 @@ export const TRACE_CACHE_SIMILARITY = 'cache_similarity'
 /** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets. */
 export const TRACE_RETENTION = 'retention'
 
-/** Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts. */
+/** Outcome of the `prompt_cache` plugin, or of the selected model's automatic prompt-cache breakpoints (`reason=automatic`), with its `reason` and the `inserted` and `preserved` marker counts. */
 export const TRACE_PROMPT_CACHE = 'prompt_cache'
 
 /** Outcome of the `tools` plugin's selection, with its `candidates`, `kept` and `latency_ms`. */

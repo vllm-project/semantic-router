@@ -279,17 +279,17 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 		dispatchRequest.OutputFormat = llmprotocol.OutputFormat{}
 		dispatchRequest.Generation++
 	}
-	if policyErr := r.applyPromptCachePolicy(&dispatchRequest, ctx, format); policyErr != nil {
+	model := ctx.backendModelForCandidate(ctx.RequestModel)
+	if policyErr := r.applyPromptCachePolicy(&dispatchRequest, ctx, format, model); policyErr != nil {
 		return nil, policyErr
 	}
-	dispatchRequest, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(
-		ctx, dispatchRequest, ctx.backendModelForCandidate(ctx.RequestModel), format,
-	)
+	dispatchRequest, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, model, format)
 	if err != nil {
 		return nil, err
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
 	r.requestClientStore(ctx, format, &dispatchRequest)
+	r.applyAutomaticPromptCache(&dispatchRequest, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
