@@ -655,12 +655,12 @@ func (p *IngestionPipeline) finishJob(ctx context.Context, job IngestionJob, fai
 
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = p.manager.UpdateFileCounts(persistCtx, job.VectorStoreID, func(fc *FileCounts) {
+	_ = p.manager.updateFileCounts(persistCtx, job.VectorStoreID, func(fc *FileCounts) bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		vsf := p.fileStatuses[job.VectorStoreFileID]
 		if ctrl.cancelled || vsf == nil {
-			return
+			return false
 		}
 		fc.InProgress--
 		vsf.LastError = failure
@@ -671,6 +671,7 @@ func (p *IngestionPipeline) finishJob(ctx context.Context, job IngestionJob, fai
 			fc.Completed++
 			vsf.Status = "completed"
 		}
+		return true
 	})
 }
 
