@@ -148,6 +148,7 @@ export interface EvaluationRecordConfig {
 export interface ProviderModelConfig {
   name: string
   catalog?: string
+  deployment?: string
   reasoning?: ModelReasoningConfig
   provider_model_id?: string
   api_format?: string
@@ -439,7 +440,7 @@ export interface AgentSignal {
   name: string
   description?: string
   role?: 'main' | 'subagent'
-  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw'
+  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw' | 'antigravity'
   types?: string[]
   request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
 }

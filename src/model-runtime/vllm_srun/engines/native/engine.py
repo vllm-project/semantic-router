@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, TypeVar, cast
+from typing import Any, ClassVar, TypeVar, cast
 
 import torch
 from torch import nn
@@ -33,7 +33,9 @@ from ...plugins.base import (
     TreeBatch,
     TreeOutput,
 )
+from ...scheduler import yielding
 from ...scheduler.planner import padded
+from ...split import Split
 from . import fast, models, quantized
 from . import threads as adaptive_threads
 from .adapters import load_adapter_network
@@ -48,11 +50,12 @@ from .models.branch import (
     pack_layout,
     static_layout,
 )
+from .models.common import RMS_NORMS
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
 from .models.packed import Packed, packed_unavailable
-from .models.qwen3_5 import Qwen3_5Backbone, noncausal_masks, rope_index
+from .models.qwen3_5 import MODEL_TYPE, Qwen3_5Backbone, noncausal_masks, rope_index
 from .models.qwen3_5_decode import greedy, pad_batch
 from .models.tree import Tree
 from .reduced import REDUCED_AUTOCAST, linear_bytes, reduced_view, unavailable
@@ -243,12 +246,16 @@ class NativeEngineModel(EngineModel):
             and self.kernels.select("geglu").variant == CONTIGUOUS
             and self._packed_invariant()
         )
+        normalize = self.kernels("rms_norm")
         for module in (
             *self.stacks().values(),
             *self.reduced.values(),
             *self.towers.values(),
         ):
             cast(models.Backbone, module).kernels = self.kernels
+            for norm in module.modules():
+                if isinstance(norm, RMS_NORMS):
+                    norm.normalize = normalize
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
@@ -273,6 +280,9 @@ class NativeEngineModel(EngineModel):
             self.fast["gated_adapters"] = self.gated
             if self.device.type == "cuda":
                 self.fast["fast_path_skipped"] = "gated adapters run eager"
+        elif options.split is not None:
+            if self.device.type == "cuda":
+                self.fast["fast_path_skipped"] = "a split model runs eager"
         elif self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
@@ -762,6 +772,17 @@ class NativeEngineModel(EngineModel):
             exact=graphs is None,
             merged=one_mask,
         )
+        # A forward that may yield between layers runs eagerly, since a replay cannot stop
+        # (``scheduler.yielding``), on the bucket's layout, so it answers as the replay would;
+        # but where captures take FlashInfer's NVFP4 product, which rounds otherwise than the
+        # eager one (a last layer of few readout rows takes it too), a forward the graphs
+        # cover keeps its graph and does not pause.
+        flashinfer = "graphs" in self.fast.get("nvfp4_product", {})
+        pausing = yielding.active() and (
+            graphs is None or not flashinfer or shape.rows > graphs.max_tokens
+        )
+        if pausing:
+            graphs = None
         # The readout rows in the batch's order, so the forward's output needs no reordering.
         last = values["last"][:]
         for index, position in enumerate(order):
@@ -778,7 +799,8 @@ class NativeEngineModel(EngineModel):
 
         with torch.inference_mode(), self.autocast():
             if graphs is not None:
-                out = graphs.run(("branch", shape), inputs, forward, shape.rows)
+                with yielding.suspended():
+                    out = graphs.run(("branch", shape), inputs, forward, shape.rows)
             else:
                 out = forward(*inputs)
             # A replay rewrites the graph's one output buffer, so the blocks' rows are copied out.
@@ -943,6 +965,8 @@ class NativeEngineModel(EngineModel):
             raise NotImplementedError(
                 f"{self.spec.name} has no Qwen3.5 generation path"
             )
+        if backbone.split is not None:
+            raise NotImplementedError("a split model runs no generation")
         ids, mask = pad_batch(input_ids, pad_token_id, self.device)
 
         def run() -> list[list[int]]:
@@ -1409,6 +1433,7 @@ class NativeEngine(Engine):
     name = "native"
     auto_priority = 0
     dtypes = ("auto", "float32", "bfloat16", "float16")
+    splits: ClassVar[bool] = True
 
     @classmethod
     def descriptor(cls) -> dict[str, Any]:
@@ -1552,12 +1577,17 @@ class NativeEngine(Engine):
         options: EngineOptions,
     ) -> NativeEngineModel:
         target = accelerator.torch_device(device)
+        split = options.split
+        if split is not None:
+            split_backbone(stacks, spec, split, target)
         for module in (
             stacks.backbone,
             *stacks.branches.values(),
             *stacks.towers.values(),
         ):
-            module.to(target).eval()
+            if split is None or module is not stacks.backbone:
+                module.to(target)
+            module.eval()
             quantized.prepare(module)
         kind = (
             spec.dtype.reduced_cpu if target.type == "cpu" else spec.dtype.reduced_gpu
@@ -1573,6 +1603,27 @@ class NativeEngine(Engine):
             kind if options.reduced_precision and spec.encoder else None,
             stacks.towers,
         )
+
+
+def split_backbone(
+    stacks: HostStacks, spec: ModelSpec, split: Split, target: torch.device
+) -> None:
+    """The backbone's layers on the devices of ``split``, which runs a Qwen3.5 backbone alone."""
+    if spec.backbone.model_type != MODEL_TYPE or not isinstance(
+        stacks.backbone, Qwen3_5Backbone
+    ):
+        raise ValueError(
+            f"a split runs Qwen3.5 decoder layers only, not {spec.backbone.model_type!r}"
+        )
+    if stacks.branches:
+        raise ValueError("a split model runs no branches or adapter networks")
+    if spec.backbone.gated:
+        raise ValueError("a split model runs no gated adapters")
+    if split.devices[split.towers] != target:
+        raise ValueError(
+            f"a split model's towers run on its device {target}, not {split.devices[split.towers]}"
+        )
+    stacks.backbone.split_across(split)
 
 
 def build_on_meta(spec: BackboneSpec) -> nn.Module:

@@ -35,6 +35,7 @@ from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
     PackageError,
     RuntimeServiceError,
+    UnsupportedArgumentError,
     UnsupportedDeviceError,
     VerificationError,
     with_reason,
@@ -60,6 +61,7 @@ from .plugins.base import (
 )
 from .plugins.decisions import join_states, split_states
 from .registry import builtin
+from .registry.artifacts import digest_counts, use_digest_cache
 from .registry.resolve import resolve
 from .scheduler import calibration
 from .scheduler.batching import Batcher, SharedContext
@@ -73,6 +75,9 @@ log = logging.getLogger("vllm_srun")
 AUTO_ENGINE = "auto"
 # The families whose input limit max_model_len may lower: each reads it from package.max_input_tokens.
 MAX_MODEL_LEN_FAMILIES = frozenset({"decision1", "decision2", "decision3"})
+# Accelerators where a forward that pauses between its layers was run end to end (#7893);
+# on ROCm an eager forward beside a large captured graph has faulted before.
+LAYER_YIELD_ACCELERATORS = frozenset({"cuda"})
 # The watchdog looks at the forwards in flight this often, or four times per forward timeout if shorter.
 WATCH_SECONDS = 1.0
 
@@ -115,6 +120,14 @@ def _auto_rank(engine: str, preferred: str | None) -> tuple[int, int, str]:
     return (1, priority, engine) if priority is not None else (2, 0, engine)
 
 
+def _in_auto(engine: str) -> bool:
+    """Whether ``auto`` tries an engine: unless its ``Engine.auto`` is False."""
+    try:
+        return bool(registry.plugin("engines", engine).load().auto)
+    except Exception:
+        return True
+
+
 def choose_engine(
     name: str,
     spec: ModelSpec,
@@ -125,13 +138,15 @@ def choose_engine(
     """The named engine, or for ``auto`` the first that runs the spec on the device.
 
     ``auto`` tries ``preferred`` (the built-in table's engine for the device
-    class) first, then the engines in ``_auto_rank`` order. An engine runs
-    the spec only if it runs ``dtype`` (``Engine.dtypes``).
+    class) first, then the engines ``_in_auto`` keeps, in ``_auto_rank``
+    order. An engine runs the spec only if it runs ``dtype``
+    (``Engine.dtypes``).
     """
     candidates = [name]
     if name == AUTO_ENGINE:
         candidates = sorted(
-            registry.names("engines"), key=lambda n: _auto_rank(n, preferred)
+            (n for n in registry.names("engines") if _in_auto(n)),
+            key=lambda n: _auto_rank(n, preferred),
         )
     reasons = []
     for candidate in candidates:
@@ -454,10 +469,20 @@ class ServedModel:
             )
         ref = family.fetch(ref)
         self.health.set("loading", "verifying the package")
+        hashed, reused = digest_counts()
+        began = time.monotonic()
         package = family.verify(ref)
+        now_hashed, now_reused = digest_counts()
+        log.info(
+            "verified %s in %.2f s (%d files hashed, %d digests reused)",
+            self.label,
+            time.monotonic() - began,
+            now_hashed - hashed,
+            now_reused - reused,
+        )
         if limit is not None:
             if limit > package.max_input_tokens:
-                raise RuntimeError(
+                raise UnsupportedArgumentError(
                     f"max_model_len {limit} is above {package.model_name}'s "
                     f"limit of {package.max_input_tokens} tokens"
                 )
@@ -477,6 +502,13 @@ class ServedModel:
             cpu_bf16,
         )
         device = placement.device
+        if (
+            self.requested_args.layer_yield_tokens
+            and device.accelerator not in LAYER_YIELD_ACCELERATORS
+        ):
+            raise UnsupportedDeviceError(
+                f"layer_yield_tokens: not verified on {device.accelerator} yet; leave it at 0"
+            )
         self.args, self.limits_source = calibration.resolve(self.requested_args, device)
         # The dtype policy a device follows is its torch device's, as the engines read it.
         gpu = placement.accelerator.torch_device(device).type != "cpu"
@@ -644,6 +676,7 @@ class ServedModel:
                 max_queue=process.max_queue,
                 max_queued_tokens=process.max_queued_tokens,
                 batch_window_ms=self.args.batch_window_ms,
+                layer_yield_tokens=self.args.layer_yield_tokens,
             ),
             observe=self.runtime.metrics.observe,
             execute=(
@@ -1167,6 +1200,7 @@ class Runtime:
         """Load every model in order, then ``freeze_heap``; the first failure is raised (foreground start)."""
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
+        use_digest_cache(self.config.digest_cache)
         for served in self.served:
             served.load()
             self._ready_gauge()
@@ -1175,7 +1209,8 @@ class Runtime:
     def _load_all(self) -> None:
         """Load every model in order, then reload the ones that failed with back-off.
 
-        A model whose package or golden answers are wrong, or that no
+        A model whose package or golden answers are wrong, whose package
+        cannot honour its arguments (``UnsupportedArgumentError``), or that no
         device it may use can serve (``UnsupportedDeviceError``), stays failed
         at once. Any other failure (no device with enough free memory, a
         download, a busy device) is retried ``load_attempts`` times in all,
@@ -1187,6 +1222,7 @@ class Runtime:
         """
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
+        use_digest_cache(self.config.digest_cache)
         pending = list(self.served)
         attempts = max(1, self.config.load_attempts)
         for attempt in range(1, attempts + 1):
@@ -1217,7 +1253,12 @@ class Runtime:
                         return
                 except _RuntimeStoppingError:
                     return
-                except (PackageError, UnsupportedDeviceError, VerificationError) as exc:
+                except (
+                    PackageError,
+                    UnsupportedArgumentError,
+                    UnsupportedDeviceError,
+                    VerificationError,
+                ) as exc:
                     log.error("loading %s failed: %s", served.label, exc)
                     served.health.set("failed", f"{type(exc).__name__}: {exc}")
                 except Exception as exc:

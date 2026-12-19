@@ -18,11 +18,11 @@ _PART = re.compile(r"(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)")
 def parse_duration(value: str) -> Decimal:
     """Parse a Go duration such as ``30s``, ``250ms`` or ``1m30s`` into seconds.
 
-    The Router reads these fields with Go's time.ParseDuration, so the CLI
-    accepts exactly that grammar (a bare ``0`` included).
+    Like Go's time.ParseDuration, accept a bare ``0`` and a single leading
+    ``+`` on the whole duration. Router timeouts cannot be negative.
     """
 
-    text = value.strip()
+    text = value.strip().removeprefix("+")
     if text == "0":
         return Decimal(0)
     position, total = 0, Decimal(0)

@@ -93,7 +93,7 @@ class KernelSet:
         return self.select(name).fn
 
     def preferred(self, name: str) -> Callable:
-        """The last registered kernel of a slot, exact or not: for slots only approximate forwards run."""
+        """The last registered kernel of a slot, exact or not, of the model's variant where registered: for slots only approximate forwards run."""
         return self._preferred(name).fn
 
     def preferred_source(self, name: str) -> str | None:
@@ -105,9 +105,11 @@ class KernelSet:
 
     def _preferred(self, name: str) -> Kernel:
         candidates = self.available.get(name, [])
-        if not candidates:
-            raise KeyError(f"no kernel registered for {name!r} on {self.device}")
-        return candidates[0]
+        for variant in dict.fromkeys((self.variants.get(name), None)):
+            for kernel in candidates:
+                if kernel.variant == variant:
+                    return kernel
+        raise KeyError(f"no kernel registered for {name!r} on {self.device}")
 
     def has(self, name: str) -> bool:
         try:
@@ -440,6 +442,12 @@ def varlen_attention_ref(
     return torch.cat(outputs)
 
 
+def rms_norm_ref(x: torch.Tensor, eps: float) -> torch.Tensor:
+    """``x * rsqrt(mean(x ** 2) + eps)`` over the last dimension, in FP32, as the native RMSNorm modules compute it."""
+    x = x.to(torch.float32)
+    return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps)
+
+
 def rotary_half_ref(
     query: torch.Tensor, key: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -568,6 +576,8 @@ def _activation(name: str) -> Callable[[torch.Tensor], torch.Tensor]:
 
 # The ``geglu`` variant that gives each row the same result in any batch.
 CONTIGUOUS = "contiguous"
+# A slot's variant that gives each row the same result in any batch on a GPU.
+INVARIANT = "invariant"
 # Columns a row is padded to for ``rowwise``: whole unrolled AVX-512 vectors.
 ROW_ALIGN = 64
 
@@ -616,6 +626,7 @@ def reference_kernels(device: str) -> KernelSet:
         ("chunk_gated_delta_rule", chunk_gated_delta_rule_ref),
         ("geglu", geglu_ref),
         ("linear", linear_ref),
+        ("rms_norm", rms_norm_ref),
         ("rotary_half", rotary_half_ref),
         ("sdpa", sdpa_ref),
         ("varlen_attention", varlen_attention_ref),

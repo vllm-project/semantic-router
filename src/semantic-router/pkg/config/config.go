@@ -19,6 +19,11 @@ const (
 	ConfigSourceKubernetes ConfigSource = "kubernetes"
 )
 
+// SupportedConfigSources lists the values global.router.config_source accepts.
+func SupportedConfigSources() []string {
+	return []string{string(ConfigSourceFile), string(ConfigSourceKubernetes)}
+}
+
 // Signal type constants for rule conditions.
 const (
 	SignalTypeKeyword       = "keyword"
@@ -82,6 +87,8 @@ type RouterConfig struct {
 	// SkipExternalAssetValidation is set only for untrusted read-only
 	// validation requests, which must never trigger filesystem reads.
 	SkipExternalAssetValidation bool `yaml:"-" json:"-"`
+	// deferredRateLimitTypes identifies types kept for the Router by an editor parse.
+	deferredRateLimitTypes map[int]bool
 
 	// RoutingFragmentOnly marks a config parsed from a routing-only document,
 	// which carries no provider or global state. Validation that depends on
@@ -90,18 +97,21 @@ type RouterConfig struct {
 	RoutingFragmentOnly bool `yaml:"-" json:"-"`
 
 	// Static global configuration.
-	RoutingDefaults  RoutingDefaults `yaml:"-" json:"-"`
-	InlineModels     `yaml:",inline"`
-	SemanticCache    `yaml:"semantic_cache"`
-	Memory           MemoryConfig             `yaml:"memory"`
-	VectorStore      *VectorStoreConfig       `yaml:"vector_store,omitempty"`
-	ToolSessions     *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
-	GuardVerdicts    *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
-	ResponseAPI      ResponseAPIConfig        `yaml:"response_api"`
-	RouterReplay     RouterReplayConfig       `yaml:"router_replay"`
-	MaskingIdentity  MaskingIdentityConfig    `yaml:"-" json:"-"`
-	StartupStatus    StartupStatusConfig      `yaml:"startup_status"`
-	Looper           LooperConfig             `yaml:"looper,omitempty"`
+	RoutingDefaults RoutingDefaults `yaml:"-" json:"-"`
+	InlineModels    `yaml:",inline"`
+	SemanticCache   `yaml:"semantic_cache"`
+	Memory          MemoryConfig             `yaml:"memory"`
+	VectorStore     *VectorStoreConfig       `yaml:"vector_store,omitempty"`
+	ToolSessions    *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
+	GuardVerdicts   *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
+	// SharedRedis is global.stores.redis, the connection Redis-backed stores
+	// without an address of their own use.
+	SharedRedis      *RedisConnectionConfig `yaml:"-" json:"-"`
+	ResponseAPI      ResponseAPIConfig      `yaml:"response_api"`
+	RouterReplay     RouterReplayConfig     `yaml:"router_replay"`
+	MaskingIdentity  MaskingIdentityConfig  `yaml:"-" json:"-"`
+	StartupStatus    StartupStatusConfig    `yaml:"startup_status"`
+	Looper           LooperConfig           `yaml:"looper,omitempty"`
 	LLMObservability `yaml:",inline"`
 	APIServer        `yaml:",inline"`
 	RouterOptions    `yaml:",inline"`
@@ -301,6 +311,8 @@ type RouterOptions struct {
 	SkipProcessing              SkipProcessingConfig `yaml:"skip_processing,omitempty"`
 	AllowLossyTranslation       []string             `yaml:"allow_lossy_translation,omitempty"`
 	AllowRequestExtensionFields []string             `yaml:"allow_request_extension_fields,omitempty"`
+	HostedToolExecutors         []string             `yaml:"hosted_tool_executors,omitempty"`
+	MaxToolsPerRequest          int                  `yaml:"max_tools_per_request,omitempty"`
 	RoutingInput                RoutingInputConfig   `yaml:"routing_input,omitempty"`
 	Headers                     RouterHeadersConfig  `yaml:"headers,omitempty"`
 	ContextWindow               ContextWindowConfig  `yaml:"context_window,omitempty"`

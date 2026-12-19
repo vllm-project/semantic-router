@@ -131,6 +131,8 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 
 			AllowLossyTranslation:       cfg.AllowLossyTranslation,
 			AllowRequestExtensionFields: cfg.AllowRequestExtensionFields,
+			HostedToolExecutors:         cfg.HostedToolExecutors,
+			MaxToolsPerRequest:          cfg.MaxToolsPerRequest,
 			RoutingInput:                cfg.RoutingInput,
 			Headers:                     cfg.Headers,
 			ContextWindow:               cfg.ContextWindow,
@@ -154,6 +156,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			VectorStore:   cloneVectorStoreConfig(cfg.VectorStore),
 			ToolSessions:  cloneToolSessionStoreConfig(cfg.ToolSessions),
 			GuardVerdicts: cloneGuardVerdictStoreConfig(cfg.GuardVerdicts),
+			Redis:         cloneRedisConnectionConfig(cfg.SharedRedis),
 		},
 		Integrations: CanonicalIntegrationGlobal{
 			KVTransfer: cfg.KVTransfer,
@@ -278,6 +281,8 @@ func canonicalProviderModelFromRuntime(
 		providerModel.ProviderModelID = providerModelID
 	}
 	providerModel.UnsupportedCapabilities = append([]string(nil), params.UnsupportedCapabilities...)
+	providerModel.MaxTools = params.MaxTools
+	providerModel.PromptCache = params.PromptCache
 	if params.Catalog == "" {
 		providerModel.ModelFacts = ModelFacts{
 			ParamSize:         params.ParamSize,
