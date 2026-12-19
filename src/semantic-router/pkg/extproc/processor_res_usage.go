@@ -270,6 +270,7 @@ func (r *OpenAIRouter) recordResponseCost(
 ) routerreplay.UsageCost {
 	totalTokens := responseUsageTotal(usage)
 	replayUsage := r.buildReplayUsageCost(ctx, usage)
+	recordProviderCacheWriteMetrics(ctx.RequestModel, replayUsage)
 	ctx.reasoningTokens = usage.reasoningTokens
 	eventFields := map[string]interface{}{
 		"request_id":            ctx.RequestID,

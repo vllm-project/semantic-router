@@ -265,8 +265,11 @@ Pricing is operator-supplied deployment metadata, not a live quote. It stays on
 `providers.models[]`; `providers.models` only describes semantic capabilities.
 `currency` is optional and resolves to `USD` for accounting when omitted. When set,
 it must be an uppercase three-letter code. All per-million-token rates must be finite
-and non-negative. `cached_input_per_1m` and `cache_write_per_1m` are optional, and an
-explicit zero represents a free rate.
+and non-negative. `cached_input_per_1m`, `cache_write_per_1m` and
+`cache_write_1h_per_1m` are optional. An explicit zero represents a free rate.
+Five-minute writes and writes with unknown retention use `cache_write_per_1m`,
+which defaults to `prompt_per_1m`. One-hour writes use `cache_write_1h_per_1m`
+when set and otherwise use the same rate as five-minute writes.
 
 `api_format` declares the upstream wire contract: `openai` for Chat
 Completions, `responses` for the OpenAI Responses API, or `anthropic` for
@@ -893,7 +896,24 @@ For example, 10 uncached input, 10 cache-read, 30 five-minute writes, 50 one-hou
 writes, and 2 output tokens at rates of 2, 1, 4, 8, and 10 per million cost
 `0.00057`. The same-model no-cache cost is `0.00022`, so provider cache savings
 are `-0.00035`. The input total remains 100; the tier counts partition the
-80 cache-write tokens.
+80 cache-write tokens. The Dashboard shows these two write costs under
+**Provider Prompt Cache**. They account for `0.00012` and `0.00040` of the
+`0.00052` write cost.
+
+Run `vllm-sr usage --since 1h` to sum recorded tiers across completed
+requests. For this request alone, the CLI shows both write costs in USD.
+
+```text
+5m cache write  30 tokens, 0.000120 USD
+1h cache write  50 tokens, 0.000400 USD
+```
+
+With `--json`, `prompt_cache_write_tiers` maps each observed tier to its
+`tokens`, `spend` by currency, and `unpriced_tokens`. Only authoritative or
+derived counts from complete or partial breakdowns contribute. Aggregate-only
+records leave the tier map empty. These components use recorded model rates.
+When the provider supplies its own bill, that bill still determines the request
+total.
 
 Partial, unavailable, or invalid usage does not produce a no-cache estimate or
 cache savings. A Router response-cache hit makes no new provider request, so
