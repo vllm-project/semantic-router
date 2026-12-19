@@ -27,11 +27,16 @@ from ....plugins.base import AdapterGate, GatedAdapterSpec
 
 
 class Gate(threading.local):
-    """The adapter the current thread's forward runs, and the rows it covers."""
+    """The adapter the current thread's forward runs, and the rows it covers.
+
+    A graph cannot build the row mask, so a graphed forward reads it from a
+    device buffer instead (``holding``), which each replay rewrites.
+    """
 
     name: str | None = None
     rows: tuple[bool, ...] | None = None
     _mask: torch.Tensor | None = None
+    _held: torch.Tensor | None = None
 
     @contextlib.contextmanager
     def on(self, adapter: AdapterGate | None) -> Iterator[None]:
@@ -50,8 +55,27 @@ class Gate(threading.local):
         finally:
             self.name, self.rows, self._mask = saved
 
+    @contextlib.contextmanager
+    def holding(self, rows: torch.Tensor) -> Iterator[None]:
+        """Read the gated rows from ``rows`` (``buffer``'s form) until the block ends."""
+        saved = self._held
+        self._held = rows
+        try:
+            yield
+        finally:
+            self._held = saved
+
+    def buffer(self, batch: int, device: torch.device) -> torch.Tensor:
+        """The gated rows as a device tensor, every row True when the gate covers them all."""
+        mask = self.mask(batch, device)
+        if mask is None:
+            return torch.ones(batch, dtype=torch.bool, device=device)
+        return mask
+
     def mask(self, batch: int, device: torch.device) -> torch.Tensor | None:
         """The row mask as a device tensor (built once per forward), or None for every row."""
+        if self._held is not None:
+            return self._held
         if self.rows is None:
             return None
         if len(self.rows) != batch:
@@ -77,7 +101,10 @@ class GatedLinear(nn.Module):
         self.factors[name] = (a.float(), b.float(), float(scaling))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y: torch.Tensor = self.base(x)
+        return self.add_delta(x, self.base(x))
+
+    def add_delta(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """``y``, the base output for ``x``, plus the gated adapter's update on its rows."""
         name = self.gate.name
         if name is None or name not in self.factors:
             return y
