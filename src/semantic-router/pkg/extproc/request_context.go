@@ -621,6 +621,7 @@ type RequestContext struct {
 	LooperStreamingActive     bool              // True when a native streaming final stage is dispatched through Envoy
 	LooperTargetModel         string            // Physical target model executing the streamed final stage
 	LooperSynthesisTextBytes  int               // Semantic text bytes of the dispatched synthesis request for token calibration
+	LooperSynthesisTokens     int               // Estimated input tokens of the dispatched synthesis request, for a Messages client's message_start
 	LooperIntermediateUsage   looper.TokenUsage // Token usage accumulated from intermediate panel/analysis stages
 	LooperExecutionTrace      any               // Execution trace from intermediate stages (e.g. *looper.FusionTrace, *workflowTrace, []RoundResponse)
 	LooperModelsUsed          []string          // All model identifiers dispatched across intermediate and final streaming stages
