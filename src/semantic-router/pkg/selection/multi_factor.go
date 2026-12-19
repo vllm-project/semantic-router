@@ -138,6 +138,9 @@ type MultiFactorSelector struct {
 	getLoad     func(model string) float64
 	getTPOT     func(model string, percentile int) (float64, bool)
 	getTTFT     func(model string, percentile int) (float64, bool)
+
+	runtimeLoadUnknown         func(model string) bool
+	runtimeLoadRankingDisabled bool
 }
 
 // NewMultiFactorSelector builds a selector with the given config and the
@@ -264,6 +267,8 @@ func (s *MultiFactorSelector) selectWithinSLO(
 	if len(kept) == 0 {
 		return noCandidates(selCtx, "quality_evidence", qualityExcluded)
 	}
+	restoreRuntimeLoadRanking := s.applyRuntimeLoadRanking(kept)
+	defer restoreRuntimeLoadRanking()
 	applied := estimated != nil
 	if applied {
 		applyEstimatedSignals(signals, estimated)
