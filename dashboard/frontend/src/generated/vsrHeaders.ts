@@ -375,7 +375,7 @@ export const TRACE_CACHE_SIMILARITY = 'cache_similarity'
 /** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets. */
 export const TRACE_RETENTION = 'retention'
 
-/** Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts. */
+/** Outcome of the `prompt_cache` plugin, or of the selected model's automatic prompt-cache breakpoints (`reason=automatic`), with its `reason` and the `inserted` and `preserved` marker counts. */
 export const TRACE_PROMPT_CACHE = 'prompt_cache'
 
 /** Outcome of the `tools` plugin's selection, with its `candidates`, `kept` and `latency_ms`. */

@@ -237,6 +237,13 @@ providers:
         completion_per_1m: 3.4
       external_model_ids:
         internal: qwen3-32b
+      # A Messages request whose client marked no prompt-cache breakpoint, as
+      # a Chat Completions or Responses client never does, gets the Router's:
+      # the end of the tools and system prompt, the end of the conversation
+      # and the end of the previous user turn. ttl is 5m (the default) or 1h.
+      prompt_cache:
+        automatic: true
+        ttl: 5m
       backend_refs:
         - name: large-primary
           provider: anthropic-compatible
