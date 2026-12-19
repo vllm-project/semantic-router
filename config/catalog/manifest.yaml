@@ -5,10 +5,10 @@ release: unreleased
 compatibility:
   cli:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   router:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   config_schema: v0.5
   required_features:
     - entrypoints
@@ -38,6 +38,15 @@ inventory:
           - qwen/qwen3.8-max
           - qwen/qwen3.7-max
           - qwen/qwen3.6-27b
+          - qwen/qwen3-omni-30b-a3b-instruct
+          - qwen/qwen-image
+          - qwen/qwen3-tts-12hz-1.7b-customvoice
+      - publisher: Allen Institute for AI
+        min_representatives: 3
+        representative_models:
+          - allenai/unified-io-2-l
+          - allenai/unified-io-2-xl
+          - allenai/unified-io-2-xxl
       - publisher: Amazon
         representative_models:
           - amazon/nova-2-lite
@@ -109,9 +118,9 @@ inventory:
           - minimax/minimax-m2.7
       - publisher: Mistral AI
         representative_models:
+          - mistral/mistral-large-4
           - mistral/mistral-small-4
           - mistral/mistral-medium-3.5
-          - mistral/mistral-large-3
       - publisher: Moonshot / Kimi
         representative_models:
           - moonshot/kimi-k3.1-pro
@@ -123,11 +132,19 @@ inventory:
           - nvidia/nemotron-3.5-lightning
           - nvidia/nemotron-3-ultra
           - nvidia/nemotron-cascade-2-30b-a3b
+      - publisher: Ola Team
+        min_representatives: 1
+        representative_models:
+          - ola/ola-7b
       - publisher: OpenAI
         representative_models:
           - openai/gpt-6.2-astra
           - openai/gpt-6.2-sol
           - openai/gpt-6.1-terra
+      - publisher: Reflection
+        min_representatives: 1
+        representative_models:
+          - reflection/beam-1.0
       - publisher: StepFun
         representative_models:
           - stepfun/step-3.7-flash
@@ -148,6 +165,10 @@ inventory:
         representative_models:
           - thinking-machines/inkling
           - thinking-machines/inkling-small
+      - publisher: VideoLLaMA Team
+        min_representatives: 1
+        representative_models:
+          - videollama/videollama2-7b
       - publisher: Writer
         min_representatives: 1
         representative_models:

@@ -147,7 +147,12 @@ global:
           end: '</relevant-memories>'
         - start: '<recalled-memories>'
           end: '</recalled-memories>'
+      # 在剥离区块之后，从路由文本中删去这些 RE2 模式的匹配。
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
 ```
+
+- **时间戳。** OpenClaw 会在每条用户消息前加上时间，例如 `[Mon 2026-11-30 09:15 GMT+1]`。删去后，turn-relation 和 user-feedback 问题读到的是用户自己的话。`strip_matching` 的模式在区块之后按顺序删去每一处匹配；用 `^` 锚定，只删消息开头的内容。匹配空文本的模式会在加载配置时被拒绝。
 
 - **运行时上下文轮次。** OpenClaw 2026.10.4 及更高版本在每个轮次（包括工具结果轮次）的末尾附加一条只包含运行时元数据的独立用户消息。没有跳过模式时，每个请求都会按这些元数据路由。
 - **召回的记忆。** OpenClaw 的记忆插件会在每个轮次把召回的记忆加到提示前面：memory-lancedb-pro 用 `<relevant-memories>` 包裹，mem0 的插件用 `<relevant-memories>` 或 `<recalled-memories>` 包裹。剥离它们可以让问题保持清晰，也让决策模型不必读取它们。

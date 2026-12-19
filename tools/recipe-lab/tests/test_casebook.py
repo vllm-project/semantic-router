@@ -7,7 +7,7 @@ from pathlib import Path
 
 LAB = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
-    "casebook", LAB / "recipe_lab/casebook.py"
+    "casebook", LAB / "recipe_lab/search/casebook.py"
 )
 assert spec is not None and spec.loader is not None
 casebook = importlib.util.module_from_spec(spec)
@@ -34,7 +34,7 @@ class CasebookTest(unittest.TestCase):
                 )
 
     def test_localized_symptoms_match_inside_longer_queries(self):
-        path = LAB / "recipe_lab/locales/zh-CN/casebook-search.json"
+        path = LAB / "recipe_lab/search/locales/zh-CN/casebook-search.json"
         aliases = json.loads(path.read_text(encoding="utf-8"))
         cases = {
             "tool_history_concentrated_on_strong": [

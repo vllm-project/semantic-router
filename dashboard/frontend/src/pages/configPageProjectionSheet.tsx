@@ -685,8 +685,7 @@ export default function ConfigPageProjectionSheet({
                   )}
                   <DropdownMenuItem
                     onSelect={() => {
-                      copy(savedYaml ?? yaml)
-                      toast.success('Projection YAML copied')
+                      void copy(savedYaml ?? yaml, { success: 'Projection YAML copied' })
                     }}
                   >
                     <FileDown />
@@ -790,7 +789,7 @@ export default function ConfigPageProjectionSheet({
         <DetailSheetFooter highlight={dirty}>
           <span className="min-w-0 truncate text-xs text-muted-foreground">
             {readOnly
-              ? 'Read-only: your account can view this configuration.'
+              ? 'View only'
               : dirty
                 ? 'Unsaved changes'
                 : 'The Router validates every change when you save.'}
@@ -835,6 +834,7 @@ export default function ConfigPageProjectionSheet({
         onCancel={() => setConfirmDiscard(false)}
         onConfirm={() => {
           setConfirmDiscard(false)
+          setDraft(clone(target.draft))
           onOpenChange(false)
         }}
       />

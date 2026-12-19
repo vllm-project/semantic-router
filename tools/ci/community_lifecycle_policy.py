@@ -73,6 +73,8 @@ PROTECTED_ISSUE_LABELS = {
     RELEASE_BLOCKER,
     BACKLOG,
     CLOSE_CANDIDATE,
+    *OWNER_LABELS,
+    *PRIORITY_LABELS,
 }
 MAINTAINER_PERMISSIONS = {"admin", "maintain", "write"}
 API_PAGE_SIZE = 100
@@ -228,8 +230,7 @@ def guard_protected_label(
     event_label: str | None,
     actor_can_manage: bool,
 ) -> None:
-    protected_labels = PROTECTED_ISSUE_LABELS.union(OWNER_LABELS, PRIORITY_LABELS)
-    if actor_can_manage or event_label not in protected_labels:
+    if actor_can_manage or event_label not in PROTECTED_ISSUE_LABELS:
         return
     if event_action == "labeled":
         plan.remove_labels.add(event_label)

@@ -130,7 +130,7 @@ The [sr-bench walkthrough](SCENARIOS.md#tune-speed-using-an-existing-sr-bench-de
 
 `recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" --depth-evidence depth.json --out-candidate candidate.yaml` considers one binary SystemOne signal on a priority recipe with reasoning, competing and fallback decisions. The proposed edit preserves the other rules and provider bindings. Add `--prefixes "$OTHER_PARENT_MEASUREMENT"` for independent guard repetitions.
 
-The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent.
+The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent. An optional `input_fingerprint` binds the packet to the exact `global.router.routing_input` object the scores were captured under. A packet without it stays readable and the plan reports `input_unbound: true` with the expected fingerprint under `depth_evidence`; a mismatched or malformed fingerprint is refused.
 
 For the verified schedule, use the normal `--probe-receipt` flow. A depth receipt also binds the `parent_source_sha` and includes paired parent and candidate responses to the same wire request. Exercise a changed score, a protected higher score, competition, an unavailable score, a tool round trip and applicable capability limits. Record the observed score, other matched branches, backend eligibility, decision, selected backend, returned identity and completion state on each side. A plan that verifies the probe and reproduces a distinct guard can enter the [paired development schedule](#schedule-a-paired-development-experiment).
 
@@ -158,6 +158,16 @@ or a verifier timeout invalidates the arm for quality comparison. On old ledgers
 identifies the affected records under `excluded_measurements` and omits their
 comparisons. A recovered request error or the task author's deadline can still
 produce a valid measurement.
+
+A dispatch receipt may also record `params` (the request body) and
+`wire_fields` (the keys that reached the wire); a response receipt may record
+`finish`, `usage` and `ttfb_ms`. `record` reports these optional fields under
+`generation` (explicit output reservation, reasoning effort and whether the
+caller overrode a setting) and `reliability` (completed streams, `length`
+truncation, content filtering and first-byte timing). A receipt without them
+stays readable: the affected count is reported as unavailable and the value as
+`null`, never inferred. `plan-space` reports both families as
+`attributed_from_receipts` and names the fields it reads.
 
 If the frozen task packet declares `split`, import uses that allocation.
 An explicit `--split` must agree. For older packets without this field, pass
@@ -203,6 +213,46 @@ editors as `propose --space`. Expanding an eligible fast window from 1–3 to
 1–8 exposes counts 4–8. Complex or narrowing edits stay available for paired
 gateway probes. Use `--anchor-entry PUBLIC CONFIG` for a multi-entry anchor.
 
+Recognition follows the configuration's signals, not one lane count. Any
+SystemOne signal that exactly one static decision consumes directly is
+reported as a depth target; signals shared by several decisions or consumed
+through a projection are excluded because moving their predicate would not be
+the cutoff. An ordered-fallback site is editable through
+`plan-dev --depth-evidence`; a direct predicate becomes editable through
+`recipe-lab-semantic-space-v1` once `plan-space --signal-evidence` observes at
+least two distinct scores for that signal. A first-tool target
+needs one decision conjunction that requires an offered tool and an enabled
+tool choice (an absent assistant-message guard is allowed), and the tool-result
+handoff is appended above the unique catch-all decision. The top level reports
+`supported` and `unsupported_reasons`, listing each edit target that has no
+editable path and why.
+
+Five structural editors extend the same declared-space contract. A
+`recipe-lab-priority-space-v1` edit moves one rule-bearing decision to a free
+integer rank that crosses a neighbour; a `recipe-lab-choice-space-v1` edit
+swaps the one declared choice label a static decision reads; a
+`recipe-lab-projection-space-v1` edit moves a boundary shared by two adjacent
+threshold bands and updates both `lt` and `gte`; a
+`recipe-lab-semantic-space-v1` edit moves one direct SystemOne `gte` cutoff,
+with classes at the midpoints between adjacent observed scores; a
+`recipe-lab-condition-space-v1` edit adds or removes one declared negated
+message-count guard on an AND decision. Each space pins the parent hash and
+lists the allowed classes, which `plan-space` reports as
+`decision_priorities`, `choice_labels`, `projection_boundaries`,
+`semantic_thresholds` and the condition state. Supply one to `propose --space`
+with the matching `--decision-priority`, `--choice-label`,
+`--projection-band`, `--semantic-cutoff` or `--condition` value.
+
+Add `--signal-evidence PACKET` to `plan-space` to count how many recorded
+requests each edit class would re-route. The packet is the deterministic output
+of `signal-evidence`. Decision rank, choice label, first-tool, projection,
+direct-semantic and condition classes are replayed against the observed decision
+and signal values; a row whose parent replay disagrees with its recorded decision
+is reported under `parent_mismatches` and excluded from `changed_requests`.
+Projection classes are counted when the packet records the mapping source
+score; unscored rows are reported as `partial` instead of being read as
+unchanged. Without the flag the inventory is unchanged.
+
 ```bash
 python recipe_lab/loop.py --workspace "$WORK" plan-space \
   --config "$CONFIG" --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" \
@@ -244,9 +294,15 @@ only for joint successes.
 
 After probing, repeat `plan-dev` with the same inputs and
 `--probe-receipt <public-probes.json>`, omitting `--out-candidate`. Bind the receipt
-to the emitted configuration and the public model. Include the backend mode,
-boundary dispatch roles, selected and returned models, actual tool round trip and
-unsupported-input result. A passing fixture leads to a real-backend probe.
+to the emitted configuration, its pinned parent (`parent_source_sha`) and the public
+model. Each non-refusal observation needs `done: true` on the candidate and on a
+`parent` object with the same `request_sha256`. A window expansion also observes the
+retained edge, the first newly included count and the applicable context fallback.
+Include the backend mode, boundary dispatch roles, selected and returned models,
+actual tool round trip and unsupported-input result. A passing fixture leads to a
+real-backend probe. A candidate without a count predicate uses the same receipt
+shape as paired parent/candidate observations and must show the intended route
+change; `plan-dev` reports that step as `compare_gateway_decisions`.
 If the isolated instance used different upstream addresses or authentication,
 provide its exact YAML with `--probe-config FILE`. The planner verifies its
 fingerprint and compares the remaining configuration with the candidate.
@@ -327,6 +383,142 @@ a report. Keep development and retired studies in separate manifests. Use
 `--scope retired-holdout` only after formal retirement of that evaluation set.
 The manifest and every row must agree with the selected scope. The command
 writes exclusively to stdout and its output never enters the proposal ledger.
+
+### Derive a read-only search tree and posture
+
+`tree` and `state` project the same evidence bundle into a search tree and the
+F1–F7 posture features. They never dispatch a study or write to the ledger.
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" tree \
+  --parent "$PARENT" --fast "$FAST" --schedule-card card.json \
+  --signal-evidence packet.json --headroom dev/headroom.json > tree.json
+python recipe_lab/loop.py --workspace "$WORK" state \
+  --parent "$PARENT" --fast "$FAST" --schedule-card card.json \
+  --signal-evidence packet.json --headroom dev/headroom.json > state.json
+```
+
+Only explicitly supplied, `decision-summary`-complete cards are read. A study
+whose action has no predicate (priority, choice, projection and first-tool
+edits) is attached through the card's pinned edit space plus its candidate ID,
+so those families accumulate `n` and reward instead of falling into
+`unmatched_studies`.
+
+With `--signal-evidence`, each class carries `signature` (the sorted request
+IDs the edit re-routes), `exposure_seconds`/`magnitude` (their recorded
+duration) and `directions`. A class that re-routes nothing on this packet and
+has never been studied is moved to `excluded_classes` with `pruned: true`; an
+already studied class stays and is marked `zero_behavior_on_current_packet`.
+Pruning requires at least one request replayed against the parent and no
+parent-routing mismatch, and skips partial projection evidence, because an
+unreplayed or unscored row is unknown rather than unchanged. Pruning is a
+property of the packet, not of the configuration, so derive again after new
+traffic arrives.
+
+`recipe_lab/control_map.yaml` declares every family's `ordered` flag, how each
+class reads its own `direction` (`window`, `fixed:*`, `target_lane`,
+`target_model`) and how the row is verified. Window direction is per class:
+a wider bound points `toward_fast`, a narrower one `toward_strong`. `tree`
+reports the verification under `control_map`; a row whose signatures are not
+nested within one direction, or whose observed route direction disagrees, is
+listed in `disabled` and remains visible, not silently trusted.
+
+`root.ancestry` follows the development record's `based_on` chain. Studies
+whose card belongs to an older root are listed under that ancestor instead of
+the current root, and `state`/`next --memory selective` include them in the
+recent window and ancestor path.
+
+F1 is accepted only from an activity-start headroom matrix whose
+`mde.independent_tasks` is at least 8; otherwise it stays `null` with the
+reason. The state command itself does not re-measure the matrix. F2 counts
+classes with non-zero exposure, and F3 only counts studies that actually have a
+reward, so a pruned or unscored class cannot distort either feature.
+
+`next --memory selective` adds `memory` to the normal export: the ancestor path
+(including older roots), the global Pareto front over same-family signature
+Jaccard similarity and reward, and the recent reflections. Each study
+reflection carries `predicted_change`, `observed_change`, `outcome`,
+`explanation_class`, optional `rules_out` and `reopen_if`. Studies with an
+`explanation_class` are also exported as `memory.casebook` cards whose tags
+include that class, so `search_cases` can retrieve them. The export carries the
+`source_handling` untrusted-material notice. To keep a reflection permanently,
+copy its case card into a curated casebook entry; the command never rewrites
+the repository's static `cases.json` automatically.
+
+`plan-dev`'s `next` now reports `mode` (`STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT`)
+from the same action-to-mode table used by `state`; the chosen action is
+unchanged.
+
+`tree`, `state` and `decide` accept `--edit-space FILE` (repeatable) to add the
+untried classes a pinned window or condition space declares, and
+`--legacy-comparisons` to normalize older `kind=comparison` rows. Legacy rows
+are rebuilt from each measurement's `cases`: `wins`/`losses` must agree with the
+recorded strict results, only a single recognizable config edit is attached,
+and everything else is reported under `unmatched` or `conflicts` instead of
+being guessed. A window upper is inferred only when the parent and child differ
+in one count `assistant_tool_cycle` signal and one decision consumes it as the
+negated upper guard.
+
+A conversation condition space declares the signal and its state, not a second
+predicate:
+
+```yaml
+schema: recipe-lab-condition-space-v1
+action: toggle_conversation_condition
+base_config_sha256: "<SHA-256 of the measured parent config>"
+public_model: vllm-sr/real-ab
+recipe: speed
+decision: early_tool_fast
+condition: {signal: past_first_assistant_batch, negated: true}
+allowed_states: [true, false]
+```
+
+The signal must already be a declared count over `message` with a role, and the
+decision must be a top-level `AND`. `propose --space condition.yaml --condition
+on|off` materializes the state change. When a packet has no recorded value for
+that signal, the class is reported as unreplayable and is never allocated or
+pruned.
+
+`decide` selects one class with PUCT and writes a
+`recipe-lab-allocator-receipt-v1`; it never dispatches a study or writes the
+ledger.
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" decide \
+  --parent "$PARENT" --fast "$FAST" --signal-evidence packet.json \
+  --edit-space window.yaml --legacy-comparisons > receipt.json
+```
+
+Mode gates the candidate set: `STOP` and `MEASURE` allocate nothing, `EXPLOIT`
+only offers classes adjacent to the best scored class inside one ordered family
+(numeric representatives only), and `EXPLORE` excludes those adjacent classes
+and already tried unordered classes. A class proven inert by the packet
+(`changed_requests == 0`) is not allocated. A guard-regressed `drop` with a
+declared mechanism downweights more aggressive classes in the same family and
+direction; a more aggressive class that already earned a positive reward lifts
+the downweight. Two recent non-positive scored studies in one ordered family
+cap further `EXPLOIT` there. The receipt lists every candidate with `Q`, `N`,
+prior parts and score, plus `excluded` reasons, `pruning` and `cap`.
+
+`capture` fetches replays from a live management API and binds them to one
+measurement:
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" capture \
+  --management-url http://127.0.0.1:8080 --output signals.json \
+  --expect-config-sha256 "$CONFIG_SHA" --config parent-config.yaml \
+  --expect-decision-model vllm-sr/vela3.1-fast \
+  --measurement "$PARENT" --min-replay-coverage 0.95
+```
+
+It verifies `/api/v1/config/hash` against the expected measurement, records the
+decision-model artifact and router config hash in the packet, and refuses an
+empty or mismatched capture. With `--measurement`, the packet keeps only that
+measurement's harness request IDs, so records left in the shared replay store
+by an earlier config cannot be stamped with the current hash; capture refuses
+to write when coverage falls below `--min-replay-coverage` (default `0.95`).
+Readers reject a packet whose `router_config_sha256` names another parent. The
+packet is evidence only; pass it explicitly to `tree`/`state`/`decide`.
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development
@@ -473,6 +665,9 @@ a v2 card as described in [planning](#choose-a-configuration-and-development-tas
 
 Freeze a JSON experiment card with this shape. Paths to the space, candidate
 and signature are relative to the card. Use real measurement IDs and hashes.
+New trials use a plan-backed `recipe-lab-schedule-v2` card. A v1 card remains
+readable as history; `schedule` also requires its real paired `gateway_receipt`
+and `gateway_receipt_sha256`, so a window signature alone cannot start a trial.
 
 ```json
 {
@@ -483,6 +678,8 @@ and signature are relative to the card. Use real measurement IDs and hashes.
   "signature_sha256": "<SHA-256 of signature.json>",
   "space": "space.yaml",
   "candidate": "candidate.yaml",
+  "gateway_receipt": "gateway.json",
+  "gateway_receipt_sha256": "<SHA-256 of gateway.json>",
   "hypotheses": ["Earlier handoffs reduce elapsed time.", "Handoffs add repair turns."],
   "prediction": "The wider window preserves the solved storage task and helps the planning task.",
   "guard_task": "mvcc-lsm-compaction",
@@ -500,12 +697,15 @@ and signature are relative to the card. Use real measurement IDs and hashes.
 Run `python recipe_lab/loop.py --workspace "$WORK" schedule --card card.json`.
 The first call pins the card and enrolls the study. When the status is
 `run`, the adapter saves the returned `next.assignment_id` in the new
-run's binding **before launching the worker**. Give the task and exact
-configuration to the benchmark's normal runner. Let the agent
-finish under the task's original conditions. Import the independently graded
+run's binding **before launching the worker**, and writes the same assignment,
+controls hash, boot ID and monotonic start into `execution-start.json` in the
+task run folder. Write the matching `execution-end.json` when the worker exits.
+Give the task and exact configuration to the benchmark's normal runner. Let the
+agent finish under the task's original conditions. Import the independently graded
 run with `record`. For an incremental single-task packet, use the original
-frozen task and controls; the card and deployment fingerprint bind the task
-to this experiment. Return the receipt with `schedule --card card.json
+frozen task and controls; the measurement must contain exactly the assigned
+task, and the card and deployment fingerprint bind it to this experiment.
+Return the receipt with `schedule --card card.json
 --attempt attempt.json`. For example:
 
 ```json
@@ -518,8 +718,10 @@ For an audited endpoint, runner or independent grader failure, supply
 in place of `measurement`. The adapter must capture same-boot start and
 end receipts bound to the assignment, frozen controls and worker outcome.
 Invalid attempts consume a budget slot. Their elapsed worker time has a
-separate timing source from DSH's solve time. Preserve incomplete evidence
-for investigation. A retry gets its own assignment if budget remains.
+separate timing source from DSH's solve time. The frozen packet is checked for
+the development split first, so a holdout receipt cannot charge this budget.
+Preserve incomplete evidence for investigation. A retry gets its own assignment
+if budget remains.
 Reimporting the same receipt is idempotent. The command rechecks the stored
 measurements before returning the next slot. Its budget applies to whole
 attempts across both configurations.
@@ -691,3 +893,17 @@ bench_refs). `record-draft` produces a docs/records draft from the latest
 PASS live record for human review; drafts are never merged automatically.
 `next` exports the agent context with the untrusted-material header and the
 citable refs described above.
+
+## Speed depth receipts
+
+`recipe-lab suggest-depth` prints and saves one
+`recipe-lab-sr-bench-depth-v1` receipt: `status` (`proposed` / `keep-parent`
+/ `inconclusive`), the run and target identity (`dev_run`, `parent_target`,
+`fast_target`), `parent_sha256`, `deployed_source_sha256`,
+`parent_runtime_hash` and `output_policy`, the per-case `observations`
+(`role` `move` / `protect` / `skip`, both finish reasons, the comparable
+opening-request hash and whole-task seconds; case IDs only, never task
+text), and when a threshold separates the observations `before`, `after`,
+`candidate` and `candidate_sha256`. `report --evidence` renders the receipt
+in supplied order; the saved receipt never changes shape even when Markdown
+delivery fails (`report_error` on the receipt, evidence still on disk).

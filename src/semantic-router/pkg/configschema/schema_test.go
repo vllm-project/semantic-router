@@ -215,3 +215,53 @@ func TestSchemaPublishesMemoryPersistenceBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestModelBindingSchemaPublishesOnlyTheDeploymentField(t *testing.T) {
+	// The runtime binding has one field (config.ModelBinding.Deployment), and
+	// its UnmarshalYAML refuses any other. The schema must publish the same
+	// surface: a deployment name, or an object naming it.
+	var document any
+	if err := json.Unmarshal(Document(), &document); err != nil {
+		t.Fatal(err)
+	}
+	removed := []string{"head", "operating_point", "contract", "adapter", "mapping_path", "pair_scorer"}
+	var bindings []map[string]any
+	collectBindingObjects(document, &bindings)
+	if len(bindings) == 0 {
+		t.Fatal("generated schema publishes no binding object")
+	}
+	for _, object := range bindings {
+		properties, _ := object["properties"].(map[string]any)
+		if len(properties) != 1 {
+			t.Errorf("binding schema publishes %d properties, want only deployment: %v", len(properties), properties)
+		}
+		if _, ok := properties["deployment"]; !ok {
+			t.Error("binding schema does not publish deployment")
+		}
+		for _, field := range removed {
+			if _, ok := properties[field]; ok {
+				t.Errorf("binding schema still publishes removed field %q", field)
+			}
+		}
+	}
+}
+
+func collectBindingObjects(node any, found *[]map[string]any) {
+	switch value := node.(type) {
+	case map[string]any:
+		if branches, ok := value["oneOf"].([]any); ok && len(branches) == 2 {
+			if object, ok := branches[1].(map[string]any); ok {
+				if required, ok := object["required"].([]any); ok && len(required) == 1 && required[0] == "deployment" {
+					*found = append(*found, object)
+				}
+			}
+		}
+		for _, child := range value {
+			collectBindingObjects(child, found)
+		}
+	case []any:
+		for _, child := range value {
+			collectBindingObjects(child, found)
+		}
+	}
+}

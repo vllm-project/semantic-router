@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Bot, Copy, Info, ListTree, PanelRightOpen } from 'lucide-react'
+import { Bot, Copy, Info, KeyRound, ListTree, PanelRightOpen, Play } from 'lucide-react'
 
 import {
+  Badge,
   Button,
   Card,
   DataTable,
@@ -15,7 +16,7 @@ import {
   StatusLabel,
   Tooltip,
   cn,
-  toast,
+  copyTextWithFeedback,
   type Column,
   type FilterOption,
 } from '../ui'
@@ -36,7 +37,7 @@ import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, PRIMARY_HARNESSES, sortHarnessIds } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
 import { ModelChip, modelText, useModelLabels } from './insightsModelLabelSupport'
-import { RANGE_TEXT, REQUEST_RANGES } from './insightsRequestsData'
+import { RANGE_TEXT } from './insightsRequestsData'
 import { getSessionRequestsPath } from './insightsReviewSupport'
 import {
   API_RUN_FILTER,
@@ -51,6 +52,7 @@ import {
 import {
   countText,
   formatRunCost,
+  getReplayPath,
   getRunPath,
   oneLine,
   RUN_OUTCOME_LABELS,
@@ -58,6 +60,10 @@ import {
   runHeadline,
 } from './insightsRunSupport'
 import type { RunSummary } from './insightsRunTypes'
+import { SESSION_WINDOWS } from './sessionWindows'
+import { isDerivedSession } from './insightsSessionTree'
+import { useAuthUser } from '../contexts/AuthContext'
+import { isViewOnly } from '../utils/accessControl'
 
 export function RunStatus({ run }: { run: Pick<RunSummary, 'outcome'> }) {
   const status = run.outcome.status
@@ -76,8 +82,7 @@ export function RunEvents({ events }: { events?: Record<string, number> }) {
 }
 
 function copy(value: string, label: string) {
-  void navigator.clipboard?.writeText(value).catch(() => undefined)
-  toast.success(`${label} copied`, { description: value })
+  void copyTextWithFeedback(value, `${label} copied`, value)
 }
 
 function countBy<T>(rows: T[], valueOf: (row: T) => string) {
@@ -92,11 +97,14 @@ function taskHint(run: RunSummary): string | undefined {
   return run.session_name && task ? oneLine(task, 280) : undefined
 }
 
-// One row per agent run, the session a harness names: its title, harness,
-// agents, models, what it cost and took, and how it ended. The runs load
-// when this tab opens, a page at a time, bounded by the time range.
+// One row per session: the id a harness names, or the one the Router keys
+// from how a conversation starts. Each shows its title, harness, agents,
+// models, what it cost and took, and how it ended, and opens its routing
+// replay. The sessions load when this tab opens, a page at a time, bounded by
+// the time range.
 export default function InsightsRunsView() {
   const navigate = useNavigate()
+  const viewOnly = isViewOnly(useAuthUser())
   const [params, setParams] = useSearchParams()
   const labels = useModelLabels()
   const now = useNow(30_000)
@@ -182,11 +190,24 @@ export default function InsightsRunsView() {
               <span className="truncate font-medium" title={taskHint(run)}>
                 {runHeadline(run)}
               </span>
-              <span className="truncate text-xs text-subtle-foreground">
-                {info?.label ?? API_CLIENT_LABEL} ·{' '}
-                <span className="font-mono text-[11.5px]" title={displaySessionId(run.session_id)}>
-                  {compactSessionId(run.session_id)}
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-subtle-foreground">
+                <span className="truncate">
+                  {info?.label ?? API_CLIENT_LABEL} ·{' '}
+                  <span
+                    className="font-mono text-[11.5px]"
+                    title={displaySessionId(run.session_id)}
+                  >
+                    {compactSessionId(run.session_id)}
+                  </span>
                 </span>
+                {isDerivedSession(run.session_id) ? (
+                  <Tooltip content="The client sent no session id; the Router keyed this session by how its conversation starts.">
+                    <Badge tone="outline" size="sm" className="gap-1">
+                      <KeyRound className="size-3" aria-hidden />
+                      router-keyed
+                    </Badge>
+                  </Tooltip>
+                ) : null}
               </span>
             </div>
           </div>
@@ -298,12 +319,32 @@ export default function InsightsRunsView() {
         <RelativeTime iso={run.ended_at} now={now} className="text-xs text-muted-foreground" />
       ),
     },
+    {
+      id: 'replay',
+      header: <span className="sr-only">Replay</span>,
+      width: '88px',
+      cell: (run) => (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="h-7 gap-1 text-muted-foreground hover:text-foreground"
+          aria-label={`Replay the routing of session ${compactSessionId(run.session_id)}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            navigate(getReplayPath(run.session_id))
+          }}
+        >
+          <Play className="size-3.5" />
+          Replay
+        </Button>
+      ),
+    },
   ]
 
   if (data.unavailable) {
     return (
       <Card className="border-dashed shadow-none">
-        <InsightsUnavailable reason={data.unavailable} noun="agent runs" onRetry={data.refresh} />
+        <InsightsUnavailable reason={data.unavailable} noun="sessions" onRetry={data.refresh} />
       </Card>
     )
   }
@@ -313,16 +354,16 @@ export default function InsightsRunsView() {
   const clientNote = !clientMode
     ? null
     : !counted
-      ? `Harness and status filters run in your browser over the latest ${RUN_WINDOW_SIZE} runs ${range}.`
+      ? `Harness and status filters run in your browser over the latest ${RUN_WINDOW_SIZE} sessions ${range}.`
       : data.windowTotal > data.window.length
-        ? `Harness and status filters run in your browser over the latest ${formatInsightsCount(data.window.length)} of ${formatInsightsCount(data.windowTotal)} runs ${range}. Narrow the time range to cover them all.`
-        : `Harness and status filters run in your browser over all ${formatInsightsCount(data.windowTotal)} runs ${range}.`
+        ? `Harness and status filters run in your browser over the latest ${formatInsightsCount(data.window.length)} of ${formatInsightsCount(data.windowTotal)} sessions ${range}. Narrow the time range to cover them all.`
+        : `Harness and status filters run in your browser over all ${formatInsightsCount(data.windowTotal)} sessions ${range}.`
 
   return (
     <>
       {data.error ? (
         <InsightsLoadError
-          title="Agent runs could not load"
+          title="Sessions could not load"
           message={data.error}
           onRetry={data.refresh}
         />
@@ -359,7 +400,7 @@ export default function InsightsRunsView() {
               aria-label="Time range"
               value={filters.range}
               onValueChange={(next) => update({ range: next })}
-              options={REQUEST_RANGES}
+              options={SESSION_WINDOWS}
             />
             <LiveToggle
               live={live}
@@ -395,7 +436,11 @@ export default function InsightsRunsView() {
             <>
               <DropdownMenuItem onSelect={() => navigate(getRunPath(run.session_id))}>
                 <PanelRightOpen />
-                Open run
+                Open session
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate(getReplayPath(run.session_id))}>
+                <Play />
+                Replay its routing
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate(getSessionRequestsPath(run.session_id))}>
                 <ListTree />
@@ -411,26 +456,28 @@ export default function InsightsRunsView() {
             </>
           )}
           empty={
-            quiet && filters.range !== 'all' ? (
+            quiet && filters.range !== '30d' ? (
               <EmptyState
                 compact
                 icon={Bot}
                 tone="blue"
-                title={`No agent runs ${range}`}
-                description="No agent harness made a call through the gateway in this range. Older runs are under a longer range."
+                title={`No sessions ${range}`}
+                description="No agent harness or keyed conversation made a call through the gateway in this range. Older sessions are under a longer range."
                 actions={
-                  <Button size="sm" variant="outline" onClick={() => update({ range: 'all' })}>
-                    Show all time
+                  <Button size="sm" variant="outline" onClick={() => update({ range: '30d' })}>
+                    Show 30 days
                   </Button>
                 }
               />
+            ) : quiet && viewOnly ? (
+              <EmptyState compact icon={Bot} tone="blue" title="No sessions yet" />
             ) : quiet ? (
               <EmptyState
                 compact
                 icon={Bot}
                 tone="blue"
-                title="No agent runs yet"
-                description="Point Claude Code, Codex, OpenCode or DeepSeek Harness at the gateway and each session shows up here as one run, its subagents under it."
+                title="No sessions yet"
+                description="Point Claude Code, Codex, OpenCode or DeepSeek Harness at the gateway and each session shows up here, its subagents under it, with a replay of how the Router routed it."
                 actions={
                   <Button size="sm" variant="outline" asChild>
                     <a
@@ -448,7 +495,7 @@ export default function InsightsRunsView() {
                 compact
                 icon={Bot}
                 tone="blue"
-                title="No agent runs match"
+                title="No sessions match"
                 description="Clear the search or the filters, or widen the time range."
                 actions={
                   <Button
@@ -456,7 +503,7 @@ export default function InsightsRunsView() {
                     variant="outline"
                     onClick={() => {
                       setDraft('')
-                      setParams({ tab: 'runs' }, { replace: true })
+                      setParams({ tab: 'sessions' }, { replace: true })
                     }}
                   >
                     Clear filters
@@ -471,11 +518,11 @@ export default function InsightsRunsView() {
         page={Math.min(page, pages)}
         pageSize={pageSize}
         total={data.total}
-        noun="run"
+        noun="session"
         note={
-          filters.range === 'all' || data.total === 0
+          data.total === 0
             ? undefined
-            : `Calls, cost and duration count what each run did ${range}.`
+            : `Calls, cost and duration count what each session did ${range}.`
         }
         onPage={(next) => setParams((current) => writePage(current, next))}
         onPageSize={(size) => setParams((current) => writePage(current, 1, size))}

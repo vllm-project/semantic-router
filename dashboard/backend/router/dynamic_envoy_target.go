@@ -18,12 +18,8 @@ const maxDynamicEnvoyConfigBytes = 16 << 20
 // resolveDynamicEnvoyTarget keeps Dashboard's stable service hostname while
 // following the active runtime listener. In standalone mode the Router
 // listener also determines the scheme.
-func resolveDynamicEnvoyTarget(configuredURL, configPath string) (*url.URL, error) {
+func resolveDynamicEnvoyTarget(configuredURL string, data []byte) (*url.URL, error) {
 	target, err := parseDynamicEnvoyTarget(configuredURL)
-	if err != nil {
-		return nil, err
-	}
-	data, err := readDynamicRuntimeConfig(configPath)
 	if err != nil {
 		return nil, err
 	}

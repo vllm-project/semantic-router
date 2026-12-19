@@ -246,6 +246,35 @@ func TestCustomModelWithoutReasoningFamilyPreservesRequest(t *testing.T) {
 	assert.Equal(t, body, adapted)
 }
 
+func TestChatReasoningProjectionUsesSelectedLoRABase(t *testing.T) {
+	router := newQwen3ReasoningRouter()
+	for _, model := range []string{"plain-model", "qwen3-model"} {
+		params := router.Config.ModelConfig[model]
+		params.LoRAs = []config.LoRAAdapter{{Name: "shared-adapter"}}
+		router.Config.ModelConfig[model] = params
+	}
+	dispatch := &providerDispatch{
+		logicalModel: "shared-adapter", backendModel: "plain-model", targetFormat: llmprotocol.OpenAIChatV1,
+		decisionName: "route", useReasoning: true,
+	}
+	ctx := &RequestContext{}
+	body := []byte(`{ "model": "shared-adapter", "messages": [{"role":"user","content":"hi"}], "reasoning_effort": "high" }`)
+
+	projected, mutation, err := router.projectProviderRequest(body, dispatch, ctx)
+	require.NoError(t, err)
+	require.Nil(t, mutation)
+	assert.Equal(t, body, projected)
+	assert.Zero(t, testing.AllocsPerRun(10, func() {
+		_, _, _ = router.projectProviderRequest(body, dispatch, ctx)
+	}))
+
+	dispatch.backendModel = "qwen3-model"
+	projected, mutation, err = router.projectProviderRequest(body, dispatch, ctx)
+	require.NoError(t, err)
+	require.NotNil(t, mutation)
+	assertChatTemplateReasoningField(t, unmarshalReasoningRequest(t, projected), "enable_thinking", true)
+}
+
 func TestChatTemplateEffortFlagsReplaceOnlyManagedControls(t *testing.T) {
 	family := config.ReasoningFamilyConfig{
 		Type: config.ReasoningFamilyTypeReasoningEffort, Parameter: "reasoning_effort",

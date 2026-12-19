@@ -440,8 +440,7 @@ export default function ConfigPageEntrypointsRecipesSection({
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  copy('vllm-sr serve')
-                  toast.success('Command copied')
+                  void copy('vllm-sr serve', { success: 'Command copied' })
                 }}
               >
                 <Copy />

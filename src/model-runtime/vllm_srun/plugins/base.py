@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from ..accel.kernels import KernelSet
     from ..quantization import QuantizedWeights
+    from ..split import Split
 
 # The API surfaces a model may serve (``/v1/<surface>``).
 SURFACES = ("decisions", "classify", "embeddings", "rerank")
@@ -326,7 +327,9 @@ class BackboneSpec:
         """
         from ..quantization import NVFP4, NVFP4_CAPABILITY
 
-        requires = {"cpu": ("lapack",)} if self.model_type == "qwen3_5_text" else {}
+        requires: dict[str, tuple[str, ...]] = (
+            {"cpu": ("lapack",)} if self.model_type == "qwen3_5_text" else {}
+        )
         scheme = self.quantized.scheme if self.quantized is not None else None
         capability = {FLOAT8: "float8", NVFP4: NVFP4_CAPABILITY}.get(scheme or "")
         if capability is not None:
@@ -416,6 +419,7 @@ class EngineOptions:
     reduced_precision: bool = False
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()
+    split: Split | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -435,14 +439,19 @@ class VideoInputs:
 
 @dataclass
 class ImageInputs:
-    """The images of a decoder batch, for a model whose ``ModelSpec.towers`` holds a vision tower.
+    """The images of a decoder or encoder batch, for a model whose ``ModelSpec.towers`` holds a vision tower.
 
     ``pixel_values`` holds the patch rows of every image of every row, rows in
     order and each row's images in order; ``grids`` each image's (t, h, w)
     patch grid in the same order. The tower's features replace the batch's
-    ``token_id`` placeholders, in the same order. ``features``, when given, are
+    ``token_id`` placeholders, in the same order: an input's ``t * h * w``
+    patches give ``t * h * w / merge**2`` features, ``merge`` being the
+    tower's. A tower that reads fixed-size tiles (UltraVBERT) takes
+    ``pixel_values`` as ``[frames, C, S, S]`` and one grid ``(1, S/patch,
+    S/patch)`` per frame (tile or global view). ``features``, when given, are
     those features already computed (``EngineModel.tower_features``) and
-    ``pixel_values`` is not read; ``videos`` are the rows' video inputs.
+    ``pixel_values`` is not read; ``videos`` are the rows' video inputs
+    (decoder batches only).
     """
 
     pixel_values: torch.Tensor | None
@@ -516,6 +525,11 @@ class EncoderBatch:
     (``ModelSpec.towers``) on ``graph_inputs`` instead of the backbone, and
     returns its named outputs. ``reduced`` runs the reduced-precision copy
     when the engine loaded one (approximate batches only), else the exact weights.
+    ``images`` are the rows' image inputs, for a backbone that reads them
+    (``ModelSpec.towers``): their features replace the ``token_id``
+    placeholders before the first layer. Such a batch runs padded rows on the
+    backbone's own exact stack, eagerly: never packed, branched, reduced or
+    through graphs.
     """
 
     input_ids: torch.Tensor
@@ -529,6 +543,7 @@ class EncoderBatch:
     branch: str | None = None
     reduced: bool = False
     tower: str | None = None
+    images: ImageInputs | None = None
 
 
 @dataclass
@@ -683,6 +698,10 @@ class EngineModel(ABC):
         """A family's own module (a head) on this device, laid out as the backbone is."""
         return module.to(self.device)
 
+    def stop_points(self) -> Sequence[torch.nn.Module]:
+        """The layers a forward no job still wants may stop before (the scheduler hooks them); none by default."""
+        return ()
+
     def autocast(self) -> AbstractContextManager[Any]:
         from contextlib import nullcontext
 
@@ -700,7 +719,8 @@ class Engine(ABC):
 
     ``auto_priority`` places the engine in ``--engine auto``'s order, lowest
     first, after the engine a built-in model's table prefers for the device
-    class; engines without one (the default) follow, by name. ``dtypes`` are
+    class; engines without one (the default) follow, by name. An engine with
+    ``auto`` False runs only when named. ``dtypes`` are
     the ``--dtype`` values it runs: ``auto`` alone for an engine that runs a
     model only in its published precision (a graph's own dtypes); an engine
     that honours any ``DtypePolicy`` lists the others too.
@@ -708,6 +728,8 @@ class Engine(ABC):
 
     name: ClassVar[str]
     auto_priority: ClassVar[int | None] = None
+    auto: ClassVar[bool] = True
+    splits: ClassVar[bool] = False
     dtypes: ClassVar[tuple[str, ...]] = ("auto",)
 
     @classmethod
@@ -965,9 +987,12 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     ``packs_merged_rows`` says the same of ``run_approximate``: a forward that
     merges requests then costs the sum of its rows, not its rows times its
     longest, and the planner fills it in arrival order instead of grouping
-    rows of like lengths. ``lane`` sorts items into lanes the planner never
-    mixes in one merged forward and the scheduler prices apart (text rows and
-    rows that read images, say).
+    rows of like lengths. ``length_cut_tokens`` is the padded tokens a
+    merged padded forward must hold before the planner ends it at a row of a
+    shorter power-of-two length class (``coalesced``); None never cuts by
+    length. ``lane`` sorts items into lanes the planner never mixes in one
+    merged forward and the scheduler prices apart (text rows and rows that
+    read images, say).
     ``shared_context_default`` is whether the model runs shared-context trees
     when the engine arguments leave ``enable_shared_context`` unset: on only
     where the family's records show no accuracy loss. ``merges_shared_batches``
@@ -1001,6 +1026,7 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False
+    length_cut_tokens: ClassVar[int | None] = None
     batch_invariant: bool = False
     packs_rows: bool = False
     packs_merged_rows: bool = False
