@@ -88,7 +88,93 @@ def replay_tree(nodes):
     return result
 
 
+def intervention(name, group, added, *, new=1, peak=1, tokens=100, price=None):
+    node = replay_node(name, 0, added)
+    node["exploration_coverage"] = {
+        "first_group": group,
+        "new_first_tasks": new,
+        "new_tasks": 0,
+        "new_failed_tasks": 0,
+        "new_requests": added,
+        "overlap_requests": 0,
+    }
+    node["intervention"] = {
+        "cost": {
+            "added_strong_calls": added,
+            "max_added_strong_per_task": peak,
+            "added_strong_input_tokens": tokens,
+            "fixed_usage_price_delta": price,
+        }
+    }
+    return node
+
+
 class DeliveryEvidenceTest(unittest.TestCase):
+    def test_first_groups_spread_exploration_without_removing_refinements(self):
+        broad = intervention("long", "a", 9, new=2)
+        short = intervention("short", "a", 3, new=2)
+        distinct = intervention("other", "b", 4)
+        old = intervention("suffix", "c", 1, new=0)
+        nodes = [broad, short, distinct, old]
+        view = replay_tree(nodes)
+        before = json.dumps(view)
+        result = allocator.select(view, state(), mode("EXPLORE"))
+        self.assertEqual(json.dumps(view), before)
+        ranked = result["candidates"]
+        self.assertEqual(
+            [item["class_id"] for item in ranked],
+            ["short", "other", "suffix", "long"],
+        )
+        self.assertFalse(ranked[-1]["exploration_tie"]["group_representative"])
+        self.assertEqual(
+            allocator.select(replay_tree(nodes[::-1]), state(), mode("EXPLORE"))[
+                "candidates"
+            ],
+            ranked,
+        )
+        # An actual measured time advantage outranks the entire tie.
+        broad["delivery"]["prefix_prior"].update(
+            paired_deliveries=9, net_prefix_seconds=1
+        )
+        self.assertEqual(
+            allocator.select(view, state(), mode("EXPLORE"))["selected"]["class_id"],
+            "long",
+        )
+
+    def test_cost_tie_uses_common_units_only_and_reports_fallback(self):
+        a = intervention("concentrated", "same", 5, peak=5, tokens=None)
+        b = intervention("distributed", "same", 5, peak=2)
+
+        def first():
+            return allocator.select(replay_tree([a, b]), state(), mode("EXPLORE"))[
+                "candidates"
+            ][0]
+
+        self.assertEqual(first()["class_id"], "distributed")
+        self.assertNotIn(
+            "added_strong_input_tokens", first()["exploration_tie"]["cost_order"]
+        )
+        for node, amount in ((a, 1), (b, 2)):
+            node["intervention"]["cost"]["fixed_usage_price_delta"] = {
+                "currency": "USD",
+                "added": amount,
+            }
+        self.assertEqual(first()["class_id"], "concentrated")
+        b["intervention"]["cost"]["fixed_usage_price_delta"]["currency"] = "EUR"
+        self.assertEqual(first()["class_id"], "distributed")
+        del a["intervention"]
+        self.assertNotIn("cost_order", first()["exploration_tie"])
+
+    def test_raw_changed_volume_is_not_an_exploration_bonus(self):
+        a = intervention("suffix", "a", 8)
+        b = intervention("few", "b", 2)
+        # An older receipt may lack intervention statistics.
+        for item in (a, b):
+            del item["intervention"]
+            del item["exploration_coverage"]["first_group"]
+        result = allocator.select(replay_tree([a, b]), state(), mode("EXPLORE"))
+        self.assertEqual(result["selected"]["class_id"], "few")
+
     def test_repeat_guard_requires_a_verified_independent_candidate(self):
         history = [
             {
@@ -117,6 +203,11 @@ class DeliveryEvidenceTest(unittest.TestCase):
         }
         candidate["exploration_coverage"] = gain
         self.assertEqual(diagnose(), "MEASURE")
+        gain["new_first_tasks"] = 1
+        self.assertEqual(diagnose(), "EXPLORE")
+        gain.update(new_first_tasks=0, overlap_requests=0)
+        self.assertEqual(diagnose(), "MEASURE")
+        del gain["new_first_tasks"]
         gain["new_tasks"] = 1
         self.assertEqual(diagnose(), "EXPLORE")
         self.assertEqual(diagnose(F7=1), "STOP")

@@ -107,8 +107,9 @@ source policy hash, include the corresponding `parent_snapshot` or
 omits request bodies.
 `delivery.prefix_prior` reports budget counts and the number of paired
 deliveries. A timing prior requires measurements for every changed delivery
-and complete replay coverage. With equal scores, the allocator prefers a
-smaller observed change. Unmeasured candidates remain eligible. Extra tool
+and complete replay coverage. During exploration, tied unpaired candidates
+use new task and first-intervention coverage, then comparable cost and risk
+indicators. Unmeasured candidates remain eligible. Extra tool
 rounds, task outcomes and end-to-end savings require whole-task measurements.
 
 During automatic joint discovery the tree can remove or change a masking rule

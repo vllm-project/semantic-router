@@ -178,7 +178,12 @@ def _fresh_exploration(tree, state, history):
     gain = winner.get("exploration_tie", {}).get("marginal_coverage")
     if not gain or not gain["new_requests"]:
         return None
-    if gain["new_tasks"] or not gain["overlap_requests"]:
+    if "new_first_tasks" in gain:
+        # A longer suffix at an already studied entry cannot earn another slot.
+        independent = gain["new_first_tasks"] > 0
+    else:
+        independent = gain["new_tasks"] or not gain["overlap_requests"]
+    if independent:
         return {"class_id": winner["class_id"], **gain}
     return None
 
@@ -244,7 +249,7 @@ def diagnose(state, previous=(), *, tree=None):
         opportunity = _fresh_exploration(tree, state, history)
         if opportunity:
             overrides.append(
-                "explore untouched development traffic before confirmation"
+                "explore a new development intervention before confirmation"
             )
             rules.insert(0, ("EXPLORE", overrides[-1]))
     mode, reason = rules[0]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import defaultdict
 from statistics import median_low
 
 from recipe_lab.core.loop_evidence import check, digest
@@ -410,6 +411,43 @@ def _size(node):
     return prior.get("changed_deliveries", node.get("changed_requests"))
 
 
+def _intervention_order(items):
+    """Compare only dimensions known across this tie. Never impute missing costs."""
+    costs = [item.get("intervention_cost") for item in items]
+    if not all(costs) or any(
+        not item["exploration_tie"]["marginal_coverage"].get("first_group")
+        for item in items
+    ):
+        return {}
+    prices = [cost.get("fixed_usage_price_delta") for cost in costs]
+    priced = all(prices) and len({price["currency"] for price in prices}) == 1
+    fields = [
+        field
+        for field in (
+            "added_strong_calls",
+            "max_added_strong_per_task",
+            "passed_task_changes",
+            "added_strong_input_tokens",
+            "switch_delta",
+            "longest_strong_run",
+        )
+        if all(cost.get(field) is not None for cost in costs)
+    ]
+    # Lexicographic ordering respects dominance without a quadratic comparison
+    # or an exchange rate between a new task, a token and a model switch.
+    order = {}
+    for item, cost, price in zip(items, costs, prices, strict=True):
+        tie = item["exploration_tie"]
+        gain = tie["marginal_coverage"]
+        tie["cost_order"] = (["gross_price_added"] if priced else []) + fields
+        order[item["class_id"]] = (
+            -gain["new_first_tasks"],
+            *((price["added"],) if priced else ()),
+            *(cost[field] for field in fields),
+        )
+    return order
+
+
 def _rank_candidates(scored, classes, *, explore):
     """Diversify tied exploration without treating changed deliveries as savings."""
     tried = {
@@ -439,12 +477,14 @@ def _rank_candidates(scored, classes, *, explore):
     # Identical sizes from several rules must not skew the initial median.
     centers = {score: median_low(sizes) for score, sizes in groups.items()}
 
+    comparable = defaultdict(list)
     for item in scored:
         sizes = groups.get(item["score"], ())
         if sizes and item["score"] not in fallback:
             item["exploration_tie"] = {
                 "marginal_coverage": margins[item["behavior_class_id"]]
             }
+            comparable[item["score"]].append(item)
             continue
         if item["timing_evidence"] != "unpaired" or len(sizes) <= 1:
             continue
@@ -455,6 +495,10 @@ def _rank_candidates(scored, classes, *, explore):
             item["exploration_tie"] = {
                 "median_changed_deliveries": centers[item["score"]]
             }
+
+    order = {}
+    for items in comparable.values():
+        order.update(_intervention_order(items))
 
     def rank(item):
         size = _size(item)
@@ -468,18 +512,34 @@ def _rank_candidates(scored, classes, *, explore):
             distance = -tie["nearest_studied_gap"]
         else:
             distance = abs(size - tie.get("median_changed_deliveries", size))
-        # Count each development task once before comparing request volumes.
+        # Changed suffixes describe intervention size, never independent gain.
         return (
             -item["score"],
             -gain.get("new_tasks", 0),
             -gain.get("new_failed_tasks", 0),
-            -gain.get("new_requests", 0),
+            order.get(item["class_id"], ()),
             distance,
             size,
             item["class_id"],
         )
 
     scored.sort(key=rank)
+    if order:
+        seen = set()
+        for item in scored:
+            if item["class_id"] in order:
+                tie = item["exploration_tie"]
+                group = item["score"], tie["marginal_coverage"]["first_group"]
+                tie["group_representative"] = group not in seen
+                seen.add(group)
+        # Keep every alternative eligible for later refinement. Stable sort
+        # puts one representative per entry pattern first within each score.
+        scored.sort(
+            key=lambda item: (
+                -item["score"],
+                not item.get("exploration_tie", {}).get("group_representative", True),
+            )
+        )
 
 
 def select(tree, state, mode):
@@ -573,6 +633,11 @@ def select(tree, state, mode):
                 ),
                 "behavior_class_id": node["behavior_class_id"],
                 "score": score,
+                **(
+                    {"intervention_cost": node["intervention"]["cost"]}
+                    if node.get("intervention")
+                    else {}
+                ),
                 "delivery": node.get("delivery"),
                 "delivery_direction": node["delivery_direction"],
                 "timing_evidence": _timing_evidence(node),

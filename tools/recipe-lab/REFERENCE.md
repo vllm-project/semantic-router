@@ -603,7 +603,8 @@ round history, matched rules and final reason. An invalid-attempt ratio above
 rounds without a gain normally request confirmation of the second candidate
 on the same cases. After two different candidates fail the declared objectives
 on the full cohort, the allocator can first try an eligible edit reaching
-a new task or a completely disjoint set of deliveries. Inspect
+a new first intervention with previously untouched deliveries. Without
+verified order it requires a new task or a completely disjoint set of deliveries. Inspect
 `mode.untried_coverage` for the reason. This exception cannot override a
 missing-evidence request, a stop rule or a confirmed repeat. It uses the
 same slots and episode budget. A completed repeat with no gain stops that
@@ -652,10 +653,21 @@ A missing or partial pair does not establish net time saved. For equal PUCT
 scores during `EXPLORE`, compare unpaired edits on the complete, fixed
 development traffic of the same parent. Subtract the union of delivery
 changes from scored behaviors. Prefer more newly reached tasks, then more
-newly reached failed tasks, then more previously untouched requests.
-`exploration_tie.marginal_coverage` reports those counts and the overlap.
-An edit reaching five tasks can therefore outrank one that changes many
-calls on a single task. This ordering assigns no reward for extra traffic.
+newly reached failed tasks, then more tasks with a new first intervention.
+`exploration_tie.marginal_coverage` reports those counts, the first group
+and request overlap. Changing additional requests later in the same stream
+does not earn exploration credit.
+
+When every tied candidate has verified first interventions, try one
+representative per group before its alternatives. For equal coverage,
+compare gross added charges at fixed usage if all prices share a currency,
+then added strong calls, peak additions per task, changes on passing cases,
+added input tokens, switch delta and longest strong run. Skip a dimension
+for the entire tie if any candidate lacks it. See `intervention_cost`,
+`exploration_tie.cost_order` and `group_representative`. This is a
+deterministic ordering, with no conversion of risk to reward. A more
+expensive variant stays eligible. When first interventions cannot be
+compared, retain task coverage and prefer smaller changes at equal coverage.
 
 When coverage cannot be compared, the existing size tie break applies.
 It starts near the lower median distinct size and then prefers the size
