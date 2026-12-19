@@ -372,6 +372,26 @@ class ConfigMapRolloutTest(unittest.TestCase):
                 unchanged["Deployment"]["spec"]["template"], installed_template
             )
 
+            # Reapply the same data under a new chart-config revision.
+            metadata_only = {
+                doc["kind"]: doc
+                for doc in render(
+                    {**values, "configMap": {"applyValuesRevision": "same-data"}},
+                    *upgrade_args,
+                    templates=templates,
+                )
+            }
+            updated_config_map = metadata_only["ConfigMap"]
+            annotations = updated_config_map["metadata"]["annotations"]
+            self.assertEqual(
+                annotations["semantic-router.vllm.ai/chart-config-revision"],
+                "same-data",
+            )
+            self.assertEqual(updated_config_map["data"], config_map["data"])
+            self.assertEqual(
+                metadata_only["Deployment"]["spec"]["template"], installed_template
+            )
+
             # Update the chart-managed tools database while keeping the live router config.
             changed_tools = render(
                 {**values, "toolsDb": []}, *upgrade_args, templates=templates
