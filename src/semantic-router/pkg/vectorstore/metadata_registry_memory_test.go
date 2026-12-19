@@ -140,3 +140,49 @@ var _ = Describe("MemoryMetadataRegistry files", func() {
 		})
 	})
 })
+
+var _ = Describe("MemoryMetadataRegistry attachments", func() {
+	It("isolates nested fields on writes and listings", func() {
+		ctx := context.Background()
+		reg := NewMemoryMetadataRegistry()
+		file := &VectorStoreFile{
+			ID: "a", VectorStoreID: "store", FileID: "file", Status: "failed",
+			ChunkingStrategy: &ChunkingStrategy{Type: "static", Static: &StaticChunkConfig{MaxChunkSizeTokens: 800}},
+			LastError:        &FileError{Code: "interrupted"},
+		}
+		want := cloneVectorStoreFile(file)
+		Expect(reg.SaveVectorStoreFile(ctx, file)).To(Succeed())
+		mutate := func(f *VectorStoreFile) {
+			f.Status = "completed"
+			f.ChunkingStrategy.Static.MaxChunkSizeTokens = 1
+			f.LastError.Code = "modified"
+		}
+		mutate(file)
+		listed, err := reg.ListVectorStoreFiles(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed).To(ConsistOf(want))
+		mutate(listed[0])
+		Expect(reg.ListVectorStoreFiles(ctx)).To(ConsistOf(want))
+	})
+
+	It("enforces one attachment per store and file until deletion", func() {
+		ctx := context.Background()
+		reg := NewMemoryMetadataRegistry()
+		file := &VectorStoreFile{ID: "a", VectorStoreID: "one", FileID: "file", Status: "in_progress"}
+		Expect(reg.SaveVectorStoreFile(ctx, file)).To(Succeed())
+		file.Status = "completed"
+		Expect(reg.SaveVectorStoreFile(ctx, file)).To(Succeed())
+		Expect(reg.ListVectorStoreFiles(ctx)).To(ConsistOf(file))
+		other := cloneVectorStoreFile(file)
+		other.ID = "b"
+		Expect(reg.SaveVectorStoreFile(ctx, other)).To(MatchError(ErrFileAlreadyAttached))
+		other.VectorStoreID = "two"
+		Expect(reg.SaveVectorStoreFile(ctx, other)).To(Succeed())
+		Expect(reg.DeleteVectorStoreFile(ctx, "a")).To(Succeed())
+		Expect(reg.ListVectorStoreFiles(ctx)).To(ConsistOf(other))
+		file.ID = "c"
+		Expect(reg.SaveVectorStoreFile(ctx, file)).To(Succeed())
+		Expect(reg.DeleteVectorStoreFilesByStore(ctx, "one")).To(Succeed())
+		Expect(reg.ListVectorStoreFiles(ctx)).To(ConsistOf(other))
+	})
+})
