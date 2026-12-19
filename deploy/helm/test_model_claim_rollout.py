@@ -53,7 +53,9 @@ def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> 
 
 @contextmanager
 def claim_kubeconfig(
-    directory: Path, access_mode: str | list[str] | None = None
+    directory: Path,
+    access_mode: str | list[str] | None = None,
+    claim_name: str = EXTERNAL_CLAIM,
 ) -> Iterator[Path]:
     """Expose discovery, a migrated Router Deployment, and an optional claim."""
     apps_version = {"groupVersion": "apps/v1", "version": "v1"}
@@ -96,7 +98,7 @@ def claim_kubeconfig(
     }
     deployment_name = f"{RELEASE}-semantic-router"
     deployment_path = f"/apis/apps/v1/namespaces/default/deployments/{deployment_name}"
-    claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{EXTERNAL_CLAIM}"
+    claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{claim_name}"
 
     class KubernetesAPI(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -119,7 +121,7 @@ def claim_kubeconfig(
                 status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
-                    "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
+                    "metadata": {"name": claim_name, "namespace": "default"},
                     "spec": {
                         "accessModes": (
                             access_mode
@@ -136,7 +138,11 @@ def claim_kubeconfig(
                     "kind": "Status",
                     "status": "Failure",
                     "reason": "Forbidden" if forbidden else "NotFound",
-                    "message": FORBIDDEN if forbidden else "Not found",
+                    "message": (
+                        f'persistentvolumeclaims "{claim_name}" is forbidden'
+                        if forbidden
+                        else "Not found"
+                    ),
                     "code": status,
                 }
             self.send_response(status)
@@ -331,3 +337,93 @@ class ModelClaimRolloutTest(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, FORBIDDEN),
             ):
                 render_spec(values, "--dry-run=server", "--kubeconfig", str(config))
+
+
+MANAGED_CLAIM = f"{RELEASE}-semantic-router-models"
+CUSTOM_MODELS_MOUNT = {
+    "dashboard": {"enabled": False},
+    "extraVolumes": [
+        {
+            "name": "preloaded",
+            "persistentVolumeClaim": {"claimName": "preloaded-models"},
+        }
+    ],
+    "extraVolumeMounts": [{"name": "preloaded", "mountPath": "/app/models"}],
+}
+
+
+def rendered_claims(values: dict, *args: str) -> list[str]:
+    """Names of the model claims pvc.yaml renders; empty when it renders none."""
+    result = subprocess.run(
+        [
+            "helm",
+            "template",
+            RELEASE,
+            str(CHART),
+            "--namespace",
+            "default",
+            "--show-only",
+            "templates/pvc.yaml",
+            "-f",
+            "-",
+            *args,
+        ],
+        input=yaml.safe_dump(values),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode:
+        if "could not find template templates/pvc.yaml" in result.stderr:
+            return []
+        raise AssertionError(result.stderr)
+    return [
+        doc["metadata"]["name"]
+        for doc in yaml.safe_load_all(result.stdout)
+        if isinstance(doc, dict)
+    ]
+
+
+class ModelClaimCustomMountTest(unittest.TestCase):
+    def test_chart_creates_the_model_claim_by_default(self) -> None:
+        self.assertEqual(
+            rendered_claims({"dashboard": {"enabled": False}}), [MANAGED_CLAIM]
+        )
+
+    def test_custom_models_mount_skips_the_unused_model_claim(self) -> None:
+        for mount_path in ("/app/models", "/app/models/"):
+            values = {
+                **CUSTOM_MODELS_MOUNT,
+                "extraVolumeMounts": [{"name": "preloaded", "mountPath": mount_path}],
+            }
+            with self.subTest(mount_path=mount_path):
+                self.assertEqual(rendered_claims(values), [])
+                deployment = render_spec(values)["template"]["spec"]
+                claims = [
+                    volume["persistentVolumeClaim"]["claimName"]
+                    for volume in deployment["volumes"]
+                    if "persistentVolumeClaim" in volume
+                ]
+                self.assertNotIn(MANAGED_CLAIM, claims)
+
+    def test_upgrade_keeps_a_model_claim_an_earlier_release_created(self) -> None:
+        with TemporaryDirectory() as directory:
+            for existing, expected in ((True, [MANAGED_CLAIM]), (False, [])):
+                with (
+                    self.subTest(existing=existing),
+                    claim_kubeconfig(
+                        Path(directory),
+                        "ReadWriteOnce" if existing else None,
+                        claim_name=MANAGED_CLAIM if existing else EXTERNAL_CLAIM,
+                    ) as config,
+                ):
+                    args = (
+                        "--is-upgrade",
+                        "--dry-run=server",
+                        "--kubeconfig",
+                        str(config),
+                    )
+                    self.assertEqual(
+                        rendered_claims(CUSTOM_MODELS_MOUNT, *args), expected
+                    )
