@@ -260,13 +260,14 @@ export default function ConfigPageProjectionSheet({
   const [error, setError] = React.useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = React.useState(false)
   const targetKey = target
-    ? `${target.kind}:${target.mode}:${target.original?.name ?? ''}:${target.mode === 'create' ? JSON.stringify(target.draft) : ''}`
+    ? `${target.kind}:${target.mode}:${target.original?.name ?? ''}:${target.mode === 'create' ? JSON.stringify(target.draft) : JSON.stringify(target.original)}`
     : ''
   React.useEffect(() => {
     setDraft(target ? clone(target.draft) : null)
     setError(null)
     setSaving(false)
-    // Reset only when a different projection opens, not when the saved config refreshes.
+    // Reset when a different projection opens or the saved config changes under us
+    // (e.g. a 409 reload after another tab saved), so a stale draft is never retried.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetKey])
 

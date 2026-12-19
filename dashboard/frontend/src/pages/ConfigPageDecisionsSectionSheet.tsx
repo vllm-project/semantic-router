@@ -342,13 +342,14 @@ export default function ConfigPageDecisionSheet({
   const [error, setError] = React.useState<{ message: string; tab: DecisionTab } | null>(null)
   const [confirmDiscard, setConfirmDiscard] = React.useState(false)
   const targetKey = target
-    ? `${target.mode}:${target.original?.name ?? ''}:${target.mode === 'create' ? JSON.stringify(target.draft) : ''}`
+    ? `${target.mode}:${target.original?.name ?? ''}:${target.mode === 'create' ? JSON.stringify(target.draft) : JSON.stringify(target.original)}`
     : ''
   React.useEffect(() => {
     setDraft(target ? cloneDecision(target.draft) : null)
     setError(null)
     setSaving(false)
-    // Reset only when a different decision opens, not when the saved config refreshes.
+    // Reset when a different decision opens or the saved config changes under us
+    // (e.g. a 409 reload after another tab saved), so a stale draft is never retried.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetKey])
 

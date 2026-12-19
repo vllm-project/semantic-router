@@ -220,6 +220,28 @@ export default function ConfigPageDecisionsSection({
   const shownTarget = React.useRef<DecisionSheetTarget | null>(null)
   if (sheetTarget) shownTarget.current = sheetTarget
 
+  // A rename or delete saved elsewhere can make the recipe this page edits
+  // disappear; the manager then falls back to another scope. An editor or a
+  // delete confirmation opened against the old scope must not be retried
+  // there, or it would change a same-named decision in the fallback recipe.
+  const previousScopeId = React.useRef(selectedScopeId)
+  React.useEffect(() => {
+    const previous = previousScopeId.current
+    previousScopeId.current = selectedScopeId
+    if (!previous || previous === selectedScopeId) return
+    const hadOpenAction = Boolean(sheetTarget) || pendingDelete.length > 0
+    setPendingDelete([])
+    setDeleteError(null)
+    setDuplicateDraft(null)
+    update({ id: null, new: null, when: null, view: null }, { replace: true })
+    if (hadOpenAction) {
+      toast.warning('The recipe this page was editing changed', {
+        description:
+          'Another tab renamed or removed it, so the open decision editor or delete was cancelled. Reopen it from the refreshed recipe.',
+      })
+    }
+  }, [selectedScopeId, sheetTarget, pendingDelete.length, update])
+
   const openDecision = (decision: DecisionConfig, nextView?: DecisionSheetView) =>
     update({ id: decision.name, new: null, when: null, view: nextView ?? null })
   const closeSheet = () => {

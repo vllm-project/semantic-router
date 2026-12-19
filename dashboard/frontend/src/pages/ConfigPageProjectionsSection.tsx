@@ -413,6 +413,25 @@ export default function ConfigPageProjectionsSection({
     draft: ProjectionEntity
   } | null>(null)
 
+  // A rename or delete saved elsewhere can make the recipe this page edits
+  // disappear; the manager then falls back to another scope. A delete
+  // confirmation opened against the old scope must not be retried there, or it
+  // would delete a same-named projection in the fallback recipe.
+  const previousScopeId = React.useRef(selectedScopeId)
+  React.useEffect(() => {
+    const previous = previousScopeId.current
+    previousScopeId.current = selectedScopeId
+    if (!previous || previous === selectedScopeId) return
+    if (pendingDelete) {
+      toast.warning('The recipe this page was editing changed', {
+        description:
+          'Another tab renamed or removed it, so the pending delete was cancelled. Reopen it from the refreshed recipe.',
+      })
+    }
+    setPendingDelete(null)
+    setDeleteError(null)
+  }, [selectedScopeId, pendingDelete])
+
   const scopeLabel = routingScopeRecipeName(
     config,
     selectedScopeId,

@@ -30,7 +30,19 @@ func etagMatches(ifNoneMatch, etag string) bool {
 // never stores a config view; the page that holds one in memory revalidates
 // it instead of downloading it again.
 func writeConditionalPayload(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
-	etag := payloadETag(body)
+	writeConditionalPayloadWithETag(w, r, contentType, body, payloadETag(body))
+}
+
+// writeConditionalPayloadWithETag is writeConditionalPayload for a view whose
+// entity tag must describe a different representation than the response body,
+// such as the config view keyed by the persisted config bytes.
+func writeConditionalPayloadWithETag(
+	w http.ResponseWriter,
+	r *http.Request,
+	contentType string,
+	body []byte,
+	etag string,
+) {
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "private, no-store")
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
