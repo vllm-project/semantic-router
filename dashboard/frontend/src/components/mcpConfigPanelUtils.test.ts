@@ -9,6 +9,7 @@ import {
   filterUnifiedTools,
   getMCPVisibleRange,
   hiddenArgumentsBlockCommandChange,
+  mcpTimeoutError,
   paginateMCPItems,
   type ServerFormValues,
 } from './mcpConfigPanelUtils'
@@ -62,6 +63,17 @@ function makeServer(index: number): MCPServerState {
 }
 
 describe('MCP configuration support', () => {
+  it('requires a positive whole-number timeout without rewriting invalid input', () => {
+    expect(mcpTimeoutError('100')).toBeUndefined()
+    for (const timeout of ['', '0', '-1', '1.5', 'abc']) {
+      expect(mcpTimeoutError(timeout)).toBeTruthy()
+      expect(() => buildServerConfig({ ...baseFormValues, timeout })).toThrow(
+        /positive whole number|Timeout is required/,
+      )
+    }
+    expect(buildServerConfig({ ...baseFormValues, timeout: '12345' }).options?.timeout).toBe(12345)
+  })
+
   it('builds stdio arguments and HTTP headers from structured values', () => {
     const stdio = buildServerConfig({
       ...baseFormValues,
