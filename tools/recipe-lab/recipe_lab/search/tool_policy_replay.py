@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import native_action, tool_policy
+from recipe_lab.actions import native_action, tool_policy, tool_search
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
 from recipe_lab.evidence.signal_evidence import load_packet, request_key, tool_window
 from recipe_lab.search import parameter_space
@@ -32,7 +32,7 @@ def _ingress(doc):
     return router
 
 
-def inventory(doc, public, strong, fast, base):
+def inventory(doc, public, strong, fast, base, *, search=None):
     """Rebuild executable edits from the parent, never from a replay receipt."""
     check(
         set(doc)
@@ -49,7 +49,9 @@ def inventory(doc, public, strong, fast, base):
     )
     _ingress(doc)
     result = {}
-    for proposal in tool_policy.proposals(doc, public, strong, fast, base):
+    for proposal in tool_policy.proposals(
+        doc, public, strong, fast, base, search=search
+    ):
         child, edit = native_action.apply(
             doc,
             json.dumps(proposal["space"]).encode(),
@@ -234,7 +236,9 @@ def fingerprint(value):
     return digest(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
 
 
-def replay(config, signal_evidence, prefixes, replay_bin, public, strong, fast):
+def replay(
+    config, signal_evidence, prefixes, replay_bin, public, strong, fast, *, search=None
+):
     data = Path(config).read_bytes()
     base = digest(data)
     doc = yaml.safe_load(data)
@@ -247,7 +251,8 @@ def replay(config, signal_evidence, prefixes, replay_bin, public, strong, fast):
         and not (packet.get("coverage") or {}).get("excluded"),
         "expected unfiltered development signal evidence",
     )
-    candidates = inventory(doc, public, strong, fast, base)
+    options = tool_search.normalize(search)
+    candidates = inventory(doc, public, strong, fast, base, search=options)
     configs = {base: recipe, **{k: c["recipe"] for k, c in candidates.items()}}
     window = any(d.get("tool_turn_hold") for d in recipe["decisions"])
     helper = Path(replay_bin).resolve(strict=True)
@@ -300,6 +305,7 @@ def replay(config, signal_evidence, prefixes, replay_bin, public, strong, fast):
         "requests_sha256": fingerprint(rows),
         "prefixes_sha256": manifest,
         "helper_sha256": digest(helper.read_bytes()),
+        **({"tool_search": options} if options else {}),
         "routes": routes,
     }
     packet["tool_policy_replay"] = {**proof, "sha256": fingerprint(proof)}

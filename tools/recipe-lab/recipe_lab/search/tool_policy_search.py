@@ -9,8 +9,8 @@ from recipe_lab.core.loop_evidence import (
     check,
     digest,
     require_isolated,
-    sha as checked_sha,
 )
+from recipe_lab.core.loop_evidence import sha as checked_sha
 from recipe_lab.evidence.signal_evidence import load_packet, request_key
 from recipe_lab.search import (
     control_map,
@@ -78,8 +78,12 @@ def _verified(doc, raw, rows, base, public, strong, fast, scope):
             {request_key(row) for row in rows} == set(scope),
             "tool-policy replay must cover exactly the measured development scope",
         )
-    candidates = tool_policy_replay.inventory(doc, public, strong, fast, base)
     packet = json.loads(raw)
+    proof = packet.get("tool_policy_replay")
+    check(isinstance(proof, dict), "native tool-policy replay required")
+    candidates = tool_policy_replay.inventory(
+        doc, public, strong, fast, base, search=proof.get("tool_search")
+    )
     routes = _verify(packet, candidates, rows, base, public, strong, fast)
     return candidates, routes, packet["tool_policy_replay"]
 

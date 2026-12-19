@@ -1084,7 +1084,7 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             candidates.append((state, changed, edit, candidate))
     elif space.get("action") in (tool_policy.LIMIT, tool_policy.POLICY):
         for proposal in tool_policy.proposals(
-            doc, public_model, strong, fast, base_sha
+            doc, public_model, strong, fast, base_sha, search=space.get("tool_search")
         ):
             if proposal["space"] != space:
                 continue

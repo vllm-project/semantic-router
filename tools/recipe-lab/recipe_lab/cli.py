@@ -2757,6 +2757,7 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
 
 def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
     """Replay the parent and each discovered policy before allocating trials."""
+    from recipe_lab.actions.window_action import space_mapping  # noqa: PLC0415
     from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
     from recipe_lab.search import search_tree, tool_policy_replay  # noqa: PLC0415
 
@@ -2768,6 +2769,7 @@ def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
                 args.signal_evidence,
                 args.prefixes,
                 args.replay_bin,
+                *([args.tool_search] if args.tool_search else []),
                 args.output,
                 args.report,
             )
@@ -2782,6 +2784,11 @@ def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
             args.public_model,
             args.strong,
             args.fast,
+            search=(
+                space_mapping(Path(args.tool_search).read_bytes())
+                if args.tool_search
+                else None
+            ),
         )
         signal_evidence.write(packet, args.output)
         report = search_tree.tool_preview(
@@ -4645,6 +4652,7 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--public-model", required=True)
     replay.add_argument("--strong", required=True)
     replay.add_argument("--fast", required=True)
+    replay.add_argument("--tool-search", help="optional bounded tool search YAML")
     replay.add_argument(
         "--prefixes", required=True, help="ordered local development requests JSONL"
     )

@@ -1,8 +1,10 @@
 """Parent-bound edits to simple, positive tool takeover rules."""
 
 from copy import deepcopy
+from itertools import islice
 from urllib.parse import quote
 
+from recipe_lab.actions import tool_search
 from recipe_lab.core.loop_evidence import check, require_isolated
 
 LIMIT = "tool_limit"
@@ -10,18 +12,8 @@ POLICY = "tool_policy"
 CLASS_FIELDS = ("action", "decision", "field", "signal", "after")
 EXITS = ("failure_clear", "repair", "progress")
 MAX_STEPS = 32
-REPEATS = ("repeated_tool_result", "resumed_tool_repeat", "repeated_assistant_reply")
-TRIGGERS = (
-    *REPEATS,
-    "tool_timeout",
-    "tool_repair_failure",
-    "tool_failure_recurred",
-    "failed_tool_result",
-    "failed_test_result",
-    "tool_failure_event",
-    "recent_tool_error",
-    "unresolved_test_failure",
-)
+REPEATS = tool_search.REPEATS
+TRIGGERS = tool_search.TRIGGERS
 
 
 def is_tool_edit(space):
@@ -214,7 +206,7 @@ def _neighbors(value, upper=None):
     ]
 
 
-def proposals(doc, public, strong, fast, base_sha):
+def proposals(doc, public, strong, fast, base_sha, *, search=None):
     """Discover distinct fields. Also cross positive step edits with each exit."""
     recipe = require_isolated(doc, public)
     for model in (strong, fast):
@@ -230,30 +222,37 @@ def proposals(doc, public, strong, fast, base_sha):
     }
     signals = {s["name"]: s for s in recipe["signals"]["conversation"]}
     uses = [leaf["name"] for d in editable for leaf in _leaves(d)]
-    for decision in editable:
-        if _model(decision) != strong:
-            continue
+    lanes = [d for d in editable if _model(d) == strong]
+    options = tool_search.normalize(search)
+
+    def single(target, field, before, value, signal=""):
+        return {
+            "space": {
+                "schema": "recipe-lab-tool-space-v1",
+                **bound,
+                "action": LIMIT if field in ("steps", "gte") else POLICY,
+                "strong": strong,
+                "fast": fast,
+                "decision": target,
+                "field": field,
+                "signal": signal,
+                "before": before,
+            },
+            "value": value,
+        }
+
+    if options:
+        extra = tool_search.additions(recipe, lanes, options)
+        for name, field, key, before, after in islice(extra, options["max_extra"]):
+            proposal = single(name, field, before, after, key)
+            proposal["space"]["tool_search"] = options
+            yield proposal
+
+    for decision in lanes:
         name = decision["name"]
-
-        def single(field, before, value, signal="", *, target=name):
-            return {
-                "space": {
-                    "schema": "recipe-lab-tool-space-v1",
-                    **bound,
-                    "action": LIMIT if field in ("steps", "gte") else POLICY,
-                    "strong": strong,
-                    "fast": fast,
-                    "decision": target,
-                    "field": field,
-                    "signal": signal,
-                    "before": before,
-                },
-                "value": value,
-            }
-
         for leaf in _leaves(decision):
             key = leaf["name"]
-            yield single("trigger", "on", "off", key)
+            yield single(name, "trigger", "on", "off", key)
             signal = signals[key]
             pred = signal.get("predicate") or {}
             current = pred.get("gte")
@@ -266,20 +265,21 @@ def proposals(doc, public, strong, fast, base_sha):
                 and current >= 1
             ):
                 for value in _neighbors(current):
-                    yield single("gte", current, value, key)
+                    yield single(name, "gte", current, value, key)
         for key in sorted(set(signals) - set(uses)):
-            yield single("trigger", "off", "on", key)
+            yield single(name, "trigger", "off", "on", key)
         steps, mode = _hold(decision)
         edits = [
-            single("steps", steps, value) for value in _neighbors(steps, MAX_STEPS)
+            single(name, "steps", steps, value)
+            for value in _neighbors(steps, MAX_STEPS)
         ]
         yield from edits
         if steps:
-            yield single("steps", steps, 0)
+            yield single(name, "steps", steps, 0)
         for value in EXITS:
             if mode == value:
                 continue
-            change = single("exit", mode, value)
+            change = single(name, "exit", mode, value)
             if steps:
                 yield change
             for step in edits:
@@ -304,7 +304,12 @@ def apply(doc, space, value, *, public_model, config_sha256):
         and any(
             item["space"] == space and item["value"] == value
             for item in proposals(
-                doc, public_model, space.get("strong"), space.get("fast"), config_sha256
+                doc,
+                public_model,
+                space.get("strong"),
+                space.get("fast"),
+                config_sha256,
+                search=space.get("tool_search"),
             )
         ),
         "invalid or stale parent-bound tool edit",
@@ -317,9 +322,11 @@ def apply(doc, space, value, *, public_model, config_sha256):
     if field == "gte":
         signal = next(s for s in recipe["signals"]["conversation"] if s["name"] == key)
         signal["predicate"]["gte"] = value
-    elif field == "trigger":
+    elif field in ("trigger", "activate"):
         leaves = _leaves(decision)
         if value == "on":
+            if field == "activate":
+                key = tool_search.declare(recipe, key)
             decision["rules"] = {
                 "operator": "OR",
                 "conditions": [*leaves, {"type": "conversation", "name": key}],

@@ -756,6 +756,23 @@ Tool edits leave these branches intact. Other plugins, model-backed signals,
 dynamic selectors and compound guards remain unsupported. Replay compares
 dispatches, so it cannot measure the quality of a generated summary.
 
+To try a source that the measured parent did not declare, pass
+`--tool-search search.yaml` to `replay-tool-policies`. This optional file
+belongs to Recipe Lab. Leave the deployed parent and its hash intact.
+
+```yaml
+standby: [tool_failure_event, recent_tool_error]
+max_extra: 12
+```
+
+Sources are ordered, distinct members of `TRIGGERS` in
+`recipe_lab/actions/tool_search.py`. The lab appends an `exists` signal only
+to a candidate that uses it. Existing sources keep their predicates and
+existing unused signals remain eligible for the regular trigger editor.
+The cap applies to extra candidates before replay (default 16, maximum 32).
+The verified packet carries these options through planning and signatures.
+Omitting the file keeps the original inventory.
+
 Use the same `global.router.routing_input` class sources and
 `allow_request_extension_fields` as the measured deployment. Keep metadata
 and opaque extensions in the original request. Unlisted extensions still

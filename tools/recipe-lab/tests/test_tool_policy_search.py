@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import yaml
 from recipe_lab import loop
-from recipe_lab.actions import native_action, tool_policy
+from recipe_lab.actions import native_action, tool_policy, tool_search
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.search import (
     allocator,
@@ -345,11 +345,57 @@ class PolicyTest(unittest.TestCase):
         )
         self.assertEqual(states[1]["held_steps"], {"0": 1})
 
-    def fixture(self):
+    def test_standby_only_materializes_the_selected_source(self):
+        search = {
+            "standby": ["tool_failure_event", "recent_tool_error"],
+            "max_extra": 1,
+        }
+        expanded = replay.inventory(
+            self.doc, "chat", "large", "small", self.base, search=search
+        )
+        self.assertTrue(self.candidates.keys() <= expanded.keys())
+        (extra,) = expanded.keys() - self.candidates.keys()
+        child, edit = self.apply(expanded[extra]["proposal"])
+        self.assertEqual(edit["field"], "activate")
+        self.assertEqual(native_action.config_hash(child), extra)
+        signals = child["recipes"][0]["signals"]["conversation"]
+        self.assertEqual(len(signals), 3)
+        self.assertEqual(signals[-1]["feature"]["source"]["type"], "tool_failure_event")
+        self.assertEqual(self.doc, document())
+        # A promoted parent can reuse the same catalog without duplicating the signal.
+        items = replay.inventory(child, "chat", "large", "small", extra, search=search)
+        self.assertFalse(
+            any(
+                c["proposal"]["space"].get("field") == "activate"
+                and c["proposal"]["space"]["signal"] == "tool_failure_event"
+                for c in items.values()
+            )
+        )
+        for bad in (
+            {"standby": ["unknown"]},
+            {"standby": ["tool_timeout"] * 2},
+            {**search, "max_extra": True},
+            {**search, "max_extra": tool_search.MAX_EXTRA + 1},
+            {**search, "task": "t"},
+        ):
+            with self.assertRaises(ValueError):
+                replay.inventory(
+                    self.doc, "chat", "large", "small", self.base, search=bad
+                )
+        proposal = deepcopy(expanded[extra]["proposal"])
+        proposal["space"]["signal"] = "recent_tool_error"
+        with self.assertRaisesRegex(ValueError, "invalid or stale"):
+            self.apply(proposal)
+
+    def fixture(self, search=None):
         # The singles are inert except for two aliases with identical delivery.
         # Both joint candidates have the same count but different destinations.
         p = packet()
         rows = p["requests"]
+        if search:
+            self.candidates = replay.inventory(
+                self.doc, "chat", "large", "small", self.base, search=search
+            )
 
         def state(i=None):
             mask = "".join("1" if j == i else "0" for j in range(len(rows)))
@@ -375,6 +421,7 @@ class PolicyTest(unittest.TestCase):
             "prefixes_sha256": "f" * 64,
             "helper_sha256": "e" * 64,
             "requests_sha256": replay.fingerprint(rows),
+            **({"tool_search": tool_search.normalize(search)} if search else {}),
         }
         p.update(
             router_config_sha256=self.base,
@@ -500,7 +547,7 @@ class PolicyTest(unittest.TestCase):
         from recipe_lab.evidence.signature import _declared_value
         from recipe_lab.planning.planning_space import native_edits
 
-        packet = self.fixture()
+        packet = self.fixture({"standby": ["tool_failure_event"]})
         scope = {r["request_id"]: str(i % 2) for i, r in enumerate(packet["requests"])}
 
         def changed(proposal, scope):
