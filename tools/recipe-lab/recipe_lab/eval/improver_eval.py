@@ -503,7 +503,15 @@ def development_episodes(ledger):
 
 
 def verify_holdout_sources(
-    folder, row, fingerprint, valid, dev_episodes, roles, direct_policy=None
+    folder,
+    row,
+    fingerprint,
+    valid,
+    dev_episodes,
+    roles,
+    direct_policy=None,
+    *,
+    timed=False
 ):
     expected = assignment_id(
         fingerprint, row["arm"], row["instruction_sha256"], row["repeat"]
@@ -583,8 +591,18 @@ def verify_holdout_sources(
         if direct_policy
         else None
     )
+    budget = {}
+    if valid and timed and "controls" in native:
+        controls = native["controls"]
+        check(
+            isinstance(controls, dict)
+            and digest(canonical(controls).encode()) == row["controls_sha256"],
+            "holdout controls differ from the bound execution controls",
+        )
+        budget = objectives.time_budget(controls)
     return {
         "task": row["task"],
+        **budget,
         "repeat": row["repeat"],
         "policy_sha256": row["policy_sha256"],
         "episode_sha256": row["episode_sha256"],
@@ -648,6 +666,11 @@ def score(ledger, study, fingerprint, manifest_path):
     tasks, used, controls = {}, set(), {}
     usage = {arm: [] for arm in policies}
     fixed_baselines = study.get("baselines", {})
+    timed = any(
+        rule["metric"] == objectives.PENALIZED_TIME
+        for baseline in fixed_baselines.values()
+        for rule in objectives.rules(baseline["objective"])
+    )
     strong = (
         study["strong_model"]
         if fixed_baselines
@@ -677,6 +700,7 @@ def score(ledger, study, fingerprint, manifest_path):
                     dev_episodes,
                     roles,
                     fixed_baselines.get(arm, {}).get("effective_settings"),
+                    timed=timed,
                 )
             )
             used.add(row["episode_sha256"])

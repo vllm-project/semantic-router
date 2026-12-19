@@ -313,6 +313,7 @@ def measurement_attempts(row, tasks=None):
             "task": task,
             "repeat": 1,
             "controls_sha256": digest(canonical(case["controls"]).encode()),
+            **objectives.time_budget(case["controls"]),
             "strict": case["correct"],
             "seconds": case["seconds"],
             "usage": case.get("usage"),
@@ -515,7 +516,11 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
     for item in history:
         case = parent["cases"][item["task"]]
         by_role[item["role"]].append(
-            {**item, "controls_sha256": digest(canonical(case["controls"]).encode())}
+            {
+                **item,
+                "controls_sha256": digest(canonical(case["controls"]).encode()),
+                **objectives.time_budget(case["controls"]),
+            }
         )
     complete = True
     if enrollment.get("cohort_evaluation"):

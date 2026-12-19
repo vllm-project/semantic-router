@@ -259,7 +259,7 @@ class ImproverEvalTest(unittest.TestCase):
         return self.write_holdout_matrix(self.trial.root, freeze)
 
     @staticmethod
-    def write_holdout_matrix(root, freeze):
+    def write_holdout_matrix(root, freeze, *, controls=None):
         policies = {
             m: metadata["policy_sha256"] for m, metadata in freeze["methods"].items()
         }
@@ -274,7 +274,9 @@ class ImproverEvalTest(unittest.TestCase):
                 "arm": arm,
                 "instruction_sha256": "9" * 64,
                 "policy_sha256": policy,
-                "controls_sha256": "c" * 64,
+                "controls_sha256": (
+                    digest(canonical(controls).encode()) if controls else "c" * 64
+                ),
                 "seconds": 20 + i,
                 "strict": arm != "random",
                 "episode_sha256": digest(arm.encode() + b"-holdout"),
@@ -342,6 +344,7 @@ class ImproverEvalTest(unittest.TestCase):
                 {
                     "assignment_id": assigned[row["arm"]],
                     "usage_receipts": refs,
+                    **({"controls": controls} if controls else {}),
                     "episode_sha256": row["episode_sha256"],
                     "instruction_sha256": row["instruction_sha256"],
                     "policy_sha256": row["policy_sha256"],
@@ -392,6 +395,26 @@ class ImproverEvalTest(unittest.TestCase):
             },
         )
         return manifest
+
+    def test_holdout_time_budget_is_bound_to_controls(self):
+        frozen = self.cli(*self.args)
+        root = self.trial.root
+        self.write_holdout_matrix(root, frozen, controls={"timeout_seconds": 90})
+        row = fixtures.get(root / "scores.json")[0]
+
+        def read():
+            return improver_eval.verify_holdout_sources(
+                root, row, frozen["freeze_sha256"], True, set(), {}, timed=True
+            )
+
+        self.assertEqual(read()["timeout_seconds"], 90)
+        path = root / "native-0.json"
+        fixtures.put(path, dict(fixtures.get(path), controls={"timeout_seconds": 80}))
+        result = root / "end-0.json"
+        fixtures.put(result, dict(fixtures.get(result), native_run=pin(path)))
+        row["outcome"] = pin(result)
+        with self.assertRaisesRegex(ValueError, "holdout controls"):
+            read()
 
     def test_seal_then_grade_and_replay_once(self):
         freeze = self.cli(*self.args)

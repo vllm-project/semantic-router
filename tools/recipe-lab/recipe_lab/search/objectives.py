@@ -7,9 +7,11 @@ from recipe_lab.evidence import execution_usage
 
 QUALITY = "resolved"
 JOINT_TIME = "joint_success_seconds"
+PENALIZED_TIME = "penalized_seconds"
 METRICS = {
     QUALITY,
     JOINT_TIME,
+    PENALIZED_TIME,
     "lost_passes",
     "seconds",
     "requests",
@@ -61,9 +63,17 @@ def objective(name, definitions):
             metric = rule["metric"]
             check(
                 metric not in seen
-                and set(rule) <= {"metric", margin, "currency", "scale"},
+                and set(rule)
+                <= {"metric", margin, "currency", "scale", "failure_seconds"},
                 "duplicate metric or unknown objective option",
             )
+            if "failure_seconds" in rule:
+                check(
+                    metric == PENALIZED_TIME
+                    and is_number(rule["failure_seconds"])
+                    and rule["failure_seconds"] > 0,
+                    "failure_seconds requires penalized_seconds and a positive duration",
+                )
             check(
                 rule.get("scale", "absolute") in ("absolute", "relative"),
                 "metric scale must be absolute or relative",
@@ -96,7 +106,53 @@ def objective(name, definitions):
     return result
 
 
-def _values(reference, candidate, left, right, metric, strong, currency):
+def rules(goal):
+    for group in ("guards", "improve_all", "improve_any"):
+        yield from goal.get(group, ())
+
+
+def time_budget(controls):
+    """Extract only the frozen agent deadline, never the verifier timeout."""
+    case = controls.get("case", {})
+    for source, key in (
+        (case, "author_agent_timeout_s"),
+        (case, "timeout_seconds"),
+        (controls, "timeout_seconds"),
+    ):
+        if isinstance(source, dict) and key in source:
+            return {"timeout_seconds": source[key]}
+    return {}
+
+
+def _penalized(reference, candidate, left, right, fallback):
+    # Each valid pair uses the same ex ante budget. A retryable infrastructure
+    # error consumes real time in addition to, not instead of, the final grade.
+    budgets = {}
+    for key, row in left.items():
+        a = row.get("timeout_seconds", fallback)
+        b = right[key].get("timeout_seconds", fallback)
+        if not (is_number(a) and is_number(b) and a == b and a > 0):
+            return None, None
+        budgets[key] = a
+    return tuple(
+        math.fsum(
+            (
+                budgets[a["task"], a["repeat"]]
+                if a.get("strict") is False
+                else a["seconds"]
+            )
+            for a in attempts
+        )
+        for attempts in (reference, candidate)
+    )
+
+
+def _values(reference, candidate, left, right, rule, strong):
+    metric = rule["metric"]
+    if metric == PENALIZED_TIME:
+        return _penalized(
+            reference, candidate, left, right, rule.get("failure_seconds")
+        )
     if metric == "lost_passes":
         return 0, sum(
             row["strict"] and not right[k]["strict"] for k, row in left.items()
@@ -120,7 +176,7 @@ def _values(reference, candidate, left, right, metric, strong, currency):
             if stats["requests"] is None or "(unknown)" in stats["by_model"]:
                 return None
             return stats["by_model"].get(strong, {}).get("observed_requests", 0)
-        if metric == "amount" and stats["currency"] != currency:
+        if metric == "amount" and stats["currency"] != rule["currency"]:
             return None
         return stats[metric]
 
@@ -168,9 +224,7 @@ def assess(goal, reference, candidate, strong, *, same_policy=False):
         outcomes = []
         for rule in goal[kind]:
             metric = rule["metric"]
-            a, b = _values(
-                reference, candidate, left, right, metric, strong, rule.get("currency")
-            )
+            a, b = _values(reference, candidate, left, right, rule, strong)
             gain = passed = None
             if a is not None and b is not None:
                 gain = b - a if metric == QUALITY else a - b

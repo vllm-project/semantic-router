@@ -1433,6 +1433,17 @@ batch separately from the sum of task durations used by the objective.
 
 ### Batch objectives
 
+`penalized_seconds` charges the elapsed time of each successful task and
+the full frozen agent budget of each failed task, including an early stop.
+Invalid attempts add their actual elapsed time once. Real `seconds` and usage
+still include every attempt. The budget comes from `controls.case.author_agent_timeout_s`,
+`controls.case.timeout_seconds` or `controls.timeout_seconds`, in that order.
+For packets without a deadline, declare a positive `failure_seconds` fallback
+on the metric rule before enrollment. Every valid task-repeat pair needs
+matching positive budgets. Missing or conflicting evidence cannot establish
+an improvement. A holdout native run can provide the same `controls` object
+bound by its `controls_sha256` (SHA-256 of canonical JSON).
+
 For a batch objective, declare a guard on `resolved` and require an
 improvement in `seconds` for each baseline. A gain on one task can then
 offset a loss on another. To protect specific development tasks, set

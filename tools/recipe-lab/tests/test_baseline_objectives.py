@@ -19,6 +19,52 @@ def episode(seconds=100, passed=True, repeat=1, task="task", usage=None):
     }
 
 
+def test_penalized_time_charges_frozen_deadlines_and_real_invalid_attempts():
+    goal = objectives.objective(
+        "delivery",
+        {"delivery": {"guards": [], "improve_all": [{"metric": "penalized_seconds"}]}},
+    )
+    a = objectives.time_budget(
+        {"case": {"author_agent_timeout_s": 80}, "timeout_seconds": 200}
+    )
+    b = objectives.time_budget({"timeout_seconds": 120})
+    base = [{**episode(30), **a}, {**episode(119, False, task="other"), **b}]
+    child = [base[0], {**base[1], "seconds": 1}]
+    result = objectives.assess(goal, base, child, "strong")
+    assert result["status"] == "not_met"
+    assert result["improve_all"][0]["candidate"] == 150
+    child[0] = {**child[0], "strict": False}
+    child[1] = {**child[1], "strict": True}
+    child.append(episode(7, None))
+    result = objectives.assess(goal, base, child, "strong")
+    assert result["improve_all"][0]["candidate"] == 88
+    assert result["status"] == "met"
+    for bad in (None, True, 0, 100, float("inf")):
+        child[0]["timeout_seconds"] = bad
+        assert (
+            objectives.assess(goal, base, child, "strong")["status"]
+            == "insufficient_evidence"
+        )
+
+
+def test_penalty_without_controls_requires_a_predeclared_fallback():
+    rule = {"metric": "penalized_seconds"}
+    definitions = {"time": {"guards": [], "improve_all": [rule]}}
+    base, child = [episode(2, False)], [episode(20)]
+    goal = objectives.objective("time", definitions)
+    assert (
+        objectives.assess(goal, base, child, "strong")["status"]
+        == "insufficient_evidence"
+    )
+    rule["failure_seconds"] = 50
+    goal = objectives.objective("time", definitions)
+    assert objectives.assess(goal, base, child, "strong")["status"] == "met"
+    for row in base + child:
+        row.update(objectives.time_budget({"case": {"timeout_seconds": 30}}))
+    score = objectives.assess(goal, base, child, "strong")
+    assert score["improve_all"][0]["reference"] == 30
+
+
 def test_guards_and_relative_improvement_use_the_frozen_units():
     goals = {
         "delivery": {
@@ -262,6 +308,10 @@ def test_direct_policy_validates_route_and_per_request_reasoning():
         ("amount", {}),
         ("resolved", {"tolerance": True}),
         ("seconds", {"scale": "arbitrary"}),
+        ("seconds", {"failure_seconds": 2}),
+        ("penalized_seconds", {"failure_seconds": True}),
+        ("penalized_seconds", {"failure_seconds": 0}),
+        ("penalized_seconds", {"failure_seconds": float("nan")}),
     ],
 )
 def test_unknown_or_ambiguous_objectives_rejected(metric, rule):
