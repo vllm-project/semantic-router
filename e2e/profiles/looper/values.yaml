@@ -82,6 +82,18 @@ config:
           - name: looper-provider-mocker
             endpoint: looper-provider-mocker.default.svc.cluster.local:8000
             weight: 1
+      - name: workflows-worker
+        provider_model_id: workflows-worker
+        backend_refs:
+          - name: looper-provider-mocker
+            endpoint: looper-provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+      - name: workflows-final
+        provider_model_id: workflows-final
+        backend_refs:
+          - name: looper-provider-mocker
+            endpoint: looper-provider-mocker.default.svc.cluster.local:8000
+            weight: 1
   recipes:
     - name: default
       signals:
@@ -160,7 +172,44 @@ config:
             keywords:
               - __LOOPER_OUTPUT_CONTRACT_PROBE__
             case_sensitive: true
+          - name: looper_workflows_stream_probe_keywords
+            operator: OR
+            keywords:
+              - __LOOPER_WORKFLOWS_STREAM_PROBE__
+            case_sensitive: true
       decisions:
+        - name: looper_workflows_stream_decision
+          description: Run the Workflows worker step buffered and stream the final synthesis through Envoy
+          priority: 127
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: looper_workflows_stream_probe_keywords
+          modelRefs:
+            - model: workflows-worker
+              use_reasoning: false
+            - model: workflows-final
+              use_reasoning: false
+          algorithm:
+            type: workflows
+            workflows:
+              mode: static
+              roles:
+                - name: worker
+                  models:
+                    - workflows-worker
+                  prompt: Solve the task.
+              final:
+                model: workflows-final
+                prompt: Merge the worker answer into the final answer.
+          plugins:
+            - type: router_replay
+              configuration:
+                enabled: true
+                prompt_capture: raw
+                capture_response_body: true
+                max_body_bytes: 65536
         - name: looper_fusion_output_contract_decision
           description: Buffer Fusion synthesis when output_contract_spec requires post-processing
           priority: 126

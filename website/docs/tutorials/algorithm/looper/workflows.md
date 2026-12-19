@@ -287,3 +287,31 @@ that cannot fit is rejected.
 
 Provider fields do not acquire router provenance by using the same name. The
 router validates provider content separately from its internal trace data.
+
+## Native streaming of the final answer
+
+With `global.integrations.looper.streaming.enabled: true`, a streamed OpenAI
+Chat Completions request runs the planner and worker steps inside the router,
+then hands the final synthesis call to Envoy, which streams it to the client
+as the final model produces it. Planner and worker steps are never streamed.
+
+The final model is the one buffered execution would call: `final.model`, the
+planner, the static role, or for a dynamic workflow, the final producer the
+plan names.
+
+The final answer stays buffered, as before, when:
+
+- the request carries `tools` or `functions`, or continues a paused Router Flow
+  tool call, because pause and resume state is written by the router;
+- `on_error: skip` is set, because the worker-answer fallback cannot replace a
+  final answer whose response headers were already sent;
+- `algorithm.budget` is set, because only the buffered run enforces it on every
+  model call;
+- `output_contract_spec` rewrites or validates the final answer;
+- the request uses OpenAI Responses or Anthropic Messages.
+
+A streamed answer does not carry the `flow` extension in its SSE frames. Router
+Replay restores it in the recorded response, together with the planner, worker
+and final usage. When a planner or worker call omits its usage, Replay records
+no token totals for the request. The final call is bounded by the Envoy route
+timeout, not by `round_timeout_seconds` or the Looper `timeout_seconds`.

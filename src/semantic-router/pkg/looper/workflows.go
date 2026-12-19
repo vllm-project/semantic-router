@@ -525,9 +525,7 @@ func (l *WorkflowsLooper) synthesizeWorkflowFinal(
 	if err != nil {
 		return nil, nil, err
 	}
-	outputContract := requestOutputContract(req.OriginalRequest, req.OutputContract)
-	prompt := buildWorkflowFinalPrompt(plan, original, outputContract, stepResults)
-	finalReq := appendFusionStageMessage(req.OriginalRequest, prompt)
+	finalReq := workflowFinalRequest(req, plan, original, stepResults)
 	finalCtx, cancel := workflowRoundContext(ctx, cfg)
 	defer cancel()
 	resp, err := l.callWorkflowModel(finalCtx, finalReq, cfg, modelName, llmprotocol.TrustedStageFinal, true, workflowFinalIteration(stepResults), req)
@@ -562,6 +560,14 @@ func (l *WorkflowsLooper) synthesizeWorkflowFinal(
 		}, nil
 	}
 	return resp, nil, nil
+}
+
+// workflowFinalRequest is the final synthesis request, before the per-call
+// sampling settings, whether Looper calls the final model or Envoy streams it.
+func workflowFinalRequest(req *Request, plan *workflowPlan, original string, stepResults []workflowStepResult) *openai.ChatCompletionNewParams {
+	outputContract := requestOutputContract(req.OriginalRequest, req.OutputContract)
+	prompt := buildWorkflowFinalPrompt(plan, original, outputContract, stepResults)
+	return appendFusionStageMessage(req.OriginalRequest, prompt)
 }
 
 func resolveWorkflowFinalModel(cfg workflowsExecutionConfig, plan *workflowPlan, stepResults []workflowStepResult) (string, error) {
