@@ -619,6 +619,7 @@ providers:
 - Chat 或 Responses 客户端可以在下一个请求的历史中把这样被截断的调用发回，agent 会保留它。参数在其 JSON 对象闭合之前就停止的函数调用，如果是其助手轮次的最后一个调用，则会被接受：即助手消息 `tool_calls` 中的最后一个，或者位于工具结果、用户消息或输入结尾之前的最后一个 `function_call` 条目。每种后端都会收到模型在截断前完成的成员，与上文的 Messages 客户端相同，`x-vsr-warnings` 为 `tool_call.arguments` 报告一条 `approximated` 诊断。其轮次中之后还有其他调用或文本的被截断调用，以及不以 JSON 对象开头或在截断前就破坏了 JSON 的参数，仍会以 `invalid_tool_call` 失败。Messages 客户端的历史以对象形式携带 `tool_use.input`，因此其中永远不会有被截断的调用。
 - Chat 流块可以携带多个 `index` 相同的 `tool_calls` 条目，vLLM 的工具解析器刷新调用的剩余部分时，其最后一个块就是这样。它们按顺序延续同一个调用，与 OpenAI 的 SDK 拼接它们的方式相同。索引相同但指向不同调用的条目会以 `duplicate_stream_tool_index` 失败。
 - 当请求设置了 `stream_options.include_usage` 时，Chat Completions 流在其最终用量块之前的每个块上都带有 `"usage": null`，与 OpenAI 相同，无论后端是什么格式。最终块携带合计值和 `choices: []`。Chat 后端的块保留其他字节。没有 `include_usage` 时，任何块都不带 `usage`。
+- Chat 流在 `finish_reason` 之后正常结束而没有 `data: [DONE]` 时，流视为完成，Bedrock Mantle 等部分 OpenAI 兼容提供商就会这样结束流。Responses 和 Anthropic Messages 客户端得到通常的完成事件，后端发送了用量块时也带有用量。Chat 后端的 Chat 客户端收到后端的块，设置 `include_usage` 时每个块按上文带有 `"usage": null`。后端两者都没有发送时，客户端收不到 `[DONE]`，也收不到用量块。在 `finish_reason` 之前结束的流仍以 `stream_incomplete` 失败。在帧中间结束或出现传输错误的流同样仍然失败。
 - Anthropic 的 `model_context_window_exceeded` 停止以 `finish_reason: "length"` 到达 Chat 客户端，以原因 `max_output_tokens` 的不完整响应到达 Responses 客户端，与 vLLM 报告输出达到 `max_model_len` 的方式相同。Router 为 `response.stop_reason` 报告一条 `approximated` 诊断。对这些客户端，`pause_turn` 停止仍然失败。
 - 当 OpenAI 兼容的 Chat 提供方在成功的流中报告错误、并以整数 HTTP 状态作为其 `code` 时（vLLM 就是这样），流式客户端会收到提供方的消息：
   - **Responses 和 Anthropic Messages 客户端**收到 Router 的错误帧，Responses 中状态以字符串 `code` 给出，Messages 中为映射后的错误类型。
