@@ -60,6 +60,13 @@ DEFAULT_AGENT_TASK_HEADERS = (
 )
 
 
+def optional_float(value: Any) -> float | None:
+    """Convert an available metric to float; preserve unavailable values."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return float(value)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario-summary", required=True, type=Path)
@@ -196,25 +203,30 @@ def render_matrix(rows: list[dict[str, Any]], output: Path, dpi: int) -> None:
     apply_research_style(plt)
     rows = ordered(rows, "scenario", SCENARIO_ORDER)
     names = [str(row["scenario"]) for row in rows]
-    values = [float(row["switch_reduction_pct"]) for row in rows]
+    values = [optional_float(row["switch_reduction_pct"]) for row in rows]
 
     fig, ax = plt.subplots(figsize=(8.6, 4.8))
     fig.suptitle("Switches drop across every workload", x=0.02, ha="left", fontsize=16)
-    ax.barh(range(len(rows)), values, color="#5ea8d6", height=0.58)
+    valid_positions = [idx for idx, value in enumerate(values) if value is not None]
+    valid_values = [values[idx] for idx in valid_positions]
+    ax.barh(valid_positions, valid_values, color="#5ea8d6", height=0.58)
     ax.set_xlim(0, 100)
     ax.set_yticks(range(len(rows)), names)
     ax.xaxis.set_major_formatter(pct_formatter(func_formatter))
     ax.set_xlabel("switch reduction vs single-turn routing")
     ax.grid(axis="x")
-    for idx, row in enumerate(rows):
-        ax.text(
-            values[idx] + 1.4,
-            idx,
-            f'{row["baseline_switches"]} -> {row["agentic_switches"]}',
-            va="center",
-            color="#334155",
-            fontsize=9,
-        )
+
+    for idx, (row, value) in enumerate(zip(rows, values, strict=True)):
+        count_text = f'{row["baseline_switches"]} -> {row["agentic_switches"]}'
+        if value is None:
+            ax.text(
+                1.4, idx, f"N/A; {count_text}", va="center", color="#334155", fontsize=9
+            )
+        else:
+            ax.text(
+                value + 1.4, idx, count_text, va="center", color="#334155", fontsize=9
+            )
+
     ax.invert_yaxis()
     ax.spines[["top", "right", "left"]].set_visible(False)
     fig.tight_layout(rect=[0, 0, 1, 0.92])
@@ -225,11 +237,21 @@ def render_matrix(rows: list[dict[str, Any]], output: Path, dpi: int) -> None:
 def render_synthetic_headline(overall: dict[str, Any], output: Path, dpi: int) -> None:
     plt, _ = load_pyplot()
     apply_research_style(plt)
+    switch_reduction = optional_float(overall["switch_reduction_pct"])
+    cost_reduction = optional_float(overall["cost_reduction_pct"])
     metrics = [
         ("Turns", f'{int(overall["turns"]):,}', "#eef7fb"),
-        ("Fewer switches", f'{float(overall["switch_reduction_pct"]):.1f}%', "#e8f3ea"),
+        (
+            "Fewer switches",
+            f"{switch_reduction:.1f}%" if switch_reduction is not None else "N/A",
+            "#e8f3ea",
+        ),
         ("Unsafe switches", "0", "#fff7e6"),
-        ("Cost reduction", f'{float(overall["cost_reduction_pct"]):.1f}%', "#edf1ff"),
+        (
+            "Cost reduction",
+            f"{cost_reduction:.1f}%" if cost_reduction is not None else "N/A",
+            "#edf1ff",
+        ),
     ]
     fig, ax = plt.subplots(figsize=(9.2, 2.8))
     ax.axis("off")
@@ -364,28 +386,42 @@ def render_ablation_cost_quality(
     by_policy = {str(row["policy"]): row for row in rows}
     rows = [by_policy[name] for name in wanted if name in by_policy]
     names = [LABELS.get(str(row["policy"]), str(row["policy"])) for row in rows]
-    costs = [float(row["cost_reduction_pct"]) for row in rows]
-    quality = [float(row["quality_delta"]) for row in rows]
+    costs = [optional_float(row["cost_reduction_pct"]) for row in rows]
+    quality = [optional_float(row["quality_delta"]) for row in rows]
 
     fig, ax = plt.subplots(figsize=(8.6, 4.6))
     fig.suptitle("Cost savings are not enough", x=0.02, ha="left", fontsize=16)
-    ax.bar(
-        range(len(rows)),
-        costs,
-        color=["#a8b5c2", "#d7e0e7", "#7ab7d8", "#2f7f68"],
-        width=0.55,
-    )
+
+    palette = ["#a8b5c2", "#d7e0e7", "#7ab7d8", "#2f7f68"]
+    valid_costs = [(idx, value) for idx, value in enumerate(costs) if value is not None]
+    if valid_costs:
+        ax.bar(
+            [idx for idx, _ in valid_costs],
+            [value for _, value in valid_costs],
+            color=[palette[idx] for idx, _ in valid_costs],
+            width=0.55,
+        )
+
     ax.set_xticks(range(len(rows)), names, rotation=15, ha="right")
     ax.yaxis.set_major_formatter(pct_formatter(func_formatter))
     ax.set_ylabel("cost reduction")
     ax.grid(axis="y")
-    for idx, value in enumerate(costs):
-        ax.text(
-            idx, value + 2, f"{value:.1f}%", ha="center", color="#334155", fontsize=9
+
+    for idx, (cost, quality_value) in enumerate(zip(costs, quality, strict=True)):
+        if cost is not None:
+            ax.text(
+                idx, cost + 2, f"{cost:.1f}%", ha="center", color="#334155", fontsize=9
+            )
+        else:
+            ax.text(idx, 2, "N/A", ha="center", color="#334155", fontsize=9)
+
+        quality_text = (
+            f"Q {quality_value:+.3f}" if quality_value is not None else "Q N/A"
         )
-        ax.text(
-            idx, 5, f"Q {quality[idx]:+.3f}", ha="center", color="#475569", fontsize=9
-        )
+        ax.text(idx, 5, quality_text, ha="center", color="#475569", fontsize=9)
+
+    lower, upper = ax.get_ylim()
+    ax.set_ylim(min(lower, 0), max(upper, 7))
     ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout(rect=[0, 0, 1, 0.92])
     save(fig, output, dpi)
@@ -402,36 +438,56 @@ def render_seed_stability(rows: list[dict[str, Any]], output: Path, dpi: int) ->
     scenarios = [name for name in SCENARIO_ORDER if grouped.get(name)]
     fig, ax = plt.subplots(figsize=(8.6, 4.8))
     fig.suptitle("Seed stability stays narrow", x=0.02, ha="left", fontsize=16)
+    missing_summaries = []
+
     for idx, scenario in enumerate(scenarios):
-        values = [float(row["switch_reduction_pct"]) for row in grouped[scenario]]
-        qualities = [float(row["quality_delta"]) for row in grouped[scenario]]
-        ax.hlines(
-            idx, min(values), max(values), color="#98a6b5", linewidth=7, alpha=0.65
+        values = [
+            value
+            for row in grouped[scenario]
+            if (value := optional_float(row["switch_reduction_pct"])) is not None
+        ]
+        qualities = [
+            value
+            for row in grouped[scenario]
+            if (value := optional_float(row["quality_delta"])) is not None
+        ]
+
+        if values:
+            ax.hlines(
+                idx, min(values), max(values), color="#98a6b5", linewidth=7, alpha=0.65
+            )
+            ax.scatter(
+                values,
+                [idx] * len(values),
+                s=44,
+                color="#5ea8d6",
+                edgecolor="white",
+                zorder=3,
+            )
+            ax.scatter(
+                [sum(values) / len(values)],
+                [idx],
+                s=46,
+                color="#334155",
+                edgecolor="white",
+                zorder=4,
+            )
+        else:
+            ax.text(2, idx, "Switch reduction: N/A", va="center", color="#475569")
+
+        quality_text = (
+            f"Q {min(qualities):+.3f} to {max(qualities):+.3f}"
+            if qualities
+            else "Q N/A"
         )
-        ax.scatter(
-            values,
-            [idx] * len(values),
-            s=44,
-            color="#5ea8d6",
-            edgecolor="white",
-            zorder=3,
-        )
-        ax.scatter(
-            [sum(values) / len(values)],
-            [idx],
-            s=46,
-            color="#334155",
-            edgecolor="white",
-            zorder=4,
-        )
-        ax.text(
-            101.5,
-            idx,
-            f"Q {min(qualities):+.3f} to {max(qualities):+.3f}",
-            va="center",
-            color="#475569",
-            fontsize=9,
-        )
+        missing_switches = len(grouped[scenario]) - len(values)
+        missing_qualities = len(grouped[scenario]) - len(qualities)
+        if missing_switches or missing_qualities:
+            missing_summaries.append(
+                f"{scenario}: switch N/A {missing_switches}, "
+                f"quality N/A {missing_qualities}"
+            )
+        ax.text(101.5, idx, quality_text, va="center", color="#475569", fontsize=9)
 
     ax.set_yticks(range(len(scenarios)), scenarios)
     ax.set_xlim(0, 118)
@@ -440,7 +496,19 @@ def render_seed_stability(rows: list[dict[str, Any]], output: Path, dpi: int) ->
     ax.grid(axis="x")
     ax.invert_yaxis()
     ax.spines[["top", "right", "left"]].set_visible(False)
-    fig.tight_layout(rect=[0, 0, 1, 0.92])
+    if missing_summaries:
+        fig.set_size_inches(8.6, 4.8 + 0.22 * len(missing_summaries))
+        fig.text(
+            0.02,
+            0.015,
+            "Missing seed metrics: " + " | ".join(missing_summaries),
+            fontsize=8,
+            color="#475569",
+            wrap=True,
+        )
+        fig.tight_layout(rect=[0, 0.06, 1, 0.92])
+    else:
+        fig.tight_layout(rect=[0, 0, 1, 0.92])
     save(fig, output, dpi)
     plt.close(fig)
 
@@ -454,17 +522,33 @@ def render_amd_overhead(
     apply_research_style(plt)
     rows = sorted(comparisons, key=lambda row: str(row["label"]))
     names = [label(str(row["label"])) for row in rows]
-    values = [float(row["router_overhead_ms"]["p95"]) for row in rows]
-    colors = ["#2f7f68" if value <= 0 else "#5ea8d6" for value in values]
+    values = [optional_float(row["router_overhead_ms"]["p95"]) for row in rows]
+
+    valid_positions = [idx for idx, value in enumerate(values) if value is not None]
+    valid_values = [values[idx] for idx in valid_positions]
+    colors = ["#2f7f68" if value <= 0 else "#5ea8d6" for value in valid_values]
 
     fig, ax = plt.subplots(figsize=(8.6, 4.6))
     fig.suptitle("ROCm router overhead stays small", x=0.02, ha="left", fontsize=16)
     ax.axvline(0, color="#94a3b8", linewidth=1)
-    ax.barh(range(len(rows)), values, color=colors, height=0.56)
+    ax.barh(valid_positions, valid_values, color=colors, height=0.56)
     ax.set_yticks(range(len(rows)), names)
     ax.set_xlabel("p95 overhead vs direct backend (ms)")
     ax.grid(axis="x")
+
     for idx, value in enumerate(values):
+        if value is None:
+            ax.text(
+                0.02,
+                idx,
+                "N/A",
+                transform=ax.get_yaxis_transform(),
+                ha="left",
+                va="center",
+                color="#475569",
+                fontsize=9,
+            )
+            continue
         if value >= 0:
             x_pos = value + max(abs(value), 1.0) * 0.08
             ha = "left"
@@ -474,14 +558,9 @@ def render_amd_overhead(
             ha = "center"
             color = "white"
         ax.text(
-            x_pos,
-            idx,
-            f"{value:+.1f} ms",
-            va="center",
-            ha=ha,
-            color=color,
-            fontsize=9,
+            x_pos, idx, f"{value:+.1f} ms", va="center", ha=ha, color=color, fontsize=9
         )
+
     ax.invert_yaxis()
     ax.spines[["top", "right", "left"]].set_visible(False)
     fig.tight_layout(rect=[0, 0, 1, 0.92])
@@ -534,19 +613,41 @@ def render_disruptions(rows: list[dict[str, Any]], output: Path, dpi: int) -> No
     plt, _ = load_pyplot()
     apply_research_style(plt)
     names = [label(str(row["label"])) for row in rows]
-    recovered = [float(row["session_recovery_rate_after_error"]) * 100 for row in rows]
+    recovered = [
+        (
+            rate * 100
+            if (rate := optional_float(row["session_recovery_rate_after_error"]))
+            is not None
+            else None
+        )
+        for row in rows
+    ]
     injected = [int(row["status_counts"].get("503", 0)) for row in rows]
+
+    valid_positions = [idx for idx, value in enumerate(recovered) if value is not None]
+    valid_values = [recovered[idx] for idx in valid_positions]
 
     fig, ax = plt.subplots(figsize=(8.6, 4.6))
     fig.suptitle(
         "Injected failures recover on later turns", x=0.02, ha="left", fontsize=16
     )
-    ax.barh(range(len(rows)), recovered, color="#2f7f68", height=0.58)
+    ax.barh(valid_positions, valid_values, color="#2f7f68", height=0.58)
     ax.set_xlim(0, 112)
     ax.set_yticks(range(len(rows)), names)
     ax.set_xlabel("session recovery rate")
     ax.grid(axis="x")
+
     for idx, value in enumerate(recovered):
+        if value is None:
+            ax.text(
+                1.2,
+                idx,
+                f"N/A ({injected[idx]} x 503)",
+                va="center",
+                fontsize=9,
+                color="#475569",
+            )
+            continue
         ax.text(
             value + 1.2,
             idx,
@@ -624,7 +725,7 @@ def render_agent_task(
     replay_hits = successes - int(headers.get("x-vsr-replay-id", 0))
     overhead = None
     if comparison:
-        overhead = float(comparison["router_overhead_ms"]["p95"])
+        overhead = optional_float(comparison["router_overhead_ms"]["p95"])
 
     fig, ax = plt.subplots(figsize=(8.6, 3.6))
     fig.suptitle(
@@ -641,6 +742,8 @@ def render_agent_task(
     texts = [f"{exact}/{instances}", "0", f"{replay_hits}/{successes}"]
     if overhead is not None:
         texts[0] += f"; p95 overhead {overhead:+.1f} ms"
+    else:
+        texts[0] += "; p95 overhead N/A"
     for idx, text in enumerate(texts):
         ax.text(
             values[idx] + max(limits) * 0.02,
