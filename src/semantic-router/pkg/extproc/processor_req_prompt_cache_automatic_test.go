@@ -13,8 +13,10 @@ import (
 const automaticPromptCacheModel = "claude-model"
 
 func automaticPromptCacheRouter(settings config.ModelPromptCache) *OpenAIRouter {
-	return &OpenAIRouter{Config: &config.RouterConfig{ModelConfig: map[string]config.ModelParams{
-		automaticPromptCacheModel: {APIFormat: config.APIFormatMessages, PromptCache: settings},
+	return &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{
+		ModelConfig: map[string]config.ModelParams{
+			automaticPromptCacheModel: {APIFormat: config.APIFormatMessages, PromptCache: settings},
+		},
 	}}}
 }
 
