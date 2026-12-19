@@ -84,12 +84,16 @@ def _operators(lanes):
             )
 
 
+def branch_slot_free(recipe):
+    priorities = {d["priority"] for d in recipe["decisions"]}
+    return min(priorities) + 1 not in priorities
+
+
 def _branches(recipe, pool, field):
     # Insert only in a free slot immediately above the fallback. Never
     # renumber decisions, preempt a guard or inherit an unrelated hold.
     decisions = recipe["decisions"]
-    priority = min(d["priority"] for d in decisions) + 1
-    if any(d["priority"] == priority for d in decisions):
+    if not branch_slot_free(recipe):
         return
     names = {d["name"] for d in decisions}
     for keys in combinations(pool, 1 if field == "branch" else 2):

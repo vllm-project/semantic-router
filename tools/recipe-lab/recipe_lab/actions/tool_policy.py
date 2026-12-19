@@ -207,6 +207,42 @@ def _neighbors(value, upper=None):
     ]
 
 
+def _targets(recipe, strong, fast):
+    editable = validate(recipe, strong, fast)
+    lanes = [d for d in editable if _model(d) == strong]
+    uses = [leaf["name"] for d in editable for leaf in _leaves(d)]
+    return editable, lanes, uses
+
+
+def search_profile(recipe, strong, fast, search):
+    """Explain the replay inventory before any task or objective is consulted."""
+    editable, lanes, uses = _targets(recipe, strong, fast)
+    signals = {
+        s["name"]: s["feature"]["source"]["type"]
+        for s in recipe["signals"]["conversation"]
+    }
+    options = tool_search.normalize(search)
+    limit = options["max_extra"] if options else 0
+    extra = (
+        list(islice(tool_search.additions(recipe, lanes, uses, options), limit + 1))
+        if options
+        else []
+    )
+    return {
+        "options": options,
+        "fixed_decisions": sorted(
+            {d["name"] for d in recipe["decisions"]} - {d["name"] for d in editable}
+        ),
+        "strong_triggers": sorted({leaf["name"] for d in lanes for leaf in _leaves(d)}),
+        "declared_sources": signals,
+        "unused_signals": sorted(set(signals) - set(uses)),
+        "undeclared_sources": sorted(set(TRIGGERS) - set(signals.values())),
+        "branch_slot_free": tool_search.branch_slot_free(recipe),
+        "extra_edits": min(limit, len(extra)),
+        "limit_reached": len(extra) > limit,
+    }
+
+
 def proposals(doc, public, strong, fast, base_sha, *, search=None):
     """Discover distinct fields. Also cross positive step edits with each exit."""
     recipe = require_isolated(doc, public)
@@ -215,15 +251,13 @@ def proposals(doc, public, strong, fast, base_sha, *, search=None):
             sum(m["name"] == model for m in doc["providers"]["models"]) == 1,
             "expected distinct named provider models",
         )
-    editable = validate(recipe, strong, fast)
+    _, lanes, uses = _targets(recipe, strong, fast)
     bound = {
         "base_config_sha256": base_sha,
         "public_model": public,
         "recipe": recipe["name"],
     }
     signals = {s["name"]: s for s in recipe["signals"]["conversation"]}
-    uses = [leaf["name"] for d in editable for leaf in _leaves(d)]
-    lanes = [d for d in editable if _model(d) == strong]
     options = tool_search.normalize(search)
 
     def single(target, field, before, value, signal=""):

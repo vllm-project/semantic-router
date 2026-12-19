@@ -785,6 +785,23 @@ Each candidate changes one rule or adds one branch. There is no product
 with hold lengths or other edits. A promoted branch can be tuned on a
 subsequent stage with new parent evidence.
 
+Inspect `tool_search` in the replay report for active triggers, unused
+signals, missing sources, the branch priority slot and whether the cap
+truncated generation. The preview has no grades. After `search-stage`,
+`coverage.tool_search` compares eligible edits with the same stage without
+the extensions. A behavior reachable by both counts only once. Review
+`newly_reached_failures` alongside each class's `passed_tasks`,
+`failed_tasks` and `strong_call_delta` before spending evaluation budget.
+These are dispatch changes on fixed development requests, not predicted
+successes or savings.
+
+For unchanged tasks, `coverage.by_task.*.parent_trigger` distinguishes no
+observed strong trigger (`no_match`) from observed leaves whose edits
+didn't move traffic (`matched`), fixed side calls, no strong rule, or
+missing readings (`unknown`). A matching leaf does not imply that its
+decision won. Check `status` for a lack of eligible edits. No conclusion
+about unobserved future requests follows from an unchanged replay.
+
 Use the same `global.router.routing_input` class sources and
 `allow_request_extension_fields` as the measured deployment. Keep metadata
 and opaque extensions in the original request. Unlisted extensions still

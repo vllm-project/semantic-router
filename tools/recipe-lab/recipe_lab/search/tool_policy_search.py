@@ -16,6 +16,7 @@ from recipe_lab.search import (
     control_map,
     parameter_space,
     prefix_prior,
+    rule_replay,
     tool_policy_replay,
     window_replay,
 )
@@ -197,6 +198,38 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast):
     }
 
 
+def _observations(recipe, rows, profile, scope):
+    """Count observed parent leaves, without inferring missing values on held calls."""
+    counts = {}
+    for row in rows:
+        task = scope[request_key(row)] if scope else None
+        seen = counts.setdefault(task, Counter())
+        if row["decision"] in profile["fixed_decisions"]:
+            seen["fixed_side"] += 1
+            continue
+        unknown = False
+        matched = False
+        for name in profile["strong_triggers"]:
+            key = f"conversation:{name}"
+            if key not in (row.get("signal_values") or {}) and name not in (
+                (row.get("signals") or {}).get("conversation") or []
+            ):
+                unknown = True
+                continue
+            value = rule_replay.leaf_state(
+                recipe, row, {"type": "conversation", "name": name}
+            )
+            unknown |= value is None
+            matched |= value is True
+        if matched:
+            seen["trigger_hit"] += 1
+        elif unknown:
+            seen["unknown"] += 1
+        else:
+            seen["no_trigger_hit"] += 1
+    return counts
+
+
 def project(
     doc,
     path,
@@ -212,7 +245,9 @@ def project(
     allowed_spaces=None,
 ):
     raw, rows = load_packet(path, expected_config=base)
-    candidates, routes, _ = _verified(doc, raw, rows, base, public, strong, fast, scope)
+    candidates, routes, proof = _verified(
+        doc, raw, rows, base, public, strong, fast, scope
+    )
     if scope is not None:
         check(
             parent_scope and set(parent_scope) <= set(scope),
@@ -259,6 +294,13 @@ def project(
     parent_rows = [
         r for r in rows if parent_scope is None or request_key(r) in parent_scope
     ]
+    profile = tool_policy.search_profile(recipe, strong, fast, proof.get("tool_search"))
+    observations = _observations(recipe, parent_rows, profile, parent_scope)
+    profile["inventory_edits"] = len(routes) - 1
+    profile["excluded_by_declaration"] = len(routes) - 1 - len(candidates)
+    profile["parent_requests"] = dict(sum(observations.values(), Counter()))
+    if parent_scope:
+        profile["by_task"] = observations
     result = {
         "packet_sha256": digest(raw),
         "rows": len(rows),
@@ -271,6 +313,7 @@ def project(
         "scope": {"requests": len(rows), "tasks": sorted(set((scope or {}).values()))},
         "parent_diagnostics": {
             "native_tool_replay": _summary(routes[base]),
+            "tool_search": profile,
         },
     }
     if any(d.get("tool_turn_hold") for d in recipe["decisions"]):

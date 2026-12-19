@@ -540,6 +540,8 @@ class PolicyTest(unittest.TestCase):
             self.assertEqual(report["changed_requests"], 3)
             self.assertEqual(report["exposure_seconds"], 0.003)
             self.assertEqual(report["affected_failures"], 1)
+            self.assertEqual(report["by_task"]["task"]["parent_trigger"], "unknown")
+            self.assertEqual(report["tool_search"]["extra_requests"], 0)
             self.assertEqual(
                 report["zero_behavior_edits"], sorted(preview["unchanged"])
             )
@@ -609,6 +611,85 @@ class PolicyTest(unittest.TestCase):
                 search_tree.build(
                     ledger, "base", fast="small", signal_evidence=self.packet
                 )
+
+    def test_tool_diagnostics_separate_new_coverage_from_aliases_and_missing_data(self):
+        search = {
+            "standby": ["recent_tool_error", "tool_failure_event"],
+            "max_extra": 1,
+        }
+        packet = self.fixture(search)
+        rows = packet["requests"]
+        for i, row in enumerate(rows):
+            row["signal_values"] = {
+                "conversation:again": int(i == 0),
+                "conversation:deadline": 0,
+            }
+        del rows[-1]["signal_values"]["conversation:deadline"]
+        proof = packet["tool_policy_replay"]
+        proof["requests_sha256"] = replay.fingerprint(rows)
+        extra = next(
+            k
+            for k, c in self.candidates.items()
+            if "tool_search" in c["proposal"]["space"]
+        )
+        mask = "1" + "0" * 2 + "1" + "0" * (len(rows) - 4)
+        proof["routes"][extra] = {"strong_mask": mask, "strong_calls": 2}
+        proof.pop("sha256")
+        proof["sha256"] = replay.fingerprint(proof)
+        self.packet.write_text(json.dumps(packet), encoding="utf-8")
+        scope = {
+            r["request_id"]: ("seen" if i < 3 else "new" if i == 3 else "missing")
+            for i, r in enumerate(rows)
+        }
+        parent = {
+            "record_id": "base",
+            "split": "dev",
+            "recipe": "r",
+            "public_model": "chat",
+            "strong_model": "large",
+            "config_sha256": self.base,
+            "cases": {
+                task: {"correct": task == "seen", "seconds": 1}
+                for task in set(scope.values())
+            },
+        }
+        ledger = SimpleNamespace(
+            measure=lambda ident: parent, path=self.root / "ledger.jsonl"
+        )
+        with (
+            patch.object(loop, "verify_evidence"),
+            patch.object(loop, "verify"),
+            patch.object(loop, "history_warnings", return_value=[]),
+            patch.object(loop, "baseline_config", return_value=self.doc),
+            patch.object(loop, "released_assignments", return_value=set()),
+            patch.object(loop, "check_visible"),
+            patch.object(exposure, "request_scope", return_value=scope),
+        ):
+            tree = search_tree.build(
+                ledger, "base", fast="small", signal_evidence=self.packet
+            )
+            indices = stages._indices(tree)
+            report = coverage.summarize(tree, parent, self.packet, indices)
+            self.assertEqual(report["tool_search"]["newly_reached_failures"], ["new"])
+            self.assertEqual(report["tool_search"]["extra_requests"], 1)
+            self.assertTrue(report["tool_search"]["limit_reached"])
+            self.assertEqual(report["by_task"]["seen"]["parent_trigger"], "matched")
+            self.assertEqual(report["by_task"]["new"]["parent_trigger"], "no_match")
+            self.assertEqual(report["by_task"]["missing"]["parent_trigger"], "unknown")
+            impact = next(v for v in report["classes"] if v["extra_edits"])
+            self.assertEqual(
+                (
+                    impact["passed_tasks"],
+                    impact["failed_tasks"],
+                    impact["strong_call_delta"],
+                ),
+                (1, 1, 2),
+            )
+            # A narrower active stage cannot claim coverage from an excluded edit.
+            indices.pop(self.candidates[extra]["class_id"])
+            limited = coverage.summarize(tree, parent, self.packet, indices)
+            self.assertEqual(limited["tool_search"]["newly_reached_tasks"], [])
+            self.assertIn("new", limited["uncovered_failures"])
 
     def test_every_native_edit_can_be_planned_and_signed_against_its_own_vector(self):
         from recipe_lab.evidence.signature import _declared_value

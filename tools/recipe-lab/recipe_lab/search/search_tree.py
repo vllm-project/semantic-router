@@ -1245,6 +1245,7 @@ def tool_preview(config, packet, *, public, strong, fast):
         "scope": "development_prefixes_only",
         "rows": result["rows"],
         "parent": result["parent_diagnostics"]["native_tool_replay"],
+        "tool_search": result["parent_diagnostics"]["tool_search"],
         "candidates": [
             {
                 "class_id": node["class_id"],
