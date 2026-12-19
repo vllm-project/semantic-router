@@ -7,7 +7,7 @@ The benchmark:
 1. Discovers available models from /v1/models endpoint
 2. Sends requests with tool context through the router
 3. Collects hallucination detection results from response headers
-4. Calculates precision/recall metrics
+4. Reports detection counts, latency, and pre-filter efficiency
 
 Usage:
     # Discover models and run quick test
@@ -174,7 +174,9 @@ class HallucinationBenchmark:
             context_length=len(sample.context),
             response_length=0,
             model_used=model,
-            gt_is_faithful=sample.is_faithful,
+            # gt_is_faithful stays None: the dataset label describes the
+            # dataset's stored answer, while the router judges the answer the
+            # model generates for this request.
         )
 
         try:
@@ -350,18 +352,18 @@ class HallucinationBenchmark:
                         }
                     )
 
-                if false_positive_samples:
-                    print("\nFalse Positive Examples:")
-                    for i, fp_sample in enumerate(
-                        false_positive_samples[:FALSE_POSITIVE_EXAMPLES], 1
-                    ):  # Show first 5
-                        print(f"\n  {i}. Sample ID: {fp_sample['sample_id']}")
-                        print(f"     Question: {fp_sample['question']}...")
+            if false_positive_samples:
+                print("\nFalse Positive Examples:")
+                for i, fp_sample in enumerate(
+                    false_positive_samples[:FALSE_POSITIVE_EXAMPLES], 1
+                ):  # Show first 5
+                    print(f"\n  {i}. Sample ID: {fp_sample['sample_id']}")
+                    print(f"     Question: {fp_sample['question']}...")
 
-                    if len(false_positive_samples) > FALSE_POSITIVE_EXAMPLES:
-                        print(
-                            f"\n  ... and {len(false_positive_samples) - FALSE_POSITIVE_EXAMPLES} more false positives"
-                        )
+                if len(false_positive_samples) > FALSE_POSITIVE_EXAMPLES:
+                    print(
+                        f"\n  ... and {len(false_positive_samples) - FALSE_POSITIVE_EXAMPLES} more false positives"
+                    )
 
         # Latency metrics
         latencies = [r.latency_ms for r in successful if r.latency_ms is not None]
@@ -480,7 +482,9 @@ def print_results(results: BenchmarkResults):
         print(f"  F1 Score:  {results.f1_score:.4f}")
         print(f"  Accuracy:  {results.accuracy:.4f}")
     else:
-        print("\n⚠️ No ground truth labels available for accuracy metrics")
+        print("\n⚠️ No accuracy metrics: the router judged generated answers,")
+        print("   which carry no labels.")
+        print("   Use evaluate_detectors.py for accuracy against labels.")
 
     print("\n⏱️ Latency:")
     print("-" * 40)
