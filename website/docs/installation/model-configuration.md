@@ -338,6 +338,37 @@ Envoy cannot apply an idle timeout, a first-byte timeout, a back-off, or a
 `retry_after_max` fails validation unless the Router serves with
 `--gateway standalone`.
 
+## Cache prompts on Anthropic Messages models
+
+Anthropic caches a prompt only up to the breakpoints a request marks with
+`cache_control`. Claude Code marks its own, but a Chat Completions or
+Responses client marks none, so every turn of its conversation is billed as
+new input. Turn on `prompt_cache.automatic` for a model the Router reaches over
+Anthropic Messages, and the Router marks such requests itself:
+
+```yaml
+providers:
+  models:
+    - name: claude-sonnet
+      api_format: messages
+      prompt_cache:
+        automatic: true
+        ttl: 5m   # optional: 5m (the default) or 1h
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `providers.models[].prompt_cache.automatic` | `false` | Add breakpoints to each request for this model that carries no `cache_control` of the client's: the end of the tools and system prompt, the end of the conversation, and the end of the previous user turn. |
+| `providers.models[].prompt_cache.ttl` | `5m` | How long the provider keeps what the breakpoints mark: `5m` or `1h`. |
+
+The switch belongs to the model, so it applies whichever route chose the
+model, and on a fallback to it. A request whose client placed a breakpoint
+anywhere keeps its own and gets none. A model reached over another API gets
+none either, and the Router warns with `prompt_cache_not_messages` when it
+loads that configuration. See [Prompt Cache](../tutorials/plugin/prompt-cache.md#a-models-automatic-breakpoints)
+for where the breakpoints go and how they relate to a route's `prompt_cache`
+plugin.
+
 ## Check prompts against the context window
 
 The Router checks a request against the models' `context_window_size` twice:

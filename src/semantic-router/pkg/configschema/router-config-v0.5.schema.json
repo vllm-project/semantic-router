@@ -952,6 +952,9 @@
         "tokenizer": {
           "type": "string"
         },
+        "prompt_cache": {
+          "$ref": "#/$defs/ModelPromptCache"
+        },
         "display_name": {
           "type": "string"
         },
@@ -4656,6 +4659,22 @@
         },
         "cache_write_1h_per_1m": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ModelPromptCache": {
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "ttl": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
         }
       },
       "additionalProperties": false,
