@@ -23,6 +23,7 @@ from cli.models import (
 )
 from cli.models_application import TurnRelationRule, UserFeedback
 from cli.models_systemone import SystemOneRule
+from cli.parser import parse_user_config_data
 
 
 def test_entrypoints_only_round_trips_as_a_boolean():
@@ -97,6 +98,107 @@ def test_text_state_keys_load_for_systemone_and_application_rules():
     ):
         with pytest.raises(ValueError, match=re.escape(message)):
             SystemOneRule(name="role", question=question, input=input_value)
+
+
+def test_systemone_pairs_completed_calls_and_selects_active_failures():
+    question = {"type": "noul", "instructions": "Does a failed check remain?"}
+    for operand in (
+        {"recent_tool_calls": 2},
+        {"active_tool_failures": True},
+        {"task_tool_calls": 12},
+    ):
+        rule = SystemOneRule(
+            name="check", question=question, input={"request": False, **operand}
+        )
+        fields = rule.model_dump(exclude_unset=True)["input"]
+        assert fields == {"request": False, **operand}
+    for invalid in (
+        {"input": {"recent_tool_calls": -1}},
+        {"input": {"recent_tool_calls": 33}},
+        {"input": {"task_tool_calls": -1}},
+        {"input": {"task_tool_calls": 33}},
+        {"input": {"active_tool_failures": True, "render": "text"}},
+        {"input": {"recent_tool_calls": 2}, "stage": "response"},
+        {"input": {"task_tool_calls": 12}, "stage": "response"},
+    ):
+        with pytest.raises(ValueError):
+            SystemOneRule(name="check", question=question, **invalid)
+    with pytest.raises(ValueError, match="non-span"):
+        SystemOneRule(
+            name="scan",
+            question={
+                "type": "span",
+                "instructions": "Locate tokens",
+                "labels": [{"key": "token"}],
+            },
+            input={"recent_tool_calls": 2},
+        )
+
+
+@pytest.mark.parametrize(
+    "operand",
+    [
+        {"tool_failure_review": True},
+        {"tool_failure_probe": "initial"},
+        {"tool_failure_probe": "retry"},
+    ],
+)
+def test_systemone_local_failure_input_is_exclusive_and_preserved(operand):
+    question = {"type": "noul", "instructions": "Does this result report a failure?"}
+    local = {"request": False, **operand}
+    rule = SystemOneRule(name="local", question=question, input=local)
+    assert rule.model_dump(exclude_unset=True)["input"] == local
+    for extra in (
+        {"request": None},
+        {"history": True},
+        {"history_turns": 1},
+        {"previous_turns": 1},
+        {"tool_results": True},
+        {"recent_tool_calls": 2},
+        {"task_tool_calls": 12},
+        {"active_tool_failures": True},
+        {"session_memory": "segment"},
+        {"image": True},
+    ):
+        with pytest.raises(ValueError, match="exclusive"):
+            SystemOneRule(name="local", question=question, input={**local, **extra})
+    for invalid in (
+        {"input": {**local, "render": "text"}},
+        {"input": local, "stage": "response"},
+    ):
+        with pytest.raises(ValueError):
+            SystemOneRule(name="local", question=question, **invalid)
+
+
+def test_systemone_failure_probe_rejects_mixed_or_unknown_inputs():
+    for fields in (
+        {"tool_failure_probe": "initial", "tool_failure_review": True},
+        {"tool_failure_probe": "follow_up"},
+    ):
+        with pytest.raises(ValueError, match="tool_failure_probe"):
+            SystemOneRule(
+                name="probe",
+                question={"type": "noul", "instructions": "Did it fail?"},
+                input={"request": False, **fields},
+            )
+
+
+@pytest.mark.parametrize("mode", [None, "failure_clear", "repair", "progress"])
+def test_tool_turn_hold_survives_cli_config_projection(mode):
+    hold = {"steps": 2}
+    if mode:
+        hold["exit"] = mode
+    decision = {
+        "name": "recover",
+        "modelRefs": [{"model": "helper"}],
+        "tool_turn_hold": hold,
+    }
+    config = parse_user_config_data(
+        {"version": "v0.5", "recipes": [{"name": "agent", "decisions": [decision]}]},
+        log_summary=False,
+    )
+    exported = config.model_dump(by_alias=True, exclude_none=True)
+    assert exported["recipes"][0]["decisions"][0]["tool_turn_hold"] == hold
 
 
 def test_ladder_keys_survive_the_cli():

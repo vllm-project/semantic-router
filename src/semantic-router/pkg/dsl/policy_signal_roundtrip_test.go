@@ -51,6 +51,45 @@ ROUTE "policy-route" (on_unknown = "fail_request") {
 	)
 }
 
+func TestSystemOnePairedToolInputRoundTrip(t *testing.T) {
+	const input = `SIGNAL systemone "work" {
+  input: { request: false, recent_tool_calls: 2, active_tool_failures: true, task_tool_calls: 12 }
+  question: { type: "choice", instructions: "What work remains?", choices: [{ key: "run" }, { key: "decide" }] }
+}
+ROUTE work { PRIORITY 10 WHEN systemone("work", label: "run") MODEL "model-a" }`
+	cfg := mustCompilePolicyDSL(t, input)
+	source, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := mustCompilePolicyDSL(t, source)
+	if got := again.SystemOneRules[0].Input; got.ReadsRequest() || got.RecentToolCalls != 2 || !got.ActiveToolFailures || got.TaskToolCalls != 12 {
+		t.Fatalf("round-trip input: %+v", got)
+	}
+	for _, bad := range []string{"-1", "33"} {
+		if _, errs := Compile(strings.Replace(input, "recent_tool_calls: 2", "recent_tool_calls: "+bad, 1)); len(errs) == 0 {
+			t.Fatalf("accepted count %s", bad)
+		}
+	}
+}
+
+func TestLocalToolReviewInputSurvivesDSLRoundTrip(t *testing.T) {
+	const input = `SIGNAL systemone "local_failure" {
+  input: { request: false, tool_failure_review: true }
+  question: { type: "noul", instructions: "Does this result report an actual failure?" }
+}
+ROUTE recovery { PRIORITY 10 WHEN systemone("local_failure") MODEL "model-a" }`
+	cfg := mustCompilePolicyDSL(t, input)
+	source, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := mustCompilePolicyDSL(t, source)
+	if got := again.SystemOneRules[0].Input; got.ReadsRequest() || !got.ToolFailureReview || got.ReadsHistory() || got.TaskToolCalls != 0 {
+		t.Fatalf("exclusive local input changed in round-trip: %+v", got)
+	}
+}
+
 func TestPolicySignalsRoundTripInsideIsolatedRecipes(t *testing.T) {
 	input := `
 MODEL "model-a" {}
@@ -307,5 +346,23 @@ ROUTE "credential-route" {
 
 	if _, errs := Compile(strings.Replace(input, `method: "regex"`, `method: "bm25"`, 1)); len(errs) == 0 {
 		t.Fatal("a bm25 rule that reads the tool results compiled; want the contract error")
+	}
+}
+
+func TestToolFailureProbeRoundTrip(t *testing.T) {
+	for _, mode := range []string{"initial", "retry"} {
+		input := `SIGNAL systemone "local" {
+  input: { request: false, tool_failure_probe: "` + mode + `" }
+  question: { type: "noul", instructions: "Reported failure?" }
+}
+ROUTE recovery { PRIORITY 10 WHEN systemone("local") MODEL "model-a" }`
+		source, err := Decompile(mustCompilePolicyDSL(t, input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := mustCompilePolicyDSL(t, source).SystemOneRules[0].Input
+		if got.ReadsRequest() || got.ToolFailureProbe != mode {
+			t.Fatalf("lost probe input: %+v", got)
+		}
 	}
 }

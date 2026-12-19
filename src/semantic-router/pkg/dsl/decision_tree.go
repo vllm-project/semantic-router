@@ -110,6 +110,8 @@ func applyDecisionTreeItemToRoute(route *RouteDecl, item *rawDecisionTreeItem) {
 		route.Plugins = append(route.Plugins, rawToPluginRef(item.Plugin))
 	case item.CandidateFor != nil:
 		route.CandidateIterations = append(route.CandidateIterations, rawToCandidateIteration(item.CandidateFor))
+	case item.ToolTurnHold != nil:
+		route.setToolTurnHold(item.ToolTurnHold)
 	case item.Retention != nil:
 		route.Retention = rawToRetentionDecl(item.Retention)
 	case item.Output != nil:

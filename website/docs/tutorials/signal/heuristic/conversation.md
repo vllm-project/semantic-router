@@ -83,6 +83,20 @@ recipes:
 | `invalid_tool_call` | — | Counts tool calls in the last assistant message whose arguments miss a required property of the named tool's schema, or are not a JSON object at all. |
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
+| `repeated_tool_result` | — | Consecutive repeats after the first completed call with identical tool, arguments, status and nonempty result. Parallel calls do not count. |
+| `resumed_tool_repeat` | — | On the first fresh serial result after a text-only user message, count immediately preceding identical tool, arguments, status and result pairs across text interruptions. No prior failures or holds carry over. A deliberate recheck can also match. |
+| `repeated_assistant_reply` | — | The latest two assistant replies in this instruction match, including paired results for tool calls. |
+| `identical_request_repeat` | — | Consecutive resends of the same decoded request in an explicit session. Transport retries also count. |
+| `completed_tool_call` | — | Unambiguous completed calls in this user turn. |
+| `tool_failure_event` | — | Failures reported by the latest assistant tool batch. |
+| `tool_repair_failure` | — | Latest failed calls issued after an earlier failure of the same operation. |
+| `tool_failure_recurred` | — | First new foreground failure of the same operation after a confirmed recovery in this instruction. |
+| `tool_timeout` | — | Latest completed results ending in a recognized deadline report, such as `[timed out after 500ms]`. A configured limit does not count. |
+| `tool_failure_recovered` | — | Positive retries of the same failed operation in the latest batch. Test failures require a matching passing summary. |
+| `unresolved_test_failure` | — | Outstanding failed test summaries for distinct operations in this user turn. |
+| `tool_failure_review` | — | One repeated ambiguous result is eligible for local review. |
+| `recent_tool_error` | — | Unrecovered operation errors among the last two completed calls. |
+| `tool_evidence_incomplete` | — | Missing, ambiguous, pending or partially visible tool evidence. |
 | `interrupted_turn` | — | Returns 1 when the user stopped the assistant since it last spoke, as the harness marks it in the conversation. |
 | `repeated_instruction` | — | Returns 1 when the current user instruction repeats the instruction before it. |
 | `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
@@ -90,6 +104,22 @@ recipes:
 
 To route on images in the request, use an [`input_modality`](./input-modality)
 rule with `modality: image`.
+
+### Interpreting tool observations {#recover-from-repeated-reads-and-return-after-verification}
+
+Use `tool_call_id` to pair each result with its call. A retry needs the same
+tool namespace, kind, name and complete arguments. JSON object key order is
+irrelevant. A changed selector, working directory or page is a different
+operation. A new user instruction resets paired history. Incomplete evidence
+cannot establish a retry streak. Terminal output markers and standard runner
+summaries are client reports and can be quoted in ordinary output.
+
+Two equal results may be normal polling. Use a repeat threshold appropriate
+for the tools and combine it with explicit failure signals where needed.
+A count of two repeats takes three consecutive observations. A retry with
+plain output does not clear a failure. Leaving the recent error window
+does not prove recovery. The Router does not infer workspace edits,
+pipeline state or task progress from command syntax.
 
 ### Session-position example
 

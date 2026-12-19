@@ -2054,6 +2054,15 @@ class DecisionFreshGate(BaseModel):
     otherwise: StrictStr
 
 
+class DecisionToolTurnHold(BaseModel):
+    """Bounded tool-result turns after a model decision matches."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    steps: int = Field(ge=1, le=32, strict=True)
+    exit: Optional[Literal["failure_clear", "repair", "progress"]] = None
+
+
 class DecisionSessionPolicy(BaseModel):
     """A decision's override of protection's session policy."""
 
@@ -2395,6 +2404,7 @@ class Decision(BaseModel):
     plugins: Optional[List[PluginConfig]] = []
     retention: Optional[DecisionRetention] = None
     session_policy: Optional[DecisionSessionPolicy] = None
+    tool_turn_hold: Optional[DecisionToolTurnHold] = None
     output: Optional[DecisionOutput] = None
     annotations: Optional[Dict[str, Any]] = None
 

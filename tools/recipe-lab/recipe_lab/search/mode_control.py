@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from recipe_lab.search import search_tree
+from recipe_lab.search import allocator, search_tree
 
 SCHEMA = "recipe-lab-mode-v1"
+MISSES_BEFORE_REPEAT = 2
 
 # AutoEP-style mapping of the existing next_probe actions. Kept as data so the
 # later optional LLM diagnosis can be compared against the same table.
@@ -32,97 +33,249 @@ ACTION_MODES = {
 }
 
 
-def previous_from_tree(tree, limit=3):
-    """Approximate the recent mode history from scored studies.
-
-    The ledger does not persist the old mode, so a non-positive study is read
-    as exploration/exploitation without a gain. Unscored studies are excluded
-    from the streak: a missing reward is unknown, not a zero-reward round.
-    This is only used to feed the conservative brake; it never changes the
-    current feature values.
-    """
-    studies = search_tree.local_studies(tree)
-    counted = sorted(
-        (
-            study
-            for study in studies
-            if study["counted"] and type(study.get("reward")) in (int, float)
-        ),
-        key=lambda item: item["order"],
-    )[-limit:]
-    return [
-        {
-            "mode": "EXPLOIT" if study["reward"] > 0 else "EXPLORE",
-            "reward": study["reward"],
-        }
-        for study in counted
-    ]
+def previous_from_tree(tree):
+    """Current-parent outcomes in evidence order, including inconclusive rounds."""
+    parent = tree["root"]["record_id"]
+    studies = sorted(
+        search_tree.local_studies(tree),
+        key=lambda item: (item["order"], item.get("completed_at_ns", 0)),
+    )
+    proposals = {
+        (coord["class_id"], coord.get("config_sha256")): coord["proposal"]
+        for family in tree["root"].get("families", [])
+        for node in family["classes"]
+        for coord in (node.get("coordinates") or [node])
+        if coord.get("proposal")
+    }
+    history = []
+    for study in studies:
+        if study.get("parent") != parent:
+            continue
+        mode = study.get("execution_mode")
+        proposal = (
+            study.get("proposal")
+            or study.get("joint_proposal")
+            or proposals.get((study.get("class_id"), study.get("candidate_sha256")))
+        )
+        history.append(
+            {
+                "study": study["study"],
+                "parent": parent,
+                "order": study["order"],
+                "completed_at_ns": study.get("completed_at_ns"),
+                "order_source": study["order_source"],
+                "decision": study["decision"],
+                **(
+                    {"baseline_acceptance": study["baseline_acceptance"]}
+                    if "baseline_acceptance" in study
+                    else {}
+                ),
+                "reward": study["reward"],
+                "mode": mode or "SEARCH",
+                "mode_source": "allocator_receipt" if mode else "inferred_search",
+                "family": study.get("family"),
+                "class_id": study.get("class_id"),
+                "candidate_sha256": study.get("candidate_sha256"),
+                **({"proposal": proposal} if proposal else {}),
+                "cases": study.get("measurement_cases")
+                or [
+                    task
+                    for task in (study.get("guard_task"), study.get("target_task"))
+                    if task
+                ],
+            }
+        )
+    return history
 
 
 def _value(state, key):
     return (state["features"].get(key) or {}).get("value")
 
 
-def diagnose(state, previous=()):
-    """Return STOP > MEASURE > EXPLORE > EXPLOIT with its basis and brakes."""
+def _target(event):
+    return {
+        key: event.get(key)
+        for key in (
+            *(("proposal",) if event.get("proposal") else ()),
+            "parent",
+            "study",
+            "family",
+            "class_id",
+            "candidate_sha256",
+            "cases",
+        )
+    }
+
+
+def _repeat(history):
+    """Return a pending repeat or a confirmed stop for this parent."""
+    misses = 0
+    pending = None
+    for event in history:
+        reward = event.get("reward")
+        decision = event.get("decision")
+        valid = reward is not None and decision in ("advance", "drop")
+        if valid and reward > 0:
+            misses, pending = 0, None
+            continue
+        if pending is not None:
+            if (
+                valid
+                and event["mode"] == "MEASURE"
+                and pending.get("candidate_sha256")
+                and event.get("candidate_sha256") == pending["candidate_sha256"]
+                and set(event.get("cases") or ()) == set(pending.get("cases") or ())
+            ):
+                return "STOP", pending
+            continue
+        if valid and event["mode"] in ("EXPLORE", "EXPLOIT", "SEARCH"):
+            misses += 1
+            if misses == MISSES_BEFORE_REPEAT:
+                pending = _target(event)
+        else:
+            misses = 0
+    return ("MEASURE", pending) if pending else (None, None)
+
+
+def _deferred_target(history, deferred):
+    """Find the newest deferral still lacking a graded repeat on the same cases."""
+    resolved = set()
+    for event in reversed(history):
+        key = (event.get("candidate_sha256"), frozenset(event.get("cases") or ()))
+        if (
+            key[0]
+            and key[1]
+            and event.get("mode") == "MEASURE"
+            and event.get("reward") is not None
+        ):
+            resolved.add(key)
+        if event.get("study") in deferred and key not in resolved:
+            return _target(event)
+    return None
+
+
+def _fresh_exploration(tree, state, history):
+    """Only a legal, independent intervention can postpone a scored repeat."""
+    recent = history[-MISSES_BEFORE_REPEAT:]
+    if (
+        tree is None
+        or len({e.get("candidate_sha256") for e in recent}) != MISSES_BEFORE_REPEAT
+        or not all(
+            e.get("candidate_sha256")
+            and e.get("mode") in ("EXPLORE", "EXPLOIT")
+            and e.get("decision") == "drop"
+            and e.get("baseline_acceptance") == "not_met"
+            for e in recent
+        )
+    ):
+        return None
+    # Apply the real stage, budget, direction and eligibility rules. An
+    # untried parameter alone says nothing about which requests it can reach.
+    preview = allocator.select(tree, state, {"mode": "EXPLORE"})
+    if not preview["selected"] or preview["effective_mode"] != "EXPLORE":
+        return None
+    winner = preview["candidates"][0]
+    gain = winner.get("exploration_tie", {}).get("marginal_coverage")
+    if not gain or not gain["new_requests"]:
+        return None
+    if "new_first_tasks" in gain:
+        # A longer suffix at an already studied entry cannot earn another slot.
+        independent = gain["new_first_tasks"] > 0
+    else:
+        independent = gain["new_tasks"] or not gain["overlap_requests"]
+    if independent:
+        return {"class_id": winner["class_id"], **gain}
+    return None
+
+
+def diagnose(state, previous=(), *, tree=None):
+    """Keep every triggered rule and select one action in priority order."""
+    parent = state.get("parent")
+    history = [
+        event for event in previous if parent is None or event.get("parent") == parent
+    ]
     f2, f3, f4, f5, f7 = (
         _value(state, name) for name in ("F2", "F3", "F4", "F5", "F7")
     )
-    basis, overrides = [], []
+    rules = []
     if f7 is not None and f7 > 0.2:  # noqa: PLR2004
-        mode = "STOP"
-        basis.append(f"F7={f7} (invalid attempts)")
-    elif f4 is not None and f4 > 0.3:  # noqa: PLR2004
-        mode = "MEASURE"
-        basis.append(f"F4={f4} (deferred studies)")
-    elif (
-        (
-            f3 is not None
-            and (
-                f3["mean_reward"] <= 0
-                or f3["studies_since_positive"] >= 2  # noqa: PLR2004
-            )
-        )
-        or (f5 is not None and f5 > 0.34)  # noqa: PLR2004
-        or (f2 is not None and f2 > 0.5)  # noqa: PLR2004
+        rules.append(("STOP", f"F7={f7} (invalid attempts); repair the environment"))
+    brake, target = _repeat(history)
+    overrides = []
+    if brake == "STOP":
+        overrides.append("the requested repeat confirmed no gain on this parent")
+        rules.append((brake, overrides[-1]))
+    elif brake == "MEASURE":
+        overrides.append("two consecutive non-positive exploration/exploitation rounds")
+        rules.append((brake, overrides[-1]))
+    if len(history) >= 3 and all(  # noqa: PLR2004
+        event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
+        and type(event.get("reward")) in (int, float)
+        and event["reward"] <= 0
+        for event in history[-3:]
     ):
-        mode = "EXPLORE"
-        if f3 is not None:
-            basis.append(
-                "F3="
-                f"mean {f3['mean_reward']}, since positive {f3['studies_since_positive']}"
-            )
-        if f5 is not None:
-            basis.append(f"F5={f5} (regressions)")
-        if f2 is not None:
-            basis.append(f"F2={f2} (untried classes)")
-    elif (
+        overrides.append("three consecutive non-positive rounds")
+        rules.append(("STOP", overrides[-1]))
+    if f4 is not None and f4 > 0.3:  # noqa: PLR2004
+        deferred = (state["features"].get("F4") or {}).get("basis") or []
+        unresolved = _deferred_target(history, deferred)
+        known = {row.get("study") for row in history}
+        if unresolved or not deferred or set(deferred) - known:
+            rules.append(("MEASURE", f"F4={f4} (deferred studies)"))
+            target = target or unresolved
+    if f3 is not None and (
+        f3["mean_reward"] <= 0 or f3["studies_since_positive"] >= 2  # noqa: PLR2004
+    ):
+        rules.append(("EXPLORE", f"F3={f3} (recent reward trend)"))
+    if f5 is not None and f5 > 0.34:  # noqa: PLR2004
+        rules.append(("EXPLORE", f"F5={f5} (regressions)"))
+    if f2 is not None and f2 > 0.5:  # noqa: PLR2004
+        rules.append(("EXPLORE", f"F2={f2} (untried classes)"))
+    if (
         f3 is not None
         and f3["mean_reward"] > 0
         and (f5 is None or f5 <= 0.34)  # noqa: PLR2004
     ):
-        mode = "EXPLOIT"
-        basis.append(f"F3={f3['mean_reward']} (recent reward)")
-    else:
-        mode = "EXPLORE"
-        basis.append("insufficient evidence for a trend; start with exploration")
-    tail = list(previous)[-3:]
-    losses = [
-        item.get("mode") in ("EXPLORE", "EXPLOIT")
-        and type(item.get("reward")) in (int, float)
-        and item["reward"] <= 0
-        for item in tail
-    ]
-    if mode != "STOP" and len(tail) == 3 and all(losses):  # noqa: PLR2004
-        mode = "STOP"
-        overrides.append("three consecutive non-positive rounds")
-    elif mode != "STOP" and len(tail) >= 2 and all(losses[-2:]):  # noqa: PLR2004
-        mode = "MEASURE"
-        overrides.append("two consecutive non-positive exploration/exploitation rounds")
+        rules.append(("EXPLOIT", f"F3={f3['mean_reward']} (recent reward)"))
+    if not rules:
+        rules.append(
+            ("EXPLORE", "insufficient evidence for a trend; start with exploration")
+        )
+    opportunity = None
+    # Do not override an environment stop, a confirmed repeat, a longer
+    # losing streak or a separate request to repair missing evidence.
+    gates = [m for m, _ in rules if m in ("STOP", "MEASURE")]
+    if brake == "MEASURE" and gates == ["MEASURE"]:
+        opportunity = _fresh_exploration(tree, state, history)
+        if opportunity:
+            overrides.append(
+                "explore a new development intervention before confirmation"
+            )
+            rules.insert(0, ("EXPLORE", overrides[-1]))
+    mode, reason = rules[0]
+    measurement = None
+    if mode == "MEASURE":
+        measurement = {
+            "target": target,
+            "missing_evidence": (
+                None
+                if target
+                and target["candidate_sha256"]
+                and target["class_id"]
+                and target["cases"]
+                else "identify a replayable candidate and paired cases on the current parent"
+            ),
+        }
     return {
         "schema": SCHEMA,
         "mode": mode,
-        "basis": basis,
+        "parent": parent,
+        "reason": reason,
+        "basis": [why for _, why in rules],
+        "matched_rules": [{"mode": name, "reason": why} for name, why in rules],
         "overrides": overrides,
+        **({"untried_coverage": opportunity} if opportunity else {}),
+        "history": history,
+        "measurement": measurement,
         "action_modes": ACTION_MODES,
     }

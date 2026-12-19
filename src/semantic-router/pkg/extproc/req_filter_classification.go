@@ -30,7 +30,14 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		return "", 0.0, entropy.ReasoningDecision{}, fallbackModel, nil
 	}
 
+	// Preview and offline replay can enter here without the transport decoder.
+	r.captureRequestClass(ctx)
 	signalInput := r.prepareSignalEvaluationInput(history)
+	ctx.toolEvidence = history.toolEvidence
+	if explicitToolSession(ctx) && r.classifierForRequest(ctx).ReadsRequestRepeats() {
+		ctx.requestFingerprint = requestFingerprint(ctx.SemanticRequest)
+		signalInput.conversationFacts.IdenticalRequestRepeats = r.identicalRequestRepeats(ctx)
+	}
 	signalInput.conversationFacts.TurnIndex, signalInput.conversationFacts.HistoryTokens = sessionPositionFacts(ctx)
 	compressSignalEvaluationInput(&signalInput, ctx.Routing.SelectedRecipe().SignalsCompression())
 	observePromptCompression(ctx, signalInput.compression.outcome, signalInput.compression.elapsed)
@@ -46,7 +53,15 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 
 	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
-	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
+	hold, held := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates)
+	usesWindow := explicitToolSession(ctx) && hasToolWindow(candidates)
+	if usesWindow {
+		ctx.beginToolWindowTrace(signalInput.conversationFacts)
+	}
+	if !held && usesWindow {
+		hold, held = r.heldWindowToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates)
+	}
+	if held {
 		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
 		if err != nil {
 			return "", 0, entropy.ReasoningDecision{}, "", err
@@ -56,6 +71,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		}
 	}
 	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
+	if usesWindow {
+		candidates = r.freshToolTurnCandidates(candidates, signalInput.conversationFacts, ctx)
+	}
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
@@ -83,6 +101,11 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		result = &decision.DecisionResult{Decision: start}
 	}
 
+	// Capture the engine's winning branch, including labels and numeric predicates.
+	// A raw signal may also match inside a losing conjunction.
+	if d := ctx.toolWindowTrace; d != nil && result.Decision.ToolTurnHoldSteps() > 0 {
+		d.Triggers = append([]string(nil), result.MatchedRules...)
+	}
 	decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.finalizeDecisionEvaluation(
 		result,
 		originalModel,

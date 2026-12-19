@@ -66,6 +66,19 @@ func SupportedAgentRequestClasses() []string {
 	}
 }
 
+// AgentRequestClass accepts only the finite signal vocabulary. Unknown input
+// must never become an unbounded session key or a diagnostic field.
+func AgentRequestClass(value string) string {
+	if value == "" || len(value) > 128 {
+		return ""
+	}
+	value = strings.ToLower(strings.TrimSpace(value))
+	if slices.Contains(SupportedAgentRequestClasses(), value) {
+		return value
+	}
+	return ""
+}
+
 func validateAgentContracts(cfg *RouterConfig) (err error) {
 	defer func() { err = cfg.inRecipe(err) }()
 	seen := make(map[string]struct{}, len(cfg.AgentRules))

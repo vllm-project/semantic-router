@@ -57,16 +57,17 @@ const (
 	SystemOneRenderText  = "text"
 
 	// DefaultSystemOneTimeoutMs bounds one call when a rule sets none.
-	DefaultSystemOneTimeoutMs = 1000
-	MaxSystemOneTimeoutMs     = 60000
-	MinSystemOneChoices       = 2
-	MaxSystemOneChoices       = 255
-	MinSystemOneLevels        = 2
-	MaxSystemOneLevels        = 10
-	MinSystemOneLabels        = 1
-	MaxSystemOneLabels        = 255
-	MaxSystemOnePreviousTurns = 32
-	MaxSystemOneHistoryTurns  = 32
+	DefaultSystemOneTimeoutMs   = 1000
+	MaxSystemOneTimeoutMs       = 60000
+	MinSystemOneChoices         = 2
+	MaxSystemOneChoices         = 255
+	MinSystemOneLevels          = 2
+	MaxSystemOneLevels          = 10
+	MinSystemOneLabels          = 1
+	MaxSystemOneLabels          = 255
+	MaxSystemOnePreviousTurns   = 32
+	MaxSystemOneHistoryTurns    = 32
+	MaxSystemOneRecentToolCalls = 32
 	// DefaultSystemOneNoulThreshold is the P(yes) a Noul answer needs to
 	// match when its rule declares no predicate.
 	DefaultSystemOneNoulThreshold = 0.5
@@ -125,6 +126,18 @@ type SystemOneInput struct {
 	Context bool `yaml:"context,omitempty"`
 	// ToolResults adds the request's tool results.
 	ToolResults bool `yaml:"tool_results,omitempty"`
+	// RecentToolCalls adds the last N completed calls with their targets and results.
+	RecentToolCalls int `yaml:"recent_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
+	// TaskToolCalls samples early and recent paired calls in the current user turn.
+	TaskToolCalls int `yaml:"task_tool_calls,omitempty" jsonschema:"minimum=0,maximum=32"`
+	// ActiveToolFailures reads recent operation errors and still-failing test runs.
+	ActiveToolFailures bool `yaml:"active_tool_failures,omitempty"`
+	// ToolFailureReview reads one unresolved local result that can support
+	// repair escalation. No eligible event means no model call. This input
+	// is exclusive and requires request: false to keep its read bounded.
+	ToolFailureReview bool `yaml:"tool_failure_review,omitempty"`
+	// ToolFailureProbe selects a tentative observation or the result of an exact retry.
+	ToolFailureProbe string `yaml:"tool_failure_probe,omitempty" jsonschema:"enum=initial,enum=retry"`
 	// MaxStateBytes caps each conversation-sized part the rule reads, so the
 	// state stays within the answering deployment's question budget: tool
 	// results and previous turns keep their tail, and the current turn its
@@ -181,6 +194,16 @@ func (i SystemOneInput) ReadsRequest() bool {
 // (History) or the last HistoryTurns instructions.
 func (i SystemOneInput) ReadsHistory() bool {
 	return i.History || i.HistoryTurns > 0
+}
+
+const (
+	ToolFailureProbeInitial = "initial"
+	ToolFailureProbeRetry   = "retry"
+)
+
+// ReadsToolEvidence reports whether the rule reads ID-paired tool calls.
+func (i SystemOneInput) ReadsToolEvidence() bool {
+	return i.RecentToolCalls > 0 || i.TaskToolCalls > 0 || i.ActiveToolFailures || i.ToolFailureReview || i.ToolFailureProbe != ""
 }
 
 // RendersText reports whether a rule's multi-part state goes as one text.

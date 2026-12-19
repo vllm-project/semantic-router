@@ -215,6 +215,61 @@ func TestSystemOneDeploymentRoutesChatAndPreview(t *testing.T) {
 	}
 }
 
+func TestPairedToolInputsReachLiveRouterAndPreview(t *testing.T) {
+	gateway := &fakeSystemOneGateway{}
+	gateway.choice.Store("engineering")
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+	t.Setenv("REMOTE_DECISION_TEST_KEY", "fake-gateway-key")
+	cfg, err := config.ParseYAMLBytes([]byte(strings.NewReplacer(
+		"BACKEND", "127.0.0.1:8000", "GATEWAY", server.URL, "          question:", "          input: {request: false, recent_tool_calls: 2, active_tool_failures: true}\n          question:",
+	).Replace(systemOneRoutingConfig)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := newLooperRouter(t, cfg)
+	engine := routing.NewEngine(router, routing.DefaultOptions)
+	body := `{"model":"vllm-sr/auto","messages":[{"role":"user","content":"SECRET-UNSELECTED-TURN"},
+	{"role":"assistant","tool_calls":[{"id":"test","type":"function","function":{"name":"bash","arguments":"{\"command\":\"pytest test_module.py\"}"}}]},
+	{"role":"tool","tool_call_id":"test","content":"1 failed in 0.4s"},
+	{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"read","arguments":"{\"path\":\"alpha\"}"}},{"id":"two","type":"function","function":{"name":"read","arguments":"{\"path\":\"beta\"}"}}]},
+	{"role":"tool","tool_call_id":"two","content":"result-beta"},{"role":"tool","tool_call_id":"one","content":"result-alpha"}]}`
+	header := routing.Header{{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: ":authority", Value: "router"}, {Name: ":scheme", Value: "http"}, {Name: "content-type", Value: "application/json"}}
+	plan, err := engine.Plan(t.Context(), &routing.Request{Header: header, Body: []byte(body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Finish(nil)
+	if plan.Call == nil || plan.Call.Route != "deep" {
+		t.Fatalf("live plan did not select the returned answer: %+v", plan)
+	}
+	check := func(result string) {
+		t.Helper()
+		payload, _ := gateway.body.Load().(string)
+		for _, s := range []string{"recent_tool_calls", "active_tool_failures", "test_module.py", "test_failed", "alpha", "beta", result} {
+			if !strings.Contains(payload, s) {
+				t.Fatalf("missing %q in gateway payload: %s", s, payload)
+			}
+		}
+		if strings.Contains(payload, "SECRET-UNSELECTED-TURN") {
+			t.Fatal("gateway read excluded user text")
+		}
+	}
+	check("result-alpha")
+	asked := gateway.asked.Load()
+	var preview services.IntentRequest
+	if err := json.Unmarshal([]byte(strings.Replace(body, "result-alpha", "preview-alpha", 1)), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := router.ClassificationService.ClassifyIntentForEval(t.Context(), preview); err != nil {
+		t.Fatal(err)
+	}
+	if gateway.asked.Load() != asked+1 {
+		t.Fatal("preview did not ask about its own paired results")
+	}
+	check("preview-alpha")
+}
+
 func TestDecisionSelectorAsksASystemOneDeployment(t *testing.T) {
 	gateway := &fakeSystemOneGateway{}
 	gateway.choice.Store("deep")

@@ -207,11 +207,21 @@ func systemOneInputValue(input config.SystemOneInput) map[string]interface{} {
 	value := map[string]interface{}{}
 	for key, set := range map[string]bool{
 		"history": input.History, "answer": input.Answer, "context": input.Context, "tool_results": input.ToolResults,
-		"image": input.Image, "audio": input.Audio, "video": input.Video,
+		"image": input.Image, "audio": input.Audio, "video": input.Video, "active_tool_failures": input.ActiveToolFailures,
+		"tool_failure_review": input.ToolFailureReview,
 	} {
 		if set {
 			value[key] = true
 		}
+	}
+	if input.ToolFailureProbe != "" {
+		value["tool_failure_probe"] = input.ToolFailureProbe
+	}
+	if input.RecentToolCalls > 0 {
+		value["recent_tool_calls"] = input.RecentToolCalls
+	}
+	if input.TaskToolCalls > 0 {
+		value["task_tool_calls"] = input.TaskToolCalls
 	}
 	if input.PreviousTurns > 0 {
 		value["previous_turns"] = input.PreviousTurns

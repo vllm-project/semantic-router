@@ -2,6 +2,7 @@
 
 import copy
 
+import pytest
 from recipe_lab.search import rule_replay
 
 RECIPE = {
@@ -226,6 +227,156 @@ def test_signature_counts_a_model_change_on_the_same_decision():
     ]
 
 
+def test_empty_and_is_a_match_all_fallback():
+    recipe = {
+        "name": "fallback",
+        "signals": {"keyword": [{"name": "missing"}]},
+        "decisions": [
+            {
+                "name": "primary",
+                "priority": 10,
+                "rules": {
+                    "operator": "AND",
+                    "conditions": [{"type": "keyword", "name": "missing"}],
+                },
+            },
+            {
+                "name": "default",
+                "priority": 1,
+                "rules": {"operator": "AND", "conditions": []},
+            },
+        ],
+    }
+    observed = {"signal_values": {}, "signals": {}}
+    assert (
+        rule_replay.node_state(
+            recipe, observed, {"operator": "AND", "conditions": []}, {}
+        )
+        is True
+    )
+    assert rule_replay.select(recipe, observed)["name"] == "default"
+
+
+def test_a_recorded_label_decides_a_choice_condition():
+    condition = {"type": "systemone", "name": "task", "label": "code"}
+    row = {
+        "signal_values": {"systemone:task:code": 0.7},
+        "signals": {"decision": ["task:code"]},
+    }
+    assert rule_replay.leaf_state(RECIPE, row, condition) is True
+    row["signals"] = {"decision": ["task:facts"]}
+    assert rule_replay.leaf_state(RECIPE, row, condition) is False
+
+
+def test_bare_choice_routes_on_the_recorded_rule_match():
+    recipe = _multi_choice(labels=["chat"])
+    leaf = recipe["decisions"][-1]["rules"]["conditions"][0]
+    del leaf["label"]
+    evidence = row(
+        signals={"decision": ["kind:chat", "kind"]},
+        signal_values={"systemone:kind": 0.95},
+    )
+    assert rule_replay.select(recipe, evidence)["name"] == "casual"
+    evidence["signals"]["decision"] = ["kind:code"]
+    assert rule_replay.leaf_state(recipe, evidence, leaf) is False
+    del evidence["signals"]["decision"]
+    assert rule_replay.leaf_state(recipe, evidence, leaf) is None
+
+
+def test_bare_set_and_span_read_matches_even_without_probabilities():
+    leaf = {"type": "systemone", "name": "topics"}
+    for kind in ("set", "span"):
+        question = {"type": kind, "labels": [{"key": "code"}]}
+        rule = {"name": "topics", "question": question}
+        recipe = {"signals": {"systemone": [rule]}}
+        evidence = row(signals={"decision": ["topics", "topics:code"]})
+        assert rule_replay.leaf_state(recipe, evidence, leaf) is True
+        evidence["signals"]["decision"] = []
+        assert rule_replay.leaf_state(recipe, evidence, leaf) is False
+
+
+def test_empty_or_matches_nothing():
+    observed = {"signal_values": {}, "signals": {}}
+    assert (
+        rule_replay.node_state(
+            {"signals": {}}, observed, {"operator": "OR", "conditions": []}, {}
+        )
+        is False
+    )
+    assert rule_replay.select({"decisions": []}, observed) is None
+
+
+def test_edited_cutoff_respects_unknown_policy_during_strict_replay():
+    recipe = copy.deepcopy(RECIPE)
+    rules = {
+        "operator": "AND",
+        "conditions": [{"type": "systemone", "name": "tool_use"}],
+    }
+    high = {"name": "tool", "priority": 10, "rules": rules}
+    fallback = {"name": "fallback"}
+    recipe["decisions"] = [high, fallback]
+    evidence = row(signals={"decision": ["tool_use"]})
+    read = rule_replay.edited_leaf_reader({"tool_use"})
+
+    assert rule_replay.select_status(recipe, evidence) == (high, False)
+    assert rule_replay.select_status(recipe, evidence, evaluate_leaf=read) == (
+        fallback,
+        True,
+    )
+    with pytest.raises(rule_replay.UndecidableRouteError, match="tool"):
+        rule_replay.select(recipe, evidence, require_decidable=True, evaluate_leaf=read)
+    for policy, expected in (
+        ("match", high),
+        ("no_match", fallback),
+        ("skip", fallback),
+    ):
+        rules["on_unknown"] = policy
+        assert rule_replay.select_status(
+            recipe, evidence, require_decidable=True, evaluate_leaf=read
+        ) == (expected, False)
+
+
+def test_recorded_noul_membership_survives_branch_removal_but_not_cutoff_changes():
+    recipe = {
+        "signals": {
+            "systemone": [
+                {
+                    "name": "failure",
+                    "question": {"type": "noul"},
+                    "predicate": {"gte": 0.5},
+                }
+            ]
+        }
+    }
+    leaf = {"type": "systemone", "name": "failure"}
+    observed = {"signals": {"decision": ["turn:implement"]}}
+    assert rule_replay.leaf_state(recipe, observed, leaf) is False
+    assert (
+        rule_replay.leaf_state(recipe, {"signals": {"decision": ["failure"]}}, leaf)
+        is True
+    )
+    assert rule_replay.leaf_state(recipe, {}, leaf) is None
+    assert (
+        rule_replay.leaf_state(
+            recipe,
+            {**observed, "signal_errors": {"systemone:failure": "timeout"}},
+            leaf,
+        )
+        is None
+    )
+    assert (
+        rule_replay.leaf_state(recipe, observed, {**leaf, "predicate": {"gte": 0.8}})
+        is None
+    )
+    read = rule_replay.edited_leaf_reader({"failure"})
+    assert read(recipe, observed, leaf) is None
+    assert (
+        read(recipe, {**observed, "signal_values": {"systemone:failure": 0.9}}, leaf)
+        is True
+    )
+    assert rule_replay.edited_leaf_reader({"other"})(recipe, observed, leaf) is False
+
+
 def _window_recipe(upper=3):
     return {
         "name": "windows",
@@ -291,3 +442,29 @@ def test_an_edited_window_needs_the_raw_count():
     )
     assert rule_replay.select(parent, counted)["name"] == "catch"
     assert rule_replay.select(child, counted)["name"] == "short"
+
+
+def test_window_replay_preserves_other_leaf_readers():
+    child = _window_recipe(upper=8)
+    # No match bit is not proof that a changed threshold still fails.
+    missing = row(signals={"conversation": ["started"]})
+    counted = row(signal_values={"conversation:late": 6.0})
+
+    def read(_recipe, _row, leaf):
+        assert leaf["name"] == "started"
+        return True
+
+    _, undecided = rule_replay.select_status(
+        child, missing, changed_signals={"late"}, evaluate_leaf=read
+    )
+    assert undecided
+    assert (
+        rule_replay.select(
+            child,
+            counted,
+            changed_signals={"late"},
+            evaluate_leaf=read,
+            require_decidable=True,
+        )["name"]
+        == "short"
+    )

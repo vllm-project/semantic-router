@@ -72,8 +72,13 @@ func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
 // input.tool_results that is not one of its ToolResultGuards.
 func (c *Classifier) ReadsToolResults() bool {
 	used := c.getUsedSignals()
+	for _, rule := range c.Config.ConversationRules {
+		if readsToolProgress(rule.Feature.Source.Type) && signalRuleUsed(used, config.SignalTypeConversation, rule.Name) {
+			return true
+		}
+	}
 	for _, rule := range c.Config.SystemOneRules {
-		if rule.EffectiveStage() == config.SystemOneStageRequest && rule.Input.ToolResults &&
+		if rule.EffectiveStage() == config.SystemOneStageRequest && (rule.Input.ToolResults || rule.Input.ReadsToolEvidence()) &&
 			signalRuleUsed(used, config.SignalTypeSystemOne, rule.Name) {
 			return true
 		}
@@ -322,6 +327,20 @@ func isSignalTypeUsed(usedSignals map[string]bool, signalType string) bool {
 
 	for key := range usedSignals {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(key)), prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadsRequestRepeats gates the session lookup and full request hash.
+// Declaring an unused signal must not add these costs to every request.
+func (c *Classifier) ReadsRequestRepeats() bool {
+	if c == nil || c.Config == nil {
+		return false
+	}
+	for _, rule := range c.Config.ConversationRules {
+		if rule.Feature.Source.Type == "identical_request_repeat" && signalRuleUsed(c.getUsedSignals(), config.SignalTypeConversation, rule.Name) {
 			return true
 		}
 	}

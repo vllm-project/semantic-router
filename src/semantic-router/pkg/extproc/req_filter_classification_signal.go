@@ -68,9 +68,11 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			LastUserAfterToolResult:   history.lastUserAfterToolResult,
 			FailedToolResults:         history.failedToolResults,
 			InvalidToolCalls:          history.invalidToolCalls,
-			TurnOutcome:               history.turnOutcome,
+
+			TurnOutcome: history.turnOutcome,
 		},
 		requestFacts: classification.RequestFacts{
+			ToolEvidence:           history.toolEvidence,
 			JailbreakInput:         history.jailbreakInput,
 			RoutingInput:           history.routingInput,
 			Metadata:               cloneRoutingMetadata(history.metadata),

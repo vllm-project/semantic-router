@@ -1,16 +1,75 @@
 """Freeze a development card over real CLI test packets and resume its comparisons."""
 
+import json
 import shutil
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import test_loop as fixtures
 import test_signature
 import test_window_action
 from recipe_lab.core.loop_evidence import digest
-from recipe_lab.evidence.schedule import canonical, decision, schedule
+from recipe_lab.evidence.schedule import (
+    assigned_plan,
+    canonical,
+    checked_protocol,
+    decision,
+    gateway_evidence,
+    schedule,
+)
 from recipe_lab.evidence.signature import signature
 from recipe_lab.loop import Ledger
+from recipe_lab.search.stages import check_signature_scope
+
+
+def test_parallel_drain_and_budget():
+    tasks = ["guard", "target", "third", "fourth", "last"]
+    card = {
+        "guard_task": tasks[0],
+        "target_task": tasks[1],
+        "decisions": {"drop": "discard"},
+        "budget_episodes": 5,
+        "repeats": 1,
+        "_cohort": {
+            "max_concurrency": 3,
+            "tasks": tasks,
+            "protected": ["target"],
+            "strict_parents": [],
+            "reference": [
+                {"task": t, "repeat": 1, "seconds": 4, "strict": True} for t in tasks
+            ],
+        },
+    }
+    report = {
+        "base_config_sha256": "a" * 64,
+        "candidate_sha256": "b" * 64,
+        "by_task": {t: {"changed": 1} for t in tasks},
+    }
+
+    def plan(*history):
+        return assigned_plan(card, report, history, "e" * 64)
+
+    def done(slot, **changes):
+        return {**slot, "seconds": 2, "valid": True, "strict": True, **changes}
+
+    a, b, c = plan()["assignments"]
+    loss = done(b, strict=False)
+    waiting = plan(loss)
+    assert waiting["draining"] and waiting["assignments"] == [a, c]
+    assert plan(loss, done(c, valid=False))["assignments"] == [a]
+    final = plan(loss, done(c), done(a))
+    assert final["status"] == "drop" and final["regressed_task"] == "target"
+    assert final["spent_episodes"] == 3 and not final["reserved_episodes"]
+    assert final["paired_by_task"]["third"]["joint_successes"] == 1
+    # A non-protected loss does not stop a batch objective.
+    partial = plan(done(c, strict=False))
+    assert not partial["draining"] and partial["assignments"][-1]["task"] == "fourth"
+    card["budget_episodes"] = 2
+    assert plan()["assignments"] == [a, b]
+    assert plan(done(b, valid=False))["assignments"] == [a]
+    assert plan(done(b, valid=False), done(a))["status"] == "defer"
 
 
 class ScheduleTest(unittest.TestCase):
@@ -165,6 +224,7 @@ class ScheduleTest(unittest.TestCase):
         early=False,
         rewrap=False,
         receipts=None,
+        fresh_replay_ids=False,
         strict=None,
         termination=None,
         single_task=True,
@@ -201,6 +261,23 @@ class ScheduleTest(unittest.TestCase):
             (folder / "requests.jsonl").write_bytes(
                 test_signature.encode_rows(receipts)
             )
+        if fresh_replay_ids:
+            native_log = source / task / "requests.jsonl"
+            dsh_log = folder / "requests.jsonl"
+            native_rows = [
+                json.loads(line) for line in native_log.read_bytes().splitlines()
+            ]
+            dsh_rows = [json.loads(line) for line in dsh_log.read_bytes().splitlines()]
+            replies = {r["replay_id"]: r for r in dsh_rows if r["event"] == "response"}
+            for index, row in enumerate(native_rows):
+                headers = row["response_headers"]
+                reply = replies[headers["x-vsr-replay-id"]]
+                rid = f"{assignment}-{index}"
+                row["request_id"] = headers["x-vsr-replay-id"] = reply["replay_id"] = (
+                    rid
+                )
+            native_log.write_bytes(test_signature.encode_rows(native_rows))
+            dsh_log.write_bytes(test_signature.encode_rows(dsh_rows))
         result = folder / "result.json"
         native = fixtures.get(result)
         if strict is not None:
@@ -372,6 +449,120 @@ class ScheduleTest(unittest.TestCase):
         summary = self.run.cli("decision-summary", "--card", path)
         self.assertEqual(summary["decision"], "not_enrolled")
 
+    def test_unknown_target_prefixes_defer_without_claiming_zero_exposure(self):
+        source = self.root / "sparse"
+        shutil.copytree(self.root / "fixed", source)
+        path = source / "dsh/runs/task/fixed/main/requests.jsonl"
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        for row in rows:
+            if row["event"] == "dispatch":
+                for key in ("roles", "messages_sha256", "wire_fields"):
+                    row.pop(key, None)
+        path.write_bytes(test_signature.encode_rows(rows))
+        parent = self.run.cli(
+            "record",
+            "--run",
+            source,
+            "--arm",
+            "fixed",
+            "--config",
+            source / "config.yaml",
+            "--public-model",
+            "public",
+            "--strong",
+            "A",
+            "--hypothesis",
+            "Check historical sparse prefix receipts",
+        )["record_id"]
+        report = self.run.cli(
+            "signature",
+            "--base",
+            parent,
+            "--prefixes",
+            parent,
+            "--candidate",
+            self.candidate,
+            "--space",
+            self.space,
+            "--upper",
+            8,
+        )
+        target = report["by_task"]["task"]
+        self.assertEqual(
+            target["missing_by_reason"],
+            {"unsupported_or_unidentifiable_wire_protocol": 1},
+        )
+        path = self.root / "sparse-signature.json"
+        fixtures.put(path, report)
+        card = {
+            **self.protocol,
+            "based_on": parent,
+            "signature": path.name,
+            "signature_sha256": digest(path.read_bytes()),
+        }
+        fixtures.put(self.card, card)
+        result = self.poll()
+        self.assertEqual((result["status"], result["spent_episodes"]), ("defer", 0))
+        self.assertEqual(result["reason"], "insufficient target prefix coverage")
+        summary = self.run.cli("decision-summary", "--card", self.card)
+        self.assertEqual(
+            summary["target_prefix_coverage"], {"observed": 0, "unknown": 1}
+        )
+        self.assertEqual(summary["reason"], result["reason"])
+
+        # Current code distinguishes partial coverage from a fully observed non-match.
+        target.update(observed=1, unknown=1)
+        self.assertEqual(decision(card, report, [])["reason"], result["reason"])
+        target.update(unknown=0)
+        self.assertEqual(
+            decision(card, report, [])["reason"], "no observed target predicate change"
+        )
+
+        # An already enrolled card predating coverage diagnostics replays its original reason.
+        state = self.ledger.path.parent / "schedules/pilot/state.json"
+        stored = fixtures.get(state)
+        del stored["prefix_diagnostics_version"]
+        fixtures.put(state, stored)
+        frozen = state.read_bytes()
+        self.assertEqual(self.poll()["reason"], "no observed target predicate change")
+        replayed = self.run.cli("decision-summary", "--card", self.card)
+        self.assertEqual(replayed["reason"], "no observed target predicate change")
+        self.assertNotIn("target_prefix_coverage", replayed)
+        self.assertEqual(state.read_bytes(), frozen)
+
+    def test_staged_window_signature_checks_both_probe_routes(self):
+        from test_pr14_contracts import v3_card
+
+        card = {**self.protocol, **v3_card(), "search_stage_sha256": "c" * 64}
+        node = card["tree_node"]
+        node.update(
+            family="trigger",
+            class_id="window:1:8",
+            config_sha256=self.report["candidate_sha256"],
+        )
+        receipt = card["allocator_receipt"]
+        for option in [*receipt["candidates"], receipt["selected"]]:
+            option.update(family=node["family"], class_id=node["class_id"])
+        fixtures.put(self.card, card)
+        _, _, report, parent = checked_protocol(self.ledger, self.card)
+        self.assertEqual(report["candidate_sha256"], self.report["candidate_sha256"])
+        stage = {"parent": {"measurement": self.base}}
+        check_signature_scope(stage, report)
+        with self.assertRaisesRegex(ValueError, "different stage prefixes"):
+            check_signature_scope(stage, {**report, "prefixes": self.measured})
+        # A narrowing window has the same two probe regions in reverse.
+        action = report["action"]
+        reverse = dict(
+            action,
+            before_upper=action["after_upper"],
+            after_upper=action["before_upper"],
+        )
+        gateway_evidence(self.card, card, dict(report, action=reverse), parent)
+        card.pop("gateway_receipt")
+        fixtures.put(self.card, card)
+        with self.assertRaisesRegex(ValueError, "real paired gateway receipt"):
+            checked_protocol(self.ledger, self.card)
+
     def test_unrecorded_run_cannot_fill_a_new_slot(self):
         slot = self.poll()["next"]
         attempt = self.fresh_run(slot, launch_assignment="d" * 64)
@@ -461,6 +652,29 @@ class ScheduleTest(unittest.TestCase):
             self.poll()
         self.assertEqual(fixtures.get(state), old)
 
+    def test_legacy_failed_attempt_with_torn_request_log_can_be_replayed(self):
+        slot = self.poll()["next"]
+        attempt = self.fresh_run(slot, status="model_endpoint_error")
+        log = (
+            Path(attempt["invalid_run"])
+            / "dsh"
+            / "runs"
+            / slot["task"]
+            / attempt["arm"]
+            / "main"
+            / "requests.jsonl"
+        )
+        with log.open("ab") as stream:
+            stream.write(b'\n{"event":')
+        plan = self.poll(attempt)
+        path = self.root / "ledger/schedules/pilot/state.json"
+        state = fixtures.get(path)
+        old = state["attempts"][0]
+        self.assertEqual(old["usage"]["status"], "partial_dispatch_receipts")
+        del old["usage"], old["termination"]
+        fixtures.put(path, state)
+        self.assertEqual(self.poll(attempt), plan)
+
     def test_paired_guard_loss_blocks_advance_despite_more_total_passes(self):
         card = dict(self.protocol, repeats=4, budget_episodes=16)
         history = []
@@ -512,3 +726,80 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(decision(self.protocol, self.report, pair)["status"], "drop")
         self.report["by_task"]["task"]["changed"] = 0
         self.assertEqual(decision(self.protocol, self.report, [])["status"], "defer")
+
+    def test_structural_card_recomputes_scoped_signature(self):
+        structural = {
+            **self.report,
+            "schema": "recipe-lab-edit-signature-v1",
+            "value": 8,
+            "fast": "B",
+            "signal_evidence_sha256": digest(b"packet"),
+        }
+        report = self.root / "structural.json"
+        fixtures.put(report, structural)
+        packet = self.root / "packet.json"
+        packet.write_text("{}", encoding="utf-8")
+        fixtures.put(
+            self.card,
+            {
+                **self.protocol,
+                "signature": report.name,
+                "signature_sha256": digest(report.read_bytes()),
+                "signal_evidence": packet.name,
+            },
+        )
+        with patch(
+            "recipe_lab.evidence.schedule.signature", return_value=structural
+        ) as verify:
+            plan = self.poll()
+        verify.assert_called_once()
+        self.assertEqual(plan["status"], "run")
+
+
+def test_full_development_cohort_is_covered_before_scoring():
+    from recipe_lab.evidence import schedule
+    from recipe_lab.search import stages
+
+    tasks = ["one", "two", "three"]
+    card = {
+        "guard_task": "one",
+        "target_task": "two",
+        "repeats": 2,
+        "budget_episodes": 12,
+        "decisions": {"advance": "keep", "revise": "retry", "drop": "stop"},
+        "_cohort": {
+            "tasks": tasks,
+            "strict_parents": [],
+            "protected": [],
+            "staged": True,
+        },
+    }
+    report = {
+        "base_config_sha256": "base",
+        "candidate_sha256": "child",
+        "by_task": {t: {"changed": int(t == "three"), "observed": 1} for t in tasks},
+    }
+    history = []
+    for _ in range(stages.minimum_trial_episodes(2, len(tasks))):
+        step = schedule.decision(card, report, history)
+        assert step["status"] == "run"
+        slot = step["next"]
+        history.append(
+            dict(
+                slot,
+                valid=True,
+                seconds=1,
+                strict=slot["task"] != "one" or slot["role"] == "baseline",
+            )
+        )
+    assert len(history) == 12
+    assert len({(r["task"], r["role"], r["repeat"]) for r in history}) == 12
+    result = schedule.decision(
+        card,
+        report,
+        history,
+        feedback={
+            "baseline_feedback": {"external": {"status": "insufficient_evidence"}}
+        },
+    )
+    assert result["status"] == "defer" and result["objective_reward"] is None

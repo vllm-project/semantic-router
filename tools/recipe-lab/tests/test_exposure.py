@@ -8,11 +8,44 @@ import pytest
 import yaml
 from recipe_lab import loop
 from recipe_lab.planning.planning_space import build_space
-from recipe_lab.search.exposure import annotate
+from recipe_lab.search import exposure
+from recipe_lab.search.exposure import annotate, changed_requests
 from test_planning_space import balance_like
 
 ARGS = {"public_model": "public", "strong": "a", "fast": "b"}
 SHA = "a" * 64
+
+
+def test_delivery_separates_model_policy_and_decision_changes():
+    recipe = {
+        "decisions": [
+            {"name": "base", "priority": 1, "modelRefs": [{"model": "a"}]},
+            {"name": "alias", "priority": 2, "modelRefs": [{"model": "a"}]},
+            {"name": "reason", "modelRefs": [{"model": "a", "use_reasoning": True}]},
+            {"name": "fast", "modelRefs": [{"model": "b"}]},
+        ]
+    }
+    changes = [
+        ({"duration_ms": ms}, ("base", "a"), after)
+        for ms, after in [
+            (8000, ("alias", "a")),
+            (500, ("reason", "a")),
+            (1000, ("fast", "b")),
+        ]
+    ]
+    assert exposure._delivery(recipe, recipe, changes, {}, SHA, None) == {
+        "model_changes": 1,
+        "same_model_policy_changes": 1,
+        "decision_only": 1,
+        "exposure_seconds": 1.5,
+        "prefix_prior": {
+            "changed_deliveries": 2,
+            "target_budget": {"exceeds": 0, "within_checked_limits": 0, "unknown": 2},
+            "paired_deliveries": 0,
+            "paired_delta_seconds": None,
+            "net_prefix_seconds": None,
+        },
+    }
 
 
 def fixture():
@@ -178,6 +211,9 @@ def test_missing_higher_priority_score_is_unknown_not_changed(tmp_path):
     )
     assert entry["changed_requests"] == 0
     assert entry["unknown_routes"] == 1
+    assert entry["partial"] is True
+    assert entry["signature"] is None
+    assert entry["delivery"] is None
 
 
 def test_recorded_selection_must_match_the_replayed_lane(tmp_path):
@@ -250,6 +286,175 @@ def test_exposure_is_deterministic(tmp_path):
         base_sha=SHA,
     )
     assert first == second
+
+
+def test_exposure_scope_binds_changed_requests_to_tasks(tmp_path):
+    doc = fixture()
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"r1": "task-a", "r2": "task-b"},
+    )
+    assert result["rows"] == 2
+    assert result["evaluated_requests"] == 2
+    assert result["parent_mismatches"] == 0
+    assert result["scope"] == {"requests": 2, "tasks": ["task-a", "task-b"]}
+    choice = {
+        (item["decision"], item["class"]): item
+        for item in by_family(result, "choice_label")
+    }
+    other = choice[("agentic", "other")]
+    assert other["changed_requests"] == 1
+    assert other["signature"] == ["r2"]
+    assert other["by_task"] == {
+        "task-b": {"changed_requests": 1, "exposure_seconds": 0.02}
+    }
+
+
+def test_exposure_scope_can_match_router_replay_ids(tmp_path):
+    doc = fixture()
+    observed = rows()
+    for row in observed:
+        row["replay_id"] = "rp-" + row["request_id"]
+    path = tmp_path / "packet.json"
+    path.write_text(
+        json.dumps({"schema": "recipe-lab-signal-evidence-v1", "requests": observed}),
+        encoding="utf-8",
+    )
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        path,
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"rp-r1": "task-a", "rp-r2": "task-b"},
+        parent_scope={"rp-r1": "task-a"},
+    )
+    assert result["parent_rows"] == 1
+    assert result["parent_diagnostics"]["requests"] == 1
+    assert set(result["parent_diagnostics"]["signals"]["by_task"]) == {"task-a"}
+    assert result["parent_choice_profile"] == exposure.signal_evidence.choice_profile(
+        doc["recipes"][0], observed[:1]
+    )
+    assert result["rows"] == 2
+    assert result["evaluated_requests"] == 2
+    choice = {
+        (item["decision"], item["class"]): item
+        for item in by_family(result, "choice_label")
+    }
+    assert choice[("agentic", "other")]["signature"] == ["r2"]
+    assert choice[("agentic", "other")]["by_task"] == {
+        "task-b": {"changed_requests": 1, "exposure_seconds": 0.02}
+    }
+
+
+def test_repeated_replay_identity_cannot_inflate_coverage(tmp_path):
+    path = packet(tmp_path)
+    data = json.loads(path.read_bytes())
+    for row in data["requests"]:
+        row["replay_id"] = "same"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate signal-evidence request identity"):
+        exposure.load(path)
+
+
+def test_request_scope_reads_per_task_harness_logs_from_evidence(tmp_path):
+    root = tmp_path / "records" / "pair"
+    evidence = {}
+    for task, replay in (("task-a", "rp-a"), ("task-b", "rp-b")):
+        receipt = root / "dsh" / "runs" / task / "fixed" / "main" / "requests.jsonl"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(json.dumps({"event": "dispatch"}) + "\n", encoding="utf-8")
+        harness = root / task / "requests.jsonl"
+        harness.parent.mkdir(parents=True)
+        harness.write_text(
+            json.dumps(
+                {
+                    "request_id": f"req-{task}",
+                    "response_headers": {"x-vsr-replay-id": replay},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        evidence[str(receipt)] = "sha"
+        evidence[str(harness)] = "sha"
+    measurement = {"cases": {"task-a": {}, "task-b": {}}, "evidence": evidence}
+    assert exposure.request_scope(measurement) == {
+        "rp-a": "task-a",
+        "rp-b": "task-b",
+    }
+
+
+def test_request_scope_reads_a_single_task_root_log(tmp_path):
+    run = tmp_path / "run"
+    receipt = run / "dsh" / "runs" / "task" / "fixed" / "main" / "requests.jsonl"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(json.dumps({"event": "dispatch"}) + "\n", encoding="utf-8")
+    harness = run / "requests.jsonl"
+    harness.write_text(
+        json.dumps(
+            {"request_id": "req-1", "response_headers": {"x-vsr-replay-id": "rp-1"}}
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    measurement = {
+        "cases": {"task": {}},
+        "evidence": {str(receipt): "sha", str(harness): "sha"},
+    }
+    assert exposure.request_scope(measurement) == {"rp-1": "task"}
+
+
+def test_scope_evidence_requires_coverage_and_parent_agreement():
+    scope = {f"rp-{index}": "task" for index in range(30)}
+    with pytest.raises(ValueError, match="covers 6 of 30"):
+        exposure.require_scope_evidence(scope, dispatches=6, mismatches=0, observed=6)
+    with pytest.raises(ValueError, match="disagrees with the parent"):
+        exposure.require_scope_evidence(scope, dispatches=30, mismatches=1, observed=29)
+    with pytest.raises(ValueError, match="evaluated only 3"):
+        exposure.require_scope_evidence(scope, dispatches=30, mismatches=0, observed=3)
+    exposure.require_scope_evidence(scope, dispatches=30, mismatches=0, observed=30)
+
+
+def test_changed_requests_scoped_to_one_priority_class(tmp_path):
+    doc = fixture()
+    recipe = build_space(doc, **ARGS)["inventory"]["recipe"]
+    space = json.dumps(
+        {
+            "schema": "recipe-lab-priority-space-v1",
+            "action": "decision_priority",
+            "base_config_sha256": SHA,
+            "public_model": "public",
+            "recipe": recipe,
+            "decision": "agentic",
+            "allowed_priorities": [801],
+        }
+    ).encode()
+    result = changed_requests(
+        doc,
+        "decision_priority",
+        space,
+        801,
+        packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"r1": "task-a", "r2": "task-b"},
+    )
+    assert result["changed_requests"] == 1
+    assert result["signature"] == ["r1"]
+    assert result["by_task"]["task-a"]["changed"] == 1
+    assert result["by_task"]["task-a"]["exposure_seconds"] == 0.01
+    assert result["by_task"]["task-b"]["changed"] == 0
 
 
 def projection_fixture():
@@ -338,6 +543,35 @@ def test_projection_boundary_replays_recorded_scores(tmp_path):
     assert projection[0.9125]["changed_requests"] is None
     assert projection[0.9125]["signature"] is None
     assert "missing on some requests" in projection[0.9125]["reason"]
+
+
+def test_structural_projection_counts_only_replayed_routes(tmp_path):
+    doc = projection_fixture()
+    inventory = build_space(doc, **ARGS)["inventory"]
+    _, action, raw, value = next(
+        entry
+        for entry in exposure._entries(inventory, inventory["recipe"], SHA, "public")
+        if entry[1] == "projection_boundary"
+        and entry[0]["lower_band"] == "effort_high"
+        and entry[3] == 0.5375
+    )
+    result = changed_requests(
+        doc,
+        action,
+        yaml.safe_dump(json.loads(raw)).encode(),
+        value,
+        projection_packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"p1": "task-a", "p2": "task-b"},
+    )
+    assert result["signature"] == ["p1"]
+    assert result["observed"] == result["unknown"] == 1
+    assert result["by_task"]["task-b"]["observed"] == 0
+    assert result["by_task"]["task-b"]["unknown"] == 1
+    assert result["by_task"]["task-b"]["changed"] is None
 
 
 def window_fixture():
@@ -516,7 +750,7 @@ def test_window_upper_replays_the_declared_edit_space(tmp_path):
     windows = {
         item["class"]: item for item in by_family(result, "tool_result_window_upper")
     }
-    assert set(windows) == {5, 8}
+    assert set(windows) == {2, 4, 5, 8}
     assert windows[5]["changed_requests"] == 1
     assert windows[5]["signature"] == ["w2"]
     assert windows[5]["exposure_seconds"] == 0.3
@@ -558,3 +792,64 @@ def test_plan_space_attaches_exposure_only_with_the_flag(tmp_path):
     exposure = json.loads(output.getvalue())["exposure"]
     assert exposure["schema"] == "recipe-lab-exposure-v1"
     assert exposure["evaluated_requests"] == 2
+
+
+def test_window_audit_is_scoped_and_cannot_certify_an_edit(tmp_path):
+    doc = fixture()
+    doc["recipes"][0]["decisions"][0]["tool_turn_hold"] = {"steps": 1}
+    observed = rows()
+    observed[0].update(
+        selected_model="a",
+        tool_window={
+            "version": 1,
+            "session": "0" * 64,
+            "sequence": 1,
+            "committed": True,
+            "active": False,
+            "turn": 1,
+            "step": 0,
+            "limit": 0,
+            "action": "evaluate",
+        },
+    )
+    path = packet(tmp_path)
+    path.write_text(
+        json.dumps({"schema": "recipe-lab-signal-evidence-v1", "requests": observed})
+    )
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        path,
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        parent_scope={"r1": "one"},
+    )
+    audit = result["parent_diagnostics"]["window_audit"]
+    assert audit["coverage"]["included"] == audit["coverage"]["decidable"] == 1
+    assert result["stateful_unknown_requests"] == 3
+    assert result["evaluated_requests"] == 0
+
+
+def test_hold_window_cannot_be_pruned_as_zero_exposure(tmp_path):
+    doc = fixture()
+    doc["recipes"][0]["decisions"][0]["tool_turn_hold"] = {"steps": 1}
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+    )
+    assert result["stateful_unknown_requests"] == result["rows"] == 3
+    assert result["parent_mismatches"] == result["evaluated_requests"] == 0
+    entries = by_family(result, "decision_priority")
+    assert entries
+    for entry in entries:
+        assert entry["partial"] and entry["unreplayable"]
+        assert entry["changed_requests"] is None
+        assert entry["signature"] is None
+        assert entry["reason"] == "stateful_tool_turn_hold"

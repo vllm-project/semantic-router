@@ -188,11 +188,33 @@ func validateSystemOneInput(rule SystemOneRule) error {
 		return fmt.Errorf("stage must be %s or %s", SystemOneStageRequest, SystemOneStageResponse)
 	}
 	input := rule.Input
+	if input.ToolFailureProbe != "" {
+		switch input.ToolFailureProbe {
+		case ToolFailureProbeInitial, ToolFailureProbeRetry:
+		default:
+			return fmt.Errorf("input.tool_failure_probe must be initial or retry")
+		}
+		if input.ToolFailureReview {
+			return fmt.Errorf("input.tool_failure_probe cannot be combined with tool_failure_review")
+		}
+	}
+	if (input.ToolFailureReview || input.ToolFailureProbe != "") && (input.ReadsRequest() || input.ReadsHistory() || input.PreviousTurns > 0 || input.PreviousAnswer || input.ToolResults || input.RecentToolCalls > 0 || input.TaskToolCalls > 0 || input.ActiveToolFailures || input.Answer || input.Context || input.ReadsSessionMemory() || len(input.Media()) > 0) {
+		return fmt.Errorf("tool failure input is exclusive: set request: false and leave other inputs unset")
+	}
 	if input.PreviousTurns < 0 || input.PreviousTurns > MaxSystemOnePreviousTurns {
 		return fmt.Errorf("input.previous_turns must be within [0, %d]", MaxSystemOnePreviousTurns)
 	}
 	if input.HistoryTurns < 0 || input.HistoryTurns > MaxSystemOneHistoryTurns {
 		return fmt.Errorf("input.history_turns must be within [0, %d]", MaxSystemOneHistoryTurns)
+	}
+	if input.RecentToolCalls < 0 || input.RecentToolCalls > MaxSystemOneRecentToolCalls {
+		return fmt.Errorf("input.recent_tool_calls must be within [0, %d]", MaxSystemOneRecentToolCalls)
+	}
+	if input.TaskToolCalls < 0 || input.TaskToolCalls > MaxSystemOneRecentToolCalls {
+		return fmt.Errorf("input.task_tool_calls must be within [0, %d]", MaxSystemOneRecentToolCalls)
+	}
+	if input.ReadsToolEvidence() && (rule.EffectiveStage() != SystemOneStageRequest || input.RendersText() || rule.Question.Type == SystemOneQuestionSpan) {
+		return fmt.Errorf("paired tool inputs apply to request-stage non-span questions with parts rendering")
 	}
 	if input.MaxStateBytes < 0 {
 		return fmt.Errorf("input.max_state_bytes must be >= 0, got %d", input.MaxStateBytes)
@@ -237,8 +259,8 @@ func validateTurnlessInput(rule SystemOneRule) error {
 	if rule.EffectiveStage() != SystemOneStageRequest {
 		return fmt.Errorf("input.request: false applies to a request-stage rule")
 	}
-	if !input.ReadsHistory() && !input.ToolResults {
-		return fmt.Errorf("input.request: false leaves the current user turn out, so the rule reads input.history or input.tool_results")
+	if !input.ReadsHistory() && !input.ToolResults && !input.ReadsToolEvidence() {
+		return fmt.Errorf("input.request: false leaves the current user turn out, so the rule reads input.history or input.tool_results, recent_tool_calls or active_tool_failures")
 	}
 	if input.PreviousTurns > 0 || input.Image || input.Audio || input.Video {
 		return fmt.Errorf("input.request: false reads only the earlier user turns and the tool results; drop input.previous_turns and the media inputs")

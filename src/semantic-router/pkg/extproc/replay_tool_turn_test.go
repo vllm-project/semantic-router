@@ -1,0 +1,164 @@
+package extproc
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+)
+
+func TestRoutingClassHints(t *testing.T) {
+	r := &OpenAIRouter{Config: &config.RouterConfig{}}
+	for _, tc := range []struct{ header, metadata, want string }{
+		{" COMPACTION ", "main", "compaction"},
+		{"other", "auxiliary", "auxiliary"},
+		{"", "unknown", ""},
+		{strings.Repeat("x", 512), "", ""},
+		{"main", "compaction", "main"},
+	} {
+		ctx := &RequestContext{
+			Headers:         map[string]string{"x-purpose": tc.header},
+			SemanticRequest: &llmprotocol.Request{Metadata: map[string]string{"purpose": tc.metadata}},
+		}
+		r.Config.RoutingInput = config.RoutingInputConfig{}
+		r.captureRequestClass(ctx)
+		if ctx.requestClassHint != "" {
+			t.Fatal("class hints must be opt-in")
+		}
+		r.Config.RoutingInput = config.RoutingInputConfig{RequestClassHeader: "x-purpose", RequestClassMetadataKey: "purpose"}
+		r.captureRequestClass(ctx)
+		if got := agentFacts(ctx, config.RouterLearningProtectionConfig{}).RequestClass; got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestSideRequestKeepsMainToolWindow(t *testing.T) {
+	doc := strings.Replace(toolTurnWindowConfig(1, "progress"), "    signals:", `    signals:
+      agent:
+        - name: side
+          request_classes: [compaction, auxiliary]`, 1)
+	doc = strings.Replace(doc, "    decisions:", `    decisions:
+      - name: summarize
+        priority: 300
+        rules: {type: agent, name: side}
+        modelRefs: [{model: worker}]`, 1)
+	r := toolTurnWindowRouterFromConfig(t, doc+`
+global:
+  router:
+    routing_input:
+      request_class_header: x-purpose
+      request_class_metadata_key: purpose
+    allow_request_extension_fields: [client_data]
+`)
+	codec, err := r.ToolReplayCodec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := []map[string]any{{"role": "user", "content": "review the artifact"}}
+	for i := range 4 {
+		id := "call-" + strconv.Itoa(i)
+		call := map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "read", "arguments": `{"path":"note"}`}}
+		messages = append(messages,
+			map[string]any{"role": "assistant", "tool_calls": []any{call}},
+			map[string]any{"role": "tool", "tool_call_id": id, "content": "same result"},
+		)
+	}
+	for i, tc := range []struct {
+		n                          int
+		header, meta, name, action string
+		sequence                   int
+	}{
+		{2, "", "", "escalate", "open", 1},
+		{3, "compaction", "main", "summarize", "evaluate", 1},
+		{3, "", "auxiliary", "summarize", "evaluate", 1},
+		{3, "", "compaction", "summarize", "evaluate", 2},
+		{3, "", "", "escalate", "hold", 2},
+		{4, "", "", "work", "evaluate", 3},
+	} {
+		body := mustToolLoopJSON(t, map[string]any{
+			"model": "vllm-sr/auto", "max_tokens": 64, "messages": messages[:1+2*tc.n],
+			"metadata": map[string]string{"purpose": tc.meta}, "client_data": map[string]any{"opaque": true},
+		})
+		req, _, _, err := codec.DecodeRequestForMutation(llmprotocol.OpenAIChatV1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, _, d, err := r.ReplayToolTurnWithClass(req.Model, "single", strconv.Itoa(i), &req, tc.header)
+		if err != nil || name != tc.name || d == nil || d.Action != tc.action || d.Sequence != tc.sequence || d.RequestClassHeader != tc.header {
+			t.Fatalf("turn %d: decision=%q trace=%+v err=%v", i, name, d, err)
+		}
+	}
+}
+
+func TestReplayResumedToolRepeatAndBoundedHandback(t *testing.T) {
+	cfg := strings.Replace(toolTurnWindowConfig(1, "repair"), "repeated_tool_result", "resumed_tool_repeat", 1)
+	r := toolTurnWindowRouterFromConfig(t, strings.Replace(cfg, "gte: 1", "gte: 2", 1))
+	user := map[string]any{"role": "user", "content": "check the resource"}
+	messages := []map[string]any{user}
+	for i, tc := range []struct {
+		interrupt             bool
+		result, model, action string
+	}{
+		{false, "pending", "worker", "evaluate"},
+		{true, "pending", "worker", "evaluate"},
+		{true, "pending", "premium", "open"},
+		{false, "new information", "premium", "hold"},
+		{false, "more information", "worker", "evaluate"},
+		{true, "unrelated", "worker", "evaluate"},
+	} {
+		if tc.interrupt {
+			messages = append(messages, map[string]any{"role": "user", "content": "additional context " + strconv.Itoa(i)})
+		}
+		id := strconv.Itoa(i)
+		call := map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "lookup", "arguments": `{"id":5}`}}
+		messages = append(messages,
+			map[string]any{"role": "assistant", "tool_calls": []any{call}},
+			map[string]any{"role": "tool", "tool_call_id": id, "content": tc.result},
+		)
+		body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "messages": messages})
+		req, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, model, d, err := r.ReplayToolTurn(req.Model, "interrupted", id, &req)
+		if err != nil || model != tc.model || d == nil || d.Action != tc.action || !d.Committed {
+			t.Fatalf("step %d: model=%s trace=%+v err=%v", i, model, d, err)
+		}
+	}
+}
+
+func TestReplayToolTurnIsolatesPolicyHistories(t *testing.T) {
+	progress := toolTurnWindowRouter(t, 2, "progress")
+	repair := toolTurnWindowRouter(t, 1, "repair")
+	steps := []claudeCodeStep{readPassed, readPassed, editApplied, readPassed}
+	for i := range steps {
+		body := mustToolLoopJSON(t, map[string]any{
+			"model": "vllm-sr/auto", "max_tokens": 64, "messages": claudeCodeMessages(steps[:i+1]),
+		})
+		req, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name    string
+			router  *OpenAIRouter
+			models  []string
+			actions []string
+		}{
+			{"progress", progress, []string{"worker", "premium", "worker", "worker"}, []string{"evaluate", "open", "evaluate", "evaluate"}},
+			{"repair", repair, []string{"worker", "premium", "premium", "worker"}, []string{"evaluate", "open", "hold", "evaluate"}},
+		} {
+			_, model, d, err := tc.router.ReplayToolTurn(req.Model, tc.name, tc.name+strconv.Itoa(i), &req)
+			if err != nil || d == nil || !d.Committed || d.Sequence != i+1 || model != tc.models[i] || d.Action != tc.actions[i] {
+				t.Fatalf("%s turn %d: model=%s state=%+v err=%v", tc.name, i+1, model, d, err)
+			}
+			if tc.name == "progress" && i == 2 && d.Exit != "changed_feedback" {
+				t.Fatalf("early release was lost: %+v", d)
+			}
+		}
+	}
+}

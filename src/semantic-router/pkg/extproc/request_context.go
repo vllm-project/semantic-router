@@ -234,6 +234,9 @@ type RequestContext struct {
 	// of the sessionIDHeaders the Router reads in order.
 	SessionIDHeader  string
 	sessionIDHeaders []string
+	// Hints on the original request, before plugins or protocol translation.
+	requestClassHint   string
+	requestClassHeader string
 	// conversationStartID is read through conversationStart, which takes it
 	// once per request.
 	conversationStartID    string
@@ -391,10 +394,16 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
-	// toolTurnHold is the decision and model a tool-loop continuation, or a
-	// turn the agent's harness wrote, reuses instead of evaluating signals
-	// (hold_decision_on_tool_turns).
-	toolTurnHold *toolTurnHold
+	// toolTurnHold is the decision and model reused by a held tool or
+	// harness turn, a compacted continuation, or a no-reading fallback.
+	toolTurnHold    *toolTurnHold
+	toolWindowTrace *routerreplay.ToolWindowDiagnostics
+	// toolEvidence projects the request's tool evidence on demand, for the
+	// turns a decision's tool_turn_hold records or serves.
+	toolEvidence func() *classification.ToolEvidence
+	// requestFingerprint identifies the request within its session, so a
+	// client that resends it is visible to routing.
+	requestFingerprint string
 	// compactionContinuity is the conversation a compacted start continues,
 	// resolved once for the request.
 	compactionContinuity *compactionContinuity

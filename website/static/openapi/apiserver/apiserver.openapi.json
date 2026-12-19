@@ -23553,6 +23553,84 @@
                                   }
                                 }
                               },
+                              "tool_window": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "action": {
+                                    "type": "string"
+                                  },
+                                  "active": {
+                                    "type": "boolean"
+                                  },
+                                  "batch": {
+                                    "type": "string"
+                                  },
+                                  "committed": {
+                                    "type": "boolean"
+                                  },
+                                  "exit": {
+                                    "type": "string"
+                                  },
+                                  "limit": {
+                                    "type": "integer"
+                                  },
+                                  "origin": {
+                                    "type": "string"
+                                  },
+                                  "parent_batch": {
+                                    "type": "string"
+                                  },
+                                  "previous": {
+                                    "type": "string"
+                                  },
+                                  "request_class_header": {
+                                    "type": "string"
+                                  },
+                                  "revisited": {
+                                    "type": "boolean"
+                                  },
+                                  "sequence": {
+                                    "type": "integer"
+                                  },
+                                  "session": {
+                                    "type": "string"
+                                  },
+                                  "step": {
+                                    "type": "integer"
+                                  },
+                                  "suppressed": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "triggers": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "turn": {
+                                    "type": "integer"
+                                  },
+                                  "version": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "version",
+                                  "sequence",
+                                  "turn",
+                                  "committed",
+                                  "active",
+                                  "action",
+                                  "step",
+                                  "limit"
+                                ]
+                              },
                               "upstream_error": {
                                 "nullable": true,
                                 "type": "object",
@@ -31951,6 +32029,84 @@
                               ]
                             }
                           }
+                        },
+                        "tool_window": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string"
+                            },
+                            "active": {
+                              "type": "boolean"
+                            },
+                            "batch": {
+                              "type": "string"
+                            },
+                            "committed": {
+                              "type": "boolean"
+                            },
+                            "exit": {
+                              "type": "string"
+                            },
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "origin": {
+                              "type": "string"
+                            },
+                            "parent_batch": {
+                              "type": "string"
+                            },
+                            "previous": {
+                              "type": "string"
+                            },
+                            "request_class_header": {
+                              "type": "string"
+                            },
+                            "revisited": {
+                              "type": "boolean"
+                            },
+                            "sequence": {
+                              "type": "integer"
+                            },
+                            "session": {
+                              "type": "string"
+                            },
+                            "step": {
+                              "type": "integer"
+                            },
+                            "suppressed": {
+                              "nullable": true,
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "triggers": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "turn": {
+                              "type": "integer"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "sequence",
+                            "turn",
+                            "committed",
+                            "active",
+                            "action",
+                            "step",
+                            "limit"
+                          ]
                         },
                         "upstream_error": {
                           "nullable": true,

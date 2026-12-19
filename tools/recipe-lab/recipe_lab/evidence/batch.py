@@ -1,0 +1,64 @@
+"""Drive one candidate with an external evaluator and a single schedule writer."""
+
+from concurrent.futures import ThreadPoolExecutor
+from queue import SimpleQueue
+
+from recipe_lab.core.loop_evidence import check
+from recipe_lab.evidence.schedule import _slots
+
+
+def run_batch(plan, *, prepare, execute, submit):
+    """Consume a verified-parent schedule, including retries and draining.
+
+    The caller owns the card exclusively. prepare(config_sha256, width) is a
+    context manager for the whole batch. execute(resource, slot) runs in a
+    worker and must retain its evidence by assignment ID. submit(slot, result)
+    runs on the calling thread and returns the updated schedule. An exception
+    stops dispatch and joins running workers before releasing the resource.
+    Recover their receipts before resuming. Never infer a grade from an error.
+    """
+    if plan["status"] != "run":
+        return plan
+    width = plan.get("max_concurrency", 1)
+    check(type(width) is int and width > 0, "invalid batch width")
+    slots = _slots(plan)
+    check(slots and plan.get("reused_parent"), "batch requires a verified parent")
+    config = slots[0]["config_sha256"]
+    completed = SimpleQueue()
+    active = {}
+    seen = set()
+
+    def pending(snapshot):
+        rows = _slots(snapshot)
+        by_id = {row["assignment_id"]: row for row in rows}
+        check(
+            snapshot.get("max_concurrency", 1) == width
+            and 0 < len(rows) <= width
+            and len(rows) == len(by_id)
+            and all(
+                row["role"] == "candidate" and row["config_sha256"] == config
+                for row in rows
+            )
+            and all(by_id.get(key) == row for key, row in active.items()),
+            "inconsistent batch assignments",
+        )
+        new = {k: row for k, row in by_id.items() if k not in active}
+        check(not seen.intersection(new), "completed assignment reissued")
+        return new
+
+    new = pending(plan)
+    with prepare(config, width) as resource, ThreadPoolExecutor(width) as pool:
+        while True:
+            for key, slot in new.items():
+                seen.add(key)
+                active[key] = slot
+                future = pool.submit(execute, resource, dict(slot))
+                future.add_done_callback(
+                    lambda done, assignment=key: completed.put((assignment, done))
+                )
+            key, future = completed.get()
+            plan = submit(active.pop(key), future.result())
+            if plan["status"] != "run":
+                check(not active, "trial closed with outstanding assignments")
+                return plan
+            new = pending(plan)

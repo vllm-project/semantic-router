@@ -33,7 +33,7 @@ From the checkout root, using Python with PyYAML and the CLI and Router intended
 for deployment:
 
 ```bash
-python tools/recipe-lab/recipe_lab/speed_draft.py \
+recipe-lab draft \
   --providers providers.yaml --strong team/strong --fast team/fast \
   --public-model my/assistant --vllm-sr /path/to/vllm-sr \
   --router /path/to/router --out ./speed-draft
@@ -122,7 +122,57 @@ backend. The probe checks that the backend receives no tool definitions,
 `tool_choice` or `parallel_tool_calls` and returns a complete text response.
 Run it on a dedicated stack so counts belong to the probe.
 
+## Runner result formats
+
+Recipe Lab consumes evidence; it does not launch the benchmark. The benchmark
+adapter runs the stock agent, invokes the independent grader and exports one of
+two formats. The Lab verifies what it is given and rejects changed or
+incomplete files. It does not translate an arbitrary trace format.
+
+| format | use it for | commands | adapter guarantees |
+|---|---|---|---|
+| frozen DSH receipt layout | quality and latency comparisons with request-level receipts | `record`, then `tree`/`state`, `plan-dev`, `compare`, `schedule` | task packet, per-task protocol/provider/result/grade/requests, bindings, prompt and judge hashes |
+| audited matrix | task-level headroom, screening and holdout scoring | `headroom`, `screen-dev`, `improver-eval` | one valid row per cell, shared controls and policy hashes, distinct physical episodes |
+
+The DSH receipt layout is described under [Optimize a deployed v0.5
+recipe](#optimize-a-deployed-v05-recipe). A matrix manifest declares the
+complete expected grid (`study`, `split`, `tasks`, `arms`, `repeats`, `scores`,
+`scores_sha256`) and the sibling scores file carries one row per episode
+(`strict`, `seconds`, `assessment`, `controls_sha256`, `policy_sha256`,
+`episode_sha256`); see [Measure task-level headroom before
+searching](#measure-task-level-headroom-before-searching).
+
+Keep the source files at the paths recorded in the receipt. `record --run`
+points at the adapter's frozen export root (`RUN/dsh/...`), not the raw
+harness directory. The adapter owns the truth of each assessment and
+fingerprint: it must separate an official task timeout followed by a valid
+grade from a provider outage, broken judge or interrupted run, and mark the
+latter invalid instead of importing a guessed outcome. For a scheduled attempt,
+write the returned `assignment_id` into `bindings/TASK/ARM.json` before
+launching the worker so the graded measurement can be matched back to its slot;
+see [Schedule a paired development experiment](#schedule-a-paired-development-experiment).
+
 ## Optimize a deployed v0.5 recipe
+
+### Use your own parent configuration
+
+The parent does not have to be the built-in Speed recipe. Any canonical v0.5
+document works if:
+
+- `version` is v0.5 and exactly one entrypoint serves the public model you call;
+- the target recipe is not shared with another public name, so an edit names
+  one recipe;
+- provider cards declare the served identity, capabilities, context window and
+  output limit;
+- you keep the measured bytes unchanged: `record --config` and the matrix
+  `policy_sha256` bind that digest.
+
+Freeze and import the parent with `record` (or the matrix) before planning.
+`plan-space --config "$PARENT"` inventories the supported edits,
+`plan-dev --base "$PARENT_ID"` ranks probes, and
+`propose --base "$PARENT_ID" --recipe "$EDITED" --out candidate.yaml` submits a
+hand-edited candidate. A comparison requires the same deployment outside the
+target recipe; `same_deployment` rejects sibling, provider or entrypoint drift.
 
 ### Speed depth evidence for the development ledger
 
@@ -236,22 +286,56 @@ threshold bands and updates both `lt` and `gte`; a
 `recipe-lab-semantic-space-v1` edit moves one direct SystemOne `gte` cutoff,
 with classes at the midpoints between adjacent observed scores; a
 `recipe-lab-condition-space-v1` edit adds or removes one declared negated
-message-count guard on an AND decision. Each space pins the parent hash and
-lists the allowed classes, which `plan-space` reports as
-`decision_priorities`, `choice_labels`, `projection_boundaries`,
-`semantic_thresholds` and the condition state. Supply one to `propose --space`
-with the matching `--decision-priority`, `--choice-label`,
-`--projection-band`, `--semantic-cutoff` or `--condition` value.
+message-count guard on an AND decision; a `recipe-lab-rule-branch-space-v1`
+edit removes one declared SystemOne disjunct from an OR decision, which
+intentionally narrows the lane and moves the affected requests to the next
+matching decision. Each space pins the parent hash and lists the allowed
+classes, which `plan-space` reports as `decision_priorities`, `choice_labels`,
+`projection_boundaries`, `semantic_thresholds`, the condition state and the
+declared branch. Supply one to `propose --space` with the matching
+`--decision-priority`, `--choice-label`, `--projection-band`,
+`--semantic-cutoff` or `--condition` value; a rule-branch space names its
+single leaf, so it takes no value flag.
 
 Add `--signal-evidence PACKET` to `plan-space` to count how many recorded
-requests each edit class would re-route. The packet is the deterministic output
+requests each edit class would re-route. Add `--prefixes ID` to restrict those
+counts to the tasks of one development measurement; without it the replay is
+global and a class observed only in unrelated smoke traffic can look active. The packet is the deterministic output
 of `signal-evidence`. Decision rank, choice label, first-tool, projection,
-direct-semantic and condition classes are replayed against the observed decision
-and signal values; a row whose parent replay disagrees with its recorded decision
-is reported under `parent_mismatches` and excluded from `changed_requests`.
+direct-semantic, condition and rule-branch classes are replayed against the
+observed decision and signal values; a row whose parent replay disagrees with
+its recorded decision is reported under `parent_mismatches` and excluded from
+`changed_requests`.
 Projection classes are counted when the packet records the mapping source
 score; unscored rows are reported as `partial` instead of being read as
 unchanged. Without the flag the inventory is unchanged.
+
+For adjacent projection bands, record the mapping source in
+`projection_scores` on the development parent. For example, a projection
+can read a Choice option's raw probability even when another option wins.
+Run `plan-space` and the search tree with the same packet and development
+scope. The planner tests whether switching each request to the neighbouring
+band could change its decision or model, including higher-priority rules.
+It groups tied scores, considers cuts between successive scores and keeps
+one cut per distinct replay change on each side of the current boundary.
+
+Each boundary gets up to five observed cuts. Sampling alternates sides
+when possible and aims to change roughly 5%, 10%, 20%, 40% and 60% of
+the requests sensitive to that boundary. These are sampling targets.
+The episode budget still controls paid evaluations. Inspect the actual
+`changed_requests` and `directions` before scheduling. Partial replay
+also keeps the original static cuts. With no useful observed split, the
+planner falls back to the configuration-derived cuts.
+
+Look for `candidate_source: observed_routes` under
+`inventory.projection_boundaries`. Save that boundary's `edit_space`
+object as JSON to use with `propose --space FILE --projection-band VALUE`.
+The search tree also exports these objects under
+`evidence.exposure.projection_edit_spaces`. Use a value from the selected
+space's `allowed_values`. Evaluate on development tasks and
+freeze the chosen boundary before running held-out tasks.
+When a mapping has several shared boundaries, projection class IDs include
+both band names so two edits at the same numeric cutoff stay distinct.
 
 ```bash
 python recipe_lab/loop.py --workspace "$WORK" plan-space \
@@ -409,13 +493,17 @@ IDs the edit re-routes), `exposure_seconds`/`magnitude` (their recorded
 duration) and `directions`. A class that re-routes nothing on this packet and
 has never been studied is moved to `excluded_classes` with `pruned: true`; an
 already studied class stays and is marked `zero_behavior_on_current_packet`.
-Pruning requires at least one request replayed against the parent and no
-parent-routing mismatch, and skips partial projection evidence, because an
-unreplayed or unscored row is unknown rather than unchanged. Pruning is a
-property of the packet, not of the configuration, so derive again after new
-traffic arrives.
+Pruning skips partial signatures. Rebuild the tree when new traffic arrives.
 
-`recipe_lab/control_map.yaml` declares every family's `ordered` flag, how each
+The same projection refuses to run when the packet cannot support an allocation
+decision. The parent measurement must contribute its own request scope, the
+packet must cover at least 80% of both the parent and the combined scope,
+the recorded routing must
+agree with the parent, and at least 20 requests must survive. The command exits
+with `signal evidence is insufficient: ...`; a zero count never becomes
+`zero_behavior_on_packet` when the evidence itself is incomplete.
+
+`recipe_lab/search/control_map.yaml` declares every family's `ordered` flag, how each
 class reads its own `direction` (`window`, `fixed:*`, `target_lane`,
 `target_model`) and how the row is verified. Window direction is per class:
 a wider bound points `toward_fast`, a narrower one `toward_strong`. `tree`
@@ -449,8 +537,10 @@ the repository's static `cases.json` automatically.
 from the same action-to-mode table used by `state`; the chosen action is
 unchanged.
 
+The development tree discovers native edits from the current recipe, including eligible SystemOne OR branches and adjacent tool-window upper bounds. A frozen edit-space manifest restricts discovery to its listed declarations. A selected native candidate includes its concrete parent-bound edit and config hash. Run `propose --base PARENT --decision-receipt receipt.json --out child.yaml` to materialize and verify it.
+
 `tree`, `state` and `decide` accept `--edit-space FILE` (repeatable) to add the
-untried classes a pinned window or condition space declares, and
+untried classes a pinned window, condition or rule-branch space declares, and
 `--legacy-comparisons` to normalize older `kind=comparison` rows. Legacy rows
 are rebuilt from each measurement's `cases`: `wins`/`losses` must agree with the
 recorded strict results, only a single recognizable config edit is attached,
@@ -458,6 +548,24 @@ and everything else is reported under `unmatched` or `conflicts` instead of
 being guessed. A window upper is inferred only when the parent and child differ
 in one count `assistant_tool_cycle` signal and one decision consumes it as the
 negated upper guard.
+
+When development request receipts cover the parent, the tree can nominate two edits with a shared rule consumer or a priority crossing. It replays C, A, B and AB on identical requests, checking the original decision and model. A joint candidate must expose a change hidden in a single edit and produce a new execution signature. A different backend can be identified from old receipts. For the same backend, comparison uses dispatch-observed reasoning on/off and effort. Missing controls, equivalent spelling and unverified plugin settings cannot certify a same-backend change. Its receipt identifies the tasks, witness requests and edit order. Equivalent orders share one config and one trial. The joint competes in EXPLORE under the same budget as single edits. A frozen manifest admits only listed actions. To certify a materialized joint on its fixed prefixes, use its proposal space with `loop signature --value apply`.
+
+Legacy comparisons bind to the recorded configuration hashes, development
+tasks and task controls. The reader recognizes a change to one declared
+Choice label and a shared projection cutoff when both adjacent bounds move
+together. Projection studies use the same band-aware IDs as native edits.
+Each baseline/candidate measurement pair counts once, at its first valid
+position. The last valid explicit disposition takes precedence. The report's
+`superseded` map points older or implicit duplicate records to the selected
+comparison. Independent repeat measurements still count separately.
+
+An explicit `advance-to-holdout` requires no lost strict passes and either a
+new strict pass or positive total time savings with complete paired timings
+on jointly correct tasks. An elapsed-only advance earns the fraction of a
+10% saving on those tasks' combined baseline time, capped at one.
+`keep-baseline` records a revision. Without a disposition, the historical
+strict pass comparison determines the outcome.
 
 A conversation condition space declares the signal and its state, not a second
 predicate:
@@ -489,16 +597,92 @@ python recipe_lab/loop.py --workspace "$WORK" decide \
   --edit-space window.yaml --legacy-comparisons > receipt.json
 ```
 
+`state` and `decide` return the same diagnosis, including its parent, ordered
+round history, matched rules and final reason. An invalid-attempt ratio above
+0.2 stops dispatch. On the current parent, two consecutive scored search
+rounds without a gain normally request confirmation of the second candidate
+on the same cases. After two different candidates fail the declared objectives
+on the full cohort, the allocator can first try an eligible edit reaching
+a new first intervention with previously untouched deliveries. Without
+verified order it requires a new task or a completely disjoint set of deliveries. Inspect
+`mode.untried_coverage` for the reason. This exception cannot override a
+missing-evidence request, a stop rule or a confirmed repeat. It uses the
+same slots and episode budget. A completed repeat with no gain stops that
+stage. A positive result
+clears the pending repeat. A deferred or inconclusive repeat leaves it pending.
+`MEASURE` supplies `receipt.measurement.target` or identifies the missing
+evidence. Start a repeat only when that target is complete.
+
+For a comparison without a schedule card, pass the saved decide output to
+`compare --decision-receipt receipt.json` and read it back with
+`--legacy-comparisons`. The comparison checks the selected edit and parent.
+For a repeat it also checks the requested candidate digest and tasks. A
+historical comparison or card without a mode is marked `inferred_search`
+and cannot establish that a requested repeat took place.
+
 Mode gates the candidate set: `STOP` and `MEASURE` allocate nothing, `EXPLOIT`
 only offers classes adjacent to the best scored class inside one ordered family
 (numeric representatives only), and `EXPLORE` excludes those adjacent classes
-and already tried unordered classes. A class proven inert by the packet
-(`changed_requests == 0`) is not allocated. A guard-regressed `drop` with a
+and already tried unordered classes. When `EXPLORE` has no untried class left,
+it falls back to the same adjacent refinement and reports
+`effective_mode: EXPLOIT`, so a finished study is not repeated. A class proven
+inert by the packet
+(`changed_requests == 0`) is not allocated, and neither is a class that already
+has a counted study: repeating it is a `MEASURE` decision. A guard-regressed
+`drop` with a
 declared mechanism downweights more aggressive classes in the same family and
 direction; a more aggressive class that already earned a positive reward lifts
 the downweight. Two recent non-positive scored studies in one ordered family
 cap further `EXPLOIT` there. The receipt lists every candidate with `Q`, `N`,
 prior parts and score, plus `excluded` reasons, `pruning` and `cap`.
+
+When the parent measurement's cases all pass and no counted study lost a strict
+pass, the tree records `evidence.correctness_headroom.no_correctness_headroom`.
+Moving a request to the strong lane can still shorten a tool loop. The
+allocator keeps those classes eligible and caps their exposure multiplier at
+`DIRECTION_FACTOR` (0.2). The uniform exploration term still applies.
+With a scoped packet, this discount uses the candidate's replayed
+`delivery_direction`. A label on a strong lane can move requests to a
+fast model. Mixed model switches, policy-only changes, decision renames
+and unknown directions receive no directional discount. Without a packet,
+the configured direction remains a prior. Parameter ordering and pruning
+still use the edit coordinates.
+
+The candidate list also reports `timing_evidence` for the changed deliveries.
+A missing or partial pair does not establish net time saved. For equal PUCT
+scores during `EXPLORE`, compare unpaired edits on the complete, fixed
+development traffic of the same parent. Subtract the union of delivery
+changes from scored behaviors. Prefer more newly reached tasks, then more
+newly reached failed tasks, then more tasks with a new first intervention.
+`exploration_tie.marginal_coverage` reports those counts, the first group
+and request overlap. Changing additional requests later in the same stream
+does not earn exploration credit.
+
+When every tied candidate has verified first interventions, try one
+representative per group before its alternatives. For equal coverage,
+compare gross added charges at fixed usage if all prices share a currency,
+then added strong calls, peak additions per task, changes on passing cases,
+added input tokens, switch delta and longest strong run. Skip a dimension
+for the entire tie if any candidate lacks it. See `intervention_cost`,
+`exploration_tie.cost_order` and `group_representative`. This is a
+deterministic ordering, with no conversion of risk to reward. A more
+expensive variant stays eligible. When first interventions cannot be
+compared, retain task coverage and prefer smaller changes at equal coverage.
+
+When coverage cannot be compared, the existing size tie break applies.
+It starts near the lower median distinct size and then prefers the size
+farthest from its nearest studied size. Paired timing evidence and PUCT
+scores retain priority. Remaining ties favor smaller edits, then class ID.
+`EXPLOIT` retains the smaller-intervention tie break.
+
+Inspect `tree` → `evidence.exposure.parent_choice_profile` before tuning a
+choice threshold. For each declared option this reports its probability range,
+unique wins on complete rows and recorded label matches on the parent alone.
+Ties and incomplete probability vectors have separate counts. With three or
+more choices a signal confidence floor only filters the winning option. If an
+option never wins, compare the raw probability through a projection or test a
+reworded question on the same inputs. See the
+[agent signal example](examples/agent-signal-ablation/README.md).
 
 `capture` fetches replays from a live management API and binds them to one
 measurement:
@@ -513,12 +697,273 @@ python recipe_lab/loop.py --workspace "$WORK" capture \
 
 It verifies `/api/v1/config/hash` against the expected measurement, records the
 decision-model artifact and router config hash in the packet, and refuses an
-empty or mismatched capture. With `--measurement`, the packet keeps only that
-measurement's harness request IDs, so records left in the shared replay store
-by an earlier config cannot be stamped with the current hash; capture refuses
-to write when coverage falls below `--min-replay-coverage` (default `0.95`).
-Readers reject a packet whose `router_config_sha256` names another parent. The
-packet is evidence only; pass it explicitly to `tree`/`state`/`decide`.
+empty or mismatched capture. With `--measurement`, capture verifies the recorded
+config hash and keeps only requests from that measurement's harness logs.
+It matches replay IDs when available and falls back to request IDs. A
+stored record uses `id` and a Router completion log uses `replay_id`.
+Conflicting values in a single record are rejected. Use the original store
+export if an older log omits `signals.decision` for a choice rule. Missing
+logs or coverage below `--min-replay-coverage` (default `0.95`) block capture.
+Readers reject a packet whose `router_config_sha256` names another parent.
+Pass the packet explicitly to `tree`/`state`/`decide`. Missing projection scores
+or undecidable edited routes leave signatures partial and block structural
+certification.
+
+**Observe tool-loop waits.** When normalizing completed SR records,
+Recipe Lab records `tool_wait_ms` only for adjacent committed dispatches
+in the same session and instruction with a matching serial `parent_batch`.
+It subtracts the previous request duration from the interval between
+request starts. This estimate includes client and scheduling delays.
+Cache hits, failed requests, ambiguous order, missing history and overlaps
+leave it absent. Neither this estimate nor `tool_window.revisited` enters
+routing or scoring.
+
+**Audit a recorded tool-turn window.** For a parent with `tool_turn_hold`,
+supply the exact configuration and a complete export of Router replay
+records from the start of each session. Use JSON arrays or JSONL with one
+record per request. Add `--recipe NAME` or `--public-model MODEL` when needed.
+
+```bash
+python -m recipe_lab.cli audit-tool-windows \
+  --config parent.yaml --records replay.jsonl --output window-audit.json
+```
+
+The audit orders committed requests by session and dispatch sequence.
+It applies the Router's observed exits and consumed conditions to the
+parent rules. A hold reuses the model predicted at the opening. Only a new
+served prefix spends a step. The audit checks the recorded action and
+step after prediction, then compares both the decision and the model.
+Inspect `coverage`, `unknown_reasons`, `actions` and the per-request `rows`.
+Use `matched / included` alongside the count of undecidable requests.
+Lifecycle exclusions are reported separately. With scoped parent evidence,
+the Python `search_tree.build` result includes the audit summary in
+`evidence.parent_diagnostics.window_audit`. The `tree`, `state` and `decide`
+commands reject insufficient candidate evidence before printing a result.
+Use `audit-tool-windows` directly to inspect the parent in that case.
+
+This check covers priority routing with one static model per selected
+decision. Missing prefixes, ambiguous order, unsupported selections and
+incomplete receipts can leave requests unknown. Supply records from one
+recipe and revision. The caller must verify the config revision. For
+older captures only, `--legacy-events events.jsonl` accepts the complete
+Router stream of `tool_turn_window_held` and
+`tool_turn_window_stale_escalation` events keyed by `request_id`. Legacy
+mode relies on session IDs, timestamps and turn indices. Missing events
+cannot always be detected. Never use a parent's gates to score a modified
+policy. Stateless candidate replay still reports `stateful_tool_turn_hold`.
+
+### Replay tool policy candidates
+
+Use this opt-in path for a development parent with two static backends, a
+lower-priority fast fallback and positive conversation triggers. Supported
+triggers include repeated tool results or replies, timeouts and failures.
+Use individual leaves or flat AND or OR rules. The replay evaluates the target
+recipe in an isolated local process. It never calls a backend.
+
+[One recipe for work and compaction](examples/tool-takeover.yaml) shows a
+fixed, higher-priority branch. Its single agent signal matches only
+`compaction` or `auxiliary` request classes. It can bind either static model
+and optionally use the tools plugin in `none` mode with history preserved.
+Tool edits leave these branches intact. Other plugins, model-backed signals,
+dynamic selectors and nested guards remain unsupported. Replay compares
+dispatches, so it cannot measure the quality of a generated summary.
+
+To try a source that the measured parent did not declare, pass
+`--tool-search search.yaml` to `replay-tool-policies`. This optional file
+belongs to Recipe Lab. Leave the deployed parent and its hash intact.
+
+```yaml
+standby: [tool_failure_event, recent_tool_error]
+structures: [operator, branch, pair]
+max_extra: 12
+```
+
+Sources are ordered, distinct members of `TRIGGERS` in
+`recipe_lab/actions/tool_search.py`. The lab appends an `exists` signal only
+to a candidate that uses it. Existing sources keep their predicates and
+existing unused signals remain eligible for the regular trigger editor.
+The cap applies to extra candidates before replay (default 16, maximum 32).
+The verified packet carries these options through planning and signatures.
+Omitting the file keeps the original inventory.
+
+The optional `structures` list enables independent alternatives. `operator`
+switches one multi-condition strong rule between AND and OR. A `branch`
+adds a single standby source and a `pair` requires two standby sources
+together. Both insert one new strong decision without a hold, one priority
+above the fast fallback, only if that priority is free. The lab skips used
+or ambiguous sources when building branches. It does not renumber rules.
+Structure edits and standby attachments take turns under the same cap.
+Each candidate changes one rule or adds one branch. There is no product
+with hold lengths or other edits. A promoted branch can be tuned on a
+subsequent stage with new parent evidence.
+
+Inspect `tool_search` in the replay report for active triggers, unused
+signals, missing sources, the branch priority slot and whether the cap
+truncated generation. The preview has no grades. After `search-stage`,
+`coverage.tool_search` compares eligible edits with the same stage without
+the extensions. A behavior reachable by both counts only once. Review
+`newly_reached_failures` alongside each class's `passed_tasks`,
+`failed_tasks` and `strong_call_delta` before spending evaluation budget.
+These are dispatch changes on fixed development requests, not predicted
+successes or savings.
+
+For unchanged tasks, `coverage.by_task.*.parent_trigger` distinguishes no
+observed strong trigger (`no_match`) from observed leaves whose edits
+didn't move traffic (`matched`), fixed side calls, no strong rule, or
+missing readings (`unknown`). A matching leaf does not imply that its
+decision won. Check `status` for a lack of eligible edits. No conclusion
+about unobserved future requests follows from an unchanged replay.
+
+Use the same `global.router.routing_input` class sources and
+`allow_request_extension_fields` as the measured deployment. Keep metadata
+and opaque extensions in the original request. Unlisted extensions still
+fail decoding. A committed window carries the normalized class header when
+present. Without windows, supply `request_class_header` on that prefix when
+the caller used the configured header. Never include a raw header map.
+
+Build the helper from the same revision as the measured Router. From
+`tools/recipe-lab`, with `$WORK` an absolute workspace path, run
+
+```bash
+(cd ../../src/semantic-router && go build -o "$WORK/replay-tool-windows" \
+  ../../tools/recipe-lab/replay_tool_windows/main.go)
+python -m recipe_lab.cli signal-evidence --records "$WORK/parent.jsonl" \
+  --output "$WORK/signals.json"
+python -m recipe_lab.cli replay-tool-policies --config "$WORK/parent.yaml" \
+  --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" \
+  --signal-evidence "$WORK/signals.json" --prefixes "$WORK/dev-prefixes.jsonl" \
+  --replay-bin "$WORK/replay-tool-windows" --output "$WORK/tool-evidence.json" \
+  --report "$WORK/tool-report.json"
+python recipe_lab/loop.py --workspace "$WORK" decide \
+  --parent "$PARENT" --fast "$FAST" --signal-evidence "$WORK/tool-evidence.json" \
+  > "$WORK/decision.json"
+python recipe_lab/loop.py --workspace "$WORK" propose --base "$PARENT" \
+  --decision-receipt "$WORK/decision.json" --out "$WORK/child.yaml"
+```
+
+Only propose an executable selection. Respect a measurement request or stop.
+Keep the raw prefix file local. Each line contains the full request at one
+dispatch. Set `request_id` to the signal packet's nonempty `replay_id` when
+available, otherwise use its `request_id`. Use `protocol` equal to `openai`
+(default, Chat Completions) or `anthropic` (Messages).
+
+```json
+{"request_id":"r1","protocol":"openai","request":{"model":"chat","messages":[{"role":"user","content":"Check the result"}]}}
+```
+
+Include every dispatch in each session from sequence 1 in order. The
+parent's committed window provides the session and sequence. If the parent
+has no holds, include an opaque `session` and integer `sequence` on each
+line. Use development data only. Keep separate packets for distinct
+parents. The tree requires exact coverage of its measured scope, including
+any additional baseline prefixes. Supply a fresh packet when the scope
+changes. A declaration or pinned manifest may restrict this search to a subset of
+the native inventory on that parent. Unrelated edits and legacy comparisons
+are rejected. Ordinary signal packets retain the stateless checks.
+
+For an enrolled stage, pass the same packet to `search-stage` and
+`signature --signal-evidence`. Save the allocator's selected
+`proposal.space` as the space file. Supply its `proposal.value` to
+`signature --value`, including `apply` for a joint edit. The structural
+signature checks the typed edit, candidate bytes and complete request
+scope against the pinned native replay. Its per-task hit counts refer to
+strong-model deliveries. Added and removed count the two switch directions.
+Use the resulting signature, space and signal packet on the v3 card.
+The scheduler rechecks the signature before assignment. Only measured
+task outcomes contribute to reward.
+
+The helper commits a separate history per candidate and session. It checks
+the parent decision, model and window diagnostics before releasing evidence.
+The report includes single edits and joint step/exit edits. Integer fields
+use adjacent positive values. A hold also has a disabled value, `0`, which
+removes the entire block. This can expose previously suppressed repeats.
+Removing the trigger instead leaves other triggers intact. Changing one
+shared signal's threshold is skipped when it would affect multiple rules.
+
+In `examples/tool-takeover.yaml`, the repeat decision has two independent
+thresholds. Ordinary repeats stay within the current instruction. The
+optional `resumed_tool_repeat` counts earlier identical pairs only when
+the first fresh call after a text interruption returns the same result.
+It cannot identify who wrote the message. Disable that trigger if repeated
+checks across user turns are intentional. With `exit: repair` a different
+observation alone does not release the model. A confirmed recovery can
+release it early, and `steps` bounds the additional calls. Search the
+thresholds, trigger membership, step budget and exit mode independently.
+
+For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
+`exits` and the directions of delivery changes. `repeat_on_return` counts
+repetition already visible at handback, including a fresh matching
+result after an interruption. This reports observations regardless of
+the candidate's trigger threshold. `repeat_after_return` counts repeats
+at the next recorded request in the same instruction, when observed.
+These requests still come from the original execution. Identical model
+sequences share one behavior class for this packet. A new packet can
+separate them. The exploration preview has no measurement history and
+does not authorize a trial. The ledger and allocator govern the next step.
+Only actual graded executions can establish quality and elapsed time.
+
+### Compare matched continuations
+
+After a replay identifies a changed dispatch, an external runner can fork the
+same development snapshot and execute both policies under the same budget.
+Have the adapter audit actual deliveries and grade each resulting state
+independently. Keep those grades out of the agent history. Compare the
+adapter's JSON export with the following command.
+
+```bash
+recipe-lab compare-continuations --evidence pairs.json --output report.json
+```
+
+Use `schema: recipe-lab-continuations-v1`, `split: dev`, positive integer
+`max_calls`, optional positive integer `max_us` and the SHA-256 fields
+`protocol_sha256`, `parent_config_sha256` and `candidate_config_sha256`.
+Freeze time accounting, stop rules, budgets, environment, cache restoration
+and sampling settings in the protocol. The configurations must differ.
+`pairs` is a nonempty array of objects with a unique `id` and two receipts
+named `parent` and `candidate`. Each receipt has the following fields.
+
+| Field | Meaning |
+|---|---|
+| `config_sha256`, `protocol_sha256` | The corresponding policy and common protocol digests |
+| `snapshot_sha256`, `request_sha256`, `checks_sha256` | Shared starting state, first request with tools, and independent grader with its check definitions |
+| `initial` | Identical map of check IDs to `pass`, `fail` or `unknown` at the fork |
+| `stop` | `natural_stop`, `call_limit`, `time_limit` or `interrupted` |
+| `steps` | Ordered responses with a full map of the same checks after each response |
+
+For example, one element of `steps` might look like this.
+
+```json
+{
+  "elapsed_us": 1352000,
+  "strong": false,
+  "input_tokens": 4100,
+  "output_tokens": 95,
+  "checks": {"existing": "pass", "target": "fail", "slow": "unknown"}
+}
+```
+
+`elapsed_us` is strictly increasing cumulative time from the fork through
+the response and its tools. Exclude setup and offline grading. Token counts
+and the observed backend flag refer to that call only. Record a timed-out
+check as `unknown`. Record a cut-off tool or generation as `interrupted`.
+Do not substitute zero for unknown usage. The adapter owns the underlying
+trace and grading provenance. The Lab checks the reported bindings, per-call
+costs, check identities and stop conditions.
+
+- `LOCAL_PROGRESS` requires a final strict gain over both the start and the
+  other branch, preserving all passes and the same unknown set. A transient
+  improvement remains visible in `first_improvement`.
+- `DELIVERY_TIME` compares two natural stops with every check passing.
+  Positive `delivery_savings_us` favors the candidate. Equal times give
+  `TIE`.
+- Interrupted or time-limited observations, incomparable grades and unchanged
+  call-limited pairs stay `INCONCLUSIVE`. Observed cost remains available
+  even when comparable delivery time is unknown.
+
+These diagnostics never enter the search ledger or replace whole-task grades.
+Keep the input and report separate.
+
+### Screen development runs
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development
@@ -657,7 +1102,24 @@ on the installed CLI and Router, then probe with and without tools, explicit
 tool disabling and existing assistant history. A smaller destination can be
 ineligible for a long request or a large output allowance. Include such a
 request when checking the deployment's rejection or fallback behavior.
-`signature` and v1 schedule cards verify a tool-result window edit.
+`signature` and v1 schedule cards verify a tool-result window edit. A structural
+edit (decision rank, choice label, projection boundary, direct cutoff,
+conversation condition or first-tool destination) uses the same v1 card with a
+`recipe-lab-edit-signature-v1` report:
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" signature --base "$PARENT" \
+  --prefixes "$TRAFFIC" --space priority-space.json --value 319 \
+  --signal-evidence packet.json --fast "$FAST" --candidate candidate.yaml \
+  > signature.json
+```
+
+The report pins the space, candidate and signal-evidence packet. Its `by_task`
+counts only requests that belong to the prefix measurement's tasks; the harness
+request log next to the episode supplies the router request IDs that the DSH
+receipt omits. Add `"signal_evidence": "packet.json"` to the v1 card so
+`schedule` can re-run the same replay. Use `plan-space --prefixes ID` to apply
+the same task scoping to the exposure report.
 For a candidate supported by `plan-dev`, use its verified report and
 a v2 card as described in [planning](#choose-a-configuration-and-development-task-before-starting-dsh).
 
@@ -678,6 +1140,7 @@ and `gateway_receipt_sha256`, so a window signature alone cannot start a trial.
   "signature_sha256": "<SHA-256 of signature.json>",
   "space": "space.yaml",
   "candidate": "candidate.yaml",
+  "signal_evidence": "packet.json",
   "gateway_receipt": "gateway.json",
   "gateway_receipt_sha256": "<SHA-256 of gateway.json>",
   "hypotheses": ["Earlier handoffs reduce elapsed time.", "Handoffs add repair turns."],
@@ -693,6 +1156,14 @@ and `gateway_receipt_sha256`, so a window signature alone cannot start a trial.
   "repeats": 1
 }
 ```
+
+Use `recipe-lab-schedule-v2` when the signature comes from a `plan-dev`
+report: point `signature` and `signature_sha256` at that report, omit `space`,
+and keep `candidate` as the exact generated YAML. Tree-guided studies use
+`recipe-lab-schedule-v3`: it adds `mode`, `tree_node` and `allocator_receipt`,
+which must agree on the tree hash, the selected class and the
+`EXPLORE`/`EXPLOIT` choice. Version 1 remains the card for typed edit spaces
+and their window signature.
 
 Run `python recipe_lab/loop.py --workspace "$WORK" schedule --card card.json`.
 The first call pins the card and enrolls the study. When the status is
@@ -757,6 +1228,30 @@ Supply one `--schedule-card` per study to pass completed decisions to the next
 proposer. The unpaired list always withholds assignment-bound measurements.
 A changed source receipt invalidates readback.
 
+#### Read execution usage
+
+`loop record` saves each task's request usage in `cases[task].usage` and the
+arm totals in `execution_usage`. The required `--strong` and optional `--fast`
+label observed model aliases. The per-task DSH log counts dispatches, including
+unsuccessful calls. For AgentBench, place the original `requests.jsonl` in
+`RUN/TASK/` (or `RUN/` for a single task). A sibling `router-replay.jsonl`
+adds backend charges and router-model overhead by matching the response replay
+ID. The receipt retains the source hashes. Each request must match by ID or,
+for older bridges, by a unique combination of selected model, HTTP status and
+the exact proxy duration copied into the DSH log. Conflicting or ambiguous
+matches leave the original DSH evidence in place.
+
+`loop decision-summary` reports execution usage separately for the parent and
+challenger. In a holdout matrix the assignment-bound native run can pin sibling
+JSONL files in `usage_receipts` using the usual `file` and `sha256` references.
+The keys are `dsh` for dispatch/response events, `native` for AgentBench requests
+and `replay` for Router records. `improver-eval` reports one row per attempt
+with its policy, task, repeat, duration and termination. Proposal-model tokens
+remain in the search method's budget. An unpriced call still contributes its
+known tokens. A missing counter or a partially priced arm has a null total
+and reports its observed coverage. Cost per solved task-repeat includes failed
+attempts and retries and is null when no task-repeat was solved.
+
 ### Check whether a matched-budget search comparison can start
 
 Use `search-preflight --protocol protocol.json` through the same CLI before
@@ -766,6 +1261,13 @@ parent (`based_on`), prefix record (`prefixes`), sibling space file and its
 SHA-256, integer `seed`, and an identical budget for each method
 (`episodes` and `proposal_model_tokens`). Proposal tokens measure the
 optimizer's work. They do not set limits on the task-solving agent.
+
+A v2 protocol (`recipe-lab-search-preflight-v2`) declares the four methods
+including `tree_guided`, an optional frozen `tree`, and one or more
+`action_spaces`, each with an inline qualification record. A space without a
+passing qualification is excluded and blocks enrollment. Tree-guided studies
+use a `recipe-lab-schedule-v3` card whose `mode`, `tree_node` and
+`allocator_receipt` must agree with the tree and its allocation.
 
 The `split_plans` object has a `dev` and a `holdout` entry. Set either to
 `null` until its split is allocated. A frozen entry supplies a sibling JSON
@@ -825,6 +1327,210 @@ study owner.
 For frozen development objectives, historical skill replay, prospective
 three-method enrollment and final scoring see [Search and evaluation](SEARCH.md).
 
+#### Declare acceptance baselines
+
+A `recipe-lab-search-preflight-v3` protocol uses the v2 split and action-space
+format. It defaults to one fixed control named `parent`, the configuration
+recorded by `based_on`. An explicit nonempty `baselines` list replaces the
+default. Each ID is unique across baselines and methods. For example, add
+these members to the protocol JSON:
+
+```json
+{
+  "baselines": [
+    {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "deliver"},
+    {"id": "all_strong", "source": {"kind": "direct_model", "model": "strong", "use_reasoning": true, "measurement": "rec-..."}, "objective": "save_strong"}
+  ],
+  "objectives": {
+    "deliver": {
+      "guards": [{"metric": "lost_passes"}],
+      "improve_all": [{"metric": "seconds", "scale": "relative", "min_improvement": 0.05}]
+    },
+    "save_strong": {
+      "guards": [{"metric": "lost_passes"}],
+      "improve_all": [{"metric": "seconds"}, {"metric": "strong_requests", "min_improvement": 1}]
+    }
+  }
+}
+```
+
+`frozen_recipe` pins another development measurement with a `measurement` ID.
+`direct_model` also checks that the public entry routes to one unconditional
+static backend and verifies each request's served model and reasoning mode
+from its ID-matched Router replay. This control includes gateway forwarding.
+A client-to-provider latency comparison requires a run against the provider endpoint.
+For the latter, use the [provider endpoint receipt format](RUN_RECEIPTS.md).
+Keep the existing `direct_model` source for an unconditional gateway route.
+
+Copy the original AgentBench request log
+and sibling Router replay before recording that development measurement. In
+the holdout adapter pin both files in the native run's `usage_receipts`.
+`reasoning_mode` and `reasoning_effort` can further constrain a direct source.
+The protocol pins the deployment configuration, active runtime hashes, task
+controls, source measurement and effective settings before search.
+
+Every guard and every metric in `improve_all` must pass. If `improve_any` is
+present, at least one of its metrics must also improve. A zero minimum still
+requires a strictly positive gain. In the example, the candidate must retain
+every pass on each control, cut total task time by at least 5% against the
+parent, finish faster than direct strong and save at least one strong request
+against direct strong. These margins and control policies are configurable. The default
+parent objective requires zero lost passes and either more solved cells or less
+wall time on joint successes. `lost_passes` counts task-repeat cells that only
+the reference solved. `seconds`, `requests`, `strong_requests` and `amount`
+include invalid attempts and retries; `amount` requires a matching `currency`
+in the rule and in the charge evidence. Bounds use the metric's units unless
+`scale` is `relative`, in which case they are fractions of the reference value.
+The built-in goals are `preserve_guards_improve_delivery_or_time` and
+`preserve_quality_reduce_strong_usage`.
+
+New v3 searches compare every allocated development task before scoring a
+candidate. Set `parent_evaluation` in the search protocol before enrollment.
+The guard and target run first, followed by the other tasks in sorted order.
+
+| Parent evaluation | Development assignments | Minimum budget for 12 tasks |
+| --- | --- | ---: |
+| `reuse_verified` (default) | Candidate only, one repeat | 12 |
+| `fresh_paired` | Alternate the order of parent and candidate on each task | 24 per repeat |
+
+Reuse requires a verified development measurement of the current parent,
+including a valid grade, duration and matching frozen controls for every
+task. A mismatch blocks dispatch. The adapter must fingerprint all relevant
+conditions, including the runtime and cache policy. Choose `fresh_paired`
+for independent confirmation or multiple repeats. Fixed external controls
+still support a single repeat. Older enrollments retain their paired schedule.
+
+The schedule and decision summary identify `reused_parent`. The summary
+reports `parent_reference` per task separately from new attempts. Only new
+attempts consume trial budget, including invalid runs. Promotion switches
+the local reference to the verified new parent. Fixed acceptance baselines
+and independent holdout evaluation retain their own evidence.
+
+### Parallel development assignments
+
+Set `"max_concurrency": 4` in a v3 preflight protocol to allow up to four
+tasks from **one candidate** at once. The default is 1. Parallel evaluation
+requires `reuse_verified` and one repeat. Keep `fresh_paired` serial so the
+order of the two policies stays fixed. Record the same positive integer
+as `concurrency` in each measurement's frozen controls, along with the
+execution and cache policy. An absent width only establishes serial
+evidence. Changing the width requires matching baseline measurements
+and a new enrollment. Holdout assignments are unaffected.
+
+For width 1, `schedule` retains its single `next` assignment. For larger
+widths, a `run` response contains `assignments`, the complete list of
+outstanding slots. One coordinator owns the card. Launch only unseen
+`assignment_id` values and bind each one before execution. Polling or
+resuming returns the same IDs for pending work. Recover existing launches
+and receipts before starting workers after a restart. Submit one
+`--attempt` per completion in any order. A verified invalid attempt spends
+one episode and its retry gets a fresh ID if budget permits.
+
+`spent_episodes + reserved_episodes` never exceeds the effective budget.
+On a strict regression, `draining` stops new assignments. Finish and submit
+every outstanding slot before closing the trial. Record wall time for the
+batch separately from the sum of task durations used by the objective.
+
+### Batch objectives
+
+`penalized_seconds` charges the elapsed time of each successful task and
+the full frozen agent budget of each failed task, including an early stop.
+Invalid attempts add their actual elapsed time once. Real `seconds` and usage
+still include every attempt. The budget comes from `controls.case.author_agent_timeout_s`,
+`controls.case.timeout_seconds` or `controls.timeout_seconds`, in that order.
+For packets without a deadline, declare a positive `failure_seconds` fallback
+on the metric rule before enrollment. Every valid task-repeat pair needs
+matching positive budgets. Missing or conflicting evidence cannot establish
+an improvement. A holdout native run can provide the same `controls` object
+bound by its `controls_sha256` (SHA-256 of canonical JSON).
+
+For a batch objective, declare a guard on `resolved` and require an
+improvement in `seconds` for each baseline. A gain on one task can then
+offset a loss on another. To protect specific development tasks, set
+`protected_tasks` on the v3 protocol. A paired loss on one of those tasks
+stops the trial. The default parent objective still protects every pass.
+`lost_passes` takes an absolute tolerance. Do not use relative scaling with
+a reference count of zero.
+
+Only a policy meeting every declared objective can earn positive credit
+or displace a qualified incumbent. For resource improvements, credit uses
+fractional savings, taking the best alternative and the weakest required
+gain across baselines. An increase in resolved count earns one unit.
+Among qualified policies, required improvements rank first in the order
+resolved, total seconds, amount, strong requests and requests. Ties use
+resolved count then total seconds. Joint-success times use total seconds
+for ranking since the shared subset can change. Timing changes within
+the card's minimum detectable effect are unscored.
+
+#### Configure the order of qualified policies
+
+V3 supports an optional study-wide `ranking` object. This example requires
+at least the reference's pass count and fewer actual and penalized seconds.
+The strong-request guard allows up to the reference's usage. Different
+baselines may declare different constraints.
+
+```json
+{
+  "objectives": {
+    "delivery": {
+      "guards": [{"metric": "resolved"}, {"metric": "strong_requests"}],
+      "improve_all": [{"metric": "seconds"}, {"metric": "penalized_seconds"}]
+    }
+  },
+  "ranking": {
+    "priorities": ["resolved", "penalized_seconds", "strong_requests"],
+    "time_tolerance_seconds": 0
+  }
+}
+```
+
+Reference `delivery` by name from a baseline. Enrollment pins this order
+for the seed and every trial. The best qualified policy is required at
+freeze, including in fixed-root studies. Priorities run left to right.
+Maximize `resolved` and minimize each resource. With a positive time
+tolerance, retain contenders within that many seconds of the fastest
+remaining time and compare the next priority. Exact scores break remaining
+ties, then enrollment order. This tolerance compares candidates independently
+of a card's minimum detectable effect against its reference.
+
+Selecting `penalized_seconds` defaults to quality first, then penalized
+time, then any required `amount`, `strong_requests` and `requests`.
+Keep raw `seconds` as a constraint in these studies. A resource priority
+needs a guard or required improvement supplying its value, with one currency
+for `amount` and one consistent fallback for failure budgets. `resolved`
+and raw `seconds` are available directly from the cohort. Pair-dependent
+`lost_passes` and `joint_success_seconds` cannot rank policies. Studies
+without either new option retain the previous scoring and ranking rules.
+
+In ranked studies the first priority that distinguishes a policy from
+the tightest declared reference for that metric supplies the search reward.
+A resolved-count improvement earns one unit. A resource improvement earns
+the smallest fractional saving across its references. A tolerated regression
+earns zero. A tie moves to the next priority. A time gain below the card's
+minimum detectable effect is unscored. Metrics outside the priorities still
+enforce the declared acceptance rules. In particular, requiring real elapsed
+time to improve alongside penalized time keeps a delivery constraint without
+rewarding shorter failed attempts. Local-only advancement still earns zero.
+Use the same priorities for the entire study. To change them, enroll a new study.
+
+A staged trial can still advance locally by improving on the current
+parent without meeting fixed improvement margins. This earns zero credit
+and cannot qualify the policy for freezing. Stage and freeze receipts
+distinguish `baseline_qualified` from `initial_parent_fallback`.
+A fixed development measurement covers its own
+tasks and one repeat; uncovered cells produce `insufficient_evidence`. For a
+ledger comparison supply `loop compare --search-study STUDY` to bind this
+feedback. For v3 use `recipe-lab-search-selections-v2` without a separate
+direct-strong hash. `search-freeze` emits one assignment per declared arm,
+task and repeat. `improver-eval` reports `acceptance[METHOD].by_baseline`
+and the all-baselines result separately from comparisons between methods.
+For a single-method v3 study, the top-level `conclusion` gives that
+method's overall holdout acceptance (`conclusion_scope: declared_baselines`).
+For multiple methods, it describes the between-method comparison.
+Paired runs of the same policy bytes retain their measured deltas. An
+improvement objective reports `not_met` with reason `same_policy` for such a repeat.
+Existing v1/v2 fixed-protocol studies retain their frozen two-control contract.
+
 ## Live verdict against sr-bench runs
 
 `verify` drives sr-bench end to end for one candidate on a frozen split;
@@ -851,6 +1557,95 @@ verdict even when the objective metric wins; PASS requires the objective
 improvement, every declared guard pass, every cost constraint within its
 bound, and enough paired samples. `verify_promotion_evidence` replays a
 recorded PASS from its ledger record for audit.
+
+### Continue a search from a verified development improvement
+
+For a staged search, use a v3 protocol with `stage_transitions: true` and
+`methods: [tree_guided]`. Reserve the trial slots with `search-enroll`.
+Set `budget.proposal_model_tokens` to `0` when the allocator and edit
+materializer run without a proposer model. Before scheduling a second
+trial, write the method's [usage manifest](SEARCH.md#compare-search-methods)
+to `search-enrollments/<study>/tree_guided-usage.json` in the workspace.
+Use an empty `calls` list for a search with no proposer calls. Include
+the final usage manifest when freezing the search.
+The split, baseline objectives, trial slots and total episode budget stay
+bound to this enrollment. Initialize the stage from measured target-dev
+prefixes of the initial policy.
+
+```sh
+recipe-lab loop --workspace ledger search-stage --study tune --parent REC \
+  --fast FAST_MODEL --signal-evidence packet.json
+recipe-lab loop --workspace ledger search-stage --study tune --decide
+```
+
+Use the selected edit and the original allocator receipt in a v3 schedule
+card. Set its top-level `search_stage_sha256` to the stage returned by
+`--decide`. The scheduler verifies the decision before admitting a new
+slot. Re-polling an open slot resumes its existing assignment.
+
+For a staged window edit, use either the verified development plan or the
+window signature plus a pinned real paired gateway receipt. The latter
+must demonstrate the same route inside both windows and a route change
+between the two upper bounds, for widening and narrowing alike.
+
+A window signature counts tool-role messages in identified, hash-bound Chat
+Completions dispatches. If no observed target request changes and some counts
+are unknown, a new card defers with `insufficient target prefix coverage` and
+reports the observed and unknown counts. A fully observed target with zero
+changes keeps the `no observed target predicate change` reason. Already enrolled
+cards retain their original diagnostic during replay.
+
+To verify the Router's exposure independently on an older development record,
+check the SHA-256 of the native request and Router replay logs for each task.
+Join the native `x-vsr-replay-id` to the Router `id` and the packet
+`replay_id`. Check uniqueness, coverage, the Router request ID, and the
+recorded numerical conversation signals. Replay both hash-checked recipes
+on these same rows, verifying every parent decision and selected model first.
+Count predicate and route changes **per target and guard**. This reconstructs
+the Router counterfactual from recorded signals. It cannot recover absent
+client message roles or their content hash. A real paired gateway probe
+independently checks route execution on its probe inputs.
+
+After an `advance` decision, the next stage uses target-dev prefixes from
+the measured candidate. Supply the closed card and the previous stage ID.
+Use `--edit-space` to freeze an explicit legal edit space for the new parent.
+
+```sh
+recipe-lab loop --workspace ledger search-stage --study tune \
+  --from-stage PREVIOUS_STAGE --promote completed-card.json --parent NEW_REC \
+  --fast FAST_MODEL --signal-evidence new-packet.json
+```
+
+Each stage freezes its parent, prefix evidence and legal candidates in a
+content-addressed `stage.json`. Closed trials update scores and search
+history; the stage continues to evaluate exposure on its frozen parent
+prefixes. A new staged card using a native signature must use that parent as
+its signature's prefix measurement. A structural signature must also use the
+stage's pinned signal packet. Re-running the same transition returns its
+recorded stage. New prefix episodes count toward the same development budget.
+Prefix episodes already paid for in the enrolled trials count once.
+The development cohort, controls and repeats stay fixed across stages.
+
+`search-stage --study tune` shows the active parent, verified best, open
+slots and remaining budget. For new stages, inspect the
+[coverage report](SEARCH.md#check-coverage-before-spending-a-trial)
+to identify unreachable development failures before dispatch.
+To resume from an ancestor, add
+`--from-stage CURRENT --rollback ANCESTOR`. Rollback preserves the verified
+best and all consumed slots and episodes. Freeze the best policy for the
+independent holdout with the same `search-freeze` entry point.
+
+The stage reports `minimum_trial_episodes` for the enrolled parent evaluation
+mode. If the balance falls below that minimum, `--decide`
+returns `budget_exhausted` with the unused balance. With no eligible edit
+or completed improvement, freeze the initial policy for holdout. A study
+with no started trials can do this before opening a stage.
+
+For a `MEASURE` receipt, use `measurement.target` for the candidate and
+the paired cases. `propose --decision-receipt` reproduces the target's
+bytes when its native edit is available. A graded repeat satisfies the
+corresponding deferred request. A confirmed repeat following two scored
+losses stops that stage.
 
 ### Score one deployed candidate
 

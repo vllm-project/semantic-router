@@ -269,6 +269,7 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 	}
 	snapshot.IdleFor = idleFor
 	snapshot.CurrentCandidate = cloneSessionCandidate(snapshot.CurrentCandidate)
+	snapshot.HeldCandidate = cloneSessionCandidate(snapshot.HeldCandidate)
 	snapshot.ModelTurns = cloneIntMap(snapshot.ModelTurns)
 	snapshot.LastPolicy = clonePolicyMap(snapshot.LastPolicy)
 	snapshot.RecentOutcomes = cloneTurnOutcomes(snapshot.RecentOutcomes)
@@ -339,6 +340,16 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		lastCacheAccountingSource:       snapshot.LastCacheAccountingSource,
 		lastPolicy:                      clonePolicyMap(snapshot.LastPolicy),
 		decisionTurn:                    snapshot.DecisionTurn,
+		heldDecisionName:                snapshot.HeldDecisionName,
+		heldCandidate:                   cloneSessionCandidate(snapshot.HeldCandidate),
+		heldSteps:                       snapshot.HeldSteps,
+		heldLimit:                       snapshot.HeldLimit,
+		heldClosed:                      snapshot.HeldClosed,
+		heldUserTurn:                    snapshot.HeldUserTurn,
+		heldStartBatch:                  snapshot.HeldStartBatch,
+		heldBatch:                       snapshot.HeldBatch,
+		requestFingerprint:              snapshot.RequestFingerprint,
+		requestRepeats:                  snapshot.RequestRepeats,
 		recentOutcomes:                  cloneTurnOutcomes(snapshot.RecentOutcomes),
 		lastCacheReceipt:                cloneCacheReceipt(snapshot.LastCacheReceipt),
 	}

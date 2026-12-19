@@ -69,6 +69,32 @@ recipes:
 A rule matches when every field it sets matches, and must set at least one.
 Rule names are unique within a recipe.
 
+### Use a caller-provided class
+
+Agents can declare a request class without identifying a specific harness.
+Both input names are optional and disabled by default.
+
+```yaml
+global:
+  router:
+    routing_input:
+      request_class_header: x-request-purpose
+      request_class_metadata_key: request_purpose
+```
+
+For example, a client can send `X-Request-Purpose: compaction` or, on a
+wire format that supports custom metadata, `metadata.request_purpose` set
+to `compaction`. Match it with `request_classes: [compaction]` and omit
+`harness`. A recognized header wins over metadata, then the Router falls
+back to native classification. Class values are trimmed and compared without
+case. Use a lowercase header name and ensure the gateway forwards it. Only
+use the hint for routing. It conveys no authorization.
+
+Compactions and auxiliary calls keep their own tool-turn state within the
+same recipe and public session. They neither inherit a main task's hold nor
+advance its step counter. A later main call still needs the expected history
+prefix to continue its hold.
+
 ### What each harness sends
 
 The role is the agent identity protection reads: a request is a subagent's

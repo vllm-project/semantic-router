@@ -130,17 +130,18 @@ type SignalDeclJSON struct {
 
 // RouteDeclJSON is the JSON form of RouteDecl.
 type RouteDeclJSON struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Priority    int              `json:"priority"`
-	Tier        int              `json:"tier,omitempty"`
-	When        *BoolExprJSON    `json:"when,omitempty"`
-	Models      []*ModelRefJSON  `json:"models"`
-	Algorithm   *AlgoSpecJSON    `json:"algorithm,omitempty"`
-	Plugins     []*PluginRefJSON `json:"plugins"`
-	Retention   *RetentionJSON   `json:"retention,omitempty"`
-	Output      *OutputJSON      `json:"output,omitempty"`
-	Pos         Position         `json:"pos"`
+	Name         string                       `json:"name"`
+	Description  string                       `json:"description,omitempty"`
+	Priority     int                          `json:"priority"`
+	Tier         int                          `json:"tier,omitempty"`
+	When         *BoolExprJSON                `json:"when,omitempty"`
+	Models       []*ModelRefJSON              `json:"models"`
+	Algorithm    *AlgoSpecJSON                `json:"algorithm,omitempty"`
+	Plugins      []*PluginRefJSON             `json:"plugins"`
+	ToolTurnHold *config.DecisionToolTurnHold `json:"tool_turn_hold,omitempty"`
+	Retention    *RetentionJSON               `json:"retention,omitempty"`
+	Output       *OutputJSON                  `json:"output,omitempty"`
+	Pos          Position                     `json:"pos"`
 }
 
 // OutputJSON is the JSON form of a route's OUTPUT block.
@@ -463,6 +464,7 @@ func routeDeclToJSON(r *RouteDecl) *RouteDeclJSON {
 		}
 		rj.Plugins = append(rj.Plugins, pj)
 	}
+	rj.ToolTurnHold = r.ToolTurnHold
 	if retention := r.Retention; retention != nil {
 		rj.Retention = &RetentionJSON{
 			Drop:                  clonePtrBool(retention.Drop),

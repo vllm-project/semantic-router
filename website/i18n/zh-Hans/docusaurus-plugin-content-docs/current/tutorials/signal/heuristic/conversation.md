@@ -89,12 +89,31 @@ recipes:
 | `invalid_tool_call` | — | 统计最后一条 assistant 消息中参数缺少所声明工具 schema 必填属性（或根本不是 JSON 对象）的工具调用数。 |
 | `failed_tool_result` | — | 统计当前用户轮次中、自最近一次连续两个成功结果以来失败的工具结果数。参见[工具调用持续失败时升级](#escalate-when-tool-calls-keep-failing)。 |
 | `failed_test_result` | — | 统计当前用户轮次中、自最近一次摘要未报告失败的运行以来，摘要报告失败的测试运行数。参见[了解本轮进展](#read-how-the-turn-is-going)。 |
+| `repeated_tool_result` | — | 同一工具、参数、状态和非空结果连续重复的次数。首次计 0，并行调用不累计。 |
+| `resumed_tool_repeat` | — | 纯文本用户消息之后，首个新的串行工具调用返回结果时，向前统计工具、参数、状态和结果均相同的连续调用，可跨过纯文本用户消息。旧失败和接管状态不会继承。用户主动要求复查时也可能命中。 |
+| `repeated_assistant_reply` | — | 本条用户指令内，最近两次助手回复相同。涉及工具时还须有相同的配对结果。 |
+| `identical_request_repeat` | — | 有显式会话标识时，相同解码请求连续重发的次数。网络重试也可能触发。 |
+| `completed_tool_call` | — | 当前用户回合中能明确配对的已完成调用数。 |
+| `tool_failure_event` | — | 最新一批工具调用报告的失败数。 |
+| `tool_repair_failure` | — | 相同操作在上次失败返回后重试，在最新一批中仍失败的次数。 |
+| `tool_timeout` | — | 最新一批结果末尾明确报告超时的次数，例如 `[timed out after 500ms]`。仅设置超时值不计入。 |
+| `tool_failure_recovered` | — | 最新一批中同一失败操作明确恢复的次数。测试失败需要对应的通过摘要。 |
+| `unresolved_test_failure` | — | 当前用户回合中有失败摘要且未得到相同操作通过证明的操作数。 |
+| `tool_failure_review` | — | 有一条重复且无法从原生状态确定的局部异常结果可供语义复核。 |
+| `recent_tool_error` | — | 最近两次已完成调用中仍未恢复的操作错误数。 |
+| `tool_evidence_incomplete` | — | 工具调用未配对、配对有歧义、尚未完成或结果不完整。 |
 | `interrupted_turn` | — | 自助手上次发言以来用户停止了助手（由 harness 在对话中标记）时返回 1。 |
 | `repeated_instruction` | — | 当前用户指令重复了前一条指令时返回 1。 |
 | `turn_index` | — | 会话内从零开始的用户轮次索引。工具延续（工具结果，包括客户端作为用户内容发送的工具结果文本）归入发起它们的用户消息，与 router-replay 的轮次语义一致。看不到用户历史时为 0。 |
 | `session_history_tokens` | — | 请求携带的对话历史（不含当前用户消息）的估计 token 数。看不到历史时为 0。 |
 
 要按请求中的图像路由，请使用 `modality: image` 的 [`input_modality`](./input-modality) 规则。
+
+### 如何理解工具反馈 {#recover-from-repeated-reads-and-return-after-verification}
+
+`tool_call_id` 只负责把一次调用和它的结果配对。跨次重试还要核对工具命名空间、类型、名称和完整参数。JSON 对象键的顺序不影响判断，选择器、工作目录、页码变化则属于不同操作。新用户指令会清空本轮记录。配对不完整时无法确认连续重试。结果尾标和标准测试摘要来自客户端，普通文本也可能引用这些内容。
+
+连续相同的结果也可能来自正常轮询。建议根据工具特点设置阈值，必要时结合明确的失败信号。阈值为 2 表示连续三次观察相同。只有普通输出的重试无法清除失败，错误离开最近两次窗口也不代表已恢复。路由器不会根据命令语法推断文件修改、管道内部状态或整题进度。
 
 ### 会话位置示例 {#session-position-example}
 

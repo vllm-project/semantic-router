@@ -171,6 +171,7 @@ func (d *decompiler) decisionToRoute(dec *config.Decision) *RouteDecl {
 		route.CandidateIterations = append(route.CandidateIterations, candidateIterationConfigToDecl(iter))
 	}
 
+	route.ToolTurnHold = dec.ToolTurnHold
 	route.Retention = retentionToDecl(dec.Retention)
 	route.Output = outputToDecl(dec.Output)
 

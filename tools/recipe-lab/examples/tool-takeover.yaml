@@ -1,0 +1,82 @@
+# One public model. The caller can tag a side request by header or metadata.
+version: v0.5
+listeners:
+  - name: chat
+    address: 127.0.0.1
+    port: 8899
+providers:
+  defaults:
+    model: worker
+  models:
+    - name: worker
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+          provider: vllm
+    - name: premium
+      backend_refs:
+        - endpoint: 127.0.0.1:8001
+          provider: vllm
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: assistant
+    default: true
+global:
+  router:
+    routing_input:
+      request_class_header: x-request-purpose
+      request_class_metadata_key: request_purpose
+recipes:
+  - name: assistant
+    signals:
+      agent:
+        - name: checkpoint
+          request_classes: [compaction]
+      conversation:
+        - name: repeated
+          feature: {type: count, source: {type: repeated_tool_result}}
+          predicate: {gte: 1}
+        - name: resumed
+          feature: {type: count, source: {type: resumed_tool_repeat}}
+          predicate: {gte: 2}
+        - name: timeout
+          feature: {type: exists, source: {type: tool_timeout}}
+        - name: retry
+          feature: {type: exists, source: {type: tool_repair_failure}}
+        - name: recurred
+          feature: {type: exists, source: {type: tool_failure_recurred}}
+    decisions:
+      - name: compact
+        priority: 500
+        rules:
+          operator: AND
+          conditions:
+            - {type: agent, name: checkpoint}
+        modelRefs: [{model: worker}]
+        plugins:
+          - type: tools
+            configuration:
+              enabled: true
+              policy: {mode: none, strip_tool_history: false}
+      - name: hard
+        priority: 300
+        rules:
+          operator: OR
+          conditions:
+            - {type: conversation, name: timeout}
+            - {type: conversation, name: retry}
+            - {type: conversation, name: recurred}
+        modelRefs: [{model: premium}]
+        tool_turn_hold: {steps: 2, exit: progress}
+      - name: repeat
+        priority: 200
+        rules:
+          operator: OR
+          conditions:
+            - {type: conversation, name: repeated}
+            - {type: conversation, name: resumed}
+        modelRefs: [{model: premium}]
+        tool_turn_hold: {steps: 1, exit: repair}
+      - name: work
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: worker}]

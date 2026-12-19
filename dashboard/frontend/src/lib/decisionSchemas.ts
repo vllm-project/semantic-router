@@ -373,9 +373,34 @@ const DECISION_DECLARATIVE_OVERRIDES: FieldSchema[] = [
       { key: 'action', label: 'Action', type: 'select', options: ['generate', 'edit'] },
     ],
   },
+  {
+    key: 'tool_turn_hold',
+    label: 'Tool Turn Hold',
+    type: 'object',
+    description:
+      'Keep the selected model for a bounded number of tool turns and check the exit condition after each result.',
+    fields: [
+      {
+        key: 'steps',
+        label: 'Steps',
+        type: 'number',
+        min: 1,
+        max: 32,
+        required: true,
+        description: 'Maximum additional tool turns within this instruction.',
+      },
+      {
+        key: 'exit',
+        label: 'Exit condition',
+        type: 'select',
+        description:
+          'failure_clear is the default. repair waits for recovery of the same operation. progress also releases a stalled loop on new feedback when no failure or timeout remains open in the window.',
+      },
+    ],
+  },
   { key: 'annotations', label: 'Annotations', type: 'key-value' },
 ]
-const declarativeKeys = new Set(['candidateIterations', 'retention', 'output', 'annotations'])
+const declarativeKeys = new Set(['candidateIterations', 'retention', 'tool_turn_hold', 'output', 'annotations'])
 export const DECISION_DECLARATIVE_SCHEMA = mergeRouterFieldSchemas(
   routerConfigFieldsForRef('#/$defs/Decision').filter((field) => declarativeKeys.has(field.key)),
   DECISION_DECLARATIVE_OVERRIDES,

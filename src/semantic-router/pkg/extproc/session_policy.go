@@ -38,18 +38,20 @@ func stageAgenticSessionDecision(
 		}
 	}
 	ctx.pendingSessionDecision = &sessiontelemetry.SessionDecisionParams{
-		SessionID:         ownerKey,
-		UserID:            selCtx.UserID,
-		PreviousModel:     previousModel,
-		SelectedModel:     selectedModelRef.Model,
-		SelectedCandidate: (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
-		DecisionName:      selectionDecisionStateKey(selCtx),
-		TurnIndex:         ctx.TurnIndex,
-		DecisionTurn:      replayUserTurnIndex(ctx) + 1,
-		ActiveToolLoop:    activeToolLoop,
-		UserTurn:          !activeToolLoop,
-		Released:          released,
-		Policy:            policy,
+		SessionID:          ownerKey,
+		UserID:             selCtx.UserID,
+		PreviousModel:      previousModel,
+		SelectedModel:      selectedModelRef.Model,
+		SelectedCandidate:  (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
+		DecisionName:       selectionDecisionStateKey(selCtx),
+		TurnIndex:          ctx.TurnIndex,
+		DecisionTurn:       replayUserTurnIndex(ctx) + 1,
+		ActiveToolLoop:     activeToolLoop,
+		UserTurn:           !activeToolLoop,
+		Released:           released,
+		Policy:             policy,
+		HoldWindow:         stagedToolTurnWindow(selCtx, selectedModelRef, activeToolLoop, ctx),
+		RequestFingerprint: ctx.requestFingerprint,
 	}
 }
 
@@ -62,7 +64,12 @@ func commitAgenticSessionDecision(ctx *RequestContext) error {
 	}
 	if ctx != nil && ctx.pendingSessionDecision != nil {
 		ctx.pendingSessionDecision.Timestamp = time.Now()
-		sessiontelemetry.RecordSessionDecision(*ctx.pendingSessionDecision)
+		if d := ctx.toolWindowTrace; d != nil {
+			d.Sequence = sessiontelemetry.RecordSessionDecisionWithSequence(*ctx.pendingSessionDecision)
+			d.Committed = d.Sequence > 0
+		} else {
+			sessiontelemetry.RecordSessionDecision(*ctx.pendingSessionDecision)
+		}
 		ctx.committedSessionDecision, ctx.pendingSessionDecision = ctx.pendingSessionDecision, nil
 	}
 	return nil

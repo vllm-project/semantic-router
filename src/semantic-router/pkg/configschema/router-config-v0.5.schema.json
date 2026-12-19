@@ -1986,6 +1986,9 @@
         "session_policy": {
           "$ref": "#/$defs/DecisionSessionPolicy"
         },
+        "tool_turn_hold": {
+          "$ref": "#/$defs/DecisionToolTurnHold"
+        },
         "output": {
           "$ref": "#/$defs/DecisionOutput"
         },
@@ -2476,6 +2479,25 @@
           "enum": [
             "observe",
             "apply"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DecisionToolTurnHold": {
+      "properties": {
+        "steps": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 1
+        },
+        "exit": {
+          "type": "string",
+          "enum": [
+            "failure_clear",
+            "repair",
+            "progress"
           ]
         }
       },
@@ -6907,6 +6929,12 @@
     },
     "RoutingInputConfig": {
       "properties": {
+        "request_class_header": {
+          "type": "string"
+        },
+        "request_class_metadata_key": {
+          "type": "string"
+        },
         "skip_user_messages_matching": {
           "items": {
             "type": "string"
@@ -7567,6 +7595,29 @@
         },
         "tool_results": {
           "type": "boolean"
+        },
+        "recent_tool_calls": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 0
+        },
+        "task_tool_calls": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 0
+        },
+        "active_tool_failures": {
+          "type": "boolean"
+        },
+        "tool_failure_review": {
+          "type": "boolean"
+        },
+        "tool_failure_probe": {
+          "type": "string",
+          "enum": [
+            "initial",
+            "retry"
+          ]
         },
         "max_state_bytes": {
           "type": "integer"

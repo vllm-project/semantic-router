@@ -7,6 +7,26 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
+func TestAgentSignalMetadataPreview(t *testing.T) {
+	cfg := &config.RouterConfig{}
+	cfg.RoutingInput.RequestClassMetadataKey = "purpose"
+	cfg.AgentRules = []config.AgentRule{{Name: "side", RequestClasses: []string{"compaction"}}}
+	cfg.Decisions = []config.Decision{{
+		Name: "summary", Priority: 1, Rules: config.RuleNode{Type: config.SignalTypeAgent, Name: "side"},
+		ModelRefs: []config.ModelRef{{Model: "worker"}},
+	}}
+	c := &Classifier{Config: cfg}
+	for _, class := range []string{"", "main"} {
+		results, err := c.EvaluateAllSignalsWithHeaders(SignalEvaluationInput{
+			Text: "hello", CurrentUserText: "hello",
+			RequestFacts: RequestFacts{Agent: AgentFacts{RequestClass: class}, Metadata: map[string]string{"purpose": "compaction"}},
+		})
+		if err != nil || slices.Contains(results.MatchedAgentRules, "side") != (class == "") {
+			t.Fatalf("explicit class %q, results %+v, err %v", class, results, err)
+		}
+	}
+}
+
 // Agent rules route by the agent a request belongs to: a Claude Code Explore
 // subagent and a Codex review child each reach their own decision, with the
 // model and effort it names, and the main agent the default.

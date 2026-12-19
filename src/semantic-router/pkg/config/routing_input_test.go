@@ -39,6 +39,8 @@ global:
 
 func TestRoutingInputReachesRuntimeAndExport(t *testing.T) {
 	cfg, err := ParseYAMLBytes(routingInputConfig(`
+      request_class_header: x-purpose
+      request_class_metadata_key: purpose
       skip_user_messages_matching:
         - '(?s)^\s*Client context:.*End client context\.\s*$'
       strip_blocks:
@@ -49,6 +51,8 @@ func TestRoutingInputReachesRuntimeAndExport(t *testing.T) {
 		t.Fatalf("ParseYAMLBytes() error = %v", err)
 	}
 	want := RoutingInputConfig{
+		RequestClassHeader:       "x-purpose",
+		RequestClassMetadataKey:  "purpose",
 		SkipUserMessagesMatching: []string{`(?s)^\s*Client context:.*End client context\.\s*$`},
 		StripBlocks:              []RoutingInputStripBlock{{Start: "<recalled>", End: "</recalled>"}},
 	}
@@ -79,6 +83,10 @@ func TestRoutingInputRejectsInvalidSettings(t *testing.T) {
 		block string
 		want  string
 	}{
+		"credential":       {block: "      request_class_header: authorization\n", want: "request_class_header"},
+		"reserved":         {block: "      request_class_header: x-vsr-session-id\n", want: "request_class_header"},
+		"malformed header": {block: "      request_class_header: 'not a name'\n", want: "request_class_header"},
+		"blank metadata":   {block: "      request_class_metadata_key: '  '\n", want: "request_class_metadata_key"},
 		"pattern that does not compile": {
 			block: "      skip_user_messages_matching: ['(unclosed']\n",
 			want:  "skip_user_messages_matching[0]: invalid RE2 pattern",

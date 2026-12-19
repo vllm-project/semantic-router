@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
 
-import { DECISION_FALLBACK_SCHEMA, DECISION_RELIABILITY_SCHEMA } from './decisionSchemas'
+import {
+  DECISION_DECLARATIVE_SCHEMA,
+  DECISION_FALLBACK_SCHEMA,
+  DECISION_RELIABILITY_SCHEMA,
+} from './decisionSchemas'
 import { mergeDecisionForSave, type DecisionConfig } from '../pages/configPageSupport'
+
+describe('tool turn hold', () => {
+  it('offers the Router exit modes on a single selector', () => {
+    const hold = DECISION_DECLARATIVE_SCHEMA.find((field) => field.key === 'tool_turn_hold')
+    const exits = hold?.fields?.filter((field) => field.key === 'exit')
+    expect(exits).toHaveLength(1)
+    expect(exits?.[0].options).toEqual(['failure_clear', 'repair', 'progress'])
+  })
+})
 
 describe('decision fallback', () => {
   it("edits the recipe policy's fields except the circuit breaker", () => {

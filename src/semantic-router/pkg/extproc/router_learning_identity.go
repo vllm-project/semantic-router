@@ -101,7 +101,10 @@ func codexConversationThread(ctx *RequestContext) (string, string) {
 // beside its agent's, so it neither sets nor moves the model that agent is
 // held on, nor becomes the conversation a compaction continues.
 func protectionSideRequestClass(ctx *RequestContext) string {
-	class := boundedHeader(ctx, headers.XClaudeCodeRequestClass)
+	class := ctx.requestClassHint
+	if class == "" {
+		class = boundedHeader(ctx, headers.XClaudeCodeRequestClass)
+	}
 	if class == "" {
 		switch requestHarness(ctx) {
 		case config.AgentHarnessOpenCode:

@@ -2736,11 +2736,11 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     # A later FAIL for the same candidate, such as its --final frozen_test
     # verdict, withdraws an earlier PASS.
     records: list[dict] = []
-    for r in ledger.filter(tier="live"):
-        if r.get("verdict") == "PASS":
-            records.append(r)
-        elif r.get("verdict") == "FAIL":
-            records = [p for p in records if ref(p) != ref(r)]
+    for candidate in ledger.filter(tier="live"):
+        if candidate.get("verdict") == "PASS":
+            records.append(candidate)
+        elif candidate.get("verdict") == "FAIL":
+            records = [p for p in records if ref(p) != ref(candidate)]
     if not records:
         _fail(
             "no PASS live record that a later FAIL did not withdraw; nothing to draft"
@@ -2752,6 +2752,116 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     _print_json(
         {"draft": args.output, "candidate": (record.get("candidate") or {}).get("ref")}
     )
+    return 0
+
+
+def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
+    """Replay the parent and each discovered policy before allocating trials."""
+    from recipe_lab.actions.window_action import space_mapping  # noqa: PLC0415
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+    from recipe_lab.search import search_tree, tool_policy_replay  # noqa: PLC0415
+
+    try:
+        paths = [
+            Path(p).resolve()
+            for p in (
+                args.config,
+                args.signal_evidence,
+                args.prefixes,
+                args.replay_bin,
+                *([args.tool_search] if args.tool_search else []),
+                args.output,
+                args.report,
+            )
+        ]
+        if len(set(paths)) != len(paths):
+            raise ValueError("input, report and evidence paths must be distinct")
+        packet = tool_policy_replay.replay(
+            args.config,
+            args.signal_evidence,
+            args.prefixes,
+            args.replay_bin,
+            args.public_model,
+            args.strong,
+            args.fast,
+            search=(
+                space_mapping(Path(args.tool_search).read_bytes())
+                if args.tool_search
+                else None
+            ),
+        )
+        signal_evidence.write(packet, args.output)
+        report = search_tree.tool_preview(
+            args.config,
+            args.output,
+            public=args.public_model,
+            strong=args.strong,
+            fast=args.fast,
+        )
+        signal_evidence.write(report, args.report)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        _fail(str(exc))
+    _print_json(
+        {
+            "output": args.output,
+            "report": args.report,
+            "rows": report["rows"],
+            "candidates": len(report["candidates"]),
+            "behaviors": len(report["behaviors"]),
+            "unchanged": len(report["unchanged"]),
+            "sufficient": report["sufficient"],
+        }
+    )
+    return 0
+
+
+def cmd_compare_continuations(args: argparse.Namespace) -> int:
+    """Read paired development branches without touching the search ledger."""
+    from recipe_lab.core.loop_evidence import digest  # noqa: PLC0415
+    from recipe_lab.eval import continuations  # noqa: PLC0415
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+
+    try:
+        source, output = Path(args.evidence), Path(args.output)
+        if source.resolve() == output.resolve() or (
+            output.exists() and source.samefile(output)
+        ):
+            raise ValueError("evidence and report must be distinct")
+        raw = source.read_bytes()
+        report = continuations.compare(json.loads(raw))
+        report["evidence_sha256"] = digest(raw)
+        signal_evidence.write(report, output)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _fail(str(exc))
+    _print_json({"output": args.output, "statuses": report["statuses"]})
+    return 0
+
+
+def cmd_window_audit(args: argparse.Namespace) -> int:
+    """Check ordered replay against the captured parent only."""
+    from recipe_lab.core.layout import select_recipe  # noqa: PLC0415
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+    from recipe_lab.search import window_replay  # noqa: PLC0415
+
+    try:
+        config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError("expected a parent configuration object")
+        recipe = select_recipe(
+            config, recipe=args.recipe, public_model=args.public_model
+        )
+        events = None
+        if args.legacy_events:
+            events = signal_evidence.load_records(args.legacy_events)
+        report = window_replay.audit(
+            recipe.get(config),
+            signal_evidence.load_records(args.records),
+            legacy_events=events,
+        )
+        signal_evidence.write(report, args.output)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        _fail(str(exc))
+    _print_json({"output": args.output, "coverage": report["coverage"]})
     return 0
 
 
@@ -2774,6 +2884,15 @@ def cmd_signal_evidence(args: argparse.Namespace) -> int:
 
         records = fetch_replays(args.management_url)
     packet = signal_evidence.normalize(records)
+    if args.paired_timings:
+        from recipe_lab.evidence import prefix_timings  # noqa: PLC0415
+
+        try:
+            prefix_timings.attach(
+                packet, records, Path(args.paired_timings).read_bytes()
+            )
+        except ValueError as error:
+            _fail(str(error))
     signal_evidence.write(packet, args.output)
     _print_json(
         {
@@ -4525,6 +4644,57 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft.add_argument("--output", required=True, help="output Markdown draft path")
     p_draft.set_defaults(func=cmd_record_draft)
 
+    replay = sub.add_parser(
+        "replay-tool-policies",
+        help="replay isolated tool policies on complete development prefixes",
+    )
+    replay.add_argument("--config", required=True, help="exact development parent YAML")
+    replay.add_argument("--public-model", required=True)
+    replay.add_argument("--strong", required=True)
+    replay.add_argument("--fast", required=True)
+    replay.add_argument("--tool-search", help="optional bounded tool search YAML")
+    replay.add_argument(
+        "--prefixes", required=True, help="ordered local development requests JSONL"
+    )
+    replay.add_argument(
+        "--signal-evidence", required=True, help="normalized parent signal evidence"
+    )
+    replay.add_argument(
+        "--replay-bin", required=True, help="local replay_tool_windows executable"
+    )
+    replay.add_argument(
+        "--output", required=True, help="augmented development evidence packet"
+    )
+    replay.add_argument(
+        "--report", required=True, help="diagnostics and exploration preview"
+    )
+    replay.set_defaults(func=cmd_replay_tool_policies)
+
+    paired = sub.add_parser(
+        "compare-continuations",
+        help="compare matched development continuations at verified endpoints",
+    )
+    paired.add_argument("--evidence", required=True, help="paired development JSON")
+    paired.add_argument("--output", required=True, help="diagnostic report JSON")
+    paired.set_defaults(func=cmd_compare_continuations)
+
+    audit = sub.add_parser(
+        "audit-tool-windows",
+        help="audit a recorded parent recipe in session dispatch order",
+    )
+    audit.add_argument(
+        "--config", required=True, help="exact recorded parent configuration"
+    )
+    _add_recipe_selectors(audit)
+    audit.add_argument(
+        "--records", required=True, help="Router replay JSON array or JSONL"
+    )
+    audit.add_argument(
+        "--legacy-events", help="complete old Router window events JSONL"
+    )
+    audit.add_argument("--output", required=True, help="window audit JSON path")
+    audit.set_defaults(func=cmd_window_audit)
+
     p_sig = sub.add_parser(
         "signal-evidence",
         help="normalize router replay records into per-request routing evidence",
@@ -4538,6 +4708,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="router management base URL to fetch replay records from",
     )
     p_sig.add_argument("--output", required=True, help="output packet JSON path")
+    p_sig.add_argument(
+        "--paired-timings",
+        help="optional same-input development probes (recipe-lab-paired-prefix-timings-v1)",
+    )
     p_sig.set_defaults(func=cmd_signal_evidence)
 
     p_bundle = sub.add_parser(

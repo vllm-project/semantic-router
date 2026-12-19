@@ -30,6 +30,10 @@ func (c *Classifier) evaluateAgentSignal(
 	usedSignals map[string]bool,
 ) {
 	start := time.Now()
+	// Body-only previews have no transport stage to supply the class.
+	if facts.Agent.RequestClass == "" {
+		facts.Agent.RequestClass = c.Config.RoutingInput.MetadataRequestClass(facts.Metadata)
+	}
 	for _, rule := range c.Config.AgentRules {
 		if !signalRuleUsed(usedSignals, config.SignalTypeAgent, rule.Name) || !agentRuleMatches(rule, facts.Agent) {
 			continue
