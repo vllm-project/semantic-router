@@ -13,6 +13,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 core = importlib.import_module("cli.core")
+container_images = importlib.import_module("cli.container_images")
 runtime_stack = importlib.import_module("cli.runtime_stack")
 runtime_service_status = importlib.import_module("cli.runtime_service_status")
 storage_backends = importlib.import_module("cli.storage_backends")
@@ -559,7 +560,7 @@ def test_container_logs_can_merge_raw_streams(monkeypatch):
     }
 
 
-def test_never_pull_preflight_skips_dashboard_when_disabled(monkeypatch):
+def test_image_preflight_skips_dashboard_when_disabled(monkeypatch):
     captured = {}
 
     def fake_get_runtime_images(**kwargs):
@@ -579,6 +580,47 @@ def test_never_pull_preflight_skips_dashboard_when_disabled(monkeypatch):
 
     assert captured["dashboard_image"] is None
     assert captured["include_dashboard"] is False
+
+
+def test_failed_image_pull_starts_no_support_containers(monkeypatch, tmp_path):
+    events = []
+    stack = runtime_stack.resolve_runtime_stack()
+    monkeypatch.setattr(core, "_preflight_runtime_config", lambda *_: ({}, []))
+    monkeypatch.setattr(core, "read_pending_activation", lambda *_: None)
+    monkeypatch.setattr(core, "clear_pending_activation", lambda *_: None)
+    monkeypatch.setattr(core, "_readiness_token_env", lambda *_: {})
+    monkeypatch.setattr(core, "log_startup_banner", lambda *_: None)
+    monkeypatch.setattr(core, "ensure_clean_runtime_container", lambda *_: None)
+    monkeypatch.setattr(core, "ensure_shared_network", lambda *_: None)
+    monkeypatch.setattr(core, "ensure_data_network", lambda *_: None)
+    monkeypatch.setattr(
+        core, "_start_support_services", lambda *_a, **_k: events.append("start")
+    )
+    monkeypatch.setattr(container_images, "container_image_exists", lambda *_: False)
+    monkeypatch.setattr(
+        container_images,
+        "container_pull_image",
+        lambda image: events.append(f"pull:{image}") or False,
+    )
+
+    with pytest.raises(SystemExit) as error:
+        core._start_vllm_sr_locked(
+            source_config_file=tmp_path / "source.yaml",
+            runtime_config_file=tmp_path / "runtime.yaml",
+            env_vars={},
+            stack_layout=stack,
+            runtime_topology="split",
+            state_root_dir=str(tmp_path),
+            image="router:unpublished",
+            router_image=None,
+            envoy_image=None,
+            dashboard_image=None,
+            pull_policy="always",
+            enable_observability=True,
+        )
+
+    assert error.value.code == 1
+    assert events == ["pull:router:unpublished"]
 
 
 def _stop_environment(monkeypatch, stack_layout, statuses, stopped, removed):
