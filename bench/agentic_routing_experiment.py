@@ -67,6 +67,7 @@ MODELS = (
 )
 FRONTIER_DEMAND_THRESHOLD = 0.78
 MID_DEMAND_THRESHOLD = 0.55
+MIN_TURNS_FOR_IDLE_BOUNDARY = 2
 DEFAULT_SCENARIOS = (
     "balanced",
     "tool-heavy",
@@ -344,12 +345,19 @@ def simulate_workload(
 def idle_turns_for(
     turn_count: int, scenario: WorkloadScenario, rng: random.Random
 ) -> set[int]:
+    if turn_count < MIN_TURNS_FOR_IDLE_BOUNDARY:
+        raise ValueError("turn_count must be at least 2 to schedule an idle turn")
+
+    valid_turns = range(1, turn_count)
+
     if scenario.idle_mode == "frequent":
-        interval = max(5, turn_count // 4)
+        interval = max(1, turn_count // 4)
         return set(range(interval, turn_count, interval))
-    if scenario.idle_mode == "rare":
-        return {turn_count + 1}
-    return {rng.choice((0, turn_count // 2, turn_count + 1))}
+
+    if scenario.idle_mode in {"rare", "single"}:
+        return {rng.choice(valid_turns)}
+
+    raise ValueError(f"Unsupported idle_mode: {scenario.idle_mode}")
 
 
 def phase_for_turn(turn: int, scenario: WorkloadScenario) -> str:
