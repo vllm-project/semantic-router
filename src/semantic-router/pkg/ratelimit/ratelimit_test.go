@@ -627,7 +627,7 @@ func TestLocalLimiterOverdrawnTokens(t *testing.T) {
 					d.Allowed, d.Remaining, d.Limit, tc.wantAllowed, tc.wantLimit)
 			}
 
-			key := limiter.bucketKey("budget", ctx.UserID, ctx.Model, "tpm")
+			key := limiter.bucketKey(0, "budget", ctx.UserID, ctx.Model, "tpm")
 			v, ok := limiter.buckets.Load(key)
 			if !ok {
 				t.Fatal("token bucket not found")
@@ -806,7 +806,7 @@ func TestLocalLimiterRefundSkipsRolledWindow(t *testing.T) {
 	}
 
 	// After the window rolls, a stale refund must not credit the new window.
-	key := limiter.bucketKey("short-window", "alice", "gpt-4", "rpm")
+	key := limiter.bucketKey(0, "short-window", "alice", "gpt-4", "rpm")
 	v, ok := limiter.buckets.Load(key)
 	if !ok {
 		t.Fatal("bucket not found")
@@ -824,5 +824,108 @@ func TestLocalLimiterRefundSkipsRolledWindow(t *testing.T) {
 	d, _ := limiter.Check(ctx)
 	if d.Allowed {
 		t.Error("stale refund credited the new window; request should have been denied")
+	}
+}
+
+func TestLocalLimiterDuplicateAndEmptyRuleNames(t *testing.T) {
+	cases := []struct {
+		name   string
+		names  [2]string
+		limits [2]int
+	}{
+		{name: "duplicate name [100, 5]", names: [2]string{"budget", "budget"}, limits: [2]int{100, 5}},
+		{name: "duplicate name [5, 100]", names: [2]string{"budget", "budget"}, limits: [2]int{5, 100}},
+		{name: "empty name [100, 5]", names: [2]string{"", ""}, limits: [2]int{100, 5}},
+		{name: "empty name [5, 100]", names: [2]string{"", ""}, limits: [2]int{5, 100}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := NewLocalLimiter([]Rule{
+				{
+					Name:            tc.names[0],
+					Match:           RuleMatch{User: "*"},
+					RequestsPerUnit: tc.limits[0],
+					Unit:            time.Minute,
+				},
+				{
+					Name:            tc.names[1],
+					Match:           RuleMatch{User: "*"},
+					RequestsPerUnit: tc.limits[1],
+					Unit:            time.Minute,
+				},
+			})
+
+			ctx := Context{UserID: "alice", Model: "gpt-4"}
+			for i := 1; i <= 5; i++ {
+				d, err := limiter.Check(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !d.Allowed {
+					t.Fatalf("request %d should be allowed", i)
+				}
+				if d.Limit != 5 {
+					t.Fatalf("request %d limit = %d, want 5", i, d.Limit)
+				}
+				if d.Remaining > d.Limit {
+					t.Fatalf("request %d remaining (%d) > limit (%d)", i, d.Remaining, d.Limit)
+				}
+				wantRemaining := int64(5 - i)
+				if d.Remaining != wantRemaining {
+					t.Fatalf("request %d remaining = %d, want %d", i, d.Remaining, wantRemaining)
+				}
+			}
+
+			d, err := limiter.Check(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Allowed {
+				t.Fatal("6th request should be denied by 5 RPM rule")
+			}
+			if d.Limit != 5 || d.Remaining != 0 {
+				t.Fatalf("6th request got limit=%d remaining=%d, want limit=5 remaining=0", d.Limit, d.Remaining)
+			}
+		})
+	}
+}
+
+func TestLocalLimiterDuplicateRuleNamesTPMReport(t *testing.T) {
+	limiter := NewLocalLimiter([]Rule{
+		{
+			Name:          "budget",
+			Match:         RuleMatch{User: "*"},
+			TokensPerUnit: 1000,
+			Unit:          time.Minute,
+		},
+		{
+			Name:          "budget",
+			Match:         RuleMatch{User: "*"},
+			TokensPerUnit: 100,
+			Unit:          time.Minute,
+		},
+	})
+
+	ctx := Context{UserID: "alice", Model: "gpt-4", TokenCount: 60}
+	d, err := limiter.Check(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Allowed || d.Limit != 100 || d.Remaining != 40 {
+		t.Fatalf("got allowed=%v limit=%d remaining=%d, want allowed=true limit=100 remaining=40", d.Allowed, d.Limit, d.Remaining)
+	}
+
+	if err = limiter.Report(ctx, TokenUsage{OutputTokens: 30}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second rule has 100 - 60 - 30 = 10 remaining, so 20 tokens should be denied.
+	d, err = limiter.Check(Context{UserID: "alice", Model: "gpt-4", TokenCount: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Allowed {
+		t.Fatal("expected request exceeding tighter TPM rule after Report to be denied")
 	}
 }
