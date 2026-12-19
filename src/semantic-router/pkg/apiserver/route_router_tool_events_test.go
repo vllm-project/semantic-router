@@ -39,14 +39,26 @@ func toolEventsAPIServer(t *testing.T, runtime routerruntime.ReplayRuntime) (htt
 	t.Helper()
 	t.Setenv("VSR_VIEWER_TOKEN", "viewer-token")
 	t.Setenv("VSR_OPERATOR_TOKEN", "operator-token")
-	cfg := &config.RouterConfig{ManagementAPI: config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
-		Mode: config.ManagementAuthModeBearer,
-		Tokens: []config.ManagementAPITokenRef{
-			{Env: "VSR_VIEWER_TOKEN", Role: "viewer"},
-			{Env: "VSR_OPERATOR_TOKEN", Role: "operator"},
+	cfg := &config.RouterConfig{
+		ManagementAPI: config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
+			Mode: config.ManagementAuthModeBearer,
+			Tokens: []config.ManagementAPITokenRef{
+				{Env: "VSR_VIEWER_TOKEN", Role: "viewer"},
+				{Env: "VSR_OPERATOR_TOKEN", Role: "operator"},
+			},
+			Roles: config.DefaultManagementAPIRoles(),
+		}},
+		GlobalPlugins: []config.DecisionPlugin{{
+			Type:          config.DecisionPluginRouterReplay,
+			Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false}),
+		}},
+		IntelligentRouting: config.IntelligentRouting{
+			DefaultPlugins: []config.DecisionPlugin{{
+				Type:          config.DecisionPluginRouterReplay,
+				Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false}),
+			}},
 		},
-		Roles: config.DefaultManagementAPIRoles(),
-	}}}
+	}
 	registry := routerruntime.NewRegistry(cfg)
 	if runtime != nil {
 		registry.SetReplayRuntime(runtime)
@@ -132,6 +144,39 @@ func TestToolEventsRouteRefusesWhatItCannotKeep(t *testing.T) {
 	}
 	if got := postToolEvents(toolEventsServer(t, nil), "operator-token", toolEventsBody).Code; got != http.StatusNotFound {
 		t.Fatalf("replay off: status = %d", got)
+	}
+}
+
+func TestToolEventsRouteReportsReplayStarting(t *testing.T) {
+	t.Setenv("VSR_VIEWER_TOKEN", "viewer-token")
+	t.Setenv("VSR_OPERATOR_TOKEN", "operator-token")
+	cfg := &config.RouterConfig{
+		ManagementAPI: config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
+			Mode: config.ManagementAuthModeBearer,
+			Tokens: []config.ManagementAPITokenRef{
+				{Env: "VSR_VIEWER_TOKEN", Role: "viewer"},
+				{Env: "VSR_OPERATOR_TOKEN", Role: "operator"},
+			},
+			Roles: config.DefaultManagementAPIRoles(),
+		}},
+		GlobalPlugins: []config.DecisionPlugin{{
+			Type:          config.DecisionPluginRouterReplay,
+			Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": true}),
+		}},
+	}
+	server := &ClassificationAPIServer{
+		config:          cfg,
+		runtimeRegistry: routerruntime.NewRegistry(cfg),
+	}
+	response := postToolEvents(server.setupRoutes(), "operator-token", toolEventsBody)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("replay starting: status = %d body=%s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "REPLAY_STARTING") {
+		t.Fatalf("replay starting body = %s", response.Body.String())
+	}
+	if got := response.Header().Get("Retry-After"); got != "1" {
+		t.Fatalf("Retry-After = %q, want 1", got)
 	}
 }
 
