@@ -9,14 +9,30 @@ import (
 )
 
 func TestResponseWarningsEmitsSingleSignalFailedOnRuntimeErrors(t *testing.T) {
-	ctx := &RequestContext{
-		VSRSignalErrors: map[string]string{
-			"complexity:eval_complexity": "timeout",
-			"systemone:eval_intent":      "systemone_unavailable",
-		},
+	for _, reason := range []string{
+		"timeout",
+		"deadline_exceeded",
+		"systemone_unavailable",
+		"systemone_overloaded",
+		"systemone_breaker_open",
+		"systemone_rejected",
+		"systemone_failed",
+	} {
+		ctx := &RequestContext{
+			VSRSignalErrors: map[string]string{
+				"systemone:eval_intent": reason,
+			},
+		}
+		require.Equal(t, headers.WarningSignalFailed, responseWarnings(ctx), "reason=%q", reason)
 	}
 
-	require.Equal(t, headers.WarningSignalFailed, responseWarnings(ctx))
+	multi := &RequestContext{
+		VSRSignalErrors: map[string]string{
+			"complexity:eval_complexity": "timeout",
+			"systemone:eval_intent":      "systemone_breaker_open",
+		},
+	}
+	require.Equal(t, headers.WarningSignalFailed, responseWarnings(multi))
 }
 
 func TestResponseWarningsIgnoresNonRuntimeSignalErrors(t *testing.T) {

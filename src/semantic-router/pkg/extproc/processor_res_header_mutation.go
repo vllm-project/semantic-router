@@ -175,22 +175,7 @@ func hasRuntimeSignalFailure(ctx *RequestContext) bool {
 
 func isRuntimeSignalFailure(reason string) bool {
 	normalized := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(reason)), "systemone_")
-	switch normalized {
-	case "timeout",
-		"deadline_exceeded",
-		"unavailable",
-		"overloaded",
-		"rejected",
-		"error",
-		"failed",
-		"internal_error",
-		"runtime_error",
-		"backend_error",
-		"connection_error":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(systemOneCallFailures, normalized)
 }
 
 // bufferedWarnings is the x-vsr-warnings value the buffered body phase
