@@ -56,8 +56,24 @@ func (r *RateLimitResolver) FailOpen() bool {
 //
 // The returned Decision aggregates the lowest Remaining/Limit across all
 // providers for response header generation.
+//
+// A check that is not admitted releases the local quota it charged, in the
+// window it was charged in, as Finalize does for a reservation.
 func (r *RateLimitResolver) Check(ctx Context) (*Decision, error) {
-	return r.checkProviders(ctx, func(provider Provider) (*Decision, error) { return provider.Check(ctx) })
+	var charges []quotaCharge
+	decision, err := r.checkProviders(ctx, func(provider Provider) (*Decision, error) {
+		limiter, ok := provider.(*LocalLimiter)
+		if !ok {
+			return provider.Check(ctx)
+		}
+		decision, taken := limiter.reserve(ctx, false)
+		charges = append(charges, taken...)
+		return decision, nil
+	})
+	if err != nil || !decision.Allowed {
+		refundQuota(charges)
+	}
+	return decision, err
 }
 
 func (r *RateLimitResolver) checkProviders(ctx Context, check func(Provider) (*Decision, error)) (*Decision, error) {
