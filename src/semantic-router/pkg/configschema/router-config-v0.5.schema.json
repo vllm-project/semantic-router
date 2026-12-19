@@ -1145,6 +1145,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "no_reading": {
+          "$ref": "#/$defs/NoReadingPolicy"
         }
       },
       "additionalProperties": false,
@@ -4931,6 +4934,46 @@
       "type": "object",
       "required": [
         "max_output_tokens"
+      ]
+    },
+    "NoReadingPolicy": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "route",
+            "hold"
+          ]
+        },
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "$ref": "#/$defs/NoReadingStart"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "NoReadingStart": {
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "decision"
       ]
     },
     "Normalization": {

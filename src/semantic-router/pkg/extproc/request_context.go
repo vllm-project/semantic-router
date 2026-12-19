@@ -242,6 +242,10 @@ type RequestContext struct {
 	// turnKindValue is read through turnKind, which takes it once per request.
 	turnKindValue string
 	turnKindTaken bool
+	// noReadingCause is why the decision model gave the instruction no
+	// reading when its recipe's no_reading policy routed it (noReadingHold),
+	// such as systemone_timeout or below_threshold.
+	noReadingCause string
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig

@@ -47,6 +47,12 @@ type toolTurnHold struct {
 	// harness marks a turn the agent's harness wrote (requestTurnKind), such
 	// as a subagent's report, which goes on with the instruction it follows.
 	harness bool
+	// unavailable marks an instruction the decision model gave no reading,
+	// which its recipe's no_reading policy keeps on its session's step, and
+	// start one whose session held none, which starts on the policy's step
+	// (noReadingHold).
+	unavailable bool
+	start       bool
 }
 
 // holdOn is the decision a tool turn held on step routes by: decision, or a
@@ -114,20 +120,32 @@ func (r *OpenAIRouter) heldToolTurn(
 		snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
 	}
-	listed := decisionWithStateKey(ctx.Routing.RecipeName(), snapshot.LastDecisionName, candidates)
-	if listed == nil || listed.Adaptations.ProtectionMode() == config.DecisionAdaptationModeObserve ||
-		listed.GetFastResponseConfig() != nil || listed.Action != nil || r.shouldUseLooper(listed) {
-		return toolTurnHold{}, false
-	}
-	candidate := heldCandidate(snapshot)
-	held, rung, ok := r.holdOn(listed, candidate)
-	if !ok || !r.heldCandidateServes(ctx, held, candidate) {
+	hold, ok := r.holdOnSnapshot(ctx, snapshot.LastDecisionName, heldCandidate(snapshot), candidates)
+	if !ok {
 		return toolTurnHold{}, false
 	}
 	if classifier := r.classifierForRequest(ctx); classifier == nil || classifier.ReadsToolResults() {
 		return toolTurnHold{}, false
 	}
-	return toolTurnHold{decision: held, candidate: candidate, rung: rung, continuation: continuation, harness: harness && !continuation}, true
+	hold.continuation, hold.harness = continuation, harness && !continuation
+	return hold, true
+}
+
+// holdOnSnapshot holds candidate on the decision whose state key a session
+// last held it under, when that decision is still a candidate, selects a
+// model in apply or bypass mode, lists the candidate's model and the
+// candidate can serve the request.
+func (r *OpenAIRouter) holdOnSnapshot(ctx *RequestContext, decisionKey string, candidate config.ModelRef, candidates []config.Decision) (toolTurnHold, bool) {
+	listed := decisionWithStateKey(ctx.Routing.RecipeName(), decisionKey, candidates)
+	if listed == nil || listed.Adaptations.ProtectionMode() == config.DecisionAdaptationModeObserve ||
+		listed.GetFastResponseConfig() != nil || listed.Action != nil || r.shouldUseLooper(listed) {
+		return toolTurnHold{}, false
+	}
+	held, rung, ok := r.holdOn(listed, candidate)
+	if !ok || !r.heldCandidateServes(ctx, held, candidate) {
+		return toolTurnHold{}, false
+	}
+	return toolTurnHold{decision: held, candidate: candidate, rung: rung}, true
 }
 
 // routerSessionSnapshotForKey reads protection state the way selection does:
@@ -239,6 +257,12 @@ func (r *OpenAIRouter) selectHeldCandidate(
 		reasoning, reason, ladder = "router_learning protection: a compacted conversation keeps its step", compactionContinuationReason, headers.LadderMoveKeep
 	case hold.harness:
 		reasoning, reason = "router_learning protection: a turn the agent's harness wrote holds its instruction's decision", harnessTurnHoldReason
+	case hold.unavailable:
+		reasoning, reason, ladder = "router_learning protection: the decision model gave the instruction no reading ("+ctx.noReadingCause+"), so it keeps its session's step",
+			decisionUnavailableReason, headers.LadderMoveKeep
+	case hold.start:
+		reasoning, reason, ladder = "router_learning protection: the decision model gave the instruction no reading ("+ctx.noReadingCause+"), so it starts on its recipe's start step",
+			decisionUnavailableReason, headers.LadderMoveFresh
 	}
 	selected, err := r.selectPinnedCandidate(filtered, *listed, reasoning, ctx, routerLearningActionHoldDecision, reason)
 	if err == nil {

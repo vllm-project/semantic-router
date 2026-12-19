@@ -56,6 +56,9 @@ type CanonicalRecipe struct {
 	// the recipe's decisions. Unset, the global list applies; an empty list
 	// names no executor.
 	HostedToolExecutors *[]string `yaml:"hosted_tool_executors,omitempty"`
+	// NoReading is what an instruction the decision model gives no reading
+	// does. Unset, it routes the catch-all decision it matched.
+	NoReading *NoReadingPolicy `yaml:"no_reading,omitempty"`
 }
 
 // recipePath is the document path of a recipe.
@@ -121,6 +124,7 @@ func routingRecipeFromCanonical(defaults RoutingDefaults, recipe CanonicalRecipe
 			Strategy:              defaults.resolveStrategy(recipe.Strategy),
 			Fallback:              defaults.resolveFallback(recipe.Fallback),
 			HostedToolExecutors:   cloneStringListPtr(recipe.HostedToolExecutors),
+			NoReading:             recipe.NoReading.Clone(),
 		},
 	}
 }
@@ -180,6 +184,9 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 			if err := validateHostedToolExecutors(path+".hosted_tool_executors", *recipe.HostedToolExecutors, aliases); err != nil {
 				return err
 			}
+		}
+		if err := validateNoReading(path, recipe); err != nil {
+			return err
 		}
 		if err := validatePluginLayer(path+".plugins", recipe.Plugins); err != nil {
 			return err
@@ -379,6 +386,7 @@ func CanonicalRecipeFromRouting(recipe RoutingRecipe) CanonicalRecipe {
 		Fallback:              recipe.Profile.Fallback.Clone(),
 		CandidateRequirements: recipe.Profile.CandidateRequirements.Clone(),
 		HostedToolExecutors:   cloneStringListPtr(recipe.Profile.HostedToolExecutors),
+		NoReading:             recipe.Profile.NoReading.Clone(),
 	}
 }
 
