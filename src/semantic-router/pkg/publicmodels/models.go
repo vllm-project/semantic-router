@@ -136,7 +136,9 @@ func (b *modelListBuilder) appendBackendModels(cfg *config.RouterConfig) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if !cfg.IsSystemOneBackend(name) &&
+		// Embedding models and their adapters are left out, so the list is
+		// the same as before the Embeddings API existed.
+		if !cfg.IsSystemOneBackend(name) && cfg.GetModelAPIFormat(name) != config.APIFormatEmbeddings &&
 			(cfg.RoutesModelToBackend(name) || cfg.UsesExternalGatewayDispatch(name)) {
 			b.append(name, upstreamEndpointOwner, "", passthroughRoute(), false)
 		}

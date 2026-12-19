@@ -164,6 +164,7 @@ def test_virtual_models_do_not_advertise_non_chat_protocols() -> None:
     protocols = [
         {"id": "openai/chat-completions@1", "capabilities": ["chat", "streaming"]},
         {"id": "openai/audio-speech@1", "capabilities": ["speech_generation"]},
+        {"id": "openai/embeddings@1", "capabilities": ["embeddings"]},
     ]
 
     assert model_catalog._parse_catalog_protocols(protocols) == (
