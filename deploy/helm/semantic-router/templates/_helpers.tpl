@@ -461,3 +461,31 @@ Registry prefix from global.imageRegistry, applied to every image the chart runs
 {{- $registry := trimSuffix "/" (default "" .Values.global.imageRegistry) -}}
 {{- if $registry }}{{ printf "%s/" $registry }}{{ end -}}
 {{- end }}
+
+{{/*
+Fail when args set a Router port flag that disagrees with the chart value it
+is derived from. The Router accepts both -flag=N and -flag N. Values that
+match the optional "off" pattern turn the listener off and are allowed.
+*/}}
+{{- define "semantic-router.requirePortArg" -}}
+{{- $args := .args -}}
+{{- range $i, $raw := $args -}}
+{{- $arg := toString $raw -}}
+{{- if regexMatch (printf "^--?%s(=|$)" $.flag) $arg -}}
+{{- $value := "" -}}
+{{- $shown := $arg -}}
+{{- if contains "=" $arg -}}
+{{- $value = regexReplaceAll (printf "^--?%s=" $.flag) $arg "" -}}
+{{- else if lt (add1 $i) (len $args) -}}
+{{- $value = toString (index $args (add1 $i)) -}}
+{{- $shown = printf "%s %s" $arg $value -}}
+{{- else -}}
+{{- fail (printf "args set %s without a value: remove it from args and set %s, %s" $arg $.value $.derives) -}}
+{{- end -}}
+{{- $off := and $.off (regexMatch $.off $value) -}}
+{{- if and (ne $value $.want) (not $off) -}}
+{{- fail (printf "args set %s, but %s must match %s (%s): remove it from args and set %s, %s" $shown $.what $.value $.want $.value $.derives) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

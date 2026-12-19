@@ -17,6 +17,7 @@ ROUTER = f"{RELEASE}-semantic-router"
 LISTENER_PORT = 8899
 API_PORT = 8080
 CUSTOM_GRPC_PORT = 50061
+CUSTOM_METRICS_PORT = 9191
 CLI_LISTENER = {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
 
 
@@ -125,6 +126,7 @@ def check_extproc(chart: str) -> None:
     assert container["args"] == [
         "-gateway=extproc",
         "-port=50051",
+        "-metrics-port=9190",
         "--secure=false",
     ], container["args"]
     ports = {p["name"]: p["containerPort"] for p in container["ports"]}
@@ -153,6 +155,7 @@ def check_extproc_target_port(chart: str) -> None:
     assert container["args"] == [
         "-gateway=extproc",
         f"-port={CUSTOM_GRPC_PORT}",
+        "-metrics-port=9190",
         "--secure=false",
     ], container["args"]
     ports = {p["name"]: p["containerPort"] for p in container["ports"]}
@@ -247,6 +250,58 @@ def check_extproc_target_port(chart: str) -> None:
         re.match(r"^--?port(=|$)", arg) for arg in container["args"]
     ), container["args"]
     render(chart, {"args": ["--secure=false", "-port=1"]})
+
+
+def check_metrics_target_port(chart: str) -> None:
+    # The Router binds metrics on -metrics-port, so a new target port must
+    # reach its command line along with the metrics Service and container port.
+    for mode in ("standalone", "extproc"):
+        documents = render(
+            chart,
+            {"service": {"metrics": {"targetPort": CUSTOM_METRICS_PORT}}},
+            f"gateway.mode={mode}",
+        )
+        container = router_container(documents)
+        assert f"-metrics-port={CUSTOM_METRICS_PORT}" in container["args"], (
+            mode,
+            container["args"],
+        )
+        ports = {p["name"]: p["containerPort"] for p in container["ports"]}
+        assert ports["metrics"] == CUSTOM_METRICS_PORT, (mode, ports)
+        metrics = service_ports(documents, f"{ROUTER}-metrics")
+        assert metrics == {"metrics": (9190, CUSTOM_METRICS_PORT)}, (mode, metrics)
+
+        # A -metrics-port in args that disagrees with the target port fails
+        # the render, in either of the Router's forms.
+        for args in (["-metrics-port=1"], ["--metrics-port", "1"]):
+            render_fails(
+                chart,
+                {"args": ["--secure=false", *args]},
+                "must match service.metrics.targetPort (9190)",
+                f"gateway.mode={mode}",
+            )
+        render_fails(
+            chart,
+            {"args": ["--secure=false", "-metrics-port"]},
+            "args set -metrics-port without a value",
+            f"gateway.mode={mode}",
+        )
+
+        # The Router turns metrics off for a port of 0 or less, so that stays
+        # allowed in args.
+        for args in (["-metrics-port=0"], ["--metrics-port", "-1"]):
+            render(chart, {"args": ["--secure=false", *args]}, f"gateway.mode={mode}")
+
+        # Releases that worked around the bug with a matching -metrics-port
+        # in args keep upgrading.
+        render(
+            chart,
+            {
+                "args": ["--secure=false", f"-metrics-port={CUSTOM_METRICS_PORT}"],
+                "service": {"metrics": {"targetPort": CUSTOM_METRICS_PORT}},
+            },
+            f"gateway.mode={mode}",
+        )
 
 
 def check_extproc_grpc_tls(chart: str) -> None:
@@ -455,6 +510,7 @@ CHECKS = (
     check_standalone_default,
     check_extproc,
     check_extproc_target_port,
+    check_metrics_target_port,
     check_extproc_grpc_tls,
     check_listener_ports_fail_closed,
     check_listener_tls,
