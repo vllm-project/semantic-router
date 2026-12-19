@@ -121,8 +121,9 @@ func MessageText(message map[string]json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// completionText returns the first choice's text of a chat completion or of
-// its event stream.
+// completionText returns the text of choice index 0 of a chat completion or
+// of its event stream. The choices array need not be in index order, so the
+// text is read from the same choice as choiceLogprobs reads.
 func completionText(body []byte) string {
 	body = bytes.TrimSpace(body)
 	if len(body) == 0 {
@@ -131,20 +132,26 @@ func completionText(body []byte) string {
 	if body[0] == '{' {
 		var completion struct {
 			Choices []struct {
+				Index   int `json:"index"`
 				Message struct {
 					Content string `json:"content"`
 				} `json:"message"`
 				Text string `json:"text"`
 			} `json:"choices"`
 		}
-		if json.Unmarshal(body, &completion) != nil || len(completion.Choices) == 0 {
+		if json.Unmarshal(body, &completion) != nil {
 			return ""
 		}
-		choice := completion.Choices[0]
-		if choice.Message.Content != "" {
-			return choice.Message.Content
+		for _, choice := range completion.Choices {
+			if choice.Index != 0 {
+				continue
+			}
+			if choice.Message.Content != "" {
+				return choice.Message.Content
+			}
+			return choice.Text
 		}
-		return choice.Text
+		return ""
 	}
 	var text strings.Builder
 	for _, data := range eventData(body) {
