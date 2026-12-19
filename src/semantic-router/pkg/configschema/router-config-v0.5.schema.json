@@ -1151,6 +1151,13 @@
         },
         "no_reading": {
           "$ref": "#/$defs/NoReadingPolicy"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1953,6 +1960,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         },
         "plugins": {
           "items": {
