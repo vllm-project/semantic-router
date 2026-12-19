@@ -45,6 +45,7 @@ type modelEntry struct {
 	Revision            string   `json:"revision,omitempty"`
 	Name                string   `json:"name"`
 	Device              string   `json:"device"`
+	Engine              string   `json:"engine,omitempty"`
 	MaxNumSeqs          *int     `json:"max_num_seqs,omitempty"`
 	MaxNumBatchedTokens *int     `json:"max_num_batched_tokens,omitempty"`
 	BatchWindowMS       *float64 `json:"batch_window_ms,omitempty"`
@@ -88,7 +89,7 @@ func planProcesses(deployments map[string]config.ModelDeployment, command []stri
 					device = "cpu"
 				}
 				plan.models = []modelEntry{{
-					Model: deployment.Artifact, Revision: deployment.Revision, Name: name, Device: device,
+					Model: deployment.Artifact, Revision: deployment.Revision, Name: name, Device: device, Engine: deployment.ModelEngine,
 					MaxNumSeqs: deployment.MaxNumSeqs, MaxNumBatchedTokens: deployment.MaxNumBatchedTokens, BatchWindowMS: deployment.BatchWindowMS,
 					Dtype: deployment.Dtype, EnableSharedContext: deployment.EnableSharedContext, MaxModelLen: deployment.MaxModelLen,
 				}}

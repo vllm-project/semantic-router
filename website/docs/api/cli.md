@@ -1857,6 +1857,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `--max-num-seqs INTEGER RANGE` | Most rows one model forward holds, across requests: one per question of a decision request, one per input or window otherwise; 1 runs every row alone. Unset, the runtime picks it by the device (256 on GPUs with 160 GB or more, fewer on smaller ones, 8192 on the CPU).  [x&gt;=1] |
 | `--max-num-batched-tokens INTEGER RANGE` | Tokens one model forward may hold: the sum of its rows for models that pack merged rows, else its rows times its longest row. Unset, the runtime picks it by the device and a short startup calibration (at most 32768 on GPUs with 160 GB or more, 65536 on the CPU).  [x&gt;=8] |
 | `--batch-window-ms FLOAT RANGE` | How long the model runtime waits after the first request to collect more (runtime default 2.0).  [0&lt;=x&lt;=1000] |
+| `--model-engine TEXT` | Model runtime engine plugin, such as llamacpp. Use auto to restore automatic selection. |
 | `--dtype CHOICE` | Precision the model computes in; auto (the runtime default) is the one it was published in. Choices: auto, float32, bfloat16, float16. |
 | `--enable-shared-context / --no-enable-shared-context` | Compute the shared state of a multi-question decision request once (runtime default: on where the model family's records show no accuracy loss, Decision 2.0). |
 | `--help` | Show this message and exit. Default: false. |
