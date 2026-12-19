@@ -546,13 +546,25 @@ func (c *QdrantCache) SearchCollection(
 		contentField = "content"
 	}
 
-	scored, err := c.client.Query(ctx, &qdrant.QueryPoints{
+	queryPoints := &qdrant.QueryPoints{
 		CollectionName: collectionName,
 		Query:          qdrant.NewQueryDense(embedding),
 		Limit:          qdrant.PtrOf(uint64(topK)), //nolint:gosec
 		ScoreThreshold: &threshold,
 		WithPayload:    qdrant.NewWithPayload(true),
-	})
+	}
+
+	var scored []*qdrant.ScoredPoint
+	var err error
+
+	if c.searchFn != nil {
+		scored, err = c.searchFn(ctx, queryPoints)
+	} else {
+		if c.client == nil {
+			return nil, nil, fmt.Errorf("qdrant client is not initialized")
+		}
+		scored, err = c.client.Query(ctx, queryPoints)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("qdrant search collection %q failed: %w", collectionName, err)
 	}
@@ -560,9 +572,21 @@ func (c *QdrantCache) SearchCollection(
 	texts := make([]string, 0, len(scored))
 	scores := make([]float32, 0, len(scored))
 	for _, sp := range scored {
-		if v, ok := sp.Payload[contentField]; ok {
-			texts = append(texts, v.GetStringValue())
+		if sp == nil {
+			continue
 		}
+
+		v, ok := sp.Payload[contentField]
+		if !ok {
+			continue
+		}
+
+		content := v.GetStringValue()
+		if content == "" {
+			continue
+		}
+
+		texts = append(texts, content)
 		scores = append(scores, sp.Score)
 	}
 	return texts, scores, nil
