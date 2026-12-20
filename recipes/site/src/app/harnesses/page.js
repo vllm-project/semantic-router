@@ -18,6 +18,7 @@ export default function HarnessesPage() {
   const content = loadContent();
   const matrix = supportMatrix(content);
   const total = content.taxonomy.support.checks.length;
+  const titles = Object.fromEntries(matrix.harnesses.map((h) => [h.id, h.title]));
   return (
     <main className="max-w-[1180px] mx-auto px-4 sm:px-6 py-8">
       <header className="max-w-3xl">
@@ -70,12 +71,12 @@ export default function HarnessesPage() {
           <section aria-labelledby="checks" className="mt-10">
             <h2 id="checks" className="text-lg font-semibold tracking-tight">The checks</h2>
             <div role="region" aria-labelledby="checks" tabIndex={0} className="mt-3 overflow-x-auto rounded-xl border border-border">
-              <table className="w-full text-[13px] border-collapse">
+              <table className="w-full min-w-[44rem] table-fixed text-[13px] border-collapse">
                 <thead>
                   <tr className="border-b border-border">
-                    <th scope="col" className="sticky left-0 z-10 bg-background text-left font-semibold px-3 py-2.5 min-w-[11rem]">Check</th>
+                    <th scope="col" className="sticky left-0 z-10 bg-background text-left font-semibold px-3 py-2.5 w-44 lg:w-64">Check</th>
                     {matrix.harnesses.map((h) => (
-                      <th key={h.id} scope="col" className="text-left font-semibold px-3 py-2.5 align-bottom min-w-[7.5rem]">
+                      <th key={h.id} scope="col" className="text-left font-semibold px-3 py-2.5 align-bottom">
                         <Link prefetch={false} href={`/harnesses/${h.id}/`} className="hover:text-vsr-blue-strong dark:hover:text-vsr-blue">{h.title}</Link>
                         <span className="block mt-1"><LevelBadge level={h.level} /></span>
                       </th>
@@ -94,14 +95,17 @@ export default function HarnessesPage() {
                     </tr>
                     {layer.checks.map((c) => (
                       <tr key={c.id} className="border-t border-border align-top">
-                        <th scope="row" className="sticky left-0 z-10 bg-background text-left font-medium px-3 py-2.5 lg:w-72">
+                        <th scope="row" className="sticky left-0 z-10 bg-background text-left font-medium px-3 py-2.5">
                           <span className="text-muted-foreground tabular-nums mr-1">{c.number}.</span>{c.title}
                           {c.description && <span className="hidden md:block text-[12px] font-normal text-muted-foreground leading-snug mt-0.5">{c.description}</span>}
                         </th>
                         {c.cells.map((cell) => (
                           <td key={cell.harness} className="px-3 py-2.5">
-                            <StatusMark status={cell.status} />
-                            {cell.note && <span className="hidden lg:block text-[12px] text-muted-foreground leading-snug mt-0.5">{cell.note}</span>}
+                            <Link prefetch={false} href={`/harnesses/${cell.harness}/#check-${c.id}`} className="block rounded hover:bg-muted/60 -m-1 p-1">
+                              <span className="sr-only">{titles[cell.harness]}, {c.title}: </span>
+                              <StatusMark status={cell.status} />
+                              {cell.note && <span className="hidden lg:line-clamp-2 text-[12px] text-muted-foreground leading-snug mt-0.5">{cell.note}</span>}
+                            </Link>
                           </td>
                         ))}
                       </tr>
@@ -113,7 +117,7 @@ export default function HarnessesPage() {
             <p className="text-[12px] text-muted-foreground mt-3">
               Generated from{" "}
               <a href={`${SITE.recipesTree}/harnesses`} className="font-mono underline hover:text-vsr-blue-strong dark:hover:text-vsr-blue">recipes/harnesses</a>.
-              Each harness&apos;s page lists the evidence for every check.
+              Each cell opens that check on the harness&apos;s page, with its full note and evidence.
             </p>
           </section>
         </>
