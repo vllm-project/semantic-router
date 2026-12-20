@@ -27,7 +27,6 @@ import time
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from pathlib import Path
-from typing import Optional
 
 import requests
 from router_trace import routing_headers, warning_codes
@@ -84,10 +83,10 @@ class BenchmarkResults:
 
     # None when no row has a ground-truth label (e.g. the router path, where
     # the judged answer is generated and unlabelled): 0.0 would read as a score.
-    precision: Optional[float]
-    recall: Optional[float]
-    f1_score: Optional[float]
-    accuracy: Optional[float]
+    precision: float | None
+    recall: float | None
+    f1_score: float | None
+    accuracy: float | None
 
     # Latency
     avg_latency_ms: float
