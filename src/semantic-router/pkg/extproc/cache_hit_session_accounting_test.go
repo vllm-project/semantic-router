@@ -77,6 +77,32 @@ func TestCacheHitSessionUsageDropsTheProviderCharge(t *testing.T) {
 	}
 }
 
+// A prompt_cache_key's last model is the one that last served it on any
+// Router. Router A served it on model-a; another Router then served it on
+// model-b. A's own record still says model-a, and A reads model-b.
+func TestAPromptCacheKeysModelIsTheLatestOnAnyRouter(t *testing.T) {
+	sessiontelemetry.ResetLastModelForTesting()
+	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+	publishSharedMemoStore(t)
+	saved := routerPromptCacheModels
+	t.Cleanup(func() { routerPromptCacheModels = saved })
+	ctx := &RequestContext{SemanticRequest: &llmprotocol.Request{
+		PromptCacheKey: t.Name(),
+		Messages:       []llmprotocol.Message{neutralTextMessage(llmprotocol.RoleUser, "hello")},
+	}}
+	key := promptCacheKeyStateKey(ctx)
+	a := newSessionMemo("prompt-cache-models", sessionMemoLimit, sessionMemoBytes)
+	routerPromptCacheModels = a
+	ctx.RequestModel = "model-a"
+	recordSessionLastModel(ctx)
+
+	newSessionMemo("prompt-cache-models", sessionMemoLimit, sessionMemoBytes).
+		put(sessionMemoKey{id: key}, "model-b", "", promptCacheModelTTL, time.Now())
+	if got := promptCacheKeyModel(ctx); got != "model-b" {
+		t.Fatalf("prompt-cache affinity on A = %q, want model-b", got)
+	}
+}
+
 // A response-cache hit must not refresh provider cache affinity: the model that
 // only answered from cache must not become the prompt_cache_key's last model,
 // or the next selection is biased toward it. recordSessionLastModel skips the

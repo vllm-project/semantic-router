@@ -258,8 +258,10 @@ func compactionContinuityScope(ctx *RequestContext, sessionID string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// conversationInFlightOf reads the session's conversation in flight as the
+// latest main request left it, on whichever Router that request was.
 func conversationInFlightOf(scope string, ttl time.Duration, now time.Time) (conversationInFlight, bool) {
-	entry, ok := routerCompactionContinuity.get(sessionMemoKey{scope: scope, id: "conversation"}, ttl, now)
+	entry, ok := routerCompactionContinuity.getLatest(sessionMemoKey{scope: scope, id: "conversation"}, ttl, now, laterConversationInFlight)
 	if !ok {
 		return conversationInFlight{}, false
 	}
@@ -268,6 +270,17 @@ func conversationInFlightOf(scope string, ttl time.Duration, now time.Time) (con
 		return conversationInFlight{}, false
 	}
 	return conversation, true
+}
+
+// laterConversationInFlight reports whether an encoded conversation in flight
+// was left by a later request than another. One that does not decode is never
+// the later, and the other always is.
+func laterConversationInFlight(value, than string) bool {
+	var conversation, other conversationInFlight
+	if json.Unmarshal([]byte(value), &conversation) != nil {
+		return false
+	}
+	return json.Unmarshal([]byte(than), &other) != nil || conversation.At > other.At
 }
 
 func recordConversationInFlight(scope string, conversation conversationInFlight, ttl time.Duration, now time.Time) {
