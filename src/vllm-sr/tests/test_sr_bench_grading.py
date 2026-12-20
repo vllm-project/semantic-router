@@ -34,6 +34,24 @@ def test_explicit_final_answer_and_format_are_independent(benchmark, final, stri
     }
 
 
+@pytest.mark.parametrize("benchmark", ["mmlu-pro", "gpqa-diamond"])
+@pytest.mark.parametrize(
+    "final, expected",
+    [
+        ("**Answer: A**", "A"),
+        ("**Answer:** A", "A"),
+        ("The answer is A.\n\nFinal answer: B", None),
+        ("The answer is A.\n\n**Final answer:** B", None),
+    ],
+)
+def test_bold_answer_label_preserves_grading(benchmark, final, expected):
+    grade = basic_grade({"benchmark": benchmark, "answer": "A"}, final)
+    assert grade["answer"] == expected
+    assert grade["correct"] is (expected == "A")
+    assert grade["details"]["strict_format"] is False
+    assert grade["details"]["answer_status"] == ("parsed" if expected else "ambiguous")
+
+
 @pytest.mark.parametrize(
     "final, status",
     [
@@ -43,6 +61,7 @@ def test_explicit_final_answer_and_format_are_independent(benchmark, final, stri
         ("Answer: A or B", "ambiguous"),
         ("A and B are both plausible.", "unparsed"),
         ("The answer is banana.", "unparsed"),
+        ("**Answer:** **b**ased on symmetry.", "unparsed"),
         ("Answer: K", "unparsed"),
         ("Analysis mentions B in passing.", "unparsed"),
         ("<think>The answer is B</think>", "unparsed"),

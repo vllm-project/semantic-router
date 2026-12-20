@@ -5,15 +5,17 @@ from __future__ import annotations
 import json
 import re
 
-MCQ_GRADER_VERSION = "sr-bench-mcq-final-v2"
-FINAL_GRADER_VERSION = "sr-bench-final-v2"
+MCQ_GRADER_VERSION = "sr-bench-mcq-final-v3"
+FINAL_GRADER_VERSION = "sr-bench-final-v3"
 ARC_MAX_COLOR = 9
 
 _STRICT_ANSWER = re.compile(r"(?:ANSWER\s*:\s*)?\(?([A-J])\)?[.]?", re.IGNORECASE)
 _LABEL = r"(?:\*\*|__|`)?\(?([A-J])\)?(?:\*\*|__|`)?"
+_ANSWER_LABEL = r"(?:final\s+|correct\s+)?answer\s*:"
 _DECLARATION = re.compile(
-    r"\b(?:the\s+(?:correct\s+|final\s+)?answer\s+is|"
-    r"(?:final\s+|correct\s+)?answer\s*:)\s*" + _LABEL + r"(?![A-Za-z0-9_])",
+    r"(?:\bthe\s+(?:correct\s+|final\s+)?answer\s+is|"
+    rf"\b{_ANSWER_LABEL}|\*\*{_ANSWER_LABEL}\*\*)\s*"
+    rf"{_LABEL}(?!(?:\*\*)?[A-Za-z0-9_])",
     re.IGNORECASE,
 )
 _ALTERNATIVE = re.compile(
