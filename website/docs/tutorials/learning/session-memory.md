@@ -203,7 +203,14 @@ harness compacted it, gets a line with its labels only.
   `global.router.learning.state_store.backend: redis`, or `global.stores.redis`,
   every Router reads the memory another one wrote, under a key that is a hash
   of the session's.
-- **Store traffic.** One read per request, and one write per instruction and
+  - A request reads the store's memory, or the Router's own copy when that one
+    is later: it holds more instructions, or as many and more responses to the
+    last, as when the Router's last write to the store failed.
+  - A write that finds a later memory in the store, such as the usage of a slow
+    response after another Router served the next request, is dropped
+    (`newer_kept` in Replay), and the Router keeps the store's memory.
+- **Store traffic.** A request reads the memory once when it arrives, and each
+  update reads it again before its write: one update per instruction and one
   per response.
 
 ## The Policy in Observe Mode
