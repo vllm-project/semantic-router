@@ -327,7 +327,7 @@ class RecipeSource:
         )
         providers = config.setdefault("providers", {})
         providers["models"] = [
-            _bound_entry(bound[model["name"]])
+            _bound_entry(model, bound[model["name"]])
             for model in providers.get("models") or []
         ]
         names = [model["name"] for model in providers["models"]]
@@ -578,10 +578,25 @@ def _harnesses(tree: Any) -> list[dict[str, Any]]:
     return harnesses
 
 
-def _bound_entry(model: dict[str, Any]) -> dict[str, Any]:
-    """A live model as the config names and reaches it: through its connection,
-    with its key read from the instance's key store."""
-    entry: dict[str, Any] = {"name": model["name"]}
+TRANSPORT_FIELDS = (
+    "catalog",
+    "backend_refs",
+    "api_format",
+    "provider_model_id",
+    "prompt_cache",
+)
+
+
+def _bound_entry(composed: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
+    """A live model as the config names and reaches it: the composer's entry,
+    with its transport through the connection and its key read from the
+    instance's key store."""
+    entry: dict[str, Any] = {
+        key: copy.deepcopy(value)
+        for key, value in composed.items()
+        if key not in TRANSPORT_FIELDS
+    }
+    entry["name"] = model["name"]
     if model.get("catalog"):
         entry["catalog"] = model["catalog"]
     entry["provider_model_id"] = model["provider_model_id"]
