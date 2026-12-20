@@ -4,18 +4,19 @@ The site for the recipes in this directory's parent, `recipes/`. It reads the la
 (`routing/`, `packs/`, `decision-models/`, `judgments/`, `harnesses/`, `taxonomy.yaml`; see
 [`../SCHEMA.md`](../SCHEMA.md)) and writes a static site to `out/`.
 
-- **Router mode** (`/`, `/r/<recipe>/`, `/r/<recipe>/<pack>/`): the routing recipes with scenario,
-  harness and model filters; each recipe page picks the recommended models, the decision model,
-  the hardware and the harness, and shows the commands that start it:
-  `vllm-sr serve --recipe '<link>'`, the Dashboard setup, then `vllm-sr connect <harness> --check`
-  or the harness's manual settings. A page's address is the link `--recipe` takes.
+- **Router mode** (`/`, `/r/<recipe>/`): the routing recipes by category, and the harnesses they
+  work with; each recipe page picks the recommended models, the decision model, the hardware and
+  the harness, and shows the commands that start it: `vllm-sr serve --recipe '<link>'`, the
+  Dashboard setup, then `vllm-sr connect <harness> --check` or the harness's manual settings. A
+  page's address is the link `--recipe` takes.
 - **Engine mode** (`/engine/`, `/e/<model>/`): the decision models and the judgment sets, with
   `vllm-sr serve <model> -e`, its readiness check and requests in curl, Python and TypeScript.
 - **`/changelog/`**: every routing recipe's `CHANGELOG.md`, newest first.
 
 ## Build and preview
 
-Node 22 or newer and Python 3 with PyYAML (for `recipes/tools/compose.py`):
+Node 22 or newer and Python 3 with `requirements.txt` (PyYAML for `recipes/tools`, and the CLI's
+dependencies for connect's matrix):
 
 ```bash
 cd recipes/site
@@ -29,16 +30,20 @@ python3 -m http.server 4321 --directory out    # then open http://localhost:4321
 `npm run dev` serves it with live reload. `RECIPES_ROOT` points the build at another `recipes/`
 tree.
 
-`scripts/prepare.mjs` copies the official logos from `website/static/img/` and renders the
-`config.yaml` of every selection a page offers into `public/configs/` (recipe × validated pack ×
-validated decision model × platform, and × harness where the pack binds that harness's own
-models), with `index.json` listing them. Nothing it writes is committed.
+`scripts/prepare.mjs` copies the official logos from `website/static/img/`, writes the decision
+models' facts (`recipes/tools/build.py facts`) and connect's matrix
+(`recipes/tools/connect_matrix.py`, when present: a harness is shown as verified only for the
+recipe and style whose cell has no finding), and composes each recipe's `config.yaml` with its
+defaults into `public/configs/`, the page's download. `vllm-sr recipe export '<link>'` writes any
+other selection. Nothing it writes is committed.
 
 ## The check in CI
 
-`make recipes-site-test` builds the site, builds the Router binary, and runs `tests/`: every
-rendered config must pass `vllm-sr config validate` with the Router binary's own validation, one
-test case per file. The `recipes-site` verification runs it for any change under `recipes/`.
+`make recipes-site-test` builds the site and the Router binary, composes every selection a page
+offers (recipe × supported style × offered decision model × platform, plus each recipe's
+defaults; one config serves every harness) with `scripts/render-configs.mjs`, and runs `tests/`:
+each file must pass `vllm-sr config validate` with the Router binary's own validation, one test
+case per file. The `recipes-site` verification runs it for any change under `recipes/`.
 
 ## Deploying
 
