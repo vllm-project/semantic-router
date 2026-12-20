@@ -77,14 +77,17 @@ func (builder *responseHeaderMutationBuilder) addConfigVersion(ctx *RequestConte
 
 // addPublicRoutingHeaders adds the routing facts of the public set: the
 // recipe, decision and model the Router selected, the effort it sent the
-// model, the move it made along the decision's ladder, and the replay-id
-// entry point. Each is omitted when the request has none.
+// model, the move it made along the decision's ladder, what the request's
+// newest user turn is, and the replay-id entry point. Each is omitted when the
+// request has none.
 func (builder *responseHeaderMutationBuilder) addPublicRoutingHeaders(ctx *RequestContext) {
 	builder.addString(headers.VSRSelectedRecipe, string(ctx.Routing.RecipeName()))
 	builder.addString(headers.VSRSelectedDecision, ctx.VSRSelectedDecisionName)
 	builder.addString(headers.VSRSelectedModel, ctx.VSRSelectedModel)
 	builder.addString(headers.VSRSelectedReasoningEffort, ctx.dispatchReasoningEffort)
 	builder.addString(headers.VSRLadderMove, requestLadderMove(ctx))
+	builder.addString(headers.VSRTurnKind, ctx.turnKind())
+	builder.addString(headers.VSRFinishReason, refusalFinishReason(ctx))
 	builder.addString(headers.RouterReplayID, ctx.RouterReplayID)
 }
 
@@ -244,6 +247,8 @@ func normalizeProtocol(value string) string {
 		return "responses"
 	case llmprotocol.OpenAIImagesV1:
 		return "images"
+	case llmprotocol.OpenAIImageEditsV1:
+		return "image_edits"
 	case llmprotocol.OpenAISpeechV1:
 		return "speech"
 	case llmprotocol.OpenAIChatV1, "":
