@@ -47,7 +47,7 @@ complete config; the waiting `vllm-sr serve` then starts the Router from it.
 instead. The Router already serves the recipe with placeholder models. There
 you connect your providers, bind and test a model for each level, preview
 routing, and activate with a hot reload. See
-[Start from a recipe](installation#start-from-a-recipe).
+[Start from a recipe](installation.md#start-from-a-recipe).
 
 After activation, open **Models → Backend models** to connect physical Chat
 backends. **Routing → Recipes** has three tabs:
