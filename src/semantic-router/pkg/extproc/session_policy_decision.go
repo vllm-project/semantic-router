@@ -237,7 +237,7 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 // them, for which a decision call failed as a whole. A missing answer, or an
 // error the deployment answers a question with, leaves the question
 // unanswered instead.
-var systemOneCallFailures = []string{"timeout", "deadline_exceeded", "unavailable", "overloaded", "breaker_open", "rejected", "failed"}
+var systemOneCallFailures = []string{"timeout", "unavailable", "overloaded", "breaker_open", "rejected", "failed"}
 
 // systemOneCallFailed reports whether the decision model's call for a
 // systemone rule failed: it timed out, was refused or met an open breaker.

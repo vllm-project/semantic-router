@@ -175,7 +175,7 @@ func hasRuntimeSignalFailure(ctx *RequestContext) bool {
 
 func isRuntimeSignalFailure(reason string) bool {
 	normalized := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(reason)), "systemone_")
-	return slices.Contains(systemOneCallFailures, normalized)
+	return normalized == "deadline_exceeded" || slices.Contains(systemOneCallFailures, normalized)
 }
 
 // bufferedWarnings is the x-vsr-warnings value the buffered body phase

@@ -12,6 +12,7 @@ func TestResponseWarningsEmitsSingleSignalFailedOnRuntimeErrors(t *testing.T) {
 	for _, reason := range []string{
 		"timeout",
 		"deadline_exceeded",
+		"systemone_deadline_exceeded",
 		"systemone_unavailable",
 		"systemone_overloaded",
 		"systemone_breaker_open",
