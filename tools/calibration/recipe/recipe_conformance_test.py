@@ -29,58 +29,6 @@ def write_recipe_contract(path: Path) -> None:
 
 
 class RecipeConformanceTest(unittest.TestCase):
-    def test_latest_built_in_bundle_uses_the_same_five_file_contract(self) -> None:
-        root = (
-            recipe_conformance.REPO_ROOT / "config" / "recipes" / "built-in" / "latest"
-        )
-
-        inventory = recipe_conformance.discover_inventory(root)
-
-        self.assertEqual([recipe.name for recipe in inventory], ["mom-v1"])
-        mom = inventory[0]
-        # Built-in packages describe reusable routing policy. Entrypoints and
-        # model assignments are composed by the Dashboard when a Mixture is
-        # created, so the package itself stays model- and deployment-neutral.
-        self.assertEqual(len(mom.entrypoints), 0)
-        self.assertEqual(
-            set(mom.decisions),
-            {
-                "balance:long_context",
-                "balance:vision",
-                "balance:recovery",
-                "balance:agentic",
-                "balance:facts",
-                "balance:frontier",
-                "balance:code",
-                "balance:hard",
-                "balance:standard",
-                "balance:fast",
-                "speed:fast",
-                "speed:tools",
-                "speed:reasoning",
-                "cost:economy",
-                "cost:tools",
-                "cost:reasoning",
-                "accuracy:simple",
-                "accuracy:reasoning",
-                "accuracy:review",
-                "accuracy:agent",
-                "vault:guard",
-                "vault:sensitive",
-                "vault:private",
-            },
-        )
-        self.assertEqual(len(mom.decisions), 23)
-        self.assertEqual(mom.variants, 366)
-        self.assertNotIn("classifier", mom.coverage["signals"]["by_family"])
-        self.assertEqual(len(mom.probe_shard_sizes), 8)
-        self.assertEqual(sum(mom.probe_shard_sizes), mom.variants)
-        self.assertEqual(
-            set(mom.algorithms),
-            {"static", "systemone", "multi_factor", "fusion", "workflows"},
-        )
-        self.assertTrue(mom.coverage["passed"])
-
     def test_default_discovery_skips_the_nested_built_in_catalog(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

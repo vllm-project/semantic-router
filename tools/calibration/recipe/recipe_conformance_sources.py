@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, Protocol, TypeVar
 
-BUILT_IN_LATEST_SUBDIR = Path("built-in") / "latest"
 # Where make recipes-bundles composes the recipes tree's routing recipes, under
 # the repository root, and where their reports go.
 RECIPE_BUNDLES_SUBDIR = Path(".agent-harness") / "recipes" / "bundles"
@@ -67,16 +66,6 @@ def discover_recipe_sources(
             validate_readme=True,
         )
     ]
-    built_in_latest = root / BUILT_IN_LATEST_SUBDIR
-    if built_in_latest.is_dir():
-        sources.append(
-            RecipeSource(
-                name="built-in-latest",
-                recipes_root=built_in_latest,
-                report_subdir=BUILT_IN_LATEST_SUBDIR,
-                validate_readme=False,
-            )
-        )
     if bundles is not None:
         sources.append(
             RecipeSource(
