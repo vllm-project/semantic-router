@@ -46,6 +46,8 @@ domains:
     paths:
       - config/catalog/**
       - config/recipes/built-in/**
+      # The catalog's virtual models and the CLI's bundles are composed from the routing recipes.
+      - recipes/**
       - src/vllm-sr/cli/model_bundle.py
       - src/semantic-router/pkg/catalog/zz_generated_catalog.go
       - website/static/model-catalog/**
