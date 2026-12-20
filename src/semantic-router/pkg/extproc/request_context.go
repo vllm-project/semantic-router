@@ -395,6 +395,7 @@ type RequestContext struct {
 	// harness turn, a compacted continuation, or a no-reading fallback.
 	toolTurnHold    *toolTurnHold
 	toolWindowTrace *routerreplay.ToolWindowDiagnostics
+	consumedSweep   sessiontelemetry.ToolSweepReceipt
 	// toolEvidence projects the request's tool evidence on demand, for the
 	// turns a decision's tool_turn_hold records or serves.
 	toolEvidence func() *classification.ToolEvidence

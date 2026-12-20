@@ -348,6 +348,7 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		heldUserTurn:                    snapshot.HeldUserTurn,
 		heldStartBatch:                  snapshot.HeldStartBatch,
 		heldBatch:                       snapshot.HeldBatch,
+		consumedSweep:                   snapshot.ConsumedSweep,
 		requestFingerprint:              snapshot.RequestFingerprint,
 		requestRepeats:                  snapshot.RequestRepeats,
 		recentOutcomes:                  cloneTurnOutcomes(snapshot.RecentOutcomes),

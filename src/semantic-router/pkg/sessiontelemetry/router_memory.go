@@ -80,8 +80,9 @@ type RouterSessionSnapshot struct {
 	HeldUserTurn     int              `json:"held_user_turn,omitempty"`
 	// The opening prefix scopes recovery. The last served prefix tracks the
 	// budget and the events already consumed. Neither stores tool payloads.
-	HeldStartBatch string `json:"held_start_batch,omitempty"`
-	HeldBatch      string `json:"held_batch,omitempty"`
+	HeldStartBatch string           `json:"held_start_batch,omitempty"`
+	HeldBatch      string           `json:"held_batch,omitempty"`
+	ConsumedSweep  ToolSweepReceipt `json:"consumed_sweep,omitzero"`
 
 	// RequestFingerprint identifies the last request of the session, and
 	// RequestRepeats counts how many times in a row the session has received
@@ -114,11 +115,20 @@ type SessionDecisionParams struct {
 	Released       bool
 	Policy         map[string]interface{}
 	// HoldWindow opens or advances a hold. Nil closes it, retaining the consumed prefix.
-	HoldWindow *SessionHoldWindow
+	HoldWindow    *SessionHoldWindow
+	ConsumedSweep ToolSweepReceipt
 	// RequestFingerprint identifies the request, so the session can count the
 	// times a client resends it.
 	RequestFingerprint string
 	Timestamp          time.Time
+}
+
+// ToolSweepReceipt prevents reopening the same positive leaf on overlapping
+// requests. Pair is a digest, never the instruction or a tool payload.
+type ToolSweepReceipt struct {
+	Decision string `json:"decision"`
+	Signal   string `json:"signal"`
+	Pair     string `json:"pair"`
 }
 
 // SessionHoldWindow is the tool-turn hold a request records: the decision and
@@ -203,6 +213,7 @@ type routerSessionState struct {
 	heldUserTurn     int
 	heldStartBatch   string
 	heldBatch        string
+	consumedSweep    ToolSweepReceipt
 
 	requestFingerprint string
 	requestRepeats     int
@@ -298,6 +309,7 @@ func recordSessionDecision(p SessionDecisionParams, sequence bool) int {
 	st.lastDecisionName = p.DecisionName
 	st.decisionTurn = p.DecisionTurn
 	recordSessionHoldWindow(st, p.HoldWindow)
+	st.consumedSweep = p.ConsumedSweep
 	recordSessionRequestFingerprint(st, p.RequestFingerprint)
 	if p.Policy != nil {
 		st.lastPolicy = clonePolicyMap(p.Policy)
@@ -502,6 +514,7 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		HeldUserTurn:                    st.heldUserTurn,
 		HeldStartBatch:                  st.heldStartBatch,
 		HeldBatch:                       st.heldBatch,
+		ConsumedSweep:                   st.consumedSweep,
 		RequestFingerprint:              st.requestFingerprint,
 		RequestRepeats:                  st.requestRepeats,
 		RecentOutcomes:                  cloneTurnOutcomes(st.recentOutcomes),

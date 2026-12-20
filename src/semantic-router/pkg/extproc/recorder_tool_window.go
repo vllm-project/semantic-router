@@ -54,9 +54,9 @@ func (ctx *RequestContext) noteSuppressedSignals(node config.RuleNode, stale map
 			d.Suppressed = make(map[string]string)
 		}
 		switch {
-		case e.Progress().BatchKey == d.Previous:
+		case d.Previous != "" && e.Progress().BatchKey == d.Previous:
 			d.Suppressed[key] = "same_batch"
-		case repeats >= 0:
+		case repeats >= 0 || key == ctx.consumedSweep.Signal:
 			d.Suppressed[key] = "same_run"
 		default:
 			d.Suppressed[key] = "no_new_failure"

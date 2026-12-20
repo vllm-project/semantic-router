@@ -94,6 +94,81 @@ global:
 	}
 }
 
+func TestReplayArgumentSweepBoundedHandback(t *testing.T) {
+	doc := strings.Replace(toolTurnWindowConfig(1, "progress"), "repeated_tool_result", "tool_argument_sweep", 1)
+	r := toolTurnWindowRouterFromConfig(t, strings.Replace(doc, "gte: 1", "gte: 3", 1))
+	messages := []map[string]any{{"role": "user", "content": "check availability"}}
+	for i, want := range []string{
+		"evaluate", "evaluate", "evaluate", "open", "hold", "evaluate", "evaluate",
+		"evaluate", "evaluate", "evaluate", "open", "evaluate",
+	} {
+		id := strconv.Itoa(i)
+		result := "pending"
+		if i >= 7 {
+			result = "processing"
+		}
+		if i == 11 {
+			result = "ready"
+		}
+		call := map[string]any{"id": id, "type": "function", "function": map[string]any{
+			"name": "lookup", "arguments": `{"category":"books","range":` + id + `}`,
+		}}
+		messages = append(messages,
+			map[string]any{"role": "assistant", "tool_calls": []any{call}},
+			map[string]any{"role": "tool", "tool_call_id": id, "content": result})
+		body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "messages": messages})
+		req, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, model, d, err := r.ReplayToolTurn(req.Model, "sweep", id, &req)
+		if err != nil || d == nil || d.Action != want || (model == "premium") != (want != "evaluate") {
+			t.Fatalf("step %d: model=%s trace=%+v err=%v", i, model, d, err)
+		}
+		if i == 5 && d.Suppressed["conversation:repeated_reads"] != "same_run" {
+			t.Fatalf("run rearmed after the bound: %+v", d)
+		}
+		if i == 11 && d.Exit != "changed_feedback" {
+			t.Fatalf("fresh feedback failed to release: %+v", d)
+		}
+	}
+}
+
+func TestReplayArgumentSweepOverlappingHistoryWithoutHold(t *testing.T) {
+	doc := strings.Replace(toolTurnWindowConfig(1, "progress"), "repeated_tool_result", "tool_argument_sweep", 1)
+	doc = strings.Replace(doc, "gte: 1", "gte: 2\n            lte: 2", 1)
+	doc = strings.Replace(doc, "        tool_turn_hold:\n          steps: 1\n          exit: progress\n", "", 1)
+	r := toolTurnWindowRouterFromConfig(t, doc)
+	run := func(session, user string, first int, want string) {
+		t.Helper()
+		messages := []map[string]any{{"role": "user", "content": user}}
+		for i := first; i < first+3; i++ {
+			id := strconv.Itoa(i)
+			call := map[string]any{"id": id, "type": "function", "function": map[string]any{
+				"name": "query", "arguments": `{"q":"docs","offset":` + id + `}`,
+			}}
+			messages = append(messages,
+				map[string]any{"role": "assistant", "tool_calls": []any{call}},
+				map[string]any{"role": "tool", "tool_call_id": id, "content": "unchanged"})
+		}
+		body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "messages": messages})
+		req, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, model, d, err := r.ReplayToolTurn(req.Model, session, user+strconv.Itoa(first), &req)
+		if err != nil || d != nil || model != want {
+			t.Fatalf("%s at %d: model=%s trace=%+v err=%v", session, first, model, d, err)
+		}
+	}
+	run("one", "scan", 0, "premium")
+	run("one", "scan", 1, "worker")
+	run("one", "scan", 2, "worker")
+	run("two", "scan", 2, "premium")
+	run("one", "new instruction", 3, "premium")
+	run("one", "new instruction", 9, "premium")
+}
+
 func TestReplayResumedToolRepeatAndBoundedHandback(t *testing.T) {
 	cfg := strings.Replace(toolTurnWindowConfig(1, "repair"), "repeated_tool_result", "resumed_tool_repeat", 1)
 	r := toolTurnWindowRouterFromConfig(t, strings.Replace(cfg, "gte: 1", "gte: 2", 1))

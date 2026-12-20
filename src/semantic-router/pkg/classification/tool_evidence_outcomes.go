@@ -20,11 +20,8 @@ func describeToolCall(call *llmprotocol.ToolCall) toolAction {
 		name = call.Namespace + "." + name
 	}
 	a := toolAction{name: name}
-	var args map[string]any
-	decoder := json.NewDecoder(strings.NewReader(call.Arguments))
-	decoder.UseNumber()
 	raw := call.Arguments
-	if call.Kind != llmprotocol.ToolKindCustom && json.Valid([]byte(raw)) && decoder.Decode(&args) == nil && args != nil {
+	if args := structuredToolArguments(call); args != nil {
 		a.description, _ = args["description"].(string)
 		a.target = toolTarget(args)
 		encoded, _ := json.Marshal(args)
@@ -36,6 +33,19 @@ func describeToolCall(call *llmprotocol.ToolCall) toolAction {
 	// excerpt. Changing e.g. cwd, a selector, or the replacement text matters.
 	a.operation = toolIdentity(call, raw)
 	return a
+}
+
+func structuredToolArguments(call *llmprotocol.ToolCall) map[string]any {
+	if call.Kind == llmprotocol.ToolKindCustom || !json.Valid([]byte(call.Arguments)) {
+		return nil
+	}
+	var args map[string]any
+	decoder := json.NewDecoder(strings.NewReader(call.Arguments))
+	decoder.UseNumber()
+	if decoder.Decode(&args) != nil {
+		return nil
+	}
+	return args
 }
 
 func toolTarget(args map[string]any) string {

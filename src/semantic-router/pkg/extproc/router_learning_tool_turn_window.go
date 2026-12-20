@@ -133,15 +133,29 @@ func (r *OpenAIRouter) instructionEscalationWindow(
 // them. Other OR alternatives and other decisions still see their own facts.
 func (r *OpenAIRouter) freshToolTurnCandidates(candidates []config.Decision, facts classification.ConversationFacts, ctx *RequestContext) []config.Decision {
 	window, ok := r.instructionEscalationWindow(facts, ctx)
-	if !ok {
+	if !ok && ctx.consumedSweep.Pair == "" {
 		return candidates
 	}
-	stale := consumedToolSignals(ctx, window.HeldBatch)
+	var stale map[string]bool
+	if ok {
+		stale = consumedToolSignals(ctx, window.HeldBatch)
+	}
 	out := make([]config.Decision, 0, len(candidates))
 	for _, candidate := range candidates {
-		if candidate.ToolTurnHoldSteps() > 0 && config.RoutingDecisionKey(ctx.Routing.RecipeName(), candidate.Name) == window.HeldDecisionName {
-			ctx.noteSuppressedSignals(candidate.Rules, stale)
-			rule, keep := freshToolRule(candidate.Rules, stale)
+		key := config.RoutingDecisionKey(ctx.Routing.RecipeName(), candidate.Name)
+		var consumed map[string]bool
+		if ok && candidate.ToolTurnHoldSteps() > 0 && key == window.HeldDecisionName {
+			consumed = stale
+		}
+		if key == ctx.consumedSweep.Decision && ctx.consumedSweep.Signal != "" {
+			if consumed == nil {
+				consumed = make(map[string]bool)
+			}
+			consumed[ctx.consumedSweep.Signal] = true
+		}
+		if len(consumed) > 0 {
+			ctx.noteSuppressedSignals(candidate.Rules, consumed)
+			rule, keep := freshToolRule(candidate.Rules, consumed)
 			if !keep {
 				continue
 			}

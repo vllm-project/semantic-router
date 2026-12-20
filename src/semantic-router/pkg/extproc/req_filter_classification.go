@@ -55,6 +55,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
 	hold, held := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates)
 	usesWindow := explicitToolSession(ctx) && hasToolWindow(candidates)
+	ctx.consumedSweep = r.continuingToolSweep(ctx)
 	if usesWindow {
 		ctx.beginToolWindowTrace(signalInput.conversationFacts)
 	}
@@ -71,7 +72,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		}
 	}
 	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
-	if usesWindow {
+	if usesWindow || ctx.consumedSweep.Pair != "" {
 		candidates = r.freshToolTurnCandidates(candidates, signalInput.conversationFacts, ctx)
 	}
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
@@ -106,6 +107,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if d := ctx.toolWindowTrace; d != nil && result.Decision.ToolTurnHoldSteps() > 0 {
 		d.Triggers = append([]string(nil), result.MatchedRules...)
 	}
+	ctx.noteToolSweep(result)
 	decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.finalizeDecisionEvaluation(
 		result,
 		originalModel,

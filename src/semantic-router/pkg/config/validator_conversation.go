@@ -31,6 +31,7 @@ var validConversationSourceTypes = map[string]bool{
 	"tool_failure_event":       true,
 	"repeated_tool_result":     true,
 	"resumed_tool_repeat":      true,
+	"tool_argument_sweep":      true,
 	"completed_tool_call":      true,
 	"tool_repair_failure":      true,
 	"tool_failure_recurred":    true,

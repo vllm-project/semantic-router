@@ -23,6 +23,7 @@ type ToolProgress struct {
 	ToolTimeouts        int  `json:"tool_timeouts"`
 	RepeatedToolResults int  `json:"repeated_tool_results"`
 	ResumedToolRepeats  int  `json:"resumed_tool_repeats,omitempty"`
+	ToolArgumentSweep   int  `json:"tool_argument_sweep,omitempty"`
 	RepeatedReplies     int  `json:"repeated_replies"`
 	NewTestFailures     int  `json:"new_test_failures"`
 	NewFailures         int  `json:"new_failures"`
@@ -39,7 +40,7 @@ func readsToolProgress(source string) bool {
 	switch source {
 	case "repeated_tool_result", "resumed_tool_repeat", "repeated_assistant_reply", "tool_failure_event", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
 		"completed_tool_call", "tool_repair_failure", "tool_failure_recurred", "tool_failure_recovered",
-		"tool_failure_review", "tool_timeout":
+		"tool_failure_review", "tool_timeout", "tool_argument_sweep":
 		return true
 	}
 	return false
@@ -86,6 +87,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 	var recoveredAt map[[sha256.Size]byte]int
 	var revisit bool
 	var lastCompletion int
+	var serialStart int
 	// Hash each completed prefix, including the visible instruction. A
 	// compressed, replaced or truncated prefix cannot continue a hold.
 	h := sha256.New()
@@ -139,6 +141,7 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		}
 		e.outcomes.observe(item)
 		if parallel || item.partial || strings.TrimSpace(item.view.Result) == "" || runsInBackground(item.call.Arguments) {
+			serialStart = i + 1
 			previous = nil
 			revisit = false
 			p.RepeatedToolResults = 0
@@ -182,6 +185,8 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 		e.parentBatch, e.revisited, p.RecurredFailures = "", false, 0
 		e.probe = nil
 		p.RepeatedToolResults, p.RepairFailures, p.RecoveredFailures = 0, 0, 0
+	} else if latest+2 == len(messages) {
+		p.ToolArgumentSweep = toolArgumentSweep(calls[serialStart:])
 	}
 	if !p.Incomplete {
 		e.replyRepeats = repeatedReplyRun(messages, p.RepeatedToolResults)

@@ -51,6 +51,7 @@ func stageAgenticSessionDecision(
 		Released:           released,
 		Policy:             policy,
 		HoldWindow:         stagedToolTurnWindow(selCtx, selectedModelRef, activeToolLoop, ctx),
+		ConsumedSweep:      ctx.consumedSweep,
 		RequestFingerprint: ctx.requestFingerprint,
 	}
 }
