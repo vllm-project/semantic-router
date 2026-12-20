@@ -104,7 +104,7 @@ export default function HarnessesPage() {
                             <Link prefetch={false} href={`/harnesses/${cell.harness}/#check-${c.id}`} className="block rounded hover:bg-muted/60 -m-1 p-1">
                               <span className="sr-only">{titles[cell.harness]}, {c.title}: </span>
                               <StatusMark status={cell.status} />
-                              {cell.note && <span className="hidden lg:line-clamp-2 text-[12px] text-muted-foreground leading-snug mt-0.5">{cell.note}</span>}
+                              {cell.note && <span className="hidden lg:line-clamp-2 text-[12px] text-muted-foreground leading-snug mt-0.5 [overflow-wrap:anywhere]">{cell.note}</span>}
                             </Link>
                           </td>
                         ))}

@@ -112,7 +112,7 @@ export function RouterBuilder({ data, initial }) {
         <ConfigRow
           id="row-hw"
           label="Hardware"
-          hint={<>Where the decision model runs, and the hardware the vLLM recipes links below open on. <StatusDot status="verified" className="mx-1 align-middle" /> {dm?.title} is verified there.</>}
+          hint={<>The hardware for the decision model, and the one the vLLM recipes links below open on. <StatusDot status="verified" className="mx-1 align-middle" /> {dm?.title} is verified there.</>}
         >
           <div className="space-y-1.5">
             {brands.map(([brand, profiles]) => (
