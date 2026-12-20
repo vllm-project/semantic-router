@@ -563,11 +563,13 @@ def dsl(tree: compose.Recipes, sr_dsl: Path, workdir: Path, check: bool) -> int:
     return 0
 
 
-def metadata(recipe: dict[str, Any], style: str) -> dict[str, Any]:
+def metadata(recipe: dict[str, Any], name: str, style: str) -> dict[str, Any]:
     return {
         "schema_version": "vllm-sr/recipe-metadata/v1",
-        "id": f"{recipe['id']}-{style}",
-        "name": f"{recipe['title']} ({style})",
+        "id": name,
+        "name": (
+            recipe["title"] if name == recipe["id"] else f"{recipe['title']} ({style})"
+        ),
         "version": recipe["version"],
         "description": recipe["summary"],
         "authors": recipe["authors"],
@@ -577,6 +579,53 @@ def metadata(recipe: dict[str, Any], style: str) -> dict[str, Any]:
             "source": f"https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/{recipe['id']}"
         },
     }
+
+
+def write_bundle(
+    tree: compose.Recipes,
+    rid: str,
+    style: str,
+    directory: Path,
+    *,
+    name: str,
+    assets: str,
+    decision_model: str | None = None,
+    platform: str | None = None,
+    sr_dsl: Path = SR_DSL,
+    workdir: Path | None = None,
+) -> None:
+    """A recipe's five-file bundle: its config under a style, its DSL, metadata, model card and probes, whose
+    routing_assets name the config and DSL under assets. The probes leave out their reader; the config carries the
+    decision model."""
+    recipe = tree.recipe(rid)
+    directory.mkdir(parents=True, exist_ok=True)
+    config = tree.compose(rid, style, decision_model, platform)
+    (directory / "config.yaml").write_text(compose.render(config), encoding="utf-8")
+    if style == recipe["packs"]["default"]:
+        # The DSL holds no decision model or platform, so recipe.dsl (kept current by dsl --check) is this
+        # composition's, and no sr-dsl is needed.
+        (directory / "recipe.dsl").write_bytes(
+            (tree.root / "routing" / rid / "recipe.dsl").read_bytes()
+        )
+    else:
+        (directory / "recipe.dsl").write_text(
+            decompile(config, (workdir or directory) / ".work" / name, sr_dsl),
+            encoding="utf-8",
+        )
+    (directory / "metadata.yaml").write_text(
+        compose.dump(metadata(recipe, name, style)), encoding="utf-8"
+    )
+    (directory / "README.md").write_bytes(
+        (tree.root / "routing" / rid / "README.md").read_bytes()
+    )
+    probes = compose._load(tree.root / "routing" / rid / "probes.yaml")
+    probes.pop("reader", None)
+    probes["name"] = name
+    probes["routing_assets"] = {
+        "yaml": f"{assets}/config.yaml",
+        "dsl": f"{assets}/recipe.dsl",
+    }
+    (directory / "probes.yaml").write_text(compose.dump(probes), encoding="utf-8")
 
 
 def bundles(
@@ -608,49 +657,137 @@ def bundles(
         styles = (
             recipe["packs"]["supported"] if all_styles else [recipe["packs"]["default"]]
         )
-        source = compose._load(tree.root / "routing" / rid / "probes.yaml")
-        reader = source.pop("reader")
-        model = decision_model or reader["decision_model"]
-        where = platform or reader["platform"]
+        reader = compose._load(tree.root / "routing" / rid / "probes.yaml")["reader"]
         for style in styles:
             name = f"{rid}-{style}"
             directory = out / name
-            directory.mkdir(parents=True, exist_ok=True)
-            config = tree.compose(rid, style, model, where)
-            (directory / "config.yaml").write_text(
-                compose.render(config), encoding="utf-8"
-            )
-            if style == recipe["packs"]["default"]:
-                # The DSL holds no decision model or platform, so recipe.dsl (kept current by dsl --check) is this
-                # composition's, and no sr-dsl is needed.
-                (directory / "recipe.dsl").write_bytes(
-                    (tree.root / "routing" / rid / "recipe.dsl").read_bytes()
-                )
-            else:
-                (directory / "recipe.dsl").write_text(
-                    decompile(config, workdir / name, sr_dsl), encoding="utf-8"
-                )
-            (directory / "metadata.yaml").write_text(
-                compose.dump(metadata(recipe, style)), encoding="utf-8"
-            )
-            (directory / "README.md").write_bytes(
-                (tree.root / "routing" / rid / "README.md").read_bytes()
-            )
-            relative = directory.relative_to(REPO).as_posix()
-            probes = {
-                **source,
-                "name": name,
-                "routing_assets": {
-                    "yaml": f"{relative}/config.yaml",
-                    "dsl": f"{relative}/recipe.dsl",
-                },
-            }
-            (directory / "probes.yaml").write_text(
-                compose.dump(probes), encoding="utf-8"
+            write_bundle(
+                tree,
+                rid,
+                style,
+                directory,
+                name=name,
+                assets=directory.relative_to(REPO).as_posix(),
+                decision_model=decision_model or reader["decision_model"],
+                platform=platform or reader["platform"],
+                sr_dsl=sr_dsl,
+                workdir=workdir,
             )
             catalog.append(f"- [{name}]({name}/README.md)")
     (out / "README.md").write_text("\n".join(catalog) + "\n", encoding="utf-8")
     return 0
+
+
+def catalog_bundles(tree: compose.Recipes, out: Path) -> list[dict[str, str]]:
+    """The CLI's built-in bundles: each routing recipe with its default style and its CPU decision model, named by
+    the recipe, binding their assets where the latest catalog's bundles live. Returns the catalog's asset entries.
+    """
+    assets = []
+    for rid, recipe in tree.routing.items():
+        write_bundle(
+            tree,
+            rid,
+            recipe["packs"]["default"],
+            out / rid,
+            name=rid,
+            assets=f"config/recipes/built-in/latest/{rid}",
+            platform="cpu",
+        )
+        assets.append({"id": rid, "bundle": rid})
+    return assets
+
+
+def _slots(recipe: dict[str, Any]) -> list[str]:
+    """The level slots a recipe's ladder and bindings name, cheapest level first, each level's first choice first."""
+    named = {
+        slot
+        for step in recipe["ladder"]
+        for slot in [step["model"], *(step.get("failover") or [])]
+    }
+    named |= {
+        slot
+        for binding in recipe["bindings"].values()
+        for slot in binding.get("failover") or []
+    }
+    named |= {
+        binding["start"]
+        for binding in recipe["bindings"].values()
+        if binding.get("start")
+    }
+    return sorted(
+        named,
+        key=lambda slot: (
+            recipe["levels"].index(compose.parse_slot(slot)[0]),
+            compose.parse_slot(slot)[1],
+        ),
+    )
+
+
+def virtual_models(tree: compose.Recipes) -> list[dict[str, Any]]:
+    """One virtual model per routing recipe for the model catalog: its entrypoint, its bundle, and a role for each level
+    slot and pool the recipe binds, with the default style's recommendation."""
+    out = []
+    for rid, recipe in tree.routing.items():
+        style = tree.style(recipe["packs"]["default"])
+        levels, pools = tree.bindings(recipe, style)
+        roles = [
+            {
+                "name": slot,
+                "required": True,
+                "minimum_candidates": 1,
+                "traits": ["chat", "tools"],
+                "recommended_pool": [levels[level][min(n, len(levels[level]) - 1)]],
+            }
+            for slot in _slots(recipe)
+            for level, n in [compose.parse_slot(slot)]
+        ]
+        used = sorted({b["pool"] for b in recipe["bindings"].values() if b.get("pool")})
+        roles += [
+            {
+                "name": pool,
+                "required": True,
+                "minimum_candidates": 1,
+                "traits": ["chat", "vision"] if pool == "vision" else ["chat"],
+                "recommended_pool": list(dict.fromkeys(pools[pool])),
+            }
+            for pool in used
+        ]
+        out.append(
+            {
+                "id": recipe["entrypoint"],
+                "display_name": recipe["title"],
+                "description": recipe["summary"],
+                "kind": "virtual",
+                "publisher": "vllm-sr.ai",
+                "presentation": {
+                    "logo": "package:vllm",
+                    "monogram": "v",
+                    "monochrome": False,
+                },
+                "distribution": {
+                    "type": "router_recipe",
+                    "source": f"https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/{rid}",
+                },
+                "family": "routing-recipe",
+                "generation": 1,
+                "policy_version": recipe["version"],
+                "lifecycle": "active",
+                "capabilities": ["chat", "reasoning", "tools", "multimodal"],
+                "modalities": {"input": ["text", "image"], "output": ["text"]},
+                "asset": rid,
+                "entrypoint": recipe["entrypoint"],
+                "recipe": rid,
+                "traits": list(
+                    dict.fromkeys(["agent-native", *recipe.get("tags", [])])
+                ),
+                "roles": roles,
+                "verification": {
+                    "authority": "vllm-sr-maintainers",
+                    "status": "claimed",
+                },
+            }
+        )
+    return out
 
 
 SUPPORT_MATRIX = (

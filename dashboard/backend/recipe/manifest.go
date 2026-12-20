@@ -227,6 +227,7 @@ type probeDecision struct {
 	Robustness              robustnessPolicy    `yaml:"robustness"`
 	Objective               string              `yaml:"objective"`
 	Notes                   string              `yaml:"notes"`
+	Agent                   *ProbeAgent         `yaml:"agent"`
 	Variants                []probeVariant      `yaml:"variants"`
 }
 
@@ -249,6 +250,7 @@ type probeVariant struct {
 	Tags                    []string               `yaml:"tags"`
 	Notes                   string                 `yaml:"notes"`
 	ExpectedSignals         map[string][]string    `yaml:"expected_signals"`
+	Agent                   *ProbeAgent            `yaml:"agent"`
 }
 
 type probePlaygroundPolicy struct {
@@ -637,6 +639,10 @@ func flattenProbe(
 		expected.SignalErrors = cloneSignalErrors(variant.signalErrors)
 	}
 	shapes, preview := probePresentation(variant)
+	agent := decision.Agent
+	if variant.Agent != nil {
+		agent = variant.Agent
+	}
 	return ProbeDetail{
 		ProbeSummary: ProbeSummary{
 			ID:            decision.ID + ":" + variant.ID,
@@ -660,6 +666,7 @@ func flattenProbe(
 		GeneratedText: normalizedGeneratedText(variant.GeneratedText),
 		ImageFixtures: referencedImageFixtureMetadata(variant.Messages, imageFixtures),
 		Notes:         probeNotes(decision, variant),
+		Agent:         agent,
 		imageFixtures: imageFixtures,
 	}
 }

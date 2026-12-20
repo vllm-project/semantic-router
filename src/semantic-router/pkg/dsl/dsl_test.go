@@ -1759,7 +1759,7 @@ ROUTE math_route {
 			},
 		}
 		modelParams := cfgP.ModelConfig["qwen2.5:3b"]
-		modelParams.Catalog = "vllm-sr/mom-v1-lite"
+		modelParams.Catalog = "vllm-sr/hybrid-ai"
 		modelParams.ReasoningFamily = "qwen3"
 		cfgP.ModelConfig["qwen2.5:3b"] = modelParams
 		crdBytes, err := EmitCRD(cfgP, "test", "ns")
@@ -1777,7 +1777,7 @@ ROUTE math_route {
 		if !strings.Contains(crdStr, "name: vllm-qwen-svc") {
 			t.Error("CRD vllmEndpoints should have service name from address")
 		}
-		if !strings.Contains(crdStr, "catalog: vllm-sr/mom-v1-lite") ||
+		if !strings.Contains(crdStr, "catalog: vllm-sr/hybrid-ai") ||
 			!strings.Contains(crdStr, "family: qwen3") {
 			t.Error("CRD vllmEndpoints should preserve catalog and reasoning")
 		}

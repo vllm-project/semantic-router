@@ -140,6 +140,7 @@
       "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
     ]
   },
+  "config/fragments/signal/keyword/credentials.yaml": {},
   "config/fragments/signal/keyword/nlp.yaml": {},
   "config/fragments/signal/keyword/payment-critical.yaml": {},
   "config/fragments/signal/keyword/regex.yaml": {},
@@ -323,26 +324,6 @@
     ]
   },
   "config/recipes/balance/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
-  },
-  "config/recipes/built-in/latest/catalog.yaml": {
-    "error": "reasoning_families: removed_section: top-level reasoning_families belongs to the layout before config v0.3; run `vllm-sr config migrate` (its place in the v0.5 layout)"
-  },
-  "config/recipes/built-in/latest/mom-v1/config.yaml": {
-    "signals": {
-      "balance/systemone.correction": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
-      "balance/systemone.difficulty": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
-      "balance/systemone.needs": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
-      "balance/systemone.precise_facts": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
-      "balance/systemone.task": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
-      "balance/systemone.tool_use": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
-      "balance/user_feedback.wrong_answer": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0"
-    },
-    "started": [
-      "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0"
-    ]
-  },
-  "config/recipes/built-in/latest/mom-v1/metadata.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
   },
   "config/recipes/built-in/v0.4/catalog.yaml": {

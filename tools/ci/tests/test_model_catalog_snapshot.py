@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,8 +12,10 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "release"))
+sys.path.insert(0, str(REPO_ROOT / "tools" / "catalog"))
 sys.path.insert(0, str(REPO_ROOT / "src" / "vllm-sr"))
 
+import generate_model_catalog  # noqa: E402
 import snapshot_model_catalog as snapshot  # noqa: E402
 from cli.model_bundle import MODEL_BUNDLE_FILES, model_bundle_digest  # noqa: E402
 
@@ -42,10 +43,7 @@ def git(repo: Path, *args: str) -> str:
 class ModelCatalogSnapshotTests(unittest.TestCase):
     def _built_in_root(self, temporary: str) -> Path:
         root = Path(temporary) / "built-in"
-        shutil.copytree(
-            REPO_ROOT / "config" / "recipes" / "built-in" / "latest",
-            root / "latest",
-        )
+        generate_model_catalog.write_cli_catalog(root / "latest")
         return root
 
     def test_snapshot_is_a_release_bound_exact_five_projection(self) -> None:
@@ -61,16 +59,21 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
             self.assertEqual(catalog["channel"], "release")
             self.assertEqual(catalog["release"], "v9.8")
             self.assertEqual(catalog["catalog_version"], "v9.8")
-            bundle = destination / "mom-v1"
+            bundle = destination / "software-engineering"
             self.assertEqual(
                 sorted(path.name for path in bundle.iterdir()),
                 sorted(MODEL_BUNDLE_FILES),
             )
-            digest = model_bundle_digest(bundle)
-            self.assertEqual(catalog["assets"][0]["sha256"], digest)
+            digests = {
+                asset["id"]: model_bundle_digest(destination / asset["bundle"])
+                for asset in catalog["assets"]
+            }
+            self.assertEqual(
+                {asset["id"]: asset["sha256"] for asset in catalog["assets"]}, digests
+            )
             self.assertTrue(
                 all(
-                    model["verification"]["asset_sha256"] == digest
+                    model["verification"]["asset_sha256"] == digests[model["asset"]]
                     for model in catalog["models"]
                     if model["kind"] == "virtual"
                 )
@@ -83,25 +86,20 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
                 )
             )
             probes = (bundle / "probes.yaml").read_text(encoding="utf-8")
-            self.assertIn("config/recipes/built-in/v9.8/mom-v1/config.yaml", probes)
+            self.assertIn("config/recipes/built-in/v9.8/software-engineering/config.yaml", probes)
             self.assertNotIn(
-                "config/recipes/built-in/latest/mom-v1/config.yaml", probes
+                "config/recipes/built-in/latest/software-engineering/config.yaml", probes
             )
             metadata_text = (bundle / "metadata.yaml").read_text(encoding="utf-8")
             metadata = yaml.safe_load(metadata_text)
             self.assertTrue(
                 metadata["links"]["source"].endswith(
-                    "/config/recipes/built-in/v9.8/mom-v1"
-                )
-            )
-            self.assertTrue(
-                metadata["links"]["documentation"].endswith(
-                    "/config/recipes/built-in/v9.8/mom-v1/README.md"
+                    "/recipes/routing/software-engineering"
                 )
             )
             for name in MODEL_BUNDLE_FILES:
                 self.assertNotIn(
-                    "config/recipes/built-in/latest/mom-v1",
+                    "config/recipes/built-in/latest/software-engineering",
                     (bundle / name).read_text(encoding="utf-8"),
                 )
 
@@ -139,7 +137,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = self._built_in_root(temporary)
             destination = snapshot.create_release_snapshot(root, "v9.8")
-            (destination / "mom-v1" / "README.md").write_text(
+            (destination / "software-engineering" / "README.md").write_text(
                 "drift\n", encoding="utf-8"
             )
 
@@ -147,7 +145,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
 
             self.assertEqual(
                 errors,
-                ["release snapshot drifted from latest: mom-v1/README.md"],
+                ["release snapshot drifted from latest: software-engineering/README.md"],
             )
 
     def test_published_tag_snapshot_is_immutable_but_new_version_is_allowed(

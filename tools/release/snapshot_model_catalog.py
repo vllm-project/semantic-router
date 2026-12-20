@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Create or verify an immutable built-in model snapshot from ``latest``."""
+"""Create or verify an immutable built-in model snapshot from ``latest``.
+
+``latest`` is composed from ``recipes/`` (tools/catalog/generate_model_catalog.py
+--cli-catalog) unless a tree passes one of its own.
+"""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -108,7 +114,8 @@ def expected_release_files(latest_dir: Path, snapshot: str) -> dict[Path, bytes]
         }
         latest_prefix = f"config/recipes/built-in/latest/{bundle}".encode()
         release_prefix = f"config/recipes/built-in/{snapshot}/{bundle}".encode()
-        for binding_file in ("metadata.yaml", "probes.yaml"):
+        # probes.yaml binds the bundle's assets; metadata.yaml may link the source.
+        for binding_file in ("probes.yaml",):
             if latest_prefix not in bundle_files[binding_file]:
                 raise ValueError(
                     f"latest bundle {binding_file} does not bind its latest "
@@ -179,8 +186,27 @@ def _release_tree_errors(
     return errors
 
 
+@contextlib.contextmanager
+def _latest(built_in_root: Path) -> Iterator[Path]:
+    """The latest catalog: the tree's own when it has one, else composed from recipes/."""
+    own = built_in_root / "latest"
+    if own.is_dir():
+        yield own
+        return
+    catalog_tools = REPO_ROOT / "tools" / "catalog"
+    if str(catalog_tools) not in sys.path:
+        sys.path.insert(0, str(catalog_tools))
+    import generate_model_catalog  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as staging:
+        latest = Path(staging) / "latest"
+        generate_model_catalog.write_cli_catalog(latest)
+        yield latest
+
+
 def release_snapshot_errors(built_in_root: Path, snapshot: str) -> list[str]:
-    expected = expected_release_files(built_in_root / "latest", snapshot)
+    with _latest(built_in_root) as latest:
+        expected = expected_release_files(latest, snapshot)
     release_dir = built_in_root / snapshot
     if not release_dir.is_dir():
         return [f"missing release catalog snapshot: config/recipes/built-in/{snapshot}"]
@@ -284,7 +310,8 @@ def create_release_snapshot(built_in_root: Path, snapshot: str) -> Path:
     destination = built_in_root / snapshot
     if destination.exists():
         raise ValueError(f"refusing to overwrite existing snapshot: {destination}")
-    expected = expected_release_files(built_in_root / "latest", snapshot)
+    with _latest(built_in_root) as latest:
+        expected = expected_release_files(latest, snapshot)
     staging = Path(tempfile.mkdtemp(prefix=f".{snapshot}.staging-", dir=built_in_root))
     try:
         for relative, content in expected.items():

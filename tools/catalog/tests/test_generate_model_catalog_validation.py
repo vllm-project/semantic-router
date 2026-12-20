@@ -312,23 +312,27 @@ class ModelCatalogValidationTests(unittest.TestCase):
             source_root = repo_root / "config" / "catalog"
             model_root = source_root / "resources" / "models"
             single_root = model_root / "single"
-            virtual_root = model_root / "virtual"
             single_root.mkdir(parents=True)
-            virtual_root.mkdir(parents=True)
             (single_root / "acme-a.yaml").write_text(
                 "kind: physical\npublisher: Acme Models\n", encoding="utf-8"
             )
             (single_root / "acme-b.yaml").write_text(
                 "kind: physical\npublisher: Acme Models\n", encoding="utf-8"
             )
-            (virtual_root / "router.yaml").write_text(
-                "kind: virtual\n", encoding="utf-8"
-            )
             manifest = {"resources": {"models": "resources/models"}}
 
             with self.assertRaisesRegex(
                 catalog.CatalogBuildError,
                 r"physical model creator 'Acme Models' must use one file",
+            ):
+                catalog._validate_model_resource_layout_impl(
+                    manifest, source_root, repo_root
+                )
+
+            (single_root / "acme-b.yaml").unlink()
+            (model_root / "virtual").mkdir()
+            with self.assertRaisesRegex(
+                catalog.CatalogBuildError, "the virtual models come from recipes/"
             ):
                 catalog._validate_model_resource_layout_impl(
                     manifest, source_root, repo_root
@@ -350,17 +354,12 @@ class ModelCatalogValidationTests(unittest.TestCase):
             evaluation_root = source_root / "resources" / "evaluations"
             for root in (
                 model_root / "single",
-                model_root / "virtual",
                 evaluation_root / "single",
                 evaluation_root / "virtual",
             ):
                 root.mkdir(parents=True)
             (model_root / "single" / "acme.yaml").write_text(
                 "id: acme/one\nkind: physical\npublisher: Acme Models\n",
-                encoding="utf-8",
-            )
-            (model_root / "virtual" / "vllm-sr.yaml").write_text(
-                "id: vllm-sr/router\nkind: virtual\npublisher: vllm-sr.ai\n",
                 encoding="utf-8",
             )
             misplaced = evaluation_root / "single" / "other.yaml"
@@ -380,18 +379,6 @@ class ModelCatalogValidationTests(unittest.TestCase):
                     manifest, source_root, repo_root
                 )
 
-            misplaced.unlink()
-            (evaluation_root / "single" / "vllm-sr.yaml").write_text(
-                "model: vllm-sr/router\n", encoding="utf-8"
-            )
-            with self.assertRaisesRegex(
-                catalog.CatalogBuildError,
-                r"evaluation for 'vllm-sr/router' must live in "
-                r"evaluations/virtual/vllm-sr.yaml",
-            ):
-                catalog._validate_evaluation_resource_layout_impl(
-                    manifest, source_root, repo_root
-                )
 
     def test_schema_failure_reports_the_resource_path(self) -> None:
         schema = {

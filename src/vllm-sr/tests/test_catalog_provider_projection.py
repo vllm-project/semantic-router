@@ -221,7 +221,7 @@ listeners:
 providers:
   models:
     - name: auto
-      catalog: vllm-sr/mom-v1-lite
+      catalog: vllm-sr/hybrid-ai
 recipes:
   - name: default
 """
@@ -796,7 +796,7 @@ providers:
     model: virtual-entrypoint
   models:
     - name: virtual-entrypoint
-      catalog: vllm-sr/mom-v1-blend
+      catalog: vllm-sr/software-engineering
 recipes:
   - name: default
 """,

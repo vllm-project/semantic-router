@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Stage built-in model catalog resources into the installable CLI package.
 
-The repository owns one distributable snapshot under ``config/recipes``. This
-tool creates an ignored packaging workspace only when a wheel or sdist needs
-the same bytes under ``cli.model_assets``.
+The latest catalog and its bundles are composed from ``recipes/`` when a wheel
+or sdist is built (``tools/catalog/generate_model_catalog.py --cli-catalog``);
+released snapshots under ``config/recipes/built-in/<version>`` are copied as
+they are. Both land in the ignored ``cli.model_assets`` packaging workspace.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import filecmp
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -26,20 +28,29 @@ if str(CLI_ROOT) not in sys.path:
 
 from cli.model_bundle import MODEL_BUNDLE_FILES, model_bundle_digest  # noqa: E402
 
+CATALOG_TOOLS = REPO_ROOT / "tools" / "catalog"
+
 _VERSION_DIRECTORY = re.compile(r"^(?:latest|v\d+\.\d+)$")
+
+
+def _shown(path: Path) -> str:
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
 
 
 def _resource_paths(version_dir: Path) -> tuple[Path, ...]:
     catalog_path = version_dir / "catalog.yaml"
     if not catalog_path.is_file():
         raise ValueError(
-            f"built-in catalog is missing {catalog_path.relative_to(REPO_ROOT)}"
+            f"built-in catalog is missing {_shown(catalog_path)}"
         )
     document = yaml.safe_load(catalog_path.read_text(encoding="utf-8"))
     assets = document.get("assets") if isinstance(document, dict) else None
     if not isinstance(assets, list) or not assets:
         raise ValueError(
-            f"built-in catalog has no assets: {catalog_path.relative_to(REPO_ROOT)}"
+            f"built-in catalog has no assets: {_shown(catalog_path)}"
         )
     bundles: list[str] = []
     for asset in assets:
@@ -50,7 +61,7 @@ def _resource_paths(version_dir: Path) -> tuple[Path, ...]:
             or not re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)*", bundle)
         ):
             raise ValueError(
-                f"built-in catalog asset path is invalid: {catalog_path.relative_to(REPO_ROOT)}"
+                f"built-in catalog asset path is invalid: {_shown(catalog_path)}"
             )
         if bundle in bundles:
             raise ValueError(f"built-in catalog asset is duplicated: {bundle}")
@@ -74,9 +85,23 @@ def _resource_paths(version_dir: Path) -> tuple[Path, ...]:
     )
 
 
-def _expected_files() -> dict[Path, Path]:
+def _version_dirs(staging: Path) -> list[Path]:
+    """The latest catalog, composed from recipes/ into staging, then each released snapshot."""
+    released = sorted(path for path in SOURCE.iterdir() if path.is_dir()) if SOURCE.is_dir() else []
+    if any(path.name == "latest" for path in released):
+        raise ValueError("config/recipes/built-in/latest is composed from recipes/; remove it")
+    if str(CATALOG_TOOLS) not in sys.path:
+        sys.path.insert(0, str(CATALOG_TOOLS))
+    import generate_model_catalog  # noqa: PLC0415
+
+    latest = staging / "latest"
+    generate_model_catalog.write_cli_catalog(latest)
+    return [latest, *released]
+
+
+def _expected_files(staging: Path) -> dict[Path, Path]:
     expected: dict[Path, Path] = {}
-    for version_dir in sorted(path for path in SOURCE.iterdir() if path.is_dir()):
+    for version_dir in _version_dirs(staging):
         if not _VERSION_DIRECTORY.fullmatch(version_dir.name):
             raise ValueError(
                 f"built-in catalog version directory is invalid: {version_dir.name}"
@@ -84,10 +109,8 @@ def _expected_files() -> dict[Path, Path]:
         for relative in _resource_paths(version_dir):
             source = version_dir / relative
             if not source.is_file():
-                raise ValueError(
-                    f"built-in catalog is missing {source.relative_to(REPO_ROOT)}"
-                )
-            expected[version_dir.relative_to(SOURCE) / relative] = source
+                raise ValueError(f"built-in catalog is missing {version_dir.name}/{relative}")
+            expected[Path(version_dir.name) / relative] = source
     return expected
 
 
@@ -103,7 +126,11 @@ def _actual_resource_files() -> set[Path]:
 
 
 def check() -> int:
-    expected = _expected_files()
+    with tempfile.TemporaryDirectory() as staging:
+        return _check(_expected_files(Path(staging)))
+
+
+def _check(expected: dict[Path, Path]) -> int:
     errors: list[str] = []
     for relative, source in expected.items():
         destination = DESTINATION / relative
@@ -120,7 +147,11 @@ def check() -> int:
 
 
 def stage() -> int:
-    expected = _expected_files()
+    with tempfile.TemporaryDirectory() as staging:
+        return _stage(_expected_files(Path(staging)))
+
+
+def _stage(expected: dict[Path, Path]) -> int:
     for relative, source in expected.items():
         destination = DESTINATION / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -130,7 +161,7 @@ def stage() -> int:
     for directory in sorted(DESTINATION.rglob("*"), reverse=True):
         if directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
-    return check()
+    return _check(expected)
 
 
 def main() -> int:

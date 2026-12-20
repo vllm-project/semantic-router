@@ -87,12 +87,6 @@ func TestMigratedLooperModelNamesSelectTheAlgorithmDecisions(t *testing.T) {
 // the earlier release did not serve, reach none.
 func TestMigratedModelNamesReachTheirRecipes(t *testing.T) {
 	for after, want := range map[string]map[string]string{
-		"migrate_releases/v0.4.0-config": {
-			"vllm-sr/auto": "default", "auto": "default", "exhaustive-reference": "default",
-			"vllm-sr/exhaustive-default": "default", "vllm-sr/exhaustive-privacy": "privacy-first",
-			"vllm-sr/remom": "default-remom", "vllm-sr/fusion": "default-fusion", "vllm-sr/flow": "default-flow",
-			"qwen3-8b": "",
-		},
 		"migrate_releases/v0.4.0-vela-amd": {"vela-auto": "default", "vllm-sr/auto": ""},
 		"migrate/removed-field-router-names-beside-entrypoint": {
 			"vllm-sr/auto": "default", "auto": "default", "reference": "default", "team/default": "default", "team/private": "private",
@@ -130,11 +124,6 @@ func TestMigratedModelNamesReachTheirRecipes(t *testing.T) {
 func TestMigrateKeepsTheModelNamesAReleaseServed(t *testing.T) {
 	auto := map[string]string{"vllm-sr/auto": "default", "auto": "default", "MoM": "default"}
 	for before, want := range map[string]map[string]string{
-		"testdata/migrate_releases/v0.4.0-config/before.yaml": {
-			"vllm-sr/auto": "default", "auto": "default", "exhaustive-reference": "default",
-			"vllm-sr/exhaustive-default": "default", "vllm-sr/exhaustive-privacy": "privacy-first",
-			"vllm-sr/remom": "default-remom", "vllm-sr/fusion": "default-fusion", "vllm-sr/flow": "default-flow",
-		},
 		"testdata/migrate_releases/v0.4.0-cli-template/before.yaml":              auto,
 		maintainedRepoPrefix + "config/recipes/built-in/v0.4/mom-v1/config.yaml": auto,
 		"testdata/migrate_releases/v0.1.0-config/before.yaml":                    auto,

@@ -1,5 +1,19 @@
 ARG IMAGE_REGISTRY=docker.io/
 ARG VLLM_SR_SOURCE_REVISION=unavailable
+# The CLI's built-in catalog: its latest version is composed from recipes/, and the released snapshots are copied.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm AS model-assets
+RUN pip install --no-cache-dir PyYAML==6.0.3 jsonschema==4.26.0
+WORKDIR /src
+COPY config/catalog/ config/catalog/
+COPY config/recipes/built-in/ config/recipes/built-in/
+COPY recipes/ recipes/
+COPY tools/catalog/ tools/catalog/
+COPY tools/release/stage_model_catalog_package.py tools/release/
+COPY src/vllm-sr/pyproject.toml src/vllm-sr/
+COPY src/vllm-sr/cli/__init__.py src/vllm-sr/cli/model_bundle.py src/vllm-sr/cli/
+COPY src/vllm-sr/cli/model_assets/__init__.py src/vllm-sr/cli/model_assets/
+RUN python3 tools/release/stage_model_catalog_package.py
+
 # Stage 0: Build DSL compiler WASM assets, once on the build machine: the
 # output does not depend on the target platform.
 FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/golang:1.25-alpine AS wasm-builder
@@ -175,7 +189,7 @@ COPY src/vllm-sr/requirements.txt /app/requirements.txt
 COPY --chmod=0444 src/vllm-sr/pyproject.toml /app/pyproject.toml
 COPY src/vllm-sr/cli/ /app/cli/
 COPY src/semantic-router/pkg/configschema/router-config-v0.5.schema.json /app/cli/config_schema/router-config-v0.5.schema.json
-COPY config/recipes/built-in/ /app/cli/model_assets/
+COPY --from=model-assets /src/src/vllm-sr/cli/model_assets/ /app/cli/model_assets/
 COPY --from=recipe-assets /repo/src/vllm-sr/cli/recipe_assets/ /app/cli/recipe_assets/
 COPY config/fragments/algorithm/selection/latency-aware.yaml /app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml
 COPY src/vllm-sr/start-dashboard.sh /app/start-dashboard.sh

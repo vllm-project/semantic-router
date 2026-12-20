@@ -181,7 +181,7 @@ func TestMergeDeployPayloadReplaceKeepsMaintainedBaseDecisionFields(t *testing.T
 	for _, relative := range []string{
 		"config/config.yaml",
 		"config/recipes/agent/config.yaml",
-		"config/recipes/built-in/latest/mom-v1/config.yaml",
+		"src/semantic-router/pkg/config/testdata/recipes/mom-v1/config.yaml",
 	} {
 		t.Run(relative, func(t *testing.T) {
 			original, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(relative)))

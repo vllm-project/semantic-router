@@ -15,7 +15,7 @@ import (
 const builtInRecipeCatalogDirectory = "built-in"
 
 func TestBuiltinRecipeDSLMergePreservesLearningDefaults(t *testing.T) {
-	directory := filepath.Join("..", "..", "..", "..", "config", "recipes", "built-in", "latest", "mom-v1")
+	directory := filepath.Join("..", "config", "testdata", "recipes", "mom-v1")
 	yamlPath, dslPath := filepath.Join(directory, "config.yaml"), filepath.Join(directory, "recipe.dsl")
 	runtimeConfig, err := config.Parse(yamlPath)
 	if err != nil {

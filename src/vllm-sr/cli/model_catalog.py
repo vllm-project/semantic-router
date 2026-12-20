@@ -449,9 +449,17 @@ def _parse_assets(value: Any, version: str) -> dict[str, dict[str, str]]:
 
 
 def _model_assets_root():
-    """Resolve installed package data, or the canonical source tree in development."""
+    """Resolve the staged package data, whose latest catalog is composed from recipes/ when the CLI is installed
+    or packaged, else, in a source checkout that hasn't staged it, the released snapshots."""
 
     packaged = resources.files("cli.model_assets")
+    if any(
+        item.is_dir()
+        and _CATALOG_RESOURCE_VERSION.fullmatch(item.name)
+        and item.joinpath("catalog.yaml").is_file()
+        for item in packaged.iterdir()
+    ):
+        return packaged
     try:
         packaged_path = Path(str(packaged)).resolve()
     except (OSError, TypeError, ValueError):
@@ -471,12 +479,4 @@ def _model_assets_root():
             and repository_root in packaged_path.parents
         ):
             return repository_assets
-
-    if any(
-        item.is_dir()
-        and _CATALOG_RESOURCE_VERSION.fullmatch(item.name)
-        and item.joinpath("catalog.yaml").is_file()
-        for item in packaged.iterdir()
-    ):
-        return packaged
     return packaged
