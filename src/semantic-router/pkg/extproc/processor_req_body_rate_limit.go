@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -57,6 +58,7 @@ func (r *OpenAIRouter) finishRateLimitCheck(ctx *RequestContext, limitContext ra
 		})
 		return r.createRateLimitResponse(decision)
 	}
+	limitContext.AdmittedAt = time.Now()
 	ctx.RateLimitCtx = &limitContext
 	return nil
 }
