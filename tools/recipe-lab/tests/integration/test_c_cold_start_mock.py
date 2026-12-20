@@ -714,7 +714,14 @@ def test_cold_start_template_chain_end_to_end(
         encoding="utf-8",
     )
     check = subprocess.run(
-        [validate_bin, "config", "validate", "--offline", "--config", str(baseline_config)],
+        [
+            validate_bin,
+            "config",
+            "validate",
+            "--offline",
+            "--config",
+            str(baseline_config),
+        ],
         capture_output=True,
         text=True,
         timeout=300,

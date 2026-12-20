@@ -332,7 +332,9 @@ def _draft(row):
         models = [_label(model) for model in _items(bindings[group])]
         if not models:
             raise ValueError("draft group is missing its models")
-        details.append(f"The {_label(group)} group takes {' then '.join(models)} in that order.")
+        details.append(
+            f"The {_label(group)} group takes {' then '.join(models)} in that order."
+        )
     details.append(
         f"The CLI offline check and native Router validation completed. "
         f"The native Router warning count was {_count(row['router_warning_count'])}."

@@ -1,14 +1,9 @@
 from __future__ import annotations
 
 import fnmatch
-import json
-import re
-import subprocess
 import sys
 import unittest
 from pathlib import Path
-
-import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))

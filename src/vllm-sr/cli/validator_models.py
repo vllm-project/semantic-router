@@ -144,9 +144,11 @@ def _provider_model_errors(
             retired = retired_name_message(catalog)
             errors.append(
                 ValidationError(
-                    f"Provider model '{model.name}': {retired}"
-                    if retired
-                    else f"Provider model '{model.name}' references unknown built-in catalog model '{catalog}'",
+                    (
+                        f"Provider model '{model.name}': {retired}"
+                        if retired
+                        else f"Provider model '{model.name}' references unknown built-in catalog model '{catalog}'"
+                    ),
                     field=f"providers.models.{model.name}.catalog",
                 )
             )

@@ -34,7 +34,11 @@ TRANSPORT_FIELDS = (
     "provider_model_id",
     "prompt_cache",
 )
-PROTOCOLS = {"chat_completions": "chat", "responses": "responses", "messages": "messages"}
+PROTOCOLS = {
+    "chat_completions": "chat",
+    "responses": "responses",
+    "messages": "messages",
+}
 _COMPOSERS: dict[Path, Any] = {}
 
 
@@ -52,7 +56,9 @@ def recipes_root(explicit: str | Path | None = None) -> Path:
 def composer(root: Path) -> Any:
     """recipes/tools/compose.py of root, loaded once."""
     if root not in _COMPOSERS:
-        name = f"recipe_lab_compose_{hashlib.sha256(str(root).encode()).hexdigest()[:12]}"
+        name = (
+            f"recipe_lab_compose_{hashlib.sha256(str(root).encode()).hexdigest()[:12]}"
+        )
         spec = importlib.util.spec_from_file_location(name, root / COMPOSER)
         module = importlib.util.module_from_spec(spec)
         # Its dataclasses look their module up while it loads, as an import would.
@@ -76,10 +82,17 @@ def _requirement(needs: dict[str, Any]) -> dict[str, Any]:
 
 
 def _union(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
-    window = [w for w in (left.get("min_context_window"), right.get("min_context_window")) if w]
+    window = [
+        w
+        for w in (left.get("min_context_window"), right.get("min_context_window"))
+        if w
+    ]
     return {
         "capabilities": tuple(
-            sorted(set(left.get("capabilities") or ()) | set(right.get("capabilities") or ()))
+            sorted(
+                set(left.get("capabilities") or ())
+                | set(right.get("capabilities") or ())
+            )
         ),
         "min_context_window": max(window) if window else None,
     }
@@ -135,7 +148,9 @@ def template_info(
             need = _requirement(step.get("needs") or {})
             requirement = _union(requirement, need)
             if step.get("pool"):
-                entry = group(step["pool"], "pool", list(plan["pools"].get(step["pool"], [])))
+                entry = group(
+                    step["pool"], "pool", list(plan["pools"].get(step["pool"], []))
+                )
                 entry["positions"] = max(entry["positions"], 1)
                 touched = [(step["pool"], entry)]
             else:
@@ -164,7 +179,10 @@ def template_info(
         "style": style,
         "version": plan["version"],
         "sha256": _digest(
-            [root / "routing" / recipe / "recipe.yaml", root / "packs" / f"{style}.yaml"]
+            [
+                root / "routing" / recipe / "recipe.yaml",
+                root / "packs" / f"{style}.yaml",
+            ]
         ),
         "recipes_root": str(root),
         "lanes": lanes,
@@ -202,7 +220,12 @@ def compose_bound(
     recipe = copy.deepcopy(recipes.recipe(template["recipe"]))
     style = copy.deepcopy(recipes.style(template["style"]))
     style.update(
-        id=f"{template['style']}-bound", levels={}, pools={}, models={}, recipes={}, providers={}
+        id=f"{template['style']}-bound",
+        levels={},
+        pools={},
+        models={},
+        recipes={},
+        providers={},
     )
     for name, models in bindings.items():
         if not models:
@@ -218,7 +241,9 @@ def compose_bound(
             }
     parse_slot = composer(root).parse_slot
     recipe["ladder"] = [
-        step for step in recipe.get("ladder") or [] if style["levels"].get(parse_slot(step["model"])[0])
+        step
+        for step in recipe.get("ladder") or []
+        if style["levels"].get(parse_slot(step["model"])[0])
     ]
     derived = copy.copy(recipes)
     # The composer's cached recipes and styles, with the bound copies.
@@ -227,7 +252,9 @@ def compose_bound(
         styles={**recipes.styles, style["id"]: style},
     )
     try:
-        config = derived.compose(template["recipe"], style["id"], decision_model, platform)
+        config = derived.compose(
+            template["recipe"], style["id"], decision_model, platform
+        )
     except ValueError as exc:
         raise ContractError(f"composing {template['recipe']}: {exc}") from exc
     section = config.setdefault("providers", {})
@@ -272,7 +299,10 @@ def into_provider_config(
     entrypoints = copy.deepcopy(composed.get("entrypoints") or [])
     recipe = composed["recipes"][0]["name"]
     for entrypoint in entrypoints:
-        if entrypoint.get("recipe") == recipe and model_name not in entrypoint["model_names"]:
+        if (
+            entrypoint.get("recipe") == recipe
+            and model_name not in entrypoint["model_names"]
+        ):
             entrypoint["model_names"] = [*entrypoint["model_names"], model_name]
             break
     candidate["entrypoints"] = entrypoints

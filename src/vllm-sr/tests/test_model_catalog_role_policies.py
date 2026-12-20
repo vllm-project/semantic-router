@@ -32,9 +32,16 @@ def test_virtual_models_are_the_routing_recipes_with_a_role_per_bound_slot() -> 
         )
         assert metadata["version"] == recipe["version"]
         pools = sorted(
-            {binding["pool"] for binding in recipe["bindings"].values() if binding.get("pool")}
+            {
+                binding["pool"]
+                for binding in recipe["bindings"].values()
+                if binding.get("pool")
+            }
         )
-        assert [role["name"] for role in model["roles"]] == [*build._slots(recipe), *pools]
+        assert [role["name"] for role in model["roles"]] == [
+            *build._slots(recipe),
+            *pools,
+        ]
         for role in model["roles"]:
             assert role["required"] is True
             assert role["minimum_candidates"] == 1

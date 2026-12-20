@@ -21,14 +21,22 @@ def test_observation_bindings_fill_every_group_with_distinct_placeholders(templa
     bindings, count = ol.observation_bindings(template)
     assert set(bindings) == set(template["groups"])
     assert count == max(info["positions"] for info in template["groups"].values())
-    assert bindings["fast"] == [f"{ol.PLACEHOLDER_PREFIX}-1", f"{ol.PLACEHOLDER_PREFIX}-2"]
+    assert bindings["fast"] == [
+        f"{ol.PLACEHOLDER_PREFIX}-1",
+        f"{ol.PLACEHOLDER_PREFIX}-2",
+    ]
     assert bindings["vision"] == [f"{ol.PLACEHOLDER_PREFIX}-1"]
 
 
 def test_placeholders_meet_every_group_and_declare_no_decision_model(template):
-    config = ol.observation_providers_config(placeholder_count=2, backend_endpoint="127.0.0.1:8000")
+    config = ol.observation_providers_config(
+        placeholder_count=2, backend_endpoint="127.0.0.1:8000"
+    )
     models = config["providers"]["models"]
-    assert [m["name"] for m in models] == [f"{ol.PLACEHOLDER_PREFIX}-1", f"{ol.PLACEHOLDER_PREFIX}-2"]
+    assert [m["name"] for m in models] == [
+        f"{ol.PLACEHOLDER_PREFIX}-1",
+        f"{ol.PLACEHOLDER_PREFIX}-2",
+    ]
     assert "model_catalog" not in config["global"]
     for info in template["groups"].values():
         needs = info["requirement"]
@@ -46,14 +54,18 @@ def test_lane_requirements_come_from_the_template(template):
     }
 
 
-def test_observation_config_serves_the_recipe_with_replay_and_no_cache(template, tmp_path):
+def test_observation_config_serves_the_recipe_with_replay_and_no_cache(
+    template, tmp_path
+):
     result = ol.build_observation_config(
         template=template,
         out_dir=tmp_path,
         backend_endpoint="127.0.0.1:8000",
         listener_port=18899,
     )
-    config = yaml.safe_load((tmp_path / "observe-config.yaml").read_text(encoding="utf-8"))
+    config = yaml.safe_load(
+        (tmp_path / "observe-config.yaml").read_text(encoding="utf-8")
+    )
     assert config["listeners"][0]["port"] == 18899
     (recipe,) = config["recipes"]
     assert recipe["name"] == "software-engineering"
@@ -64,7 +76,9 @@ def test_observation_config_serves_the_recipe_with_replay_and_no_cache(template,
         "store_backend": "memory",
         "async_writes": False,
     }
-    assert {"type": "router_replay", "configuration": {"enabled": True}} in config["global"]["plugins"]
+    assert {"type": "router_replay", "configuration": {"enabled": True}} in config[
+        "global"
+    ]["plugins"]
     assert "system" in config["global"]["model_catalog"]
     for model in config["providers"]["models"]:
         assert model["name"].startswith(ol.PLACEHOLDER_PREFIX)
@@ -72,7 +86,10 @@ def test_observation_config_serves_the_recipe_with_replay_and_no_cache(template,
     plugins = [p for d in recipe["decisions"] for p in d.get("plugins") or []]
     assert not any(p.get("type") == "response_cache" for p in plugins)
     assert result["placeholder_bindings"] == ol.observation_bindings(template)[0]
-    assert yaml.safe_load((tmp_path / "bindings-observe.yaml").read_text()) == result["placeholder_bindings"]
+    assert (
+        yaml.safe_load((tmp_path / "bindings-observe.yaml").read_text())
+        == result["placeholder_bindings"]
+    )
 
 
 def test_lane_rows_join_by_request_id_and_count_missing():

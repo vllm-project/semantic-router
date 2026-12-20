@@ -379,7 +379,6 @@ class ModelCatalogValidationTests(unittest.TestCase):
                     manifest, source_root, repo_root
                 )
 
-
     def test_schema_failure_reports_the_resource_path(self) -> None:
         schema = {
             "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -79,9 +79,15 @@ def test_the_provider_config_serves_the_composed_recipe(template):
     (entrypoint,) = [e for e in candidate["entrypoints"] if e["recipe"] == RECIPE]
     assert PUBLIC in entrypoint["model_names"]
     decision_model = composed["global"]["model_catalog"]["system"]["decision_model"]
-    assert candidate["global"]["model_catalog"]["system"]["decision_model"] == decision_model
+    assert (
+        candidate["global"]["model_catalog"]["system"]["decision_model"]
+        == decision_model
+    )
     served = {model["name"]: model for model in candidate["providers"]["models"]}
-    assert served[STRONG]["backend_refs"] == source["providers"]["models"][0]["backend_refs"]
+    assert (
+        served[STRONG]["backend_refs"]
+        == source["providers"]["models"][0]["backend_refs"]
+    )
     assert served[STRONG]["reliability"] == {"total_timeout": "0s"}
 
 

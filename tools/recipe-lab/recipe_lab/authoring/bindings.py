@@ -405,7 +405,9 @@ def plan_group(
     """One group's binding plan (sub-issue-8 §2.2 step 6): its models, in order."""
     requirement = info["requirement"]
     eligible = [
-        model for model in models if capability_satisfied(requirement, model.capabilities)
+        model
+        for model in models
+        if capability_satisfied(requirement, model.capabilities)
     ]
     if not eligible:
         raise ContractError(
@@ -417,7 +419,9 @@ def plan_group(
     measured = [
         lane for lane in info["lanes"] if lane_counts.get(lane, 0) >= min_lane_cases
     ]
-    scores: dict[str, dict[str, Any]] = {model.name: {"lanes": {}} for model in eligible}
+    scores: dict[str, dict[str, Any]] = {
+        model.name: {"lanes": {}} for model in eligible
+    }
     if measured:
         basis = (
             "accuracy - lambda * normalized_cost, weighted by the cases of the "
@@ -432,7 +436,9 @@ def plan_group(
                 for model in eligible
             }
             normalized = _normalize_costs(costs)
-            if lam > 0 and (normalized is None or any(c is None for c in costs.values())):
+            if lam > 0 and (
+                normalized is None or any(c is None for c in costs.values())
+            ):
                 raise ContractError(
                     f"lane {lane!r} has incomplete cost data: a lambda > 0 would "
                     "silently rank cost-less models as free; declare cost_basis "
@@ -479,7 +485,9 @@ def plan_group(
                     - lam * (norm if norm is not None else 0.0),
                 }
             )
-    ranked = sorted(eligible, key=lambda model: (-scores[model.name]["score"], model.name))
+    ranked = sorted(
+        eligible, key=lambda model: (-scores[model.name]["score"], model.name)
+    )
     return {
         "group": group,
         "kind": info["kind"],
@@ -528,7 +536,9 @@ def plan_bindings(
         )
         for group, info in sorted(template["groups"].items())
     }
-    measured = {lane: plan["scores"] for lane, plan in plans.items() if plan["measured"]}
+    measured = {
+        lane: plan["scores"] for lane, plan in plans.items() if plan["measured"]
+    }
     space = check_routing_space(
         measured_lanes=list(measured),
         accuracies={
@@ -810,7 +820,9 @@ def run_bindings(
         )
         candidate_path = out / f"candidate-lambda-{tag}.yaml"
         candidate_path.write_text(
-            render(template, into_provider_config(eval_providers, composed, model_name)),
+            render(
+                template, into_provider_config(eval_providers, composed, model_name)
+            ),
             encoding="utf-8",
         )
         evaluation_overrides = _derive_eval_replay_store(candidate_path, providers)

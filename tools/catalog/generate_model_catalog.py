@@ -480,7 +480,9 @@ def _validate_physical_model(item: dict[str, Any], path: str) -> None:
 
 def _recipes(manifest: dict[str, Any]) -> recipe_compose.Recipes:
     """The recipes tree the manifest names, whose routing recipes are the catalog's virtual models."""
-    root = (SOURCE_ROOT / _nonempty_string(manifest.get("recipe_tree"), "recipe_tree")).resolve()
+    root = (
+        SOURCE_ROOT / _nonempty_string(manifest.get("recipe_tree"), "recipe_tree")
+    ).resolve()
     if not (root / "taxonomy.yaml").is_file():
         raise CatalogBuildError("recipe_tree must name the recipes tree")
     return recipe_compose.Recipes(root)

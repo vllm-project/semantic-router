@@ -101,7 +101,10 @@ def validate_cards(providers_doc, template, bindings):
             caps = _capabilities(card)
             if caps.isdisjoint({"text", "chat"}):
                 raise ValueError(f"{name}: text generation capability is required")
-            aliases = {"tools": {"tools", "tool_use"}, "vision": {"vision", "image_input"}}
+            aliases = {
+                "tools": {"tools", "tool_use"},
+                "vision": {"vision", "image_input"},
+            }
             for need in requirement["capabilities"]:
                 if caps.isdisjoint(aliases.get(need, {need})):
                     raise ValueError(f"{name}: {group} needs {need}")
@@ -112,7 +115,10 @@ def validate_cards(providers_doc, template, bindings):
                     raise ValueError(
                         f"{name}: declare a known positive {field} on providers.models"
                     )
-            if requirement["min_context_window"] and window < requirement["min_context_window"]:
+            if (
+                requirement["min_context_window"]
+                and window < requirement["min_context_window"]
+            ):
                 raise ValueError(
                     f"{name}: {group} needs a context window of at least "
                     f"{requirement['min_context_window']} tokens, it declares {window}"
@@ -174,7 +180,16 @@ def generate(args):
         config.write_text(render(template, result), encoding="utf-8")
         _run([cli, "config", "validate", "--offline", "--config", config])
         checked = json.loads(
-            _run([router, "-validate-config", "-config", config, "-gateway", "standalone"])
+            _run(
+                [
+                    router,
+                    "-validate-config",
+                    "-config",
+                    config,
+                    "-gateway",
+                    "standalone",
+                ]
+            )
         )
         if checked.get("valid") is not True:
             raise ValueError("native Router did not report valid=true")
@@ -224,7 +239,9 @@ def generate(args):
 def main(argv=None, *, prog=None):
     p = argparse.ArgumentParser(prog=prog, description=__doc__)
     p.add_argument("--providers", type=Path, required=True)
-    p.add_argument("--recipe", required=True, help="routing recipe id, e.g. software-engineering")
+    p.add_argument(
+        "--recipe", required=True, help="routing recipe id, e.g. software-engineering"
+    )
     p.add_argument("--style", help="recommendation style (default: the recipe's)")
     p.add_argument(
         "--bind",
@@ -241,7 +258,11 @@ def main(argv=None, *, prog=None):
         help="where the decision model runs: the recipe's CPU default, or its "
         "GPU default on amd or nvidia",
     )
-    p.add_argument("--recipes-root", default=None, help="the recipes tree (default: the checkout's)")
+    p.add_argument(
+        "--recipes-root",
+        default=None,
+        help="the recipes tree (default: the checkout's)",
+    )
     p.add_argument("--vllm-sr", default="vllm-sr")
     p.add_argument(
         "--router", required=True, help="Native Router binary used by the deployment"

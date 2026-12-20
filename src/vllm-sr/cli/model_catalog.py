@@ -450,7 +450,8 @@ def _parse_assets(value: Any, version: str) -> dict[str, dict[str, str]]:
 
 def _model_assets_root():
     """Resolve the staged package data, whose latest catalog is composed from recipes/ when the CLI is installed
-    or packaged, else, in a source checkout that hasn't staged it, the released snapshots."""
+    or packaged, else, in a source checkout that hasn't staged it, the released snapshots.
+    """
 
     packaged = resources.files("cli.model_assets")
     if any(

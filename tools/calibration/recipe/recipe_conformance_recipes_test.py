@@ -162,7 +162,9 @@ class RoutingRecipeConformanceTest(unittest.TestCase):
             )
             for row in matrix:
                 root, report_dir, recipe = expected[(row["source"], row["recipes"])]
-                self.assertEqual((row["recipes_root"], row["report_dir"]), (root, report_dir))
+                self.assertEqual(
+                    (row["recipes_root"], row["report_dir"]), (root, report_dir)
+                )
                 if len(recipe.probe_shard_sizes) <= 1:
                     self.assertEqual(row["shard"], f"{row['source']}-{row['recipes']}")
                     self.assertEqual(row["variants"], recipe.variants)

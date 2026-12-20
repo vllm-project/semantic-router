@@ -75,20 +75,30 @@ def test_every_group_is_bound_to_a_model_that_can_serve_it():
     recipe_draft.validate_cards(providers(), template, bindings)
 
     missing = {k: v for k, v in bindings.items() if k != "vision"}
-    with pytest.raises(ValueError, match="bind every group of software-engineering: vision"):
+    with pytest.raises(
+        ValueError, match="bind every group of software-engineering: vision"
+    ):
         recipe_draft.validate_cards(providers(), template, missing)
     with pytest.raises(ValueError, match="has no group lanes"):
-        recipe_draft.validate_cards(providers(), template, {**bindings, "lanes": [FAST]})
+        recipe_draft.validate_cards(
+            providers(), template, {**bindings, "lanes": [FAST]}
+        )
     with pytest.raises(ValueError, match="vision needs vision"):
-        recipe_draft.validate_cards(providers(), template, {**bindings, "vision": [FAST]})
+        recipe_draft.validate_cards(
+            providers(), template, {**bindings, "vision": [FAST]}
+        )
     small = providers()
     small["providers"]["models"][1]["context_window_size"] = 32768
     with pytest.raises(ValueError, match="needs a context window of at least 131072"):
         recipe_draft.validate_cards(small, template, bindings)
-    with pytest.raises(ValueError, match="not a providers.models entry"):
-        recipe_draft.validate_cards(providers(), template, {**bindings, "max": ["absent"]})
-    with pytest.raises(ValueError, match="v0.5 provider configuration"):
-        recipe_draft.validate_cards({**providers(), "version": "v0.4"}, template, bindings)
+    with pytest.raises(ValueError, match=r"not a providers\.models entry"):
+        recipe_draft.validate_cards(
+            providers(), template, {**bindings, "max": ["absent"]}
+        )
+    with pytest.raises(ValueError, match=r"v0\.5 provider configuration"):
+        recipe_draft.validate_cards(
+            {**providers(), "version": "v0.4"}, template, bindings
+        )
 
 
 def _generate(tmp_path, monkeypatch, capsys, out):
@@ -144,7 +154,10 @@ def test_draft_writes_a_validated_package(tmp_path, monkeypatch, capsys):
     config = yaml.safe_load((out / "config.yaml").read_text(encoding="utf-8"))
     assert config["listeners"] == providers()["listeners"]
     served = {model["name"]: model for model in config["providers"]["models"]}
-    assert served[STRONG]["backend_refs"] == providers()["providers"]["models"][0]["backend_refs"]
+    assert (
+        served[STRONG]["backend_refs"]
+        == providers()["providers"]["models"][0]["backend_refs"]
+    )
     (entrypoint,) = [e for e in config["entrypoints"] if e["recipe"] == RECIPE]
     assert PUBLIC in entrypoint["model_names"]
     (recipe,) = config["recipes"]

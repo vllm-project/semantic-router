@@ -183,12 +183,17 @@ def check_wheel(wheel: Path, image_tag: str | None = None) -> None:
         bundle = root / ROUTING_RECIPE
         exported = json.loads(
             cli(
-                "recipe", "builtin", "export", ROUTING_RECIPE, "--output-dir", str(bundle)
+                "recipe",
+                "builtin",
+                "export",
+                ROUTING_RECIPE,
+                "--output-dir",
+                str(bundle),
             )
         )
-        if exported["sha256"] != engineering["sha256"] or set(
-            engineering["files"]
-        ) != {path.name for path in bundle.iterdir() if path.is_file()}:
+        if exported["sha256"] != engineering["sha256"] or set(engineering["files"]) != {
+            path.name for path in bundle.iterdir() if path.is_file()
+        }:
             raise RuntimeError(
                 "installed wheel did not export its complete verified built-in bundle"
             )

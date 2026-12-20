@@ -78,7 +78,6 @@ def test_plan_accepts_the_v3_multi_workload_contract(tmp_path, capsys):
 def test_observe_lanes_keeps_separate_configs_for_splits_and_retries(
     tmp_path, monkeypatch
 ):
-    from recipe_lab import cli
     from recipe_lab.run import observe_lanes
 
     spec_path = Path(_write_workloads_spec(tmp_path))

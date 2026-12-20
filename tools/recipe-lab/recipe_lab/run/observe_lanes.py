@@ -139,7 +139,9 @@ def observation_bindings(template: dict[str, Any]) -> tuple[dict[str, list[str]]
     so the provider config declares exactly the models the bindings name.
     """
     bindings = {
-        name: [f"{PLACEHOLDER_PREFIX}-{index}" for index in range(1, info["positions"] + 1)]
+        name: [
+            f"{PLACEHOLDER_PREFIX}-{index}" for index in range(1, info["positions"] + 1)
+        ]
         for name, info in sorted(template["groups"].items())
     }
     count = max((info["positions"] for info in template["groups"].values()), default=0)

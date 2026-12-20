@@ -86,9 +86,12 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
                 )
             )
             probes = (bundle / "probes.yaml").read_text(encoding="utf-8")
-            self.assertIn("config/recipes/built-in/v9.8/software-engineering/config.yaml", probes)
+            self.assertIn(
+                "config/recipes/built-in/v9.8/software-engineering/config.yaml", probes
+            )
             self.assertNotIn(
-                "config/recipes/built-in/latest/software-engineering/config.yaml", probes
+                "config/recipes/built-in/latest/software-engineering/config.yaml",
+                probes,
             )
             metadata_text = (bundle / "metadata.yaml").read_text(encoding="utf-8")
             metadata = yaml.safe_load(metadata_text)
@@ -145,7 +148,9 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
 
             self.assertEqual(
                 errors,
-                ["release snapshot drifted from latest: software-engineering/README.md"],
+                [
+                    "release snapshot drifted from latest: software-engineering/README.md"
+                ],
             )
 
     def test_published_tag_snapshot_is_immutable_but_new_version_is_allowed(

@@ -320,6 +320,7 @@ def mom_speed_recipe() -> dict:
     config = yaml.safe_load(MOM_V1_CONFIG.read_text(encoding="utf-8"))
     return next(recipe for recipe in config["recipes"] if recipe["name"] == "speed")
 
+
 DEPTH_STRONG = "A"
 DEPTH_FAST = "B"
 DEPTH_PUBLIC = "public"

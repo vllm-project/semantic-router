@@ -43,15 +43,11 @@ def _shown(path: Path) -> str:
 def _resource_paths(version_dir: Path) -> tuple[Path, ...]:
     catalog_path = version_dir / "catalog.yaml"
     if not catalog_path.is_file():
-        raise ValueError(
-            f"built-in catalog is missing {_shown(catalog_path)}"
-        )
+        raise ValueError(f"built-in catalog is missing {_shown(catalog_path)}")
     document = yaml.safe_load(catalog_path.read_text(encoding="utf-8"))
     assets = document.get("assets") if isinstance(document, dict) else None
     if not isinstance(assets, list) or not assets:
-        raise ValueError(
-            f"built-in catalog has no assets: {_shown(catalog_path)}"
-        )
+        raise ValueError(f"built-in catalog has no assets: {_shown(catalog_path)}")
     bundles: list[str] = []
     for asset in assets:
         bundle = asset.get("bundle") if isinstance(asset, dict) else None
@@ -87,9 +83,15 @@ def _resource_paths(version_dir: Path) -> tuple[Path, ...]:
 
 def _version_dirs(staging: Path) -> list[Path]:
     """The latest catalog, composed from recipes/ into staging, then each released snapshot."""
-    released = sorted(path for path in SOURCE.iterdir() if path.is_dir()) if SOURCE.is_dir() else []
+    released = (
+        sorted(path for path in SOURCE.iterdir() if path.is_dir())
+        if SOURCE.is_dir()
+        else []
+    )
     if any(path.name == "latest" for path in released):
-        raise ValueError("config/recipes/built-in/latest is composed from recipes/; remove it")
+        raise ValueError(
+            "config/recipes/built-in/latest is composed from recipes/; remove it"
+        )
     if str(CATALOG_TOOLS) not in sys.path:
         sys.path.insert(0, str(CATALOG_TOOLS))
     import generate_model_catalog  # noqa: PLC0415
@@ -109,7 +111,9 @@ def _expected_files(staging: Path) -> dict[Path, Path]:
         for relative in _resource_paths(version_dir):
             source = version_dir / relative
             if not source.is_file():
-                raise ValueError(f"built-in catalog is missing {version_dir.name}/{relative}")
+                raise ValueError(
+                    f"built-in catalog is missing {version_dir.name}/{relative}"
+                )
             expected[Path(version_dir.name) / relative] = source
     return expected
 
