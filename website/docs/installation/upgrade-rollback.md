@@ -205,6 +205,50 @@ docker stop vllm-sr-sim-container
 docker rm vllm-sr-sim-container
 ```
 
+
+#### The built-in recipes are the routing recipes {#built-in-recipes}
+
+Earlier releases bundled the five MoM V1 models (`vllm-sr/mom-v1-blend`,
+`-lite`, `-flash`, `-ultra` and `-vault`) and the standalone recipes under
+`config/recipes/` (accuracy, agent, amd-ai-pc, balance, feedback, knowledge,
+multi-objective, privacy, standalone-greetings and vela-amd). This release
+replaces both with the routing recipes: one agent-native recipe per scenario,
+its models as levels that a recommendation style fills.
+[recipes.vllm-sr.ai](https://recipes.vllm-sr.ai) lists them with their models,
+styles and supported harnesses.
+
+What a previous release accepted and this one refuses, each time naming the
+replacement:
+
+- a config whose model names a MoM V1 model with `catalog:`, and a request for one;
+- `vllm-sr recipe builtin export mom-v1`, and `vllm-sr serve --recipe` or
+  `vllm-sr recipe export` with a MoM V1 name;
+- `vllm-sr recipe builtin init`, which bound a bundle's decisions to your
+  models. Start a recipe with `vllm-sr serve --recipe <id>` and set up its
+  models in the Dashboard, or write its config with
+  `vllm-sr recipe export <id>` for configuration as code.
+
+Choose a routing recipe by the work it serves. The old models' goals
+(balanced, fast, cheap, accurate, private) don't map one to one onto them:
+
+| Routing recipe | Model name | For |
+| --- | --- | --- |
+| [Software Engineering](https://recipes.vllm-sr.ai/r/software-engineering) | `vllm-sr/software-engineering` | Coding agents and developer chat: strong models plan and review, a general model implements, quick questions stay cheap. |
+| [Research](https://recipes.vllm-sr.ai/r/research) | `vllm-sr/research` | Papers, experiments and ML engineering: a strong model designs experiments and judges results, a general model writes the code. |
+| [Business](https://recipes.vllm-sr.ai/r/business) | `vllm-sr/business` | Finance, legal, HR and administration, cost first: closes, contracts and policies reasoned out, letters kept cheap. |
+| [Hardware Engineering](https://recipes.vllm-sr.ai/r/hardware-engineering) | `vllm-sr/hardware-engineering` | Chip design and verification: plans and design reviews on a strong model, RTL edits and log triage kept cheap. |
+| [IT](https://recipes.vllm-sr.ai/r/information-technology) | `vllm-sr/information-technology` | Infrastructure and service desk: rollouts and root causes on a strong model, scripts and tickets kept cheap. |
+| [Operations](https://recipes.vllm-sr.ai/r/operations) | `vllm-sr/operations` | Manufacturing and supply chain: plans and spreadsheet models on a strong model, requests and reports kept cheap. |
+| [Sales & Marketing](https://recipes.vllm-sr.ai/r/sales-marketing) | `vllm-sr/sales-marketing` | Proposals, campaigns, copy and customer email, cost first: drafts stay cheap, a rejected draft moves up. |
+| [Solutions & Field](https://recipes.vllm-sr.ai/r/solutions) | `vllm-sr/solutions` | Solution architects and field engineers: reference designs on a strong model, customer answers and deployment steps kept cheap. |
+| [Hybrid AI](https://recipes.vllm-sr.ai/r/hybrid-ai) | `vllm-sr/hybrid-ai` | Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud. |
+
+The previous recipes stay readable at the
+[v0.5.0 tag](https://github.com/vllm-project/semantic-router/tree/v0.5.0/config/recipes).
+To keep serving one unchanged, pin `vllm-sr==0.5.0`. A standalone recipe's
+`config.yaml` names its own models rather than a catalog virtual model; validate
+it with `vllm-sr config validate` before serving it with this release.
+
 ---
 
 ## 3. Rollback

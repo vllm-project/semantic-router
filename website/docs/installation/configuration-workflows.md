@@ -54,8 +54,8 @@ backends. **Routing → Recipes** has three tabs:
 
 - **Public models** publishes and manages public model entrypoints;
 - **Recipes** manages the policies those entrypoints select and lists the
-  built-in Recipes installed with vLLM-SR; **Create model** on a built-in
-  Recipe assigns your Models to its decisions and publishes it;
+  routing recipes installed with vLLM-SR; a routing recipe's **Set up this
+  recipe** gives the `vllm-sr serve --recipe` command that starts its setup;
 - **Probes** inspects recipe scenarios and supports generation or routing-only
   validation.
 
