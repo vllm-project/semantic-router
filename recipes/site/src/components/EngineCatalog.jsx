@@ -4,8 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Sparkles, X } from "lucide-react";
 import { Badge, Chip, StatusDot } from "@/components/ui";
-
-const FAMILY_TITLES = { "decision-3": "Decision 3", "vela-3": "Vela 3" };
+import { familyTitle } from "@/lib/site";
 
 function readQuery() {
   const sp = new URLSearchParams(window.location.search);
@@ -49,6 +48,7 @@ export function EngineCatalog({ catalog }) {
 
   return (
     <div className="space-y-8">
+      {catalog.judgments.length > 0 && (
       <section aria-labelledby="judgment-sets" className="space-y-3">
         <div className="flex items-baseline gap-2 pb-2 border-b border-border">
           <h2 id="judgment-sets" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Start from a judgment set</h2>
@@ -78,10 +78,11 @@ export function EngineCatalog({ catalog }) {
           })}
         </ul>
       </section>
+      )}
 
       <section aria-labelledby="models" className="space-y-3">
         <div className="flex items-baseline gap-2 pb-2 border-b border-border">
-          <h2 id="models" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Or pick a model</h2>
+          <h2 id="models" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">{catalog.judgments.length > 0 ? "Or pick a model" : "Pick a model"}</h2>
           <span className="text-[11px] text-muted-foreground" aria-live="polite">{shown.length} of {catalog.models.length} decision models</span>
         </div>
         <div className="rounded-xl border border-foreground/15 divide-y divide-foreground/10 bg-card">
@@ -97,7 +98,7 @@ export function EngineCatalog({ catalog }) {
             <div id="f-family" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-28 shrink-0">Family</div>
             <div role="group" aria-labelledby="f-family" className="flex flex-wrap gap-2">
               {catalog.families.map((f) => (
-                <Chip key={f} active={state.family === f} count={count("family", f)} onClick={() => update({ family: state.family === f ? "" : f })}>{FAMILY_TITLES[f] || f}</Chip>
+                <Chip key={f} active={state.family === f} count={count("family", f)} onClick={() => update({ family: state.family === f ? "" : f })}>{familyTitle(f)}</Chip>
               ))}
               {active > 0 && (
                 <button type="button" onClick={() => update({ judgment: "", platform: "", family: "" })} className="inline-flex items-center gap-1 rounded-lg border border-foreground/20 px-2.5 py-1.5 text-[13px] text-muted-foreground hover:text-foreground hover:bg-muted/40">
@@ -113,7 +114,7 @@ export function EngineCatalog({ catalog }) {
             <Sparkles size={14} className="text-vsr-blue-strong dark:text-vsr-blue" aria-hidden />
             <span>
               For {judgmentTitle}{platformTitle ? ` on ${platformTitle}` : ""}, start with{" "}
-              <Link href={href(pick)} className="font-mono font-semibold text-vsr-blue-strong dark:text-vsr-blue hover:underline">{pick.id}</Link>
+              <Link prefetch={false} href={href(pick)} className="font-mono font-semibold text-vsr-blue-strong dark:text-vsr-blue hover:underline">{pick.id}</Link>
               : the smallest model that answers every question in the set and is verified there.
             </span>
           </p>
@@ -122,7 +123,7 @@ export function EngineCatalog({ catalog }) {
         <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {shown.map((m) => (
             <li key={m.id}>
-              <Link href={href(m)} className="group h-full rounded-xl border border-border bg-card hover:border-vsr-blue/40 hover:shadow-sm hover:-translate-y-0.5 transition-all p-3.5 flex flex-col gap-2">
+              <Link prefetch={false} href={href(m)} className="group h-full rounded-xl border border-border bg-card hover:border-vsr-blue/40 hover:shadow-sm hover:-translate-y-0.5 transition-all p-3.5 flex flex-col gap-2">
                 <div className="flex items-center gap-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src="/brand/vllm-sr-mark.svg" alt="" width={20} height={20} className="shrink-0" />
@@ -134,7 +135,7 @@ export function EngineCatalog({ catalog }) {
                   {m.parameters && <Badge className="font-mono">{m.parameters}</Badge>}
                   {m.memoryGib && <Badge className="font-mono">{m.memoryGib} GiB</Badge>}
                   {m.modalities.filter((x) => x !== "text").map((x) => <Badge key={x}>{x}</Badge>)}
-                  {m.spans && <Badge>spans</Badge>}
+                  {m.spans === true && <Badge>spans</Badge>}
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                   {catalog.platforms.map((p) => (

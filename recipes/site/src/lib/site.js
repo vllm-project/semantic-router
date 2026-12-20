@@ -9,6 +9,11 @@ export const SITE = {
   vllmRecipes: "https://recipes.vllm.ai",
 };
 
+// decision-3 -> Decision 3, vela-3 -> Vela 3.
+export function familyTitle(id) {
+  return String(id || "").split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
 export const THEME_KEY = "vsr-recipes-theme";
 // Light by default; a stored choice of dark applies before the first paint.
 export const THEME_SCRIPT = `try{if(localStorage.getItem("${THEME_KEY}")==="dark")document.documentElement.classList.add("dark")}catch(e){}`;

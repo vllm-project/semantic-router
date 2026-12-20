@@ -11,7 +11,7 @@ export function RecipeSidebar({ recipes, current }) {
           const active = r.id === current;
           return (
             <li key={r.id}>
-              <Link
+              <Link prefetch={false}
                 href={`/r/${r.id}/`}
                 aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors ${active ? "bg-vsr-blue/10 text-foreground font-medium" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"}`}

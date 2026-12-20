@@ -12,7 +12,7 @@ export function ModeSwitch({ current }) {
       {MODES.map(({ id, href, label, hint, Icon }) => {
         const active = id === current;
         return (
-          <Link
+          <Link prefetch={false}
             key={id}
             href={href}
             aria-current={active ? "page" : undefined}

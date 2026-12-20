@@ -135,7 +135,7 @@ function RecipeCard({ recipe: r, pack, harness }) {
   const Icon = recipeIcon(r.id);
   return (
     <li>
-      <Link
+      <Link prefetch={false}
         href={cardHref(r, pack, harness)}
         className="group h-full rounded-xl border border-border bg-card hover:border-vsr-blue/40 hover:shadow-sm hover:-translate-y-0.5 transition-all p-4 flex flex-col gap-3 min-h-[184px]"
       >

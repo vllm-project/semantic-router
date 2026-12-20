@@ -10,10 +10,11 @@
   --font-sans: "Inter Variable", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
-  /* The vLLM-SR mark's two colors (website/static/img/vllm-sr-mark.svg). */
+  /* The vLLM-SR mark's two colors (website/static/img/vllm-sr-mark.svg), and its blue darkened
+     for text on white (5.1:1). */
   --color-vsr-yellow: #fdb515;
   --color-vsr-blue: #30a2ff;
-  --color-vsr-blue-strong: #0b7fd6;
+  --color-vsr-blue-strong: #0a70c2;
 
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -49,7 +50,7 @@
   --border: oklch(0.929 0.013 255.508);
   --input: oklch(0.929 0.013 255.508);
   --ring: oklch(0.704 0.04 256.788);
-  --verified: oklch(0.55 0.15 150);
+  --verified: oklch(0.47 0.13 150);
 }
 
 .dark {

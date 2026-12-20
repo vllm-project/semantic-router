@@ -7,6 +7,7 @@ import {
   SITE_URL, configFile, memoryFit, platformOf, providerName, recipePath, recipeQuery, routerSteps, verification, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
+import { familyTitle } from "@/lib/site";
 
 const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
 
@@ -28,6 +29,14 @@ export function RouterBuilder({ data, initial }) {
 
   const dm = data.decisionModels[sel.dm];
   const platform = platformOf(data, sel.hw);
+  const families = useMemo(() => {
+    const groups = new Map();
+    for (const m of Object.values(data.decisionModels)) {
+      if (!groups.has(m.family)) groups.set(m.family, []);
+      groups.get(m.family).push(m);
+    }
+    return [...groups];
+  }, [data.decisionModels]);
   const brands = useMemo(() => {
     const groups = new Map();
     for (const h of Object.values(data.hardware)) {
@@ -62,20 +71,27 @@ export function RouterBuilder({ data, initial }) {
           label="Decision model"
           hint={<>{dm?.description} {fit && <span className="block mt-1">{fit.cpu ? `Needs ${fit.need} GiB of memory.` : fit.fits ? `Needs ${fit.need} GiB; fits on one GPU of the selected node.` : `Needs ${fit.need} GiB, more than one GPU of the selected node has.`}</span>}</>}
         >
-          <PillGroup
-            label="Decision model"
-            value={sel.dm}
-            onChange={(id) => choose({ dm: id })}
-            options={Object.values(data.decisionModels).map((m) => ({ id: m.id, m, title: m.description }))}
-            renderOption={(o) => (
-              <>
-                <StatusDot status={verification(o.m, platform)} className="mr-1.5" />
-                <span className="font-mono font-semibold">{o.m.title}</span>
-                {o.m.parameters && <span className="text-muted-foreground ml-1.5 font-mono">{o.m.parameters}</span>}
-                {o.id === data.recipe.defaultDecisionModel && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-vsr-blue-strong dark:text-vsr-blue">default</span>}
-              </>
-            )}
-          />
+          <div className="space-y-1.5">
+            {families.map(([family, models]) => (
+              <div key={family} className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-16 shrink-0">{familyTitle(family)}</span>
+                <PillGroup
+                  label={`${familyTitle(family)} decision models`}
+                  value={sel.dm}
+                  onChange={(id) => choose({ dm: id })}
+                  options={models.map((m) => ({ id: m.id, m, title: m.description }))}
+                  renderOption={(o) => (
+                    <>
+                      <StatusDot status={verification(o.m, platform)} className="mr-1.5" />
+                      <span className="font-mono font-semibold">{o.m.title}</span>
+                      {o.m.parameters && <span className="text-muted-foreground ml-1.5 font-mono">{o.m.parameters}</span>}
+                      {o.id === data.recipe.defaultDecisionModel && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-vsr-blue-strong dark:text-vsr-blue">default</span>}
+                    </>
+                  )}
+                />
+              </div>
+            ))}
+          </div>
         </ConfigRow>
         <ConfigRow
           id="row-hw"

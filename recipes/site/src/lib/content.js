@@ -139,7 +139,7 @@ function decisionModel(file, root) {
     memoryGib: facts.device_memory_gib || r.variants?.default?.vram_minimum_gb || null,
     questionTypes: facts.question_types || [],
     modalities: facts.modalities || [],
-    spans: !!facts.spans,
+    spans: typeof facts.spans === "boolean" ? facts.spans : null,
     revision: facts.revision || null,
     records: r.records || [],
     source: rel(root, file),

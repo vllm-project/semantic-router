@@ -66,8 +66,9 @@ export function CommandCard({ code, header, tabs, active, onTab, note, language 
         {tabs && tabs.length > 1 && <Tabs label={label || "Variant"} tabs={tabs} active={active} onChange={onTab} />}
         <CopyButton text={code} className="ml-auto" />
       </div>
-      {note && <p className="px-4 pt-2 text-[12px] text-[var(--command-fg)]/70 leading-snug">{note}</p>}
-      <pre className="px-4 py-3 text-[13px] font-mono leading-relaxed whitespace-pre overflow-x-auto">
+      {note && <p className="px-4 pt-2 text-[12px] text-[var(--command-fg)]/75 leading-snug">{note}</p>}
+      {/* Focusable, so a keyboard can scroll a long line into view. */}
+      <pre tabIndex={0} className="px-4 py-3 text-[13px] font-mono leading-relaxed whitespace-pre overflow-x-auto">
         <code>{language === "shell" ? <ShellCode>{code}</ShellCode> : code}</code>
       </pre>
     </div>

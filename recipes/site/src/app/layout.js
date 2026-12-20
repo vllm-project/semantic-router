@@ -40,7 +40,7 @@ export default function RootLayout({ children }) {
         </a>
         <header className="border-b border-border bg-background/95 backdrop-blur-sm sticky top-0 z-30">
           <div className="max-w-[1480px] mx-auto px-4 sm:px-6 h-16 flex items-center gap-3 sm:gap-4">
-            <Link href="/" className="flex items-center gap-3 hover:opacity-80 transition-opacity group shrink-0" aria-label="vLLM-SR Recipes home">
+            <Link prefetch={false} href="/" className="flex items-center gap-3 hover:opacity-80 transition-opacity group shrink-0" aria-label="vLLM-SR Recipes home">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/brand/vllm-sr-logo.light.png" alt="vLLM Semantic Router" width={98} height={32} className="h-8 w-auto dark:hidden" />
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -50,7 +50,7 @@ export default function RootLayout({ children }) {
             </Link>
             <nav aria-label="Site" className="ml-auto flex items-center gap-4 text-sm text-muted-foreground">
               {NAV.map((item) => item.internal ? (
-                <Link key={item.href} href={item.href} className={`hover:text-foreground transition-colors ${item.href === "/" ? "hidden sm:inline" : ""}`}>{item.label}</Link>
+                <Link prefetch={false} key={item.href} href={item.href} className={`hover:text-foreground transition-colors ${item.href === "/" ? "hidden sm:inline" : ""}`}>{item.label}</Link>
               ) : (
                 <a key={item.href} href={item.href} className="hover:text-foreground transition-colors hidden sm:inline">{item.label}</a>
               ))}

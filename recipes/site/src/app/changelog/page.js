@@ -32,7 +32,7 @@ export default function ChangelogPage() {
             {day.entries.map((e) => (
               <li key={`${e.recipe.id}-${e.version}`} className="py-3">
                 <div className="text-[14px]">
-                  <Link href={`/r/${e.recipe.id}/#changelog`} className="font-medium hover:text-vsr-blue-strong dark:hover:text-vsr-blue">{e.recipe.title}</Link>
+                  <Link prefetch={false} href={`/r/${e.recipe.id}/#changelog`} className="font-medium hover:text-vsr-blue-strong dark:hover:text-vsr-blue">{e.recipe.title}</Link>
                   <span className="font-mono text-[12px] text-muted-foreground ml-2">v{e.version}</span>
                 </div>
                 <Markdown className="md md-compact text-muted-foreground mt-1">{e.body}</Markdown>

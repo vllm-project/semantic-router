@@ -40,14 +40,14 @@ export default async function EngineRecipePage({ params }) {
     ["Precision", dm.precision?.toUpperCase()],
     ["Question types", dm.questionTypes.join(", ")],
     ["Reads", dm.modalities.join(", ")],
-    ["Spans", dm.spans ? "yes" : "no"],
+    ["Spans", dm.spans === null ? null : dm.spans ? "yes" : "no"],
     ["Revision", dm.revision ? <code key="rev" className="font-mono text-[12px]">{dm.revision}</code> : null],
   ].filter(([, v]) => v);
 
   return (
     <main className="max-w-[1180px] mx-auto px-4 sm:px-6 py-6">
       <nav aria-label="Breadcrumb" className="text-[12px] text-muted-foreground mb-4">
-        <Link href="/engine/" className="hover:text-foreground">Engine mode</Link> <span aria-hidden>/</span> <span>{dm.title}</span>
+        <Link prefetch={false} href="/engine/" className="hover:text-foreground">Engine mode</Link> <span aria-hidden>/</span> <span>{dm.title}</span>
       </nav>
       <header className="mb-6">
         <div className="flex items-start gap-4">
