@@ -14,6 +14,8 @@ const (
 	replaySessionActionStay              = "stay"
 	replaySessionActionSwitch            = "switch"
 	replaySessionActionHardLock          = "hard_lock"
+	replaySessionActionRestoreAnchor     = "restore_anchor"
+	replaySessionReasonAnchorCoolingDown = "anchor_cooling_down"
 )
 
 func buildReplayRouteDiagnostics(
@@ -69,6 +71,8 @@ func buildReplayRouteDiagnostics(
 		AppliedUnknownPolicies:         ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies,
 		DecisionRanking:                replayDecisionRanking(ctx.VSRDecisionDiagnostics.Ranking),
 		Retention:                      ctx.RetentionOutcome.Clone(),
+		PassedOver:                     replayPassOvers(ctx),
+		HostedToolExecutor:             replayHostedToolExecution(ctx),
 	}
 	if ctx.preparedDispatchReceipt != nil {
 		receipt := *ctx.preparedDispatchReceipt
@@ -99,10 +103,24 @@ func buildReplayRouteDiagnostics(
 			diagnostics.DecisionReason = "observe_only"
 		}
 		diagnostics.SessionReason = replaySessionReason(diagnostics, policy)
+		applyReplayFailoverAnchor(ctx, diagnostics)
 		return diagnostics
 	}
 
 	return diagnostics
+}
+
+// applyReplayFailoverAnchor names a failover's anchor in the session action:
+// a new instruction given its anchor back and routed there is restore_anchor,
+// and one kept off its anchor while the anchor's vendor cools down stays
+// where the fallback served it, for anchor_cooling_down.
+func applyReplayFailoverAnchor(ctx *RequestContext, diagnostics *routerreplay.RouteDiagnostics) {
+	switch {
+	case ctx.anchorRestored != nil && diagnostics.SelectedModel == ctx.anchorRestored.model:
+		diagnostics.SessionAction, diagnostics.SessionReason = replaySessionActionRestoreAnchor, ctx.anchorRestored.reason
+	case ctx.anchorCoolingDown != nil && diagnostics.SessionAction == replaySessionActionStay:
+		diagnostics.SessionReason = replaySessionReasonAnchorCoolingDown
+	}
 }
 
 func buildReplayLearningDiagnostics(ctx *RequestContext) *routerreplay.LearningDiagnostics {

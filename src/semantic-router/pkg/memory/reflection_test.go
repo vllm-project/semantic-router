@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -74,6 +75,31 @@ func TestReflectionGate_RecencyDecay(t *testing.T) {
 	// After decay, the recent memory should be ranked higher despite lower initial score
 	assert.Equal(t, "new", result[0].Memory.ID, "recent memory should rank first after decay")
 	assert.Equal(t, "old", result[1].Memory.ID)
+}
+
+func TestReflectionGate_RepeatedFilterPreservesSimilarity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewReflectionGate(config.MemoryReflectionConfig{RecencyDecayDays: 30}, nil)
+		require.NotNil(t, g)
+
+		now := time.Now()
+		old := &RetrieveResult{Memory: &Memory{ID: "old", Content: "prefers tea", CreatedAt: now.Add(-30 * 24 * time.Hour)}, Score: 0.9}
+		recent := &RetrieveResult{Memory: &Memory{ID: "recent", Content: "uses Go", CreatedAt: now}, Score: 0.3}
+		input := []*RetrieveResult{recent, old}
+
+		// One half-life puts old above recent. A second decay would reverse the ranking.
+		for range 2 {
+			got := g.Filter(input)
+			require.Len(t, got, 2)
+			assert.Equal(t, "old", got[0].Memory.ID)
+			assert.InDelta(t, 0.45, got[0].Score, 1e-6)
+			assert.Equal(t, "recent", got[1].Memory.ID)
+			assert.Equal(t, float32(0.3), got[1].Score)
+			assert.Equal(t, float32(0.9), old.Score)
+			assert.Same(t, recent, input[0])
+			assert.Same(t, old, input[1])
+		}
+	})
 }
 
 func TestReflectionGate_DedupNearIdentical(t *testing.T) {

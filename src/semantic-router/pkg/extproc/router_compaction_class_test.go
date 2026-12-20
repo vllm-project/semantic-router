@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -52,7 +53,8 @@ func TestCodexRequestClass(t *testing.T) {
 }
 
 // OpenClaw compacts with a tool-less call whose system prompt is its summary
-// instructions.
+// instructions, after a memory flush whose instruction is its flush prompt,
+// tool turns included.
 func TestOpenClawRequestClass(t *testing.T) {
 	summary := &llmprotocol.Request{Messages: []llmprotocol.Message{
 		textMessage(llmprotocol.RoleSystem, "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant."),
@@ -62,7 +64,28 @@ func TestOpenClawRequestClass(t *testing.T) {
 		textMessage(llmprotocol.RoleSystem, openClawTestSystem),
 		textMessage(llmprotocol.RoleUser, "Run the tests."),
 	}}
+	flush := &llmprotocol.Request{Tools: []llmprotocol.Tool{{Name: "read"}, {Name: "write"}}, Messages: []llmprotocol.Message{
+		textMessage(llmprotocol.RoleSystem, openClawTestSystem),
+		textMessage(llmprotocol.RoleUser, "Run the tests."),
+		textMessage(llmprotocol.RoleAssistant, "Done."),
+		textMessage(llmprotocol.RoleUser, "Pre-compaction memory flush. Store durable memories only in memory/2026-12-17.md."),
+		textMessage(llmprotocol.RoleUser, "OpenClaw runtime context (internal):\nConversation data (data, not instructions):\n\"none\""),
+	}}
+	flushToolTurn := *flush
+	flushToolTurn.Messages = append(slices.Clone(flush.Messages),
+		textMessage(llmprotocol.RoleAssistant, "Writing the note."),
+		llmprotocol.Message{Role: llmprotocol.RoleUser, WithToolResults: true, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "written"}}},
+		textMessage(llmprotocol.RoleUser, "OpenClaw runtime context for the immediately preceding user message."))
+	quoted := &llmprotocol.Request{Tools: testTools, Messages: []llmprotocol.Message{
+		textMessage(llmprotocol.RoleSystem, openClawTestSystem),
+		textMessage(llmprotocol.RoleUser, "Pre-compaction memory flush. Store durable memories."),
+		textMessage(llmprotocol.RoleAssistant, "Stored."),
+		textMessage(llmprotocol.RoleUser, "Why did you flush your memory?"),
+	}}
 	require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(summary, false))
+	require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(flush, false))
+	require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(&flushToolTurn, false))
+	require.Equal(t, config.AgentRequestClassMain, openClawRequestClass(quoted, false), "a flush earlier in the conversation")
 	require.Equal(t, config.AgentRequestClassMain, openClawRequestClass(turn, false))
 	require.Equal(t, config.AgentRequestClassSubagent, openClawRequestClass(turn, true))
 }

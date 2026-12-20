@@ -472,14 +472,14 @@ func assertAnthropicToolBlock(t *testing.T, content anthropicContentWire, body [
 }
 
 func TestOfficialUnsupportedResponsesItemDiscriminatorsAreTyped(t *testing.T) {
-	supported := fields("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "image_generation_call", "item_reference", "message", "reasoning")
+	supported := fields("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "image_generation_call", "item_reference", "message", "reasoning", "web_search_call")
 	unsupported := fields(
 		"additional_tools", "apply_patch_call", "apply_patch_call_output", "code_interpreter_call",
 		"compaction", "compaction_trigger", "computer_call", "computer_call_output",
 		"file_search_call", "function_shell_call",
 		"function_shell_call_output", "local_shell_call", "local_shell_call_output",
 		"mcp_approval_request", "mcp_approval_response", "mcp_call", "mcp_list_tools", "program",
-		"program_output", "tool_search_call", "tool_search_output", "web_search_call",
+		"program_output", "tool_search_call", "tool_search_output",
 	)
 	assertClosedDiscriminatorInventory(t, "OpenAI Responses input item", 30, supported, unsupported)
 	engine := NewBuiltinEngine()
@@ -510,13 +510,13 @@ func TestOfficialUnsupportedResponsesOutputItemDiscriminatorsAreTyped(t *testing
 		"file_search_call", "function_call_output", "function_shell_call",
 		"function_shell_call_output", "local_shell_call", "local_shell_call_output",
 		"mcp_approval_request", "mcp_approval_response", "mcp_call", "mcp_list_tools", "program",
-		"program_output", "tool_search_call", "tool_search_output", "web_search_call",
+		"program_output", "tool_search_call", "tool_search_output",
 	)
 	assertClosedDiscriminatorInventory(
 		t,
 		"OpenAI Responses output item",
 		28,
-		fields("function_call", "custom_tool_call", "image_generation_call", "message", "reasoning"),
+		fields("function_call", "custom_tool_call", "image_generation_call", "message", "reasoning", "web_search_call"),
 		unsupported,
 	)
 	engine := NewBuiltinEngine()
@@ -568,9 +568,10 @@ func TestOfficialUnsupportedResponsesToolDiscriminatorsAreTyped(t *testing.T) {
 	unsupported := fields(
 		"apply_patch", "code_interpreter", "computer", "computer_use_preview",
 		"file_search", "local_shell", "mcp",
-		"programmatic_tool_calling", "shell", "tool_search", "web_search", "web_search_preview",
+		"programmatic_tool_calling", "shell", "tool_search",
 	)
-	assertClosedDiscriminatorInventory(t, "OpenAI Responses tool", 16, fields("function", "custom", "image_generation", "namespace"), unsupported)
+	assertClosedDiscriminatorInventory(t, "OpenAI Responses tool", 16,
+		fields("function", "custom", "image_generation", "namespace", "web_search", "web_search_preview"), unsupported)
 	engine := NewBuiltinEngine()
 	for _, toolType := range unsupported {
 		t.Run(toolType, func(t *testing.T) {

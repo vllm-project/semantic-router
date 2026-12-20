@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -64,6 +65,41 @@ func TestResponseCacheStatsAreRedacted(t *testing.T) {
 		if strings.Contains(recorder.Body.String(), forbidden) {
 			t.Fatalf("stats response exposed %q: %s", forbidden, recorder.Body.String())
 		}
+	}
+}
+
+func TestResponseCacheStatsTotalsCountExactHits(t *testing.T) {
+	server := newResponseCacheAPITestServer()
+	ctx := context.Background()
+	identity := cache.CacheIdentity{ExactFingerprint: "example"}
+	if first, err := server.responseCache.LookupExact(ctx, cache.ExactLookup{Identity: identity}); err != nil || first.Found {
+		t.Fatalf("lookup before the store: found=%t err=%v", first.Found, err)
+	}
+	write := cache.CacheWrite{Identity: identity, ResponseBody: []byte("answer"), TTL: cache.TTL(time.Minute)}
+	if err := server.responseCache.StoreExact(ctx, write); err != nil {
+		t.Fatal(err)
+	}
+	if hit, err := server.responseCache.LookupExact(ctx, cache.ExactLookup{Identity: identity}); err != nil || !hit.Found {
+		t.Fatalf("lookup after the store: found=%t err=%v", hit.Found, err)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/storage/response-cache/stats", nil)
+	recorder := httptest.NewRecorder()
+	server.handleResponseCacheStats(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var stats struct {
+		HitCount      int64   `json:"hit_count"`
+		MissCount     int64   `json:"miss_count"`
+		HitRatio      float64 `json:"hit_ratio"`
+		ExactHitCount int64   `json:"exact_hit_count"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &stats); err != nil {
+		t.Fatalf("decode stats: %v: %s", err, recorder.Body.String())
+	}
+	if stats.HitCount != 1 || stats.MissCount != 1 || stats.HitRatio != 0.5 || stats.ExactHitCount != 1 {
+		t.Fatalf("stats = %+v, want 1 hit, 1 miss, ratio 0.5, 1 exact hit: %s", stats, recorder.Body.String())
 	}
 }
 

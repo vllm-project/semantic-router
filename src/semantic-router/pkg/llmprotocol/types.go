@@ -29,6 +29,10 @@ const (
 	// to /v1/images/generations, and the generated image is decoded back into
 	// the protocol-neutral GeneratedImage output item.
 	OpenAIImagesV1 WireFormat = "openai.images.v1"
+	// OpenAIImageEditsV1 is the OpenAI image-edit multipart dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as
+	// vLLM-Omni Qwen-Image-Edit.
+	OpenAIImageEditsV1 WireFormat = "openai.image_edits.v1"
 	// OpenAISpeechV1 is the OpenAI Speech API dialect (POST /v1/audio/speech)
 	// served by TTS backends such as vLLM-Omni. It is a sink dialect: the
 	// router reads the input text and forwards the other request fields, and
@@ -48,6 +52,8 @@ func (format WireFormat) APIName() string {
 		return "Anthropic Messages"
 	case OpenAIImagesV1:
 		return "Images"
+	case OpenAIImageEditsV1:
+		return "Image Edits"
 	default:
 		return string(format)
 	}
@@ -126,6 +132,9 @@ type Content struct {
 	// citations a server tool attached to it, as a JSON array. Neither has a
 	// neutral form, so only the wire format they came from carries them.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format a ContentServerTool block is written in.
+	// Empty is Anthropic Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
 }
 
 // CacheDirective marks a request block or tool definition as an explicit
@@ -222,7 +231,8 @@ type ToolKind string
 const ToolKindCustom ToolKind = "custom"
 
 // ToolKindServer is a tool its provider defines, such as Anthropic's
-// web_search_20250305. Raw holds the definition as the client sent it.
+// web_search_20250305 or OpenAI's hosted web_search. Raw holds the definition
+// as the client sent it, in RawFormat.
 const ToolKindServer ToolKind = "server"
 
 type Tool struct {
@@ -243,6 +253,9 @@ type Tool struct {
 	NamespaceDescription string
 	// Raw is a ToolKindServer definition as sent, in the source wire format.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format Raw is written in. Empty is Anthropic
+	// Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -359,6 +372,9 @@ type Request struct {
 	ReasoningSummary string
 	// IncludeEncryptedReasoning requests Responses encrypted continuation state.
 	IncludeEncryptedReasoning bool
+	// IncludeWebSearchSources asks a Responses provider for the sources each
+	// hosted web search consulted.
+	IncludeWebSearchSources bool
 	// ReasoningDisplay controls whether a provider returns summarized reasoning
 	// content or only its signed continuation token. It is distinct from whether
 	// reasoning itself is enabled.
@@ -490,6 +506,9 @@ type Response struct {
 	// AlternativeStopReasons follows Alternatives in order. Chat encoding uses
 	// StopReason for any missing or empty entry.
 	AlternativeStopReasons []StopReason
+	// AlternativeSourceStopReasons follows Alternatives in order, preserving
+	// each alternative choice's validated provider finish_reason when present.
+	AlternativeSourceStopReasons []string
 
 	StopReason          StopReason
 	SourceStopReason    string

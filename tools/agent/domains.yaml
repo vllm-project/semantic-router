@@ -802,6 +802,14 @@ domains:
     checks: [make test-agent-kv-tier-bench]
     verifications: [bench-tools]
 
+  coding-agent-live-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/coding_agent_live/**
+      - tools/make/tooling.mk
+    checks: [make test-coding-agent-live]
+    verifications: [bench-tools]
+
   paper:
     owner: paper
     paths: [paper/**]
@@ -1013,6 +1021,14 @@ profiles:
       - src/semantic-router/cmd/native_gateway*.go
       - src/semantic-router/pkg/upstream/**
       - src/semantic-router/pkg/fallback/**
+  standalone-model-pvc-rollback:
+    display_name: Standalone Helm Model PVC Rollback
+    owner: e2e
+    coverage_role: helm-rollback-after-model-cache-enospc
+    selection: manual
+    paths:
+      - e2e/profiles/standalone/model-pvc-rollback-values.yaml
+      - e2e/testcases/standalone_helm_model_pvc*.go
   envoy-ai-gateway:
     display_name: Envoy AI Gateway
     owner: e2e
@@ -1113,12 +1129,16 @@ profiles:
       - e2e/testcases/testdata/fact_check_routing_cases.json
       - e2e/testcases/safety_routing.go
       - e2e/testcases/testdata/safety_routing_cases.json
+      - e2e/testcases/agent_routing.go
+      - e2e/testcases/testdata/agent_routing_cases.json
       - src/semantic-router/pkg/classification/keyword_classifier*.go
       - src/semantic-router/pkg/classification/keyword_text.go
       - src/semantic-router/pkg/classification/classifier_signal_conversation.go
       - src/semantic-router/pkg/classification/context_classifier.go
       - src/semantic-router/pkg/classification/calibrated_token_counter.go
       - src/semantic-router/pkg/classification/request_context_estimate.go
+      - src/semantic-router/pkg/classification/classifier_signal_agent.go
+      - src/semantic-router/pkg/extproc/router_agent_facts.go
   external-gateway-responses:
     display_name: External Gateway Responses
     owner: e2e
