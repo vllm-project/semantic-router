@@ -2003,6 +2003,80 @@ func TestParseNestedObjects(t *testing.T) {
 	}
 }
 
+func TestParseMapLiteralQuotedKeys(t *testing.T) {
+	t.Run("duplicate bare and quoted keys", func(t *testing.T) {
+		for _, tc := range []struct{ name, entries string }{
+			{"quoted last", `method: "first", "method": "last"`},
+			{"bare last", `"method": "first", method: "last"`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				prog, errs := Parse(`MODEL m { nested: { ` + tc.entries + ` } }`)
+				if len(errs) > 0 {
+					t.Fatalf("parse errors: %v", errs)
+				}
+				nested, ok := prog.Models[0].Fields["nested"].(ObjectValue)
+				if !ok {
+					t.Fatalf("expected nested ObjectValue, got %T", prog.Models[0].Fields["nested"])
+				}
+				if len(nested.Fields) != 1 || nested.Fields["method"] != (StringValue{V: "last"}) {
+					t.Errorf("expected one method entry with the last value, got %#v", nested.Fields)
+				}
+			})
+		}
+	})
+
+	t.Run("special and escaped map keys", func(t *testing.T) {
+		input := `MODEL m {
+  nested: {
+    "qwen3:32b": "tagged"
+    "01-ai/yi-34b": "digit-leading"
+    "model\"one": "quote"
+    "model\\two": "backslash"
+    "": "empty"
+  }
+}`
+		prog, errs := Parse(input)
+		if len(errs) > 0 {
+			t.Fatalf("parse errors: %v", errs)
+		}
+		nested, ok := prog.Models[0].Fields["nested"].(ObjectValue)
+		if !ok {
+			t.Fatalf("expected nested ObjectValue, got %T", prog.Models[0].Fields["nested"])
+		}
+		want := map[string]string{
+			"qwen3:32b":    "tagged",
+			"01-ai/yi-34b": "digit-leading",
+			`model"one`:    "quote",
+			`model\two`:    "backslash",
+			"":             "empty",
+		}
+		if len(nested.Fields) != len(want) {
+			t.Fatalf("got %d entries (%#v), want %d", len(nested.Fields), nested.Fields, len(want))
+		}
+		for k, v := range want {
+			if got := nested.Fields[k]; got != (StringValue{V: v}) {
+				t.Errorf("nested[%q] = %#v, want %q", k, got, v)
+			}
+		}
+	})
+
+	t.Run("block fields still reject quoted keys", func(t *testing.T) {
+		for _, tc := range []struct{ name, src string }{
+			{"signal block", `SIGNAL keyword test { "method": "regex" }`},
+			{"routing block", `ROUTING { "strategy": "priority" }`},
+			{"model block", `MODEL m { "param_size": "7b" }`},
+			{"output block", "ROUTE r {\n  PRIORITY 1\n  MODEL \"m\"\n  OUTPUT { \"kind\": \"image\" }\n}"},
+			{"retention block", "ROUTE r {\n  PRIORITY 1\n  MODEL \"m\"\n  RETENTION { \"drop\": true }\n}"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, errs := Parse(tc.src); len(errs) == 0 {
+					t.Errorf("expected parse error for quoted block field in %s", tc.src)
+				}
+			})
+		}
+	})
+}
+
 func TestParseBareIdentAsValue(t *testing.T) {
 	// Bare identifiers should be accepted as string values
 	input := `SIGNAL keyword test { method: regex }`
