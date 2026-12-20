@@ -95,6 +95,15 @@ test("the request examples carry the same body", () => {
   assert.match(ex.typescript, /JSON\.stringify\(\{/);
 });
 
+test("parameters print as the docs' model pages print them", async () => {
+  const { formatParameters } = await import("../../src/lib/content.js");
+  assert.equal(formatParameters(26086635760), "26.1B");
+  assert.equal(formatParameters(8390000000), "8.39B");
+  assert.equal(formatParameters(595000000), "0.595B");
+  assert.equal(formatParameters(153000000), "0.153B");
+  assert.equal(formatParameters("8.39B"), "8.39B");
+});
+
 test("the changelog and the model card summary come out of the Markdown", () => {
   const md = "# Changelog\n\n## 1.1.0 - 2026-12-21\n\n- B\n\n## [1.0.0] - 2026-12-20\n\n- A\n";
   assert.deepEqual(parseChangelog(md), [

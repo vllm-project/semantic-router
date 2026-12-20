@@ -10,6 +10,13 @@ export function recipesRoot() {
   return path.resolve(process.env.RECIPES_ROOT || path.join(process.cwd(), ".."));
 }
 
+// The decision models' runtime facts by slug, written by scripts/prepare.mjs.
+export const FACTS_FILE = path.resolve(process.env.RECIPES_FACTS || path.join(process.cwd(), "src/generated/facts.json"));
+
+function generatedFacts() {
+  return fs.existsSync(FACTS_FILE) ? JSON.parse(fs.readFileSync(FACTS_FILE, "utf8")) : {};
+}
+
 function readYaml(file) {
   return yaml.load(fs.readFileSync(file, "utf8")) ?? {};
 }
@@ -36,6 +43,13 @@ function subdirs(dir, file) {
 }
 
 const rel = (root, p) => path.relative(root, p).split(path.sep).join("/");
+
+// 26086635760 -> 26.1B, 8390000000 -> 8.39B, 595000000 -> 0.595B, as the docs' model pages print them.
+export function formatParameters(n) {
+  if (typeof n !== "number") return n || null;
+  const b = n / 1e9;
+  return `${b >= 10 ? b.toFixed(1) : b >= 1 ? b.toFixed(2) : b.toPrecision(3)}B`;
+}
 
 function taxonomyOf(t) {
   const platforms = (t.platforms || []).map((p) => ({
@@ -114,11 +128,11 @@ function pack(file, root) {
   };
 }
 
-function decisionModel(file, root) {
+function decisionModel(file, root, generated) {
   const r = readYaml(file);
   const meta = r.meta || {};
   const model = r.model || {};
-  const facts = r.facts || {};
+  const facts = generated[meta.slug] || r.facts || {};
   return {
     id: model.model_id || `vllm-sr/${meta.slug}`,
     slug: meta.slug || path.basename(file).replace(/\.ya?ml$/, ""),
@@ -135,12 +149,12 @@ function decisionModel(file, root) {
       replicasFlag: s.replicas ? s.replicas.flag || "-dp" : null,
     }])),
     precision: r.variants?.default?.precision || null,
-    parameters: facts.parameters || null,
+    parameters: formatParameters(facts.parameters),
     memoryGib: facts.device_memory_gib || r.variants?.default?.vram_minimum_gb || null,
     questionTypes: facts.question_types || [],
     modalities: facts.modalities || [],
-    spans: typeof facts.spans === "boolean" ? facts.spans : null,
-    revision: facts.revision || null,
+    spans: Array.isArray(facts.spans) ? facts.spans.length > 0 : typeof facts.spans === "boolean" ? facts.spans : null,
+    revision: facts.revision ? String(facts.revision).slice(0, 12) : null,
     records: r.records || [],
     source: rel(root, file),
   };
@@ -184,12 +198,13 @@ let cached = null;
 
 export function loadContent(root = recipesRoot()) {
   if (cached && cached.root === root) return cached;
+  const facts = generatedFacts();
   cached = {
     root,
     taxonomy: taxonomyOf(readYaml(path.join(root, "taxonomy.yaml"))),
     recipes: subdirs(path.join(root, "routing"), "recipe.yaml").map((d) => routingRecipe(d, root)),
     packs: yamlFiles(path.join(root, "packs")).map((f) => pack(f, root)),
-    decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root)),
+    decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, facts)),
     judgments: subdirs(path.join(root, "judgments"), "judgment.yaml").map((d) => judgment(d, root)),
     harnesses: yamlFiles(path.join(root, "harnesses")).map(harness),
   };
