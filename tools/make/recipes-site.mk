@@ -13,7 +13,7 @@ recipes-site-build: harness-node-bootstrap ## Build recipes.vllm-sr.ai into reci
 	cd $(RECIPES_SITE_DIR) && \
 		PATH="$$NODE_PATH" npm ci --no-audit --no-fund --loglevel=error && \
 		PATH="$$NODE_PATH" npm test && \
-		NEXT_TELEMETRY_DISABLED=1 PATH="$$NODE_PATH" npm run build
+		NEXT_TELEMETRY_DISABLED=1 PYTHON="$(AGENT_PYTHON)" PATH="$$NODE_PATH" npm run build
 
 recipes-site-test: recipes-site-build build-router ## Build the site, then validate every config its links compose with vllm-sr config validate and the Router binary
 	@$(LOG_TARGET)
