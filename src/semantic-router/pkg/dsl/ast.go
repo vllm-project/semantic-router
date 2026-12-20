@@ -369,6 +369,7 @@ type EntrypointDecl struct {
 	ModelNames  []string
 	Recipe      string
 	Default     bool
+	ClientAuth  *config.EntrypointClientAuth
 	ReviewModel string
 	MemoryModel string
 	Pos         Position
