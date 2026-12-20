@@ -113,7 +113,8 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 
 // get returns the entry for key and keeps it for another ttl: a session that
 // keeps using an entry keeps it. An entry another Router remembered comes from
-// the shared state store and is kept here too.
+// the shared state store and is kept here too. This Router's own entry, when
+// it has one, comes first.
 func (memo *sessionMemo) get(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
 	if entry, ok := memo.getLocal(key, ttl, now); ok {
 		return entry, true
@@ -124,6 +125,29 @@ func (memo *sessionMemo) get(key sessionMemoKey, ttl time.Duration, now time.Tim
 	}
 	var shared sharedSessionMemo
 	if json.Unmarshal(encoded, &shared) != nil {
+		return sessionMemoEntry{}, false
+	}
+	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
+	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+}
+
+// getLatest returns the later of this Router's entry for key and the shared
+// state store's, for a memo whose value changes as its session goes on:
+// another Router may have stored a later value since this one kept its copy.
+// later reports whether a value is later than another, and the shared entry
+// wins a tie. Only the entry returned is kept for another ttl: a later shared
+// entry replaces this Router's copy, so reads never keep a stale copy alive.
+func (memo *sessionMemo) getLatest(key sessionMemoKey, ttl time.Duration, now time.Time, later func(value, than string) bool) (sessionMemoEntry, bool) {
+	local, hasLocal := memo.peekLocal(key, now)
+	encoded, found := sessiontelemetry.GetSessionMemo(memo.name, key.shared(), ttl)
+	var shared sharedSessionMemo
+	found = found && json.Unmarshal(encoded, &shared) == nil
+	if hasLocal && (!found || later(local.value, shared.Value)) {
+		if entry, ok := memo.getLocal(key, ttl, now); ok {
+			return entry, true
+		}
+	}
+	if !found {
 		return sessionMemoEntry{}, false
 	}
 	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
@@ -144,6 +168,23 @@ func (memo *sessionMemo) getLocal(key sessionMemoKey, ttl time.Duration, now tim
 	}
 	entry.expires = now.Add(ttl)
 	memo.order.MoveToFront(element)
+	return *entry, true
+}
+
+// peekLocal returns this Router's entry for key as it is, without keeping it
+// any longer.
+func (memo *sessionMemo) peekLocal(key sessionMemoKey, now time.Time) (sessionMemoEntry, bool) {
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	element, ok := memo.entries[key]
+	if !ok {
+		return sessionMemoEntry{}, false
+	}
+	entry := element.Value.(*sessionMemoEntry)
+	if entry.expires.Before(now) {
+		memo.remove(element)
+		return sessionMemoEntry{}, false
+	}
 	return *entry, true
 }
 

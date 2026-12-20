@@ -128,8 +128,16 @@ See
 A harness such as Claude Code sends one session ID for a run and its subagents.
 Protection reads the agent each request is for and holds each agent on its own
 model, so a subagent keeps the model chosen for its first request, under the
-same rules as a session, while its parent keeps its own. Claude Code, Codex
-CLI and OpenCode need no identity headers configured for this:
+same rules as a session, while its parent keeps its own. Each subagent also
+routes in a routing session of its own, the session and its agent: it starts
+from none of its parent's models, its answers never become its parent's last
+model, and its parent's routing is unaffected. In a subagent's conversation
+the main agent plays the user's part: the task prompt that opens it and every
+later message the main agent sends it are the subagent's instructions, decided
+as a person's are (see
+[A turn the agent's harness wrote is held too](#hold-the-decision-on-tool-turns)),
+while its tool turns hold its own decision. Claude Code, Codex CLI and
+OpenCode need no identity headers configured for this:
 
 ```yaml
 protection:
@@ -354,7 +362,12 @@ the last user message item.
   model a failover handed the instruction to keeps answering. The user's own
   words anywhere in the turn, such as after an interrupt marker or in a
   message the user sent while the agent worked, or a picture, make it the
-  user's instruction, decided as usual. Replay and `x-vsr-trace` record
+  user's instruction, decided as usual. In a subagent's conversation the
+  main agent's messages are its instructions: Claude Code delivers one as
+  `The coordinator sent a message`, or to a teammate in a
+  `<teammate-message>` from `team-lead`, and Codex and OpenCode send the
+  parent's words as plain user messages. A nested subagent's report and a
+  peer's message stay the harness's. Replay and `x-vsr-trace` record
   `action=hold_decision` with the reason `harness_turn_continuation`, and the
   ladder move is `hold`.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the

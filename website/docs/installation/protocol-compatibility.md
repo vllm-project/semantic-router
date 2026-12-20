@@ -1311,9 +1311,14 @@ tools or error translation.
   error in its own protocol, without the gateway's own fields. A provider
   error body that is not a readable error, such as an empty one, reaches the
   client with the provider's HTTP status and a message that names the status
-  and what came back; the body's text is not repeated, since a provider may
-  echo the prompt there, and Router Replay keeps it when response capture is
-  on.
+  and what came back: its size and media type, and the error `type`, `code`
+  and `param` it names, else its top-level JSON keys, as in `the model service
+  answered HTTP 400 with a reply that is not a readable error (220 bytes of
+  application/json with keys message, statusCode)`. The body's text is not
+  repeated, since a provider may echo the prompt there, and Router Replay
+  keeps it when response capture is on. Every upstream error reply, readable
+  or not, is also recorded without its text in the record's
+  `route_diagnostics.upstream_error`.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
   interpreted as null with a bounded compatibility diagnostic. This applies to
   buffered Messages, `message_start.message`, and `message_delta.delta`.

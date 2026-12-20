@@ -49,6 +49,7 @@ boundaries without moving another domain's tools.
 | Does a model benefit from its reasoning mode, and what does that cost? | `reasoning-mode-eval` |
 | Does session routing preserve continuity and tool-loop invariants? | `agentic_routing_experiment.py` and `agentic_routing_live_benchmark.py` |
 | How does routing handle a recorded coding-agent session with a tool catalog? | `agent_session_replay.py` |
+| Does a real Claude Code session finish its task through the router, and which models did its main agent and subagents get? | [`coding_agent_live/`](coding_agent_live/README.md) |
 | What does the Router hold, switch and learn over many recorded agent runs, in text and tool-call form? | [`agent_run_replay/`](agent_run_replay/README.md) |
 | Does production protection obey maintained per-turn contracts? | [`make bench-agent-routing-protection`](../website/docs/benchmarking/agent-routing-protection.md) |
 | Does a routed model complete maintained multi-turn agent tasks? | `agent_task_live_benchmark.py` |
@@ -229,6 +230,7 @@ The related tools are intentionally separate:
 | --- | --- |
 | `agent_task_live_benchmark.py` | Score maintained smoke or long-horizon tasks and their tool transitions |
 | `agent_session_replay.py` | Replay the coding-agent session in `data/coding_agent_session.v1.json`, with its tool catalog and tool result, and record the model chosen for each turn |
+| `coding_agent_live/` | Run Claude Code on Harbor tasks through the router and report each trial's reward, API errors, subagents and the router's replay records |
 | `agent_run_replay/` | Replay recorded leaderboard agent runs step by step in text or tool-call form, report holds, switches and ladder moves per run, and post run outcomes to Router Learning |
 | `cache_token_probe.py` | Repeat a session prefix and classify cached-token reporting as missing, zero, or positive |
 | `agent_kv_tier/` | Replay production agent sessions against a GPU prefix cache, an LMCache CPU tier, and two replicas under different placement policies |

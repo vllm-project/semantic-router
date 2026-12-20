@@ -23,12 +23,14 @@ const heldFailoverID = "held_failover"
 
 // heldFailover is the note of one instruction's failover: the user and the
 // decision that own it, the model the instruction was held on, and the model
-// the fallback handed the session to.
+// the fallback handed the session to. Refusal marks a handover after the
+// provider refused the instruction's answer (handOverAfterRefusal).
 type heldFailover struct {
 	User         string          `json:"user"`
 	DecisionTurn int             `json:"decision_turn"`
 	Held         config.ModelRef `json:"held"`
 	Served       string          `json:"served"`
+	Refusal      bool            `json:"refusal,omitempty"`
 }
 
 func resetHeldFailoversForTesting() {
@@ -59,6 +61,12 @@ func readHeldFailover(key sessionMemoKey, ttl time.Duration, now time.Time) (hel
 // and returns the model it noted. A later failover of the same instruction
 // keeps the first held model and notes the model it handed the session to.
 func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecisionParams, held config.ModelRef, served string) *config.ModelRef {
+	return r.noteHeldFailover(owner, held, served, false)
+}
+
+// noteHeldFailover notes a handover as rememberHeldFailover does, marked as
+// one after a provider's refusal when refusal is set.
+func (r *OpenAIRouter) noteHeldFailover(owner *sessiontelemetry.SessionDecisionParams, held config.ModelRef, served string, refusal bool) *config.ModelRef {
 	if owner.SessionID == "" {
 		return nil
 	}
@@ -67,7 +75,7 @@ func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecis
 	if noted, ok := readHeldFailover(key, ttl, now); ok && noted.User == owner.UserID && noted.DecisionTurn == owner.DecisionTurn {
 		held = noted.Held
 	}
-	value, err := json.Marshal(heldFailover{User: owner.UserID, DecisionTurn: owner.DecisionTurn, Held: held, Served: served})
+	value, err := json.Marshal(heldFailover{User: owner.UserID, DecisionTurn: owner.DecisionTurn, Held: held, Served: served, Refusal: refusal})
 	if err != nil {
 		return nil
 	}
