@@ -49,7 +49,7 @@ func (s *RecipeSetupService) Preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request RecipeSetupPreviewRequest
-	if err := decodeRecipeSetupRequest(w, r, &request); err != nil {
+	if err = decodeRecipeSetupRequest(w, r, &request); err != nil {
 		writeRecipeSetupError(w, err)
 		return
 	}

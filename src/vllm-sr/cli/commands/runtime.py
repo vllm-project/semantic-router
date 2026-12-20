@@ -21,16 +21,16 @@ from cli.commands.runtime_config_mutation import (
     inject_algorithm_into_config as _inject_algorithm_into_config,
 )
 from cli.commands.runtime_help import SERVE_HELP
+from cli.commands.runtime_mode_config import (
+    MODE_HELP,
+    removed_runtime_profile,
+    validate_model_options,
+)
 from cli.commands.runtime_recipe import (
     KUBERNETES_MESSAGE,
     finish_recipe_serve,
     prepare_recipe,
     recipe_marker_hook,
-)
-from cli.commands.runtime_mode_config import (
-    MODE_HELP,
-    removed_runtime_profile,
-    validate_model_options,
 )
 from cli.commands.runtime_serve_config import (
     _prepare_effective_serve_config,
@@ -60,6 +60,7 @@ from cli.consts import (
     SUPPORTED_CONTAINER_RUNTIMES,
     VLLM_SR_CONTAINER_IMAGE_DEFAULT,
 )
+from cli.container_cli import container_status
 from cli.container_run_command import RESTART_POLICIES, RESTART_POLICY_ENV
 from cli.deployment_backend import (
     DEFAULT_TARGET,
@@ -82,7 +83,6 @@ from cli.gateway_mode import (
     log_gateway_mode,
     resolve_gateway,
 )
-from cli.container_cli import container_status
 from cli.instance_paths import engine_workspace_directory
 from cli.runtime_lifecycle import validate_startup_timeout
 from cli.runtime_stack import resolve_runtime_stack

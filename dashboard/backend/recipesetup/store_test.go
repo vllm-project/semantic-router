@@ -12,8 +12,10 @@ func TestTheDraftIsOwnerOnlyAndKeepsKeyReferencesOnly(t *testing.T) {
 	store := NewStore(dir)
 	draft, err := store.Update(func(d *Draft) error {
 		id := d.NewConnectionID("My Gateway")
-		d.Connections = append(d.Connections, Connection{ID: id, Name: "My Gateway", Provider: "openai-compatible",
-			BaseURL: "https://gateway.example.com/v1", KeyFile: "/state/provider-keys/key-1"})
+		d.Connections = append(d.Connections, Connection{
+			ID: id, Name: "My Gateway", Provider: "openai-compatible",
+			BaseURL: "https://gateway.example.com/v1", KeyFile: "/state/provider-keys/key-1",
+		})
 		d.Recipe("coding").Bindings["general.0"] = Binding{Connection: id, Model: "m", APIFormat: "chat_completions"}
 		return nil
 	})

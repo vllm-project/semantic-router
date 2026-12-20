@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RecipeSetupView, SetupDocument } from '../types/recipeSetup'
 import {
+  bindingTest,
   capabilityFit,
   decisionsUsingGroup,
   endpointURL,
@@ -11,7 +12,6 @@ import {
   skippedPositions,
   slotLabel,
   styleProviders,
-  testOf,
 } from './recipeSetupSupport'
 
 const document: SetupDocument = {
@@ -156,10 +156,14 @@ describe('recipe setup support', () => {
       },
     ]
     expect(
-      testOf({ tests }, { connection: 'a', model: 'm', api_format: 'messages', facts: {} })?.ok,
+      bindingTest({ tests }, { connection: 'a', model: 'm', api_format: 'messages', facts: {} })
+        ?.ok,
     ).toBe(true)
     expect(
-      testOf({ tests }, { connection: 'a', model: 'm', api_format: 'chat_completions', facts: {} }),
+      bindingTest(
+        { tests },
+        { connection: 'a', model: 'm', api_format: 'chat_completions', facts: {} },
+      ),
     ).toBeUndefined()
   })
 

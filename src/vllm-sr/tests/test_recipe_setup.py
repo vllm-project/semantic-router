@@ -145,11 +145,11 @@ def test_the_setup_document_names_every_step_by_a_group_it_lists(setup, source):
 def test_switching_the_style_changes_the_recommendations(setup, source):
     styles = [style["id"] for style in source.document(setup)["styles"]]
     other = next(style for style in styles if style != setup.style)
-    recommended = lambda style: [
-        p.get("model")
-        for g in source.document(setup, style)["groups"]
-        for p in g["positions"]
-    ]  # noqa: E731
+
+    def recommended(style):
+        groups = source.document(setup, style)["groups"]
+        return [p.get("model") for g in groups for p in g["positions"]]
+
     assert recommended(setup.style) != recommended(other)
 
 

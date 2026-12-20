@@ -29,6 +29,7 @@ import {
   API_FORMAT_LABELS,
   DECISION_STATE_LABELS,
   POSITION_STATE_LABELS,
+  bindingTest,
   capabilityFit,
   decisionTone,
   decisionsUsingGroup,
@@ -39,7 +40,6 @@ import {
   positionTone,
   recommendationLabel,
   slotLabel,
-  testOf,
   type Fit,
   type Tone,
 } from './recipeSetupSupport'
@@ -257,7 +257,7 @@ function PositionRow({
 }) {
   const binding: SetupBinding | undefined =
     position?.binding ?? view.bindings[`${group.id}.${index}`]
-  const test = testOf(view, binding)
+  const test = bindingTest(view, binding)
   // A failed reply ends the test before its tool and image calls.
   const untested = Boolean(test && !test.reply.ok)
   const connection = view.connections.find((candidate) => candidate.id === binding?.connection)

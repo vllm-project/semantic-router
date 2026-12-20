@@ -35,7 +35,7 @@ KUBERNETES_MESSAGE = (
 )
 
 
-class _StopWaiting(Exception):
+class _TerminatedError(Exception):
     """SIGTERM while waiting for the setup."""
 
 
@@ -115,7 +115,7 @@ def wait_for_recipe_activation(
     """
 
     def stop(_signum, _frame):
-        raise _StopWaiting
+        raise _TerminatedError
 
     previous = signal.signal(signal.SIGTERM, stop)
     try:
@@ -130,7 +130,7 @@ def wait_for_recipe_activation(
                 )
             time.sleep(interval)
         return True
-    except (KeyboardInterrupt, _StopWaiting):
+    except (KeyboardInterrupt, _TerminatedError):
         return False
     finally:
         signal.signal(signal.SIGTERM, previous)

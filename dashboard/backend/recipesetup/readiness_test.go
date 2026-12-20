@@ -34,8 +34,10 @@ func testDocument() *Document {
 }
 
 func liveTest(connection, model, format string) TestResult {
-	return TestResult{Connection: connection, Model: model, APIFormat: format, OK: true,
-		Reply: ProbeOutcome{OK: true}, Tools: &ProbeOutcome{OK: true}}
+	return TestResult{
+		Connection: connection, Model: model, APIFormat: format, OK: true,
+		Reply: ProbeOutcome{OK: true}, Tools: &ProbeOutcome{OK: true},
+	}
 }
 
 func agentFacts() ModelFacts {
@@ -102,8 +104,10 @@ func TestABoundModelCountsOnlyOnceItsTestCallPasses(t *testing.T) {
 	if got := decisionState(t, Evaluate(testDocument(), draft, recipe), "quick").State; got != DecisionUntested {
 		t.Fatalf("quick before a test = %s, want untested", got)
 	}
-	draft.RecordTest(TestResult{Connection: "gw", Model: "small", APIFormat: "chat_completions",
-		Reply: ProbeOutcome{Code: "provider_rejected", Message: "Provider inference returned HTTP 401."}})
+	draft.RecordTest(TestResult{
+		Connection: "gw", Model: "small", APIFormat: "chat_completions",
+		Reply: ProbeOutcome{Code: "provider_rejected", Message: "Provider inference returned HTTP 401."},
+	})
 	if got := decisionState(t, Evaluate(testDocument(), draft, recipe), "quick").State; got != DecisionFailing {
 		t.Fatalf("quick after a failed test = %s, want failing", got)
 	}
@@ -125,8 +129,10 @@ func TestAModelWithoutImageInputDoesNotServeTheVisionPool(t *testing.T) {
 	if got := decisionState(t, readiness, "pictures").State; got != DecisionLacks {
 		t.Fatalf("pictures = %s, want lacks_capability", got)
 	}
-	draft.RecordTest(TestResult{Connection: "gw", Model: "text-only", APIFormat: "chat_completions", OK: true,
-		Reply: ProbeOutcome{OK: true}, Image: &ProbeOutcome{OK: true}})
+	draft.RecordTest(TestResult{
+		Connection: "gw", Model: "text-only", APIFormat: "chat_completions", OK: true,
+		Reply: ProbeOutcome{OK: true}, Image: &ProbeOutcome{OK: true},
+	})
 	if got := decisionState(t, Evaluate(testDocument(), draft, recipe), "pictures").State; got != DecisionReady {
 		t.Fatalf("pictures after its image probe passed = %s, want ready", got)
 	}
@@ -195,8 +201,10 @@ func TestASmallContextWindowWarnsButStillServes(t *testing.T) {
 func TestAFailedToolProbeOutweighsDeclaredTools(t *testing.T) {
 	draft := &Draft{
 		Connections: []Connection{{ID: "gw", Provider: "openai-compatible"}},
-		Tests: []TestResult{{Connection: "gw", Model: "m", APIFormat: "chat_completions", Reply: ProbeOutcome{OK: true},
-			Tools: &ProbeOutcome{Code: "no_tool_call"}}},
+		Tests: []TestResult{{
+			Connection: "gw", Model: "m", APIFormat: "chat_completions", Reply: ProbeOutcome{OK: true},
+			Tools: &ProbeOutcome{Code: "no_tool_call"},
+		}},
 	}
 	recipe := &RecipeDraft{Bindings: map[string]Binding{
 		"fast.0": {Connection: "gw", Model: "m", APIFormat: "chat_completions", Facts: agentFacts()},

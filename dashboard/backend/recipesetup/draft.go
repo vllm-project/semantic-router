@@ -244,7 +244,7 @@ func (s *Store) write(draft Draft) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
 	staged, err := os.CreateTemp(filepath.Dir(s.path), ".draft-*.json")

@@ -8,9 +8,8 @@ from cli.bootstrap import DASHBOARD_SETUP_MODE_ENV, SETUP_MODE_ENV
 from cli.commands.runtime_management_credentials import (
     management_credential_env_names,
 )
-from cli.commands.runtime_recipe import log_recipe_setup
-from cli.recipe_setup import read_marker
 from cli.commands.runtime_paths import _runtime_config_filename, resolve_state_root_dir
+from cli.commands.runtime_recipe import log_recipe_setup
 from cli.consts import HEALTH_CHECK_TIMEOUT
 from cli.container_cli import (
     container_logs,
@@ -45,6 +44,7 @@ from cli.recipe_activation_recovery import (
     recover_pending_recipe_activation_for_stack,
 )
 from cli.recipe_directory import resolve_active_recipe_directory
+from cli.recipe_setup import read_marker
 from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
 from cli.runtime_config_coordination import runtime_config_lock_scope
 from cli.runtime_config_lock import RuntimeConfigLock

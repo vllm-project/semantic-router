@@ -126,7 +126,7 @@ export function styleProviders(
 }
 
 /** The latest test of a bound model, if it was tested. */
-export function testOf(
+export function bindingTest(
   view: Pick<RecipeSetupView, 'tests'>,
   binding?: SetupBinding,
 ): SetupTestResult | undefined {

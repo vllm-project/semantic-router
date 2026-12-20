@@ -136,8 +136,8 @@ func (s *RecipeSetupService) saveActivated(w http.ResponseWriter, r *http.Reques
 	if rejectKeyReferenceRedirect(w, r, existing, yamlData) {
 		return pendingApply{}, nil, false
 	}
-	if err := backupCurrentConfig(s.configPath, s.configDir); err != nil {
-		log.Printf("Recipe activation aborted, config backup failed: %v", err)
+	if backupErr := backupCurrentConfig(s.configPath, s.configDir); backupErr != nil {
+		log.Printf("Recipe activation aborted, config backup failed: %v", backupErr)
 		writeRecipeSetupError(w, recipeSetupFailure(http.StatusInternalServerError, "backup_failed",
 			"Activation aborted: the current config could not be backed up."))
 		return pendingApply{}, nil, false
