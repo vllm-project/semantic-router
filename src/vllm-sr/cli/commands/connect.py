@@ -1500,10 +1500,12 @@ def _require_ready(gateway, doc, model, token, live, login=False) -> None:
             f" ({dashboard}), or bind others, then run this again. Nothing was"
             " written."
         )
-    success(
-        f"Decisions: each of the {len(needed)} decisions {model} can take has a model"
-        " that answers."
+    which = (
+        f"the one decision {model} can take has"
+        if len(needed) == 1
+        else f"each of the {len(needed)} decisions {model} can take has"
     )
+    success(f"Decisions: {which} a model that answers.")
 
 
 def _how_many(some: list, bindings: list, model: str) -> str:

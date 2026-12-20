@@ -173,6 +173,14 @@ def test_a_router_whose_decisions_all_answer_is_connected(monkeypatch, gateway):
     assert sorted(asked) == ["alive", "other"]
 
 
+def test_a_router_with_one_decision_says_so(monkeypatch, gateway):
+    port, _, _ = gateway
+    _serving(monkeypatch, _doc(port, [_decision("plan", "alive")]))
+    result = _connect()
+    assert result.exit_code == 0, result.output
+    assert "the one decision vllm-sr/auto can take has a model" in result.output
+
+
 def test_a_listener_that_takes_no_model_name_skips_the_one_by_one_check(
     monkeypatch, gateway
 ):
