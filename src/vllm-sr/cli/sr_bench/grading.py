@@ -10,9 +10,13 @@ FINAL_GRADER_VERSION = "sr-bench-final-v3"
 ARC_MAX_COLOR = 9
 
 _STRICT_ANSWER = re.compile(r"(?:ANSWER\s*:\s*)?\(?([A-J])\)?[.]?", re.IGNORECASE)
+# Avoid pairing multiplication signs with later emphasis or splitting identifiers.
+# A closing marker after a colon may directly precede the choice, as in *Answer:*A.
 _MARK = re.compile(
-    r"(\*{2,3})(?=\S)([^*\r\n]*[^*\s])\1"
-    r"|(__)(?=\S)([^_\r\n]*[^_\s])\3"
+    r"(\*{1,3})(?=\S)([^*\r\n]*[^*\s])\1(?!\**[A-Za-z0-9])"
+    r"|(\*{1,3})(?=\S)([^*\r\n]*[A-Za-z0-9:])\3"
+    r"|(?<![A-Za-z0-9_])(_{1,3})(?=\S)([^_\r\n]*[^_\s])"
+    r"(?:(?<=:)\5|\5(?!_*[A-Za-z0-9]))"
     r"|`([^`\r\n]+)`"
 )
 _TAIL_GUARD = r"(?![*_`]*[A-Za-z0-9_])"
@@ -30,7 +34,7 @@ _BOXED = re.compile(r"\\boxed\{\s*([A-J])\s*\}", re.IGNORECASE)
 
 def _unwrapped(text):
     # Each pass removes paired delimiters and can expose another nested span.
-    while (plain := _MARK.sub(r"\2\4\5", text)) != text:
+    while (plain := _MARK.sub(r"\2\4\6\7", text)) != text:
         text = plain
     return text
 

@@ -1,7 +1,7 @@
 """Capability extraction stays distinct from format compliance and old evidence."""
 
 import pytest
-from cli.sr_bench.grading import MCQ_GRADER_VERSION, basic_grade
+from cli.sr_bench.grading import FINAL_GRADER_VERSION, MCQ_GRADER_VERSION, basic_grade
 from cli.sr_bench.offline import regrade
 from cli.sr_bench.store import Store
 
@@ -14,6 +14,8 @@ from cli.sr_bench.store import Store
         ("Answer: (B).", True),
         ("**B**", False),
         ("__B__", False),
+        ("*B*", False),
+        ("_B_", False),
         ("`B`", False),
         ("**B**\n\nThis follows from the stated conditions.", False),
         ("Reasoning in the visible final. The answer is (B).", False),
@@ -47,6 +49,9 @@ def test_explicit_final_answer_and_format_are_independent(benchmark, final, stri
         ("***Answer:*** A", "A"),
         ("**Final answer: `A`**", "A"),
         ("__The answer is **A**__", "A"),
+        ("2*3 = 6, Answer: (**A**)", "A"),
+        ("2*3 = 6 (*Final answer:* A)", "A"),
+        ("a_1 + b_2 = c_3, _Answer:_ A", "A"),
         ("Answer: A.\n**Final answer: `B`**", None),
         ("Answer: A.\n***Final answer: __B__***", None),
         ("Answer: A.\nFinal answer: ` B `", None),
@@ -55,6 +60,10 @@ def test_explicit_final_answer_and_format_are_independent(benchmark, final, stri
         ("**Answer:** A or (**B**)", None),
         ("The answer is A.\n\nFinal answer: B", None),
         ("The answer is A.\n\n**Final answer:** B", None),
+        ("The answer is A.\n\n*Final answer:* B", None),
+        ("The answer is A.\n\n_Final answer:_ B", None),
+        ("The answer is A. 2*3 = 6 (*Final answer:* B)", None),
+        ("The answer is A. 2*3 = 6 (**Final answer:** B)", None),
         ("The answer is A.\n\n**Final answer**: B", None),
         ("The answer is A.\n\n**The final answer is** B", None),
     ],
@@ -68,11 +77,13 @@ def test_inline_answer_markup_preserves_grading(benchmark, final, expected):
 
 
 @pytest.mark.parametrize("benchmark", ["mmlu-pro", "gpqa-diamond"])
-@pytest.mark.parametrize("mark", ["**", "__", "`"])
+@pytest.mark.parametrize("mark", ["**", "__", "*", "_", "`"])
 @pytest.mark.parametrize(
     "final, status",
     [
         ("{m}Answer:{m} A", "parsed"),
+        ("{m}Answer:{m}A", "parsed"),
+        ("The answer is A.\n{m}Final answer:{m}B", "ambiguous"),
         ("Reasoning.\n{m}Answer: A{m}", "parsed"),
         ("foo{m}Answer:{m} A", "unparsed"),
         ("foo{m}Final answer:{m} A", "unparsed"),
@@ -106,6 +117,8 @@ def test_answer_markup_boundaries(benchmark, mark, final, status):
         ("Answer: A or B", "ambiguous"),
         ("A and B are both plausible.", "unparsed"),
         ("The answer is banana.", "unparsed"),
+        ("Check model_a_score and model_b_score.", "unparsed"),
+        ("* A is wrong\n* B is wrong", "unparsed"),
         ("Answer: K", "unparsed"),
         ("Analysis mentions B in passing.", "unparsed"),
         ("<think>The answer is B</think>", "unparsed"),
@@ -156,6 +169,7 @@ def test_versioned_offline_regrade_preserves_historical_scores(tmp_path):
         "events": store.events(identity),
     }
     result = regrade(store, identity)
+    assert result["grader_version"] == FINAL_GRADER_VERSION
     assert result["source_adapter_versions"] == {"mmlu-pro": "sr-bench-1.0"}
     assert result["adapter_versions"] == {"mmlu-pro": MCQ_GRADER_VERSION}
     assert result["results"][0]["correct"] is True
