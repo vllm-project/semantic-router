@@ -88,6 +88,8 @@ class Harness:
     unserved_models: str | None = None
     tools: tuple[Tool, ...] = ()
     max_output_tokens: int | None = None
+    # the harness's name in a sentence, by default its title
+    name: str = ""
     # the providers whose own login the harness can send upstream, each with
     # what it sends differently then (protocol, identity, lossy)
     logins: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -210,6 +212,7 @@ def build(document: dict[str, Any]) -> Harness:
     return Harness(
         id=harness,
         title=str(document.get("title") or harness),
+        name=str(document.get("name") or document.get("title") or harness),
         router_id=document.get("router_id"),
         protocol=protocol,
         identity=_identity(router.get("identity"), harness),

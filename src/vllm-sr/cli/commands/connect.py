@@ -36,8 +36,8 @@ VSR_SOURCE = "vllm-project/semantic-router"
 
 
 def _title(harness: str) -> str:
-    """The harness's name, as the harness layer gives it."""
-    return hr.get(harness).title
+    """The harness's name in a sentence, as the harness layer gives it."""
+    return hr.get(harness).name
 
 
 def _own_login(harness: str) -> str | None:

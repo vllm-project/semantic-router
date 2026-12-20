@@ -2,7 +2,7 @@
 """Every routing recipe x recommendation style x harness, through connect's Router
 configuration check: what "verified" means on recipes.vllm-sr.ai.
 
-Each recipe is composed once for each of its validated styles, and that one
+Each recipe is composed once for each style it supports, and that one
 configuration has to give every harness of the harness layer what it needs,
 with no finding, as `vllm-sr connect <harness> --dry-run` would report it for the
 recipe's public entrypoint. Nothing runs and nothing is called.
@@ -35,7 +35,7 @@ def cells(catalog: rl.RecipeCatalog, harnesses: list[str]) -> list[dict]:
     found = []
     for recipe, header in sorted(catalog.recipes.items()):
         packs = header.get("packs") or {}
-        styles = packs.get("validated") or [packs.get("default")]
+        styles = packs.get("supported") or [packs.get("default")]
         for style in styles:
             config = rl.resolve(recipe, catalog=catalog, style=style).config
             for harness in harnesses:

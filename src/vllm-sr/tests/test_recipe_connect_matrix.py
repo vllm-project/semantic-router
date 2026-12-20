@@ -29,7 +29,7 @@ def _cases():
     return [
         (recipe, style)
         for recipe, header in sorted(catalog.recipes.items())
-        for style in (header.get("packs") or {}).get("validated")
+        for style in (header.get("packs") or {}).get("supported")
         or [(header.get("packs") or {}).get("default")]
     ]
 
