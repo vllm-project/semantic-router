@@ -142,8 +142,9 @@ func run(output *json.Encoder) error {
 		}
 		progress := classification.RequestToolEvidence(&request)().Progress()
 		if err := output.Encode(map[string]any{
-			"routes":   results,
-			"repeated": progress.RepeatedToolResults > 0 || progress.ResumedToolRepeats > 0,
+			"routes":              results,
+			"repeated":            progress.RepeatedToolResults > 0 || progress.ResumedToolRepeats > 0,
+			"tool_argument_sweep": progress.ToolArgumentSweep,
 		}); err != nil {
 			return err
 		}

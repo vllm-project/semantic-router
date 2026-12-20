@@ -890,12 +890,34 @@ observation alone does not release the model. A confirmed recovery can
 release it early, and `steps` bounds the additional calls. Search the
 thresholds, trigger membership, step budget and exit mode independently.
 
+The separate `sweep` decision looks for the same nonempty feedback while
+one argument varies. The first call is the reference. Three changes mean
+four distinct calls. The example sets both `gte` and `lte` to 3 so only
+that count triggers, even with no hold. Recipe Lab moves equal integer
+bounds together and leaves wider ranges alone. A plain `gte` stays a lower
+bound. In an explicit session the Router remembers the dispatched sweep
+trigger for that decision. An overlapping pair with the same instruction,
+argument position and feedback keeps it consumed even if the history slides
+or the hold ends. This cannot extend a hold. A new instruction, changed
+feedback or missing overlap allows fresh evaluation. Without session
+continuity a lower bound can match every later call.
+Tune `tool_turn_hold.steps` separately, including 0 for no follow-up.
+With `exit: progress`, fresh feedback can end the hold early.
+
+To search from an existing policy, include `tool_argument_sweep` in
+`tool_search.standby`. A new declaration starts at three changes. To set
+a different initial count, declare an unused signal in the recipe.
+Polling and bulk acknowledgments can produce the same observation.
+Review fixed-prefix coverage and actual task outcomes before adopting it.
+
 For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
 `exits` and the directions of delivery changes. `repeat_on_return` counts
 repetition already visible at handback, including a fresh matching
 result after an interruption. This reports observations regardless of
 the candidate's trigger threshold. `repeat_after_return` counts repeats
 at the next recorded request in the same instruction, when observed.
+`sweep_on_return` and `sweep_after_return` separately count visible argument
+changes with unchanged feedback, independent of the chosen threshold.
 These requests still come from the original execution. Identical model
 sequences share one behavior class for this packet. A new packet can
 separate them. The exploration preview has no measurement history and

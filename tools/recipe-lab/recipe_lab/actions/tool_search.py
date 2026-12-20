@@ -5,7 +5,12 @@ from itertools import combinations
 
 from recipe_lab.core.loop_evidence import check
 
-REPEATS = ("repeated_tool_result", "resumed_tool_repeat", "repeated_assistant_reply")
+REPEATS = (
+    "repeated_tool_result",
+    "resumed_tool_repeat",
+    "repeated_assistant_reply",
+    "tool_argument_sweep",
+)
 TRIGGERS = (
     *REPEATS,
     "tool_timeout",
@@ -131,9 +136,13 @@ def declare(recipe, source):
         if signal["feature"]["source"]["type"] == source:
             return signal["name"]
     key = f"lab_{source}"
-    recipe["signals"]["conversation"].append(
-        {"name": key, "feature": {"type": "exists", "source": {"type": source}}}
-    )
+    signal = {"name": key, "feature": {"type": "exists", "source": {"type": source}}}
+    if source == "tool_argument_sweep":
+        # Seed a single crossing even for a branch with no hold. A declared
+        # signal keeps the user's own starting point instead.
+        signal["feature"]["type"] = "count"
+        signal["predicate"] = {"gte": 3, "lte": 3}
+    recipe["signals"]["conversation"].append(signal)
     return key
 
 

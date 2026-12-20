@@ -219,6 +219,68 @@ class PolicyTest(unittest.TestCase):
             <= edits
         )
 
+    def test_sweep_threshold_moves_both_bounds_and_keeps_hold_independent(self):
+        example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"
+        doc = yaml.safe_load(example.read_bytes())
+        recipe = doc["recipes"][0]
+
+        def sweep_edits():
+            candidates = replay.inventory(
+                doc, "vllm-sr/auto", "premium", "worker", native_action.config_hash(doc)
+            )
+            return {
+                (p["space"]["field"], p["value"]): item["recipe"]
+                for item in candidates.values()
+                if (p := item["proposal"])["space"].get("decision") == "sweep"
+            }
+
+        def signal(r):
+            return next(s for s in r["signals"]["conversation"] if s["name"] == "sweep")
+
+        def lane(r):
+            return next(d for d in r["decisions"] if d["name"] == "sweep")
+
+        edits = sweep_edits()
+        for threshold in (2, 4):
+            child = edits["gte", threshold]
+            self.assertEqual(
+                signal(child)["predicate"], {"gte": threshold, "lte": threshold}
+            )
+            self.assertEqual(lane(child), lane(recipe))
+        self.assertNotIn("tool_turn_hold", lane(edits["steps", 0]))
+        self.assertEqual(lane(edits["steps", 2])["tool_turn_hold"]["steps"], 2)
+        self.assertEqual(signal(edits["steps", 2]), signal(recipe))
+        signal(recipe)["predicate"] = {"gte": 5}
+        self.assertEqual(signal(sweep_edits()["gte", 6])["predicate"], {"gte": 6})
+        signal(recipe)["predicate"] = {"gte": 2, "lte": 8}
+        self.assertFalse(any(field == "gte" for field, _ in sweep_edits()))
+
+    def test_sweep_added_from_standby_is_tunable_without_parent_changes(self):
+        source = "tool_argument_sweep"
+        proposal = next(
+            p
+            for p in tool_policy.proposals(
+                self.doc,
+                "chat",
+                "large",
+                "small",
+                self.base,
+                search={"standby": [source]},
+            )
+            if p["space"].get("field") == "activate"
+        )
+        child, _ = self.apply(proposal)
+        name = "lab_" + source
+        thresholds = [
+            p["value"]
+            for p in tool_policy.proposals(
+                child, "chat", "large", "small", native_action.config_hash(child)
+            )
+            if p["space"].get("field") == "gte" and p["space"]["signal"] == name
+        ]
+        self.assertEqual(thresholds, [2, 4])
+        self.assertEqual(self.doc, document())
+
     def test_fixed_class_branch_is_never_a_tool_edit(self):
         example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"
         doc = yaml.safe_load(example.read_bytes())

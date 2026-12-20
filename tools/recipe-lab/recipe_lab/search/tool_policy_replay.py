@@ -194,6 +194,8 @@ def _read(path, ordered, configs, strong, fast, *, behavior=False):
             "last": {},
             "observed_followups": 0,
             "repeat_after_return": 0,
+            "sweep_on_return": 0,
+            "sweep_after_return": 0,
             "returned": {},
         }
         for _ in configs
@@ -239,9 +241,13 @@ def _read(path, ordered, configs, strong, fast, *, behavior=False):
                 if turn and state["returned"].pop(sid, None) == turn:
                     state["observed_followups"] += 1
                     state["repeat_after_return"] += record["repeated"]
+                    state["sweep_after_return"] += (
+                        record.get("tool_argument_sweep", 0) > 0
+                    )
                 if state["last"].get(sid) == strong and model == fast:
                     state["returns"] += 1
                     state["repeat_on_return"] += record["repeated"]
+                    state["sweep_on_return"] += record.get("tool_argument_sweep", 0) > 0
                     state["returned"][sid] = turn
                 state["last"][sid] = model
     return states

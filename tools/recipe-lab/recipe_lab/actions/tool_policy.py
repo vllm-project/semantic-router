@@ -295,9 +295,16 @@ def proposals(doc, public, strong, fast, base_sha, *, search=None):
                 uses.count(key) == 1
                 and signal["feature"]["source"]["type"] in REPEATS
                 and signal["feature"]["type"] == "count"
-                and set(pred) == {"gte"}
                 and type(current) is int
                 and current >= 1
+                and (
+                    set(pred) == {"gte"}
+                    or (
+                        set(pred) == {"gte", "lte"}
+                        and type(pred["lte"]) is int
+                        and pred["lte"] == current
+                    )
+                )
             ):
                 for value in _neighbors(current):
                     yield single(name, "gte", current, value, key)
@@ -369,7 +376,11 @@ def _apply_field(recipe, decision, field, key, value):
         decision["rules"]["operator"] = value
     elif field == "gte":
         signal = next(s for s in recipe["signals"]["conversation"] if s["name"] == key)
-        signal["predicate"]["gte"] = value
+        # Equal bounds represent a single count, not two independent knobs.
+        predicate = signal["predicate"]
+        predicate["gte"] = value
+        if "lte" in predicate:
+            predicate["lte"] = value
     elif field in ("trigger", "activate"):
         leaves = _leaves(decision)
         if value == "on":
