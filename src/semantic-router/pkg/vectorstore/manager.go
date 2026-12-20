@@ -324,6 +324,14 @@ func (m *Manager) Backend() VectorStoreBackend {
 
 // UpdateFileCounts updates the file counts for a vector store.
 func (m *Manager) UpdateFileCounts(ctx context.Context, id string, fn func(*FileCounts)) error {
+	return m.updateFileCounts(ctx, id, func(fc *FileCounts) bool {
+		fn(fc)
+		return true
+	})
+}
+
+// updateFileCounts runs update under the manager lock. A false result skips persistence.
+func (m *Manager) updateFileCounts(ctx context.Context, id string, update func(*FileCounts) bool) error {
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
 	m.mu.Lock()
@@ -332,7 +340,10 @@ func (m *Manager) UpdateFileCounts(ctx context.Context, id string, fn func(*File
 		m.mu.Unlock()
 		return fmt.Errorf("%w: %s", ErrStoreNotFound, id)
 	}
-	fn(&vs.FileCounts)
+	if !update(&vs.FileCounts) {
+		m.mu.Unlock()
+		return nil
+	}
 	snapshot := cloneVectorStore(vs)
 	m.mu.Unlock()
 	if err := m.registry.SaveStore(ctx, snapshot); err != nil {
