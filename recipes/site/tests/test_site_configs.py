@@ -25,7 +25,9 @@ CONFIGS = Path(os.environ.get("RECIPES_SITE_CONFIGS", SITE / "public" / "configs
 INDEX = CONFIGS / "index.json"
 CASES = json.loads(INDEX.read_text()) if INDEX.exists() else []
 ROUTER = os.environ.get("VLLM_SR_ROUTER_BINARY")
-pytestmark = pytest.mark.filterwarnings("ignore:'get_text_stream' is deprecated:DeprecationWarning")
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:'get_text_stream' is deprecated:DeprecationWarning"
+)
 
 
 def validate_args(path: Path) -> list[str]:
@@ -40,7 +42,9 @@ def assert_accepted(code: int, output: str) -> None:
 
 
 def test_the_matrix_was_rendered():
-    assert CASES, f"no rendered configs at {INDEX}; run `npm run build` in recipes/site first"
+    assert (
+        CASES
+    ), f"no rendered configs at {INDEX}; run `npm run build` in recipes/site first"
 
 
 def test_every_selection_has_one_file():

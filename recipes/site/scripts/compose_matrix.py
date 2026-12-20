@@ -21,7 +21,9 @@ def main() -> int:
 
     tree = compose.Recipes(root=root)
     for item in json.load(sys.stdin):
-        config = tree.compose(item["recipe"], item["style"], item["decision_model"], item["platform"])
+        config = tree.compose(
+            item["recipe"], item["style"], item["decision_model"], item["platform"]
+        )
         path = out / item["path"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(compose.render(config), encoding="utf-8")
