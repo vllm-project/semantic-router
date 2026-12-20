@@ -136,12 +136,59 @@ conversation included, while vSR keeps judging tool output and shell commands
 inside Claude Code. Codex reaches the Router the same way, with its own vSR
 plugin.
 
-The two harnesses need different Router-wide settings: the losses the Router
+Each harness needs its own Router-wide settings: the losses the Router
 accepts, the headers that identify a session and a subagent, and defaults for
-what the harness leaves out. Start with one Router for each; both can use the
-same backends and decision model. This was checked with Claude Code 2.1.322
+what the harness leaves out. The harness layer of the recipes,
+[`recipes/harnesses/<harness>.yaml`](https://github.com/vllm-project/semantic-router/tree/main/recipes/harnesses),
+says what each harness needs, and it is the one source for both
+sides: the recipes' configurations give every harness what it needs at once,
+which CI checks for every recipe, style and harness, and `vllm-sr connect`
+checks a configuration against the same file. So one Router from a recipe
+serves Claude Code, Codex and the others together; a configuration of your own
+may need the settings below for each. This was checked with Claude Code 2.1.322
 with vSR 0.1.10, Claude Code 2.1.317 without it, and Codex CLI 0.166.0, against
 `anthropic` provider models served by vLLM 0.32.0.
+
+### Start from a recipe
+
+```bash
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=frontier-api'
+# bind each decision's models in the Dashboard, then activate
+vllm-sr connect claude-code --check
+```
+
+A recipe on [recipes.vllm-sr.ai](https://recipes.vllm-sr.ai) gives its link
+and its ID, such as `software-engineering`. The CLI resolves either offline
+from the recipes it comes with; the site is never contacted. A link's query
+picks what runs, never an endpoint or a key:
+
+| Key | What it picks | Default |
+| --- | --- | --- |
+| `style` | The recommendation style, a model pack: `frontier-api`, `open-weights` or `hybrid-ai`. Its models are preselected, and any can be replaced. | The recipe's own |
+| `decision_model` | The decision model, by slug (`d3-turbo`) or model ID (`vllm-sr/d3-turbo`). | The recipe's own |
+| `hardware` | Where the decision model runs: a hardware ID such as `mi300x` or `h100`, or `cpu`. | What `vllm-sr serve` detects |
+| `v` | The recipe's version the link was made for. | |
+
+An ID takes the same query, as in `software-engineering?style=open-weights`.
+Quote a link in the shell, since `&` is a shell operator. A link made for a
+newer recipe than this `vllm-sr` has, or one that names a recipe, style,
+decision model or hardware it lacks, is refused with "Upgrade vllm-sr (pip
+install -U vllm-sr)"; a link for an older version starts the one it has, and
+says so.
+
+For configuration as code, such as on Kubernetes, write the recipe's
+configuration as a file instead:
+
+```bash
+vllm-sr recipe export 'https://recipes.vllm-sr.ai/r/software-engineering?style=frontier-api&hardware=mi300x' --output config.yaml
+```
+
+The file binds each decision to the style's models, which read their
+credentials from the variables it names, such as `ANTHROPIC_API_KEY`; no key
+is written. The command validates the file before writing it, and replaces an
+existing file only with `--force`; `--output -` prints it. `--style`,
+`--decision-model` and `--platform` (`cpu`, `rocm` or `cuda`) win over the
+link's choices.
 
 ### Connect with `vllm-sr connect`
 
@@ -155,7 +202,11 @@ codex --profile vllm-sr
 Here each harness has its own Router, served from `claude-code.yaml` and
 `codex.yaml`. The command reaches the gateway at the first listener of the
 configuration it is given (`config.yaml` by default); `--base-url` names
-another origin. When nothing answers at that listener, the command first starts
+another origin. With no `--config` and no `config.yaml` in the current
+directory, it reads the configuration the local Router serves now through its
+management API, as `vllm-sr config get` does (with `VSR_MGMT_TOKEN` when the
+API takes a token), and its first listener is the gateway. That is the Router
+`vllm-sr serve --recipe` started. When nothing answers at that listener, the command first starts
 the Router with `vllm-sr serve --config <the same file> --image-pull-policy
 ifnotpresent`, the images this machine has, and goes on once it is healthy (run
 `vllm-sr serve` yourself to pull newer ones); `--dry-run` only says it would, `--no-serve` leaves it stopped, and a
@@ -200,11 +251,24 @@ command names it and sets none: Claude Code then assumes a window of its own
 (1,000,000 tokens in 2.1.323) and says so at start, and Codex falls back to
 default model metadata. `--context-window` sets the window either way.
 
+Before it shows a change, the command refuses a Router that cannot serve
+every decision the entrypoint can take: one still in setup, or a decision with
+no model bound, where none of its models has somewhere to send its calls
+(`backend_refs` or a `deployment`), as a recipe's recommended models have none
+until you bind them. For the Router that runs now, it also asks each bound model
+for a basic reply by its own name, all at once with `x-vsr-probe: connect`,
+and refuses while a decision has no model that answers, with what each one
+said. A decision that answers by itself, such as one that blocks a request,
+needs no model. It writes nothing when it refuses, and points to the
+Dashboard. A listener that takes no model's own name (`403
+model_not_allowed`) skips the replies; the probes below still go through the
+entrypoint.
+
 It then reports three checks, each on its own line:
 
 - `Router configuration`: what the configuration given with `--config` lacks
-  for this harness and the models its entrypoint reaches, from the settings
-  below, without changing it. For every harness that includes
+  for this harness and the models its entrypoint reaches, from the harness's
+  file in the harness layer, without changing it. For every harness that includes
   [the timeout and fallback an agent call needs](#keep-long-and-failed-calls-in-the-turn).
 - `Basic reply`: a plain request in the harness's protocol gets an answer, and
   the line names the model that gave it.

@@ -25,6 +25,12 @@ recipe-conformance-assets: vllm-sr-install-cli recipes-bundles ## Validate maint
 	@$(RECIPE_CONFORMANCE_PYTHON) tools/calibration/recipe/recipe_conformance.py \
 		--output-dir "$(RECIPE_CONFORMANCE_REPORT_DIR)" \
 		static-all
+	@$(MAKE) --no-print-directory recipes-connect-matrix
+
+recipes-connect-matrix: ## Check every routing recipe x style x harness with connect's Router configuration check
+	@$(LOG_TARGET)
+	@$(RECIPE_CONFORMANCE_PYTHON) recipes/tools/connect_matrix.py --verbose
+
 recipe-conformance-static: recipe-conformance-assets ## Validate assets and Router composition tests
 	@cd src/semantic-router && go test \
 		./pkg/config/... \

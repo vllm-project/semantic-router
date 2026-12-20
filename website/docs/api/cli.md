@@ -83,13 +83,14 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr logs`](#vllm-sr-logs) | Show logs from vLLM Semantic Router service. |
 | [`vllm-sr optimize`](#vllm-sr-optimize) | Analyze routing evidence and produce candidate recipe changes. |
 | [`vllm-sr optimize recipe-learning`](#vllm-sr-optimize-recipe-learning) | Analyze replay and outcomes to produce recipe-learning artifacts. |
-| [`vllm-sr recipe`](#vllm-sr-recipe) | Validate, plan, apply, inspect, or package routing recipes. |
+| [`vllm-sr recipe`](#vllm-sr-recipe) | Validate, plan, apply, inspect, export or package routing recipes. |
 | [`vllm-sr recipe apply`](#vllm-sr-recipe-apply) | Validate then compare-and-swap one recipe into the active config. |
 | [`vllm-sr recipe builtin`](#vllm-sr-recipe-builtin) | Discover, export, or bind installed Recipes without a running Router. |
 | [`vllm-sr recipe builtin export`](#vllm-sr-recipe-builtin-export) | Export an exact five-file BUNDLE to a new directory. |
 | [`vllm-sr recipe builtin init`](#vllm-sr-recipe-builtin-init) | Bind one installed recipe to explicit models and validate the new config. |
 | [`vllm-sr recipe builtin list`](#vllm-sr-recipe-builtin-list) | List installed bundles, recipe names, and required candidate pools as JSON. |
 | [`vllm-sr recipe delete`](#vllm-sr-recipe-delete) | Compare-and-swap deletion of an unreferenced named recipe. |
+| [`vllm-sr recipe export`](#vllm-sr-recipe-export) | Write a recipe's configuration to a YAML file, for configuration as code. |
 | [`vllm-sr recipe get`](#vllm-sr-recipe-get) | Read one managed recipe. |
 | [`vllm-sr recipe list`](#vllm-sr-recipe-list) | List recipes and the collection ETag. |
 | [`vllm-sr recipe pack`](#vllm-sr-recipe-pack) | Create a deterministic ZIP from an exact five-file RECIPE_DIR. |
@@ -1267,7 +1268,7 @@ Analyze replay and outcomes to produce recipe-learning artifacts.
 Usage: vllm-sr recipe [OPTIONS] COMMAND [ARGS]...
 ```
 
-Validate, plan, apply, inspect, or package routing recipes.
+Validate, plan, apply, inspect, export or package routing recipes.
 
 | Parameter | Description |
 | --- | --- |
@@ -1368,6 +1369,31 @@ Compare-and-swap deletion of an unreferenced named recipe.
 | `--endpoint TEXT` | Router management base URL; defaults to the local Router API port. |
 | `--timeout FLOAT` | [default: 15] |
 | `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr recipe export` {#vllm-sr-recipe-export}
+
+```text
+Usage: vllm-sr recipe export [OPTIONS] ID|LINK
+```
+
+Write a recipe's configuration to a YAML file, for configuration as code.
+
+Its decisions are bound to the recommendation style's models, which read
+their credentials from the variables it names; no key is written.
+ID|LINK is a recipe ID, such as software-engineering, or its page on
+recipes.vllm-sr.ai. Serve the file with vllm-sr serve --config, or deploy
+it as code, as Kubernetes does. Nothing is fetched: the recipes come with
+this vllm-sr.
+
+| Parameter | Description |
+| --- | --- |
+| `ID\|LINK` | Required argument. Type: text. |
+| `-o, --output TEXT` | Where to write the configuration; - writes it to standard output.  [default: config.yaml] |
+| `--style TEXT` | The recommendation style (a model pack) whose models it binds, in place of the link's. |
+| `--decision-model TEXT` | The decision model, by slug or model id, in place of the link's. |
+| `--platform CHOICE` | Where the decision model runs, in place of the link's hardware (default: cpu). Choices: cpu, cuda, rocm. |
+| `--force` | Replace an existing output file. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr recipe get` {#vllm-sr-recipe-get}

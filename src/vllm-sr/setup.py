@@ -1,4 +1,5 @@
-"""Setuptools entrypoint that stages the canonical built-in catalog."""
+"""Setuptools entrypoint that stages the canonical built-in catalog and the
+harness layer's requirements."""
 
 from __future__ import annotations
 
@@ -21,5 +22,19 @@ def _stage_model_catalog() -> None:
         raise RuntimeError("the built-in model catalog was not staged for packaging")
 
 
+def _stage_harness_requirements() -> None:
+    project_root = Path(__file__).resolve().parent
+    repository_root = project_root.parents[1]
+    stager = repository_root / "tools" / "release" / "stage_harness_requirements.py"
+    if stager.is_file():
+        stage = runpy.run_path(str(stager))["stage"]
+        if stage() != 0:
+            raise RuntimeError("failed to stage the harness requirements")
+    staged = project_root / "cli" / "harness_assets" / "harnesses.json"
+    if not staged.is_file():
+        raise RuntimeError("the harness requirements were not staged for packaging")
+
+
 _stage_model_catalog()
+_stage_harness_requirements()
 setup()
