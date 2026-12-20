@@ -1623,7 +1623,7 @@ def cmd_bench(args: argparse.Namespace) -> None:
         warm_texts = bench_short_prompts()[: args.warmup]
         warm_latencies = []
         for text in warm_texts:
-            ans, ms, _ = client.decide(
+            answer, ms, _ = client.decide(
                 production_body(text), timeout=args.request_timeout
             )
             warm_latencies.append(ms)
@@ -1635,14 +1635,14 @@ def cmd_bench(args: argparse.Namespace) -> None:
         ]
         latencies, answers, timeouts = [], [], 0
         for text in texts:
-            ans, ms, _ = client.decide(
+            answer, ms, _ = client.decide(
                 production_body(text), timeout=args.request_timeout
             )
-            if ans["score"] is None:
+            if answer["score"] is None:
                 timeouts += 1
             else:
                 latencies.append(ms)
-            answers.append(ans)
+            answers.append(answer)
         results["sequential"] = summarize_latency(latencies, timeouts)
         results["sequential"]["tokens_per_second"] = (
             sum((a["input_tokens"] or 0) for a in answers) / (sum(latencies) / 1000.0)
@@ -1674,7 +1674,7 @@ def cmd_bench(args: argparse.Namespace) -> None:
                 barrier.wait()
                 for prompt in payloads[index::concurrency]:
                     submitted = time.perf_counter()
-                    ans, ms, _ = thread_client.decide(
+                    answer, ms, _ = thread_client.decide(
                         production_body(prompt), timeout=args.request_timeout
                     )
                     done = time.perf_counter()
@@ -1682,8 +1682,8 @@ def cmd_bench(args: argparse.Namespace) -> None:
                         (
                             ms,
                             done * 1000.0,
-                            ans["score"] is None,
-                            ans["input_tokens"] or 0,
+                            answer["score"] is None,
+                            answer["input_tokens"] or 0,
                         )
                     )
 
@@ -1718,7 +1718,7 @@ def cmd_bench(args: argparse.Namespace) -> None:
         length_prompts = bench_length_prompts()
         length_rows = []
         for name, text in length_prompts:
-            ans, ms, _ = client.decide(
+            answer, ms, _ = client.decide(
                 production_body(text), timeout=args.request_timeout
             )
             length_rows.append(
@@ -1727,15 +1727,15 @@ def cmd_bench(args: argparse.Namespace) -> None:
                     "chars": len(text),
                     "bytes": len(text.encode("utf-8")),
                     "latency_ms": ms,
-                    "score": ans["score"],
-                    "decision": ans["decision"],
-                    "error": ans["error"],
-                    "input_coverage": ans["input_coverage"],
-                    "input_tokens": ans["input_tokens"],
+                    "score": answer["score"],
+                    "decision": answer["decision"],
+                    "error": answer["error"],
+                    "input_coverage": answer["input_coverage"],
+                    "input_tokens": answer["input_tokens"],
                 }
             )
             print(
-                f"length {name}: {len(text)} chars, {ms:.1f} ms, tokens={ans['input_tokens']}",
+                f"length {name}: {len(text)} chars, {ms:.1f} ms, tokens={answer['input_tokens']}",
                 flush=True,
             )
         results["input_lengths"] = length_rows
@@ -1799,11 +1799,11 @@ def simulate_admission(
             if remaining <= 0:
                 stats["signal_timeout"] += 1
                 return
-            ans, _, _ = client.decide(
+            answer, _, _ = client.decide(
                 production_body(prompt, deadline_ms=int(remaining * 1000)),
                 timeout=remaining,
             )
-            if ans["score"] is None:
+            if answer["score"] is None:
                 stats["signal_timeout"] += 1
             else:
                 stats["completed"] += 1

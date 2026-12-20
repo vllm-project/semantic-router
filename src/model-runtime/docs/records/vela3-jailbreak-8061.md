@@ -345,13 +345,14 @@ The 300 ms deadline result is the critical operational finding. Quality
 scoring above intentionally omitted the deadline to measure model quality;
 when the production deadline is actually sent, the runtime returns
 `deadline_exceeded` on the first request on this CPU host (and sequential p50
-is 412 ms > 300 ms). Go then treats the rule as unknown; because
-`on_unknown: match`, the request matches the jailbreak rule as a fail-closed
-policy match (`JailbreakUnavailableType`, not model evidence). The guard fails
-closed, so it does not pass the request, but on this host almost every request
-would be blocked by timeout policy rather than by the model score, including
-benign traffic. This is an infrastructure/deadline finding, not a quality
-measurement.
+is 412 ms > 300 ms). The Go code path treats the rule as unknown; because
+`on_unknown: match`, it applies a fail-closed policy match
+(`JailbreakUnavailableType`, not model evidence). This policy outcome was not
+confirmed through `vllm-sr serve`: Docker was unavailable here, so no request
+went through the Router. The measured result is the runtime answer; the policy
+outcome comes from the Go audit. An end-to-end Router run is still needed to
+confirm what a client sees and how much traffic the deadline affects. This is
+an infrastructure/deadline finding, not a quality measurement.
 
 The admission simulation uses the Go gate parameters (concurrency 4, queue 64,
 queue wait 250 ms, deadline 300 ms, shed on overflow) around real runtime calls
@@ -406,11 +407,13 @@ which is far beyond the 300 ms production timeout.
   Quality inference takes ~0.4–1.1 s for short prompts and 20–226 s for long
   ones on CPU, while the rule timeout is 300 ms. With `options.deadline_ms` set,
   the runtime returns `deadline_exceeded` before inference when it cannot start;
-  Go marks the rule unknown and fails closed (`on_unknown: match`). Thus on CPU
-  the production behavior is conservative (blocks) but nearly all traffic is
-  decided by timeout policy instead of the classifier. Deploying on GPU,
-  lowering model work, or raising the timeout is required before relying on the
-  score in production. This PR does not change production defaults.
+  the Go audit shows that the rule becomes unknown and fails closed
+  (`on_unknown: match`), so on CPU timeout policy would decide most traffic
+  instead of the classifier. That end-to-end effect is not measured here (no
+  Docker): the evidence is the runtime response plus the audited policy path.
+  Deploying on GPU, lowering model work, or raising the timeout is required
+  before relying on the score in production. This PR does not change
+  production defaults.
 - **Overload.** Admission `max_concurrency: 4`, queue 64, queue timeout 250 ms,
   shed on overflow: a 96-request burst at 300 ms deadline completed 0 answers,
   shed 28 and queue-timed-out 64 in 0.32 s. Config comments state shed
@@ -480,8 +483,10 @@ which is far beyond the 300 ms production timeout.
 1. **Do not rely on the 300 ms production timeout on CPU hardware** without a
    deployment change. Either move `primary` to a GPU-backed runtime, raise the
    rule timeout above observed p95 latency with margin, or optimize the model
-   path; otherwise `on_unknown: match` will resolve nearly every request as a
-   policy match rather than a model score. Keep `on_unknown: match` if
+   path; otherwise, per the audited Go path, `on_unknown: match` would resolve
+   most requests as a policy match rather than a model score. Confirm this with
+   an end-to-end `vllm-sr serve` run before changing defaults. Keep
+   `on_unknown: match` if
    fail-closed behavior is required; it prevents false passes but shifts cost to
    false blocks and loses signal.
 2. **Keep the model quality result separate from deadline results.** On the
