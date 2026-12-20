@@ -1,14 +1,12 @@
 // node scripts/render-configs.mjs <out-dir>: the config.yaml of every selection a recipe page
 // offers (recipe x supported style x offered decision model x platform; one config serves every
-// harness), under <out-dir>, with index.json listing them. recipes/tools/compose.py composes them
-// when it is there; the stand-in in src/lib/compose.js otherwise.
+// harness), composed by recipes/tools/compose.py under <out-dir>, with index.json listing them.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { byId, loadContent } from "../src/lib/content.js";
 import { decisionModelsFor } from "../src/lib/builder-data.js";
-import { composeYaml } from "../src/lib/compose.js";
 import { configName } from "../src/lib/router.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -35,17 +33,9 @@ export function renderConfigs(outDir, content = loadContent()) {
   fs.mkdirSync(outDir, { recursive: true });
   const matrix = siteMatrix(content);
   const index = matrix.map((c) => ({ recipe: c.recipe.id, style: c.pack.id, decision_model: c.dm.id, platform: c.platform, path: c.path }));
-  if (fs.existsSync(path.join(content.root, "tools", "compose.py"))) {
-    execFileSync(process.env.PYTHON || "python3", [path.join(here, "compose_matrix.py"), content.root, outDir], {
-      input: JSON.stringify(index), stdio: ["pipe", "inherit", "inherit"], maxBuffer: 64 * 1024 * 1024,
-    });
-  } else {
-    for (const combo of matrix) {
-      const file = path.join(outDir, combo.path);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, composeYaml(content, combo));
-    }
-  }
+  execFileSync(process.env.PYTHON || "python3", [path.join(here, "compose_matrix.py"), content.root, outDir], {
+    input: JSON.stringify(index), stdio: ["pipe", "inherit", "inherit"], maxBuffer: 64 * 1024 * 1024,
+  });
   fs.writeFileSync(path.join(outDir, "index.json"), JSON.stringify(index, null, 2) + "\n");
   return index;
 }

@@ -1,5 +1,5 @@
 import { ExternalLink, FileText, Pencil } from "lucide-react";
-import { routerData } from "@/lib/builder-data";
+import { connectSummary, routerData } from "@/lib/builder-data";
 import { routerSelection } from "@/lib/selection";
 import { OG_IMAGE, SITE } from "@/lib/site";
 import { Badge } from "@/components/ui";
@@ -16,6 +16,7 @@ export function RecipeView({ content, recipe }) {
   const levels = content.taxonomy.levels.filter((l) => recipe.levels.includes(l.id));
   const source = `${SITE.repo}/tree/main/recipes/${recipe.source}`;
   const harnesses = data.recipe.harnesses.map((id) => data.harnesses[id]);
+  const connect = connectSummary(content, recipe);
 
   return (
     <div className="max-w-[1480px] mx-auto px-4 sm:px-6 lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
@@ -52,7 +53,12 @@ export function RecipeView({ content, recipe }) {
             <dt className="text-muted-foreground">Ladder</dt>
             <dd>{recipe.ladder.length} steps, cheapest first; tool loops hold their step, and an answer that falls short moves one step up</dd>
             <dt className="text-muted-foreground">Harnesses</dt>
-            <dd>{harnesses.map((h) => h.title).join(", ")}: one config serves them all, and each passes connect&apos;s Router check in CI</dd>
+            <dd>
+              {harnesses.map((h) => h.title).join(", ")}: one config serves them all
+              {connect && (connect.passed === connect.total
+                ? <>, and connect&apos;s Router check passes for each, with every style</>
+                : <>; connect&apos;s Router check passes {connect.passed} of {connect.total} harness and style pairs so far</>)}
+            </dd>
           </dl>
           <a href="#model-card" className="inline-block mt-2 text-[12px] text-vsr-blue-strong dark:text-vsr-blue hover:underline">Read the full model card</a>
         </section>

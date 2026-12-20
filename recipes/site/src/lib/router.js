@@ -84,12 +84,18 @@ function fill(template, values) {
   return String(template || "").replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m));
 }
 
+export function harnessVerified(data, style, harness) {
+  return data.connect ? data.connect[style]?.[harness] === true : null;
+}
+
 export function connectStep(data, sel, { baseUrl }) {
   const h = data.harnesses[sel.harness];
   const values = { base_url: baseUrl, model: data.recipe.entrypoint, api_key_env: "VLLM_SR_API_KEY" };
+  const verified = harnessVerified(data, sel.pack, sel.harness);
   if (h?.connect) {
     return {
       tier: "command",
+      verified,
       title: `Connect ${h.title}`,
       summary: `Once every decision has a model that answers, this points ${h.title} at the Router and checks it end to end. Until then it says what's missing.`,
       code: [h.connect.command, h.connect.then].filter(Boolean).join("\n"),
@@ -101,6 +107,7 @@ export function connectStep(data, sel, { baseUrl }) {
   }
   return {
     tier: "manual",
+    verified,
     title: `Point ${h.title} at the Router`,
     summary: `${h.title} has no vllm-sr connect yet; set it up by hand once every decision has a model.`,
     steps: (h?.manual?.steps || []).map((s) => fill(s, values)),

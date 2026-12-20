@@ -51,7 +51,16 @@ export function routerData(content, recipe) {
     platforms: content.taxonomy.platforms,
     harnesses: keyed(content.harnesses),
     levels: content.taxonomy.levels,
+    // style -> harness -> whether connect's Router check passed; null when the matrix didn't run.
+    connect: content.connect ? content.connect[recipe.id] || {} : null,
   };
+}
+
+// How many of a recipe's style and harness pairs connect's check passed, or null without a matrix.
+export function connectSummary(content, recipe) {
+  if (!content.connect) return null;
+  const cells = Object.values(content.connect[recipe.id] || {}).flatMap((byHarness) => Object.values(byHarness));
+  return { passed: cells.filter(Boolean).length, total: cells.length };
 }
 
 export function engineData(content, dm) {

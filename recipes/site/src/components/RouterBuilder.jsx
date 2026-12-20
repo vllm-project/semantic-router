@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, Link2 } from "lucide-react";
 import { CommandCard, ConfigRow, CopyButton, PillGroup, StatusDot, Tabs } from "@/components/ui";
 import {
-  SITE_URL, configFile, memoryFit, platformOf, providerName, recipePath, recipeQuery, routerSteps, verification, vllmRecipeUrl,
+  SITE_URL, configFile, harnessVerified, memoryFit, platformOf, providerName, recipePath, recipeQuery, routerSteps, verification, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
 import { familyTitle } from "@/lib/site";
@@ -119,7 +119,11 @@ export function RouterBuilder({ data, initial }) {
             ))}
           </div>
         </ConfigRow>
-        <ConfigRow id="row-harness" label="Harness">
+        <ConfigRow
+          id="row-harness"
+          label="Harness"
+          hint={data.connect && <><StatusDot status="verified" className="mr-1 align-middle" /> connect&apos;s Router check finds nothing missing for this recipe and style.</>}
+        >
           <div className="space-y-1.5">
             {harnessTiers.map((tier) => (
               <div key={tier.id} className="flex flex-wrap items-center gap-2">
@@ -128,8 +132,13 @@ export function RouterBuilder({ data, initial }) {
                   label={`${tier.label} harnesses`}
                   value={sel.harness}
                   onChange={(harness) => choose({ harness })}
-                  options={tier.ids.map((id) => ({ id, label: data.harnesses[id].title }))}
-                  renderOption={(o) => <span className="font-semibold">{o.label}</span>}
+                  options={tier.ids.map((id) => ({ id, label: data.harnesses[id].title, verified: harnessVerified(data, sel.pack, id) }))}
+                  renderOption={(o) => (
+                    <>
+                      <StatusDot status={o.verified ? "verified" : null} className="mr-1.5" />
+                      <span className="font-semibold">{o.label}</span>
+                    </>
+                  )}
                 />
               </div>
             ))}
@@ -208,8 +217,10 @@ function Step({ n, step, data, sel }) {
         )}
         {step.recommendations && <Recommendations rows={step.recommendations} hw={sel.hw} pack={data.packs[sel.pack]} />}
         {step.tier === "manual" && <ManualConnect step={step} />}
-        {(step.undo || step.launch || step.verifiedWith?.length > 0) && (
+        {(step.undo || step.launch || step.verifiedWith?.length > 0 || step.verified !== undefined) && (
           <ul className="text-[12px] text-muted-foreground space-y-0.5">
+            {step.verified === true && <li className="text-verified inline-flex items-center gap-1.5"><StatusDot status="verified" /> connect&apos;s Router check passes for this recipe and style.</li>}
+            {step.verified === false && <li>connect&apos;s Router check still reports something missing for this recipe and style.</li>}
             {step.launch && <li><code className="font-mono">{step.launch}</code> starts it on the Router for one session, changing none of its settings.</li>}
             {step.undo && <li><code className="font-mono">{step.undo}</code> restores its settings exactly.</li>}
             {step.verifiedWith?.length > 0 && <li>Tested with {step.verifiedWith.join(", ")}.</li>}

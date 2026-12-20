@@ -16,7 +16,14 @@ export function recipeCards(content) {
     packs: r.packs.supported.map((id) => ({ id, title: byId(content.packs, id)?.title || id })),
     // One config serves every harness in the harness layer.
     harnesses: content.harnesses.map((h) => ({ id: h.id, title: h.title })),
+    connectVerified: connectAll(content, r.id),
   }));
+}
+
+// Whether connect's Router check passed for every style and harness of a recipe.
+function connectAll(content, recipeId) {
+  const cells = Object.values(content.connect?.[recipeId] || {}).flatMap((byHarness) => Object.values(byHarness));
+  return cells.length > 0 && cells.every(Boolean);
 }
 
 export function recipeFacets(content) {

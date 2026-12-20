@@ -17,6 +17,18 @@ function generatedFacts() {
   return fs.existsSync(FACTS_FILE) ? JSON.parse(fs.readFileSync(FACTS_FILE, "utf8")) : {};
 }
 
+// connect's Router check per recipe, style and harness (recipes/tools/connect_matrix.py --json).
+export const MATRIX_FILE = path.resolve(process.env.RECIPES_CONNECT_MATRIX || path.join(process.cwd(), "src/generated/connect-matrix.json"));
+
+function connectMatrix() {
+  if (!fs.existsSync(MATRIX_FILE)) return null;
+  const out = {};
+  for (const cell of JSON.parse(fs.readFileSync(MATRIX_FILE, "utf8"))) {
+    ((out[cell.recipe] ||= {})[cell.style] ||= {})[cell.harness] = cell.findings.length === 0;
+  }
+  return out;
+}
+
 function readYaml(file) {
   return yaml.load(fs.readFileSync(file, "utf8")) ?? {};
 }
@@ -80,7 +92,7 @@ function routingRecipe(dir, root) {
   const r = readYaml(path.join(dir, "recipe.yaml"));
   const readme = readText(path.join(dir, "README.md"));
   const packs = r.packs || {};
-  const supported = packs.supported || packs.validated || [];
+  const supported = packs.supported || [];
   const dm = r.decision_model || {};
   return {
     id: r.id || path.basename(dir),
@@ -95,7 +107,7 @@ function routingRecipe(dir, root) {
     entrypoint: r.entrypoint || `vllm-sr/${r.id}`,
     levels: r.levels || [],
     packs: { default: packs.default || supported[0] || null, supported },
-    decisionModel: { default: dm.default || null, supported: dm.supported || dm.validated || [], judgment: dm.judgment || null },
+    decisionModel: { default: dm.default || null, supported: dm.supported || [], judgment: dm.judgment || null },
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
     readme,
     changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),
@@ -132,7 +144,7 @@ function decisionModel(file, root, generated) {
   const r = readYaml(file);
   const meta = r.meta || {};
   const model = r.model || {};
-  const facts = generated[meta.slug] || r.facts || {};
+  const facts = generated[meta.slug] || {};
   return {
     id: model.model_id || `vllm-sr/${meta.slug}`,
     slug: meta.slug || path.basename(file).replace(/\.ya?ml$/, ""),
@@ -207,6 +219,7 @@ export function loadContent(root = recipesRoot()) {
     decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, facts)),
     judgments: subdirs(path.join(root, "judgments"), "judgment.yaml").map((d) => judgment(d, root)),
     harnesses: yamlFiles(path.join(root, "harnesses")).map(harness),
+    connect: connectMatrix(),
   };
   return cached;
 }

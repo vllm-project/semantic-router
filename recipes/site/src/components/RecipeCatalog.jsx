@@ -157,7 +157,7 @@ function RecipeCard({ recipe: r, pack, harness }) {
         <p className="text-[13px] text-muted-foreground leading-snug line-clamp-3">{r.summary}</p>
         <div className="mt-auto flex flex-wrap gap-1.5">
           {r.packs.map((p) => <Badge key={p.id} className={p.id === r.defaultPack ? "text-foreground/80" : ""}>{p.title}</Badge>)}
-          <Badge><StatusDot status="verified" />{r.harnesses.length} harnesses</Badge>
+          <Badge><StatusDot status={r.connectVerified ? "verified" : null} />{r.harnesses.length} harnesses</Badge>
         </div>
       </Link>
     </li>
