@@ -10,8 +10,7 @@ import (
 
 func TestResponseWarningsEmitsSingleSignalFailedOnRuntimeErrors(t *testing.T) {
 	for _, reason := range []string{
-		"timeout",
-		"deadline_exceeded",
+		"systemone_timeout",
 		"systemone_deadline_exceeded",
 		"systemone_unavailable",
 		"systemone_overloaded",
@@ -29,7 +28,7 @@ func TestResponseWarningsEmitsSingleSignalFailedOnRuntimeErrors(t *testing.T) {
 
 	multi := &RequestContext{
 		VSRSignalErrors: map[string]string{
-			"complexity:eval_complexity": "timeout",
+			"complexity:eval_complexity": "systemone_timeout",
 			"systemone:eval_intent":      "systemone_breaker_open",
 		},
 	}
