@@ -75,6 +75,10 @@ log_info "Testing Grafana Live origins in Helm and static deployments (requires 
 python3 -m unittest discover -s deploy/helm -p test_grafana_live.py -v
 echo ""
 
+log_info "Testing the Router dashboard in the bundled Grafana..."
+python3 -m unittest discover -s deploy/helm -p test_grafana_dashboard.py -v
+echo ""
+
 log_info "Testing the bundled Prometheus and Grafana Service ports..."
 python3 -m unittest discover -s deploy/helm -p test_observability_ports.py -v
 echo ""
