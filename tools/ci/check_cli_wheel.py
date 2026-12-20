@@ -12,6 +12,7 @@ import tempfile
 import venv
 from pathlib import Path
 
+ROUTING_RECIPE = "software-engineering"
 DEFAULT_IMAGES = (
     "VLLM_SR_CONTAINER_IMAGE_DEFAULT",
     "VLLM_SR_CONTAINER_IMAGE_ROCM",
@@ -102,10 +103,13 @@ def check_wheel(wheel: Path, image_tag: str | None = None) -> None:
             )
 
         def cli(*arguments: str) -> str:
+            return cli_module("cli.main", *arguments)
+
+        def cli_module(module: str, *arguments: str) -> str:
             # Neither the working directory nor PYTHONPATH can supply CLI code
             # or missing resources from the checkout under isolated Python.
             result = subprocess.run(
-                args=[str(python), "-I", "-m", "cli.main", *arguments],
+                args=[str(python), "-I", "-m", module, *arguments],
                 cwd=root,
                 env=child_env,
                 text=True,
@@ -115,7 +119,7 @@ def check_wheel(wheel: Path, image_tag: str | None = None) -> None:
             )
             if result.returncode:
                 raise RuntimeError(
-                    f"installed CLI failed: {' '.join(arguments)}\n"
+                    f"installed CLI failed: {' '.join(arguments) or module}\n"
                     f"{result.stdout}{result.stderr}"
                 )
             return result.stdout
@@ -170,28 +174,35 @@ def check_wheel(wheel: Path, image_tag: str | None = None) -> None:
         cli("config", "init", "--output", str(config_path))
         cli("config", "validate", "--config", str(config_path))
         catalog = json.loads(cli("recipe", "builtin", "list"))
-        mom = next(item for item in catalog["bundles"] if item["name"] == "mom-v1")
-        balance = next(item for item in mom["recipes"] if item["name"] == "balance")
-        if not balance["decisions"]:
-            raise RuntimeError("installed built-in balance Recipe has no decisions")
-        builtin_help = cli("recipe", "builtin", "init", "--help")
-        for option in ("--bindings", "--model-name", "--exclude-decision"):
-            if option not in builtin_help:
-                raise RuntimeError(
-                    f"installed built-in Recipe init is missing {option}"
-                )
-        bundle = root / "mom-v1"
+        bundles = {item["name"]: item for item in catalog["bundles"]}
+        engineering = bundles.get(ROUTING_RECIPE)
+        if engineering is None or not any(
+            recipe["decisions"] for recipe in engineering["recipes"]
+        ):
+            raise RuntimeError(f"installed CLI has no {ROUTING_RECIPE} routing recipe")
+        bundle = root / ROUTING_RECIPE
         exported = json.loads(
-            cli("recipe", "builtin", "export", "mom-v1", "--output-dir", str(bundle))
+            cli(
+                "recipe", "builtin", "export", ROUTING_RECIPE, "--output-dir", str(bundle)
+            )
         )
-        if exported["sha256"] != mom["sha256"] or set(mom["files"]) != {
-            path.name for path in bundle.iterdir() if path.is_file()
-        }:
+        if exported["sha256"] != engineering["sha256"] or set(
+            engineering["files"]
+        ) != {path.name for path in bundle.iterdir() if path.is_file()}:
             raise RuntimeError(
                 "installed wheel did not export its complete verified built-in bundle"
             )
+        models = json.loads(cli_module("cli.model_catalog_export"))["models"]
+        virtual = {model["id"] for model in models if model.get("kind") == "virtual"}
+        if virtual != {f"vllm-sr/{name}" for name in bundles}:
+            raise RuntimeError(
+                f"installed catalog's virtual models are not its recipes: {sorted(virtual)}"
+            )
+        recipe_config = root / f"{ROUTING_RECIPE}.yaml"
+        cli("recipe", "export", ROUTING_RECIPE, "--output", str(recipe_config))
+        cli("config", "validate", "--config", str(recipe_config))
         print(
-            "Installed wheel supports schema, config lifecycle, route evidence, and built-in Recipe export."
+            "Installed wheel supports schema, config lifecycle, route evidence, the built-in routing recipes and recipe export."
         )
 
 

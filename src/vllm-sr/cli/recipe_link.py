@@ -37,6 +37,7 @@ from typing import Any
 import yaml
 
 from cli import __version__
+from cli.retired_recipes import retired_name_message
 
 SITE = "https://recipes.vllm-sr.ai"
 UPGRADE = "Upgrade vllm-sr (pip install -U vllm-sr)"
@@ -115,6 +116,9 @@ def parse(text: str) -> Selection:
                 )
     else:
         recipe, _, query = text.partition("?")
+    retired = retired_name_message(recipe)
+    if retired:
+        raise RecipeError(retired)
     if not _ID.fullmatch(recipe):
         raise RecipeError(f"{recipe!r} is not a recipe ID")
     values = _query(query, text)
