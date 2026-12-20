@@ -130,28 +130,37 @@ test('a recipe goes from serve --recipe to a live Router its agent connects to',
   await expect(page.getByTestId('slot-general.1').getByTestId('slot-state')).toHaveText(
     'Test call fails',
   )
+  // General's failover fails its test, so the decisions that start on General
+  // keep one live model each.
+  const singleModel = page.getByTestId('recipe-setup-single-model-warning')
+  await expect(singleModel).toContainText('one live model and no fallback')
+  await singleModel.scrollIntoViewIfNeeded()
+  await shot(page, '07-models-single-model-warning')
   await page.getByTestId('group-general').scrollIntoViewIfNeeded()
-  await shot(page, '07-models-by-level')
+  await shot(page, '08-models-by-level')
   await page.getByRole('radio', { name: 'By decision' }).click()
   await page.getByTestId('decision-escalate').getByRole('button').click()
-  await shot(page, '08-models-by-decision')
+  await expect(page.getByTestId('decision-implement')).toContainText('1 model · no fallback')
+  await shot(page, '09-models-by-decision')
 
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Try routing', exact: true })).toBeVisible()
   await page.getByLabel('Prompt to route').fill('What does the regex ^\\d{3}-\\d{4}$ match?')
   await page.getByTestId('recipe-setup-route').click()
   await expect(page.getByTestId('recipe-setup-route-result')).toBeVisible({ timeout: 60000 })
-  await shot(page, '09-try-routing')
+  await shot(page, '10-try-routing')
 
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Activate', exact: true })).toBeVisible()
   await expect(page.getByTestId('recipe-setup-readiness')).toHaveText(
     /(\d+) of \1 decisions have a live model/,
   )
-  await shot(page, '10-activate')
+  await expect(page.getByTestId('recipe-setup-single-model')).toContainText('implement')
+  await expect(page.getByTestId('recipe-setup-activate')).toBeEnabled()
+  await shot(page, '11-activate')
   await page.getByTestId('recipe-setup-activate').click()
 
   await expect(page.getByTestId('recipe-setup-connect')).toBeVisible({ timeout: 120000 })
   await expect(page.getByText('vllm-sr connect claude-code --check')).toBeVisible()
-  await shot(page, '11-connect-your-agent')
+  await shot(page, '12-connect-your-agent')
 })

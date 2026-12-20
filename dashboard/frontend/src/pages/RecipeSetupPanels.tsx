@@ -54,6 +54,7 @@ import {
   modelKeyLabel,
   nextDecisionNeedingModel,
   recommendationLabel,
+  singleModelDecisions,
   skippedPositions,
   slotLabel,
   styleProviders,
@@ -714,8 +715,11 @@ export function RecipeSetupActivatePanel({
     (decision) => decision.state !== 'ready' && decision.state !== 'exempt',
   )
   const skipped = skippedPositions({ document: view.document, readiness })
+  const single = singleModelDecisions(readiness)
   const firstGroupOf = (name: string) =>
     view.document.decisions.find((decision) => decision.name === name)?.steps[0]?.group
+  const groupTitle = (id: string) =>
+    view.document.groups.find((group) => group.id === id)?.title ?? id
   return (
     <div className="flex flex-col gap-4">
       <div
@@ -782,6 +786,35 @@ export function RecipeSetupActivatePanel({
                 <CircleSlash className="size-3.5 text-muted-foreground" />
                 <span className="font-medium">{position.label}</span>
                 <span className="text-xs text-muted-foreground">{position.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {single.length ? (
+        <section data-testid="recipe-setup-single-model">
+          <h3 className="text-sm font-medium">One live model, no fallback</h3>
+          <p className="text-xs text-muted-foreground">
+            These decisions activate, but a failed call returns its error to the agent. A second
+            live model on their level gives them a fallback.
+          </p>
+          <ul className="mt-2 divide-y divide-border rounded-xl border border-border">
+            {single.map((decision) => (
+              <li key={decision.name} className="flex items-center gap-3 px-3 py-2">
+                <TriangleAlert className="size-3.5 text-warning-foreground" />
+                <span className="text-sm font-medium">{decision.name}</span>
+                <span className="flex-1 truncate text-xs text-muted-foreground">
+                  on {decision.groups.map(groupTitle).join(', ')}
+                </span>
+                {decision.groups[0] ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onFix(decision.groups[0] as string)}
+                  >
+                    Add a fallback
+                  </Button>
+                ) : null}
               </li>
             ))}
           </ul>

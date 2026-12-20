@@ -34,10 +34,13 @@ const (
 // its steps. A model is live when it is bound, its test calls passed, and it
 // has what its group needs. A step whose group has no live model is skipped.
 type Readiness struct {
-	Ready       int                 `json:"ready"`
-	Total       int                 `json:"total"`
-	Exempt      int                 `json:"exempt"`
-	CanActivate bool                `json:"can_activate"`
+	Ready       int  `json:"ready"`
+	Total       int  `json:"total"`
+	Exempt      int  `json:"exempt"`
+	CanActivate bool `json:"can_activate"`
+	// SingleModel counts the ready decisions with one live model, which have
+	// no fallback; a warning, not a blocker.
+	SingleModel int                 `json:"single_model"`
 	Groups      []GroupReadiness    `json:"groups"`
 	Decisions   []DecisionReadiness `json:"decisions"`
 }
@@ -62,12 +65,15 @@ type PositionReadiness struct {
 
 // DecisionReadiness is one decision under the rule.
 type DecisionReadiness struct {
-	Name   string          `json:"name"`
-	State  DecisionState   `json:"state"`
-	Live   int             `json:"live"`
-	Needed int             `json:"needed"`
-	Steps  []StepReadiness `json:"steps,omitempty"`
-	Reason string          `json:"reason,omitempty"`
+	Name   string        `json:"name"`
+	State  DecisionState `json:"state"`
+	Live   int           `json:"live"`
+	Needed int           `json:"needed"`
+	// SingleModel marks a ready decision with one live model: a failed call
+	// has no other model to fall back to.
+	SingleModel bool            `json:"single_model,omitempty"`
+	Steps       []StepReadiness `json:"steps,omitempty"`
+	Reason      string          `json:"reason,omitempty"`
 }
 
 // StepReadiness is a step's models once its slots resolve, or why it is
@@ -135,6 +141,10 @@ func Evaluate(doc *Document, draft *Draft, recipe *RecipeDraft) Readiness {
 		if view.Live >= view.Needed {
 			view.State = DecisionReady
 			result.Ready++
+			if view.Live == 1 {
+				view.SingleModel = true
+				result.SingleModel++
+			}
 		} else {
 			view.State, view.Reason = shortfall(decision, view, stateOf, doc)
 		}

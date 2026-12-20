@@ -6,9 +6,11 @@ import {
   capabilityFit,
   decisionsUsingGroup,
   endpointURL,
+  formatNames,
   formatTokens,
   modelKeyLabel,
   nextDecisionNeedingModel,
+  singleModelDecisions,
   skippedPositions,
   slotLabel,
   styleProviders,
@@ -104,6 +106,40 @@ describe('recipe setup support', () => {
         { name: 'implement', state: 'failing', live: 0, needed: 1 },
       ])?.name,
     ).toBe('implement')
+  })
+
+  it('warns of ready decisions with one live model, and names where it comes from', () => {
+    const decisions = [
+      {
+        name: 'quick',
+        state: 'ready' as const,
+        live: 1,
+        needed: 1,
+        single_model: true,
+        steps: [{ group: 'fast', models: ['gw/fast@chat_completions'] }],
+      },
+      {
+        name: 'escalate',
+        state: 'ready' as const,
+        live: 1,
+        needed: 1,
+        single_model: true,
+        steps: [
+          { group: 'fast', skipped: true },
+          { group: 'general', models: ['gw/general@chat_completions'] },
+          { group: 'general', models: ['gw/general@chat_completions'] },
+        ],
+      },
+      { name: 'implement', state: 'ready' as const, live: 2, needed: 1 },
+      { name: 'pictures', state: 'needs_model' as const, live: 0, needed: 1 },
+    ]
+    expect(singleModelDecisions({ decisions })).toEqual([
+      { name: 'quick', groups: ['fast'] },
+      { name: 'escalate', groups: ['general'] },
+    ])
+    expect(formatNames(['quick'])).toBe('quick')
+    expect(formatNames(['quick', 'escalate', 'titles'])).toBe('quick, escalate and titles')
+    expect(formatNames(['a', 'b', 'c', 'd', 'e', 'f'])).toBe('a, b, c, d and 2 more')
   })
 
   it('lists what activation leaves out, and why', () => {

@@ -8328,6 +8328,9 @@
                               "reason": {
                                 "type": "string"
                               },
+                              "single_model": {
+                                "type": "boolean"
+                              },
                               "state": {
                                 "type": "string"
                               },
@@ -8497,6 +8500,9 @@
                         "ready": {
                           "type": "integer"
                         },
+                        "single_model": {
+                          "type": "integer"
+                        },
                         "total": {
                           "type": "integer"
                         }
@@ -8506,6 +8512,7 @@
                         "total",
                         "exempt",
                         "can_activate",
+                        "single_model",
                         "groups",
                         "decisions"
                       ]
@@ -8890,6 +8897,9 @@
                               "reason": {
                                 "type": "string"
                               },
+                              "single_model": {
+                                "type": "boolean"
+                              },
                               "state": {
                                 "type": "string"
                               },
@@ -9059,6 +9069,9 @@
                         "ready": {
                           "type": "integer"
                         },
+                        "single_model": {
+                          "type": "integer"
+                        },
                         "total": {
                           "type": "integer"
                         }
@@ -9068,6 +9081,7 @@
                         "total",
                         "exempt",
                         "can_activate",
+                        "single_model",
                         "groups",
                         "decisions"
                       ]
@@ -9216,6 +9230,9 @@
                                   },
                                   "reason": {
                                     "type": "string"
+                                  },
+                                  "single_model": {
+                                    "type": "boolean"
                                   },
                                   "state": {
                                     "type": "string"
@@ -9386,6 +9403,9 @@
                             "ready": {
                               "type": "integer"
                             },
+                            "single_model": {
+                              "type": "integer"
+                            },
                             "total": {
                               "type": "integer"
                             }
@@ -9395,6 +9415,7 @@
                             "total",
                             "exempt",
                             "can_activate",
+                            "single_model",
                             "groups",
                             "decisions"
                           ]
@@ -10621,6 +10642,9 @@
                         },
                         "reason": {
                           "type": "string"
+                        },
+                        "single_model": {
+                          "type": "boolean"
                         },
                         "state": {
                           "type": "string"

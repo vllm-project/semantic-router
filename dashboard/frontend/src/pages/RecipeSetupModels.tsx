@@ -10,6 +10,7 @@ import type {
   SetupRecommendation,
 } from '../types/recipeSetup'
 import {
+  Alert,
   Badge,
   Button,
   Checkbox,
@@ -33,12 +34,14 @@ import {
   capabilityFit,
   decisionTone,
   decisionsUsingGroup,
+  formatNames,
   formatTokens,
   modelKeyLabel,
   nextDecisionNeedingModel,
   positionReason,
   positionTone,
   recommendationLabel,
+  singleModelDecisions,
   slotLabel,
   type Fit,
   type Tone,
@@ -90,6 +93,10 @@ export function RecipeSetupModelsPanel({
   }, [focusGroup, onFocusHandled])
 
   const boundSlots = Object.keys(view.bindings)
+  const single = singleModelDecisions(view.readiness)
+  const singleGroups = [...new Set(single.flatMap((decision) => decision.groups))]
+  const groupTitle = (id: string) =>
+    view.document.groups.find((group) => group.id === id)?.title ?? id
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -142,6 +149,29 @@ export function RecipeSetupModelsPanel({
             <Plus />
             Connect a source
           </Button>
+        </div>
+      ) : null}
+      {single.length ? (
+        <div data-testid="recipe-setup-single-model-warning">
+          <Alert
+            tone="warning"
+            title={`${single.length} ${single.length === 1 ? 'decision has' : 'decisions have'} one live model and no fallback`}
+          >
+            {formatNames(single.map((decision) => decision.name))} can activate, but a failed call
+            returns its error to the agent. A second live model on the level gives a fallback.
+            <div className="mt-2 flex flex-wrap gap-2">
+              {singleGroups.map((groupId) => (
+                <Button
+                  key={groupId}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => jumpToGroup(groupId)}
+                >
+                  Bind a second model to {groupTitle(groupId)}
+                </Button>
+              ))}
+            </div>
+          </Alert>
         </div>
       ) : null}
 
@@ -420,6 +450,11 @@ function DecisionList({
                 <Badge size="sm" tone="outline">
                   {decision.kind === 'moves' ? 'moves' : decision.kind}
                 </Badge>
+                {readiness?.single_model ? (
+                  <Badge size="sm" tone="warning">
+                    1 model · no fallback
+                  </Badge>
+                ) : null}
                 <Badge size="sm" tone={toneToBadge(decisionTone(state))}>
                   {DECISION_STATE_LABELS[state]}
                 </Badge>

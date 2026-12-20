@@ -96,6 +96,41 @@ func TestAFailoverServesAStepWhoseFirstChoiceIsUnbound(t *testing.T) {
 	}
 }
 
+func TestADecisionWithOneLiveModelIsReadyAndWarnedOfNoFallback(t *testing.T) {
+	draft := &Draft{
+		Connections: []Connection{{ID: "gw", Provider: "openai-compatible"}},
+		Tests: []TestResult{
+			liveTest("gw", "fast-a", "chat_completions"),
+			liveTest("gw", "general-a", "chat_completions"),
+			liveTest("gw", "general-b", "chat_completions"),
+		},
+	}
+	recipe := &RecipeDraft{Bindings: map[string]Binding{
+		"fast.0":    {Connection: "gw", Model: "fast-a", APIFormat: "chat_completions", Facts: agentFacts()},
+		"general.0": {Connection: "gw", Model: "general-a", APIFormat: "chat_completions", Facts: agentFacts()},
+		"general.1": {Connection: "gw", Model: "general-b", APIFormat: "chat_completions", Facts: agentFacts()},
+	}}
+	readiness := Evaluate(testDocument(), draft, recipe)
+	if quick := decisionState(t, readiness, "quick"); quick.State != DecisionReady || !quick.SingleModel {
+		t.Fatalf("quick = %+v, want ready on its one model, warned", quick)
+	}
+	if implement := decisionState(t, readiness, "implement"); implement.Live != 2 || implement.SingleModel {
+		t.Fatalf("implement = %+v, want two live models and no warning", implement)
+	}
+	if escalate := decisionState(t, readiness, "escalate"); escalate.SingleModel {
+		t.Fatalf("escalate = %+v, want no warning across its rungs' three models", escalate)
+	}
+	if refuse := decisionState(t, readiness, "refuse"); refuse.SingleModel {
+		t.Fatalf("refuse = %+v, want no warning on an exempt decision", refuse)
+	}
+	if pictures := decisionState(t, readiness, "pictures"); pictures.State == DecisionReady || pictures.SingleModel {
+		t.Fatalf("pictures = %+v, want not ready and no warning", pictures)
+	}
+	if readiness.SingleModel != 1 {
+		t.Fatalf("single_model = %d, want 1 (quick)", readiness.SingleModel)
+	}
+}
+
 func TestABoundModelCountsOnlyOnceItsTestCallPasses(t *testing.T) {
 	draft := &Draft{Connections: []Connection{{ID: "gw", Provider: "openai-compatible"}}}
 	recipe := &RecipeDraft{Bindings: map[string]Binding{

@@ -8,6 +8,7 @@ import type {
   SetupBinding,
   SetupDocument,
   SetupGroup,
+  SetupReadiness,
   SetupRecommendation,
   SetupTestResult,
 } from '../types/recipeSetup'
@@ -186,6 +187,35 @@ export function skippedPositions(
     })
   }
   return skipped
+}
+
+export interface SingleModelDecision {
+  name: string
+  /** The groups its live model comes from, in step order. */
+  groups: string[]
+}
+
+/** The ready decisions with one live model: a failed call has no other model to fall back to. */
+export function singleModelDecisions(
+  readiness: Pick<SetupReadiness, 'decisions'>,
+): SingleModelDecision[] {
+  return readiness.decisions
+    .filter((decision) => decision.state === 'ready' && decision.single_model)
+    .map((decision) => ({
+      name: decision.name,
+      groups: [
+        ...new Set(
+          (decision.steps ?? []).filter((step) => !step.skipped).map((step) => step.group),
+        ),
+      ],
+    }))
+}
+
+/** "a, b and c", or "a, b, c and 2 more" past max names. */
+export function formatNames(names: string[], max = 4): string {
+  if (names.length <= 1) return names.join('')
+  if (names.length > max) return `${names.slice(0, max).join(', ')} and ${names.length - max} more`
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
 /** Why a position does not serve, said for a person. */

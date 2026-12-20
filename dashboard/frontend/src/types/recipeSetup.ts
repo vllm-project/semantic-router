@@ -166,6 +166,7 @@ export interface DecisionReadiness {
   state: DecisionState
   live: number
   needed: number
+  single_model?: boolean
   steps?: StepReadiness[]
   reason?: string
 }
@@ -175,6 +176,7 @@ export interface SetupReadiness {
   total: number
   exempt: number
   can_activate: boolean
+  single_model?: number
   groups: GroupReadiness[]
   decisions: DecisionReadiness[]
 }

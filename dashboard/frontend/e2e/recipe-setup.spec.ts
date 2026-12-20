@@ -113,12 +113,24 @@ function recipeSetupBackend() {
         state: count ? 'ready' : 'needs_model',
         live: count,
         needed: 1,
+        single_model: count === 1,
         reason: count ? undefined : 'needs 1 model bound to its steps',
         steps: [{ group, models: count ? ['lab/mock'] : [], skipped: !count }],
       }
     })
     const ready = decisions.filter((decision) => decision.state === 'ready').length
-    return { ready, total: 2, exempt: 1, can_activate: ready === 2, groups, decisions }
+    const single = decisions.filter(
+      (decision) => 'single_model' in decision && decision.single_model,
+    )
+    return {
+      ready,
+      total: 2,
+      exempt: 1,
+      can_activate: ready === 2,
+      single_model: single.length,
+      groups,
+      decisions,
+    }
   }
   const view = () => ({
     selection,
@@ -282,6 +294,11 @@ test.describe('Recipe setup', () => {
     await expect(page.getByTestId('slot-general.1').getByTestId('slot-state')).toHaveText(
       'Test call fails',
     )
+    await expect(page.getByTestId('recipe-setup-single-model-warning')).toContainText(
+      '2 decisions have one live model and no fallback',
+    )
+    await page.getByRole('radio', { name: 'By decision' }).click()
+    await expect(page.getByTestId('decision-implement')).toContainText('1 model · no fallback')
 
     await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByLabel('Prompt to route').fill('What does this regex match?')
@@ -293,6 +310,10 @@ test.describe('Recipe setup', () => {
       '2 of 2 decisions have a live model',
     )
     await expect(page.getByText('General · second choice')).toBeVisible()
+    const single = page.getByTestId('recipe-setup-single-model')
+    await expect(single).toContainText('quick')
+    await expect(single).toContainText('implement')
+    await expect(page.getByTestId('recipe-setup-activate')).toBeEnabled()
     await page.getByTestId('recipe-setup-activate').click()
 
     await expect(page.getByTestId('recipe-setup-connect')).toBeVisible()
