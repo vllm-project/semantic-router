@@ -139,8 +139,10 @@ test('a recipe goes from serve --recipe to a live Router its agent connects to',
   await page.getByTestId('group-general').scrollIntoViewIfNeeded()
   await shot(page, '08-models-by-level')
   await page.getByRole('radio', { name: 'By decision' }).click()
-  await page.getByTestId('decision-escalate').getByRole('button').click()
-  await expect(page.getByTestId('decision-implement')).toContainText('1 model · no fallback')
+  const implement = page.getByTestId('decision-implement')
+  await expect(implement).toContainText('1 model · no fallback')
+  await implement.getByRole('button').click()
+  await implement.scrollIntoViewIfNeeded()
   await shot(page, '09-models-by-decision')
 
   await page.getByRole('button', { name: 'Continue' }).click()
