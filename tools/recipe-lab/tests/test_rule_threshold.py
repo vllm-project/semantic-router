@@ -232,6 +232,101 @@ def test_propose_signal_without_rule_sites_errors():
         rule_threshold.propose_rule_thresholds(_load_base(), "domain", values=[0.9])
 
 
+def test_propose_labelled_sites_rejects_mixed_labels_and_isolates_selected_label(
+    tmp_path, capsys
+):
+    cfg = {
+        "version": "v0.5",
+        "recipes": [
+            {
+                "name": "default",
+                "signals": {
+                    "systemone": [
+                        {
+                            "name": "needs",
+                            "question": {
+                                "type": "set",
+                                "labels": [{"key": "tools"}, {"key": "deliberation"}],
+                            },
+                        }
+                    ]
+                },
+                "decisions": [
+                    {
+                        "name": "agentic",
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [
+                                {
+                                    "type": "systemone",
+                                    "name": "needs",
+                                    "label": "tools",
+                                    "predicate": {"gte": 0.5},
+                                }
+                            ],
+                        },
+                        "modelRefs": [{"model": "m"}],
+                    },
+                    {
+                        "name": "deep",
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [
+                                {
+                                    "type": "systemone",
+                                    "name": "needs",
+                                    "label": "deliberation",
+                                    "predicate": {"gte": 0.5},
+                                }
+                            ],
+                        },
+                        "modelRefs": [{"model": "m"}],
+                    },
+                ],
+            }
+        ],
+    }
+    with pytest.raises(ContractError, match="mixed labels"):
+        rule_threshold.propose_rule_thresholds(cfg, "needs", values=[0.1])
+    with pytest.raises(ContractError, match="conflicting signal"):
+        rule_threshold.propose_rule_thresholds(
+            cfg, "needs:tools", label="deliberation", values=[0.1]
+        )
+
+    candidates = rule_threshold.propose_rule_thresholds(
+        cfg, "needs", label="tools", values=[0.1]
+    )
+    assert len(candidates) == 1
+    assert candidates[0].label == "tools"
+    assert candidates[0].ref == "config-rev:needs:tools=0.1"
+    assert [
+        (s.decision, s.label, s.value)
+        for s in rule_threshold.find_threshold_sites(candidates[0].config)
+    ] == [("agentic", "tools", 0.1), ("deep", "deliberation", 0.5)]
+
+    cfg_path = tmp_path / "labelled.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    assert (
+        main(
+            [
+                "propose-rule-thresholds",
+                "--base-config",
+                str(cfg_path),
+                "--signal",
+                "needs",
+                "--label",
+                "tools",
+                "--list-sites",
+            ]
+        )
+        == 0
+    )
+    listed = json.loads(capsys.readouterr().out)
+    assert [(s["decision"], s["label"], s["value"]) for s in listed["sites"]] == [
+        ("agentic", "tools", 0.5)
+    ]
+
+
 # ---- CLI: the BUG-3 golden calibration ----
 
 

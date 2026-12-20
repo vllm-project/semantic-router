@@ -474,3 +474,61 @@ def test_records_to_rows_privacy_trimmed_preserves_ag4_fields_and_http_status():
     assert analysis["event_counts"][SESSION_CLASS_SELECTION_FAILED] == 1
     assert analysis["events"][0]["detail"]["response_status"] == 503
     assert analysis["events"][0]["detail"]["terminal_reason"] == "selection_rejected"
+
+
+def test_records_to_rows_preserves_provider_state_for_complete_and_trimmed_records():
+    from recipe_lab.report.diagnose import phase_distributions
+
+    go_user_body = json.dumps(
+        {
+            "Messages": [
+                {
+                    "Role": "user",
+                    "Content": [{"Kind": "text", "Text": "continue stateful thread"}],
+                }
+            ]
+        }
+    )
+    openai_user_body = json.dumps(
+        {"messages": [{"role": "user", "content": "follow up with response id"}]}
+    )
+    records = [
+        fake_record(
+            "r-ps-complete-diag",
+            "continue stateful thread",
+            "domain_code",
+            "local/model-a",
+            RequestBody=go_user_body,
+            route_diagnostics={"session_phase": "provider_state"},
+        ),
+        fake_record(
+            "r-ps-complete-policy",
+            "follow up with response id",
+            "domain_code",
+            "local/model-a",
+            request_body=openai_user_body,
+            session_policy={"phase": "provider_state"},
+        ),
+        fake_record(
+            "r-ps-trimmed-diag",
+            "trimmed stateful thread",
+            "domain_code",
+            "local/model-a",
+            request_body="",
+            route_diagnostics={"session_phase": "provider_state"},
+        ),
+        fake_record(
+            "r-ps-trimmed-policy",
+            "trimmed stateful policy",
+            "domain_code",
+            "local/model-a",
+            request_body="",
+            session_policy={"phase": "provider_state"},
+        ),
+    ]
+    rows = records_to_rows(records)
+    assert [row.get("phase") for row in rows] == ["provider_state"] * 4
+    dist = phase_distributions(rows)
+    assert [(p["phase"], p["requests"]) for p in dist["phases"]] == [
+        ("provider_state", 4)
+    ]

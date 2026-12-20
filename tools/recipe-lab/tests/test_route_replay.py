@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from recipe_lab.evidence.session_cases import (
+    PROVIDER_STATE_PHASE,
     TOOL_LOOP_PHASE,
     USER_TURN_PHASE,
     cases_from_replays,
@@ -1123,4 +1124,79 @@ def test_privacy_trimmed_record_preserves_recorded_phase_in_cases_from_replays()
     assert [(req["messages"], req["phase"]) for req in reqs] == [
         ([{"role": "user", "content": "apply patch"}], TOOL_LOOP_PHASE),
         ([{"role": "user", "content": "retry patch"}], TOOL_LOOP_PHASE),
+    ]
+
+
+def test_provider_state_phase_preserved_for_complete_and_privacy_trimmed_records():
+    records = [
+        {
+            **_record(
+                "r-ps-go-complete",
+                "conv-ps",
+                0,
+                "continue response thread",
+                body=False,
+                ts="01",
+            ),
+            "RequestBody": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [
+                            {"Kind": "text", "Text": "continue response thread"}
+                        ],
+                    }
+                ]
+            ),
+            "route_diagnostics": {"session_phase": "provider_state"},
+        },
+        {
+            **_record(
+                "r-ps-openai-complete",
+                "conv-ps",
+                1,
+                "keep provider state",
+                body=True,
+                ts="02",
+            ),
+            "session_policy": {"phase": "provider_state"},
+        },
+        {
+            **_record(
+                "r-ps-trimmed-diag",
+                "conv-ps",
+                2,
+                "trimmed provider diag",
+                body=False,
+                ts="03",
+            ),
+            "request_body": "",
+            "route_diagnostics": {"session_phase": "provider_state"},
+        },
+        {
+            **_record(
+                "r-ps-trimmed-policy",
+                "conv-ps",
+                3,
+                "trimmed provider policy",
+                body=False,
+                ts="04",
+            ),
+            "request_body": "",
+            "session_policy": {"phase": "provider_state"},
+        },
+    ]
+    cases, _ = cases_from_replays(records, "session")
+    reqs = cases[0]["requests"]
+    assert [(req["messages"], req["phase"]) for req in reqs] == [
+        (
+            [{"role": "user", "content": "continue response thread"}],
+            PROVIDER_STATE_PHASE,
+        ),
+        ([{"role": "user", "content": "keep provider state"}], PROVIDER_STATE_PHASE),
+        ([{"role": "user", "content": "trimmed provider diag"}], PROVIDER_STATE_PHASE),
+        (
+            [{"role": "user", "content": "trimmed provider policy"}],
+            PROVIDER_STATE_PHASE,
+        ),
     ]

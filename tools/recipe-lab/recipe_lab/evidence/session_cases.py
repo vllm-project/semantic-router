@@ -37,7 +37,8 @@ GRANULARITIES = ("session", "prompt", "request")
 DEFAULT_DUPLICATE_WARN_PCT = 50.0
 USER_TURN_PHASE = "user_turn"
 TOOL_LOOP_PHASE = "tool_loop"
-_VALID_PHASES = frozenset({USER_TURN_PHASE, TOOL_LOOP_PHASE})
+PROVIDER_STATE_PHASE = "provider_state"
+_VALID_PHASES = frozenset({USER_TURN_PHASE, TOOL_LOOP_PHASE, PROVIDER_STATE_PHASE})
 
 
 def _short_hash(text: str) -> str:
@@ -270,10 +271,11 @@ def cases_from_replays(
                     phase = recorded_phase or USER_TURN_PHASE
                 else:
                     phase = request_phase_of(messages)
-                    if phase == USER_TURN_PHASE and (
-                        recorded_phase == TOOL_LOOP_PHASE or trailing
-                    ):
-                        phase = TOOL_LOOP_PHASE
+                    if phase == USER_TURN_PHASE:
+                        if trailing:
+                            phase = TOOL_LOOP_PHASE
+                        elif recorded_phase is not None:
+                            phase = recorded_phase
                 requests.append(
                     {
                         "prompt": _user_text(messages) or prompt,

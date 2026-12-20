@@ -343,10 +343,11 @@ def test_proposal_edits_the_recipe_the_diagnosis_names(tmp_path):
 def test_systemone_bare_key_disambiguates_over_choice_and_legacy():
     choices = [
         {"key": "systemone:needs:code", "signal": "needs", "values": [0.9]},
-        {"key": "systemone:needs:tools", "signal": "needs", "values": [0.8]},
+        {"key": "systemone:needs:tools", "signal": "needs", "values": [0.1]},
     ]
+    legacy_tools = {"key": "decision:needs:tools", "signal": "needs", "values": [0.2]}
     legacy = {"key": "decision:needs", "signal": "needs", "values": [0.6]}
-    bare = {"key": "systemone:needs", "signal": "needs", "values": [0.4]}
+    bare = {"key": "systemone:needs", "signal": "needs", "values": [0.95]}
 
     def diag(signals):
         return {"signal_distribution": {"signals": signals}}
@@ -361,8 +362,244 @@ def test_systemone_bare_key_disambiguates_over_choice_and_legacy():
         distribution_calibration._signal_entry(diag([*choices, legacy]), "needs")["key"]
         == "decision:needs"
     )
+    assert (
+        distribution_calibration._signal_entry(
+            diag([*choices, legacy_tools, legacy, bare]), "needs", label="tools"
+        )["key"]
+        == "systemone:needs:tools"
+    )
+    assert (
+        distribution_calibration._signal_entry(
+            diag([legacy_tools, bare]), "needs", label="tools"
+        )["key"]
+        == "decision:needs:tools"
+    )
+    with pytest.raises(
+        ContractError, match="no distribution for signal 'needs' label 'tools'"
+    ):
+        distribution_calibration._signal_entry(diag([bare]), "needs", label="tools")
+    with pytest.raises(ContractError, match="per-label distribution"):
+        distribution_calibration._signal_entry(diag([choices[1]]), "needs")
     with pytest.raises(ContractError, match="ambiguous"):
         distribution_calibration._signal_entry(diag(choices), "needs")
+
+
+def test_labelled_rule_calibrates_against_exact_label_and_rejects_sibling_ambiguity(
+    tmp_path, capsys
+):
+    def _needs_config(decisions: list[tuple[str, str, float]]) -> dict:
+        return {
+            "version": "v0.5",
+            "recipes": [
+                {
+                    "name": "default",
+                    "signals": {
+                        "systemone": [
+                            {
+                                "name": "needs",
+                                "question": {
+                                    "type": "set",
+                                    "labels": [
+                                        {"key": "tools"},
+                                        {"key": "deliberation"},
+                                    ],
+                                },
+                            }
+                        ]
+                    },
+                    "decisions": [
+                        {
+                            "name": decision,
+                            "rules": {
+                                "operator": "AND",
+                                "conditions": [
+                                    {
+                                        "type": "systemone",
+                                        "name": "needs",
+                                        "label": lbl,
+                                        "predicate": {"gte": threshold},
+                                    }
+                                ],
+                            },
+                            "modelRefs": [{"model": "m"}],
+                        }
+                        for decision, lbl, threshold in decisions
+                    ],
+                }
+            ],
+        }
+
+    def _write_inputs(name: str, cfg: dict, signals: list[dict]) -> tuple[Path, Path]:
+        cfg_path = tmp_path / f"{name}.yaml"
+        cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+        diag_path = tmp_path / f"{name}-diagnosis.json"
+        diag_path.write_text(
+            json.dumps(
+                {
+                    "kind": "recipe-lab-diagnosis-v1",
+                    "inputs": {
+                        "config_hash": dataset_content_hash(cfg_path),
+                        "recipe": "default",
+                    },
+                    "signal_distribution": {"signals": signals},
+                }
+            ),
+            encoding="utf-8",
+        )
+        return cfg_path, diag_path
+
+    aggregate_and_labels = [
+        {
+            "key": "systemone:needs",
+            "signal": "needs",
+            "n": 3,
+            "values": [0.95, 0.95, 0.95],
+        },
+        {
+            "key": "systemone:needs:deliberation",
+            "signal": "needs",
+            "n": 3,
+            "values": [0.95, 0.95, 0.95],
+        },
+        {
+            "key": "systemone:needs:tools",
+            "signal": "needs",
+            "n": 3,
+            "values": [0.1, 0.1, 0.1],
+        },
+    ]
+
+    # Single labeled rule (`label: tools`): must calibrate against `systemone:needs:tools`
+    # (0.10), never aggregate `systemone:needs` (0.95).
+    single_cfg = _needs_config([("agentic", "tools", 0.5)])
+    single_cfg_path, single_diag_path = _write_inputs(
+        "single", single_cfg, aggregate_and_labels
+    )
+    single_diag = diagnose.load_diagnosis(single_diag_path)
+    single_diag_ref = (
+        f"diag:{single_diag_path}@{dataset_content_hash(single_diag_path)}"
+    )
+    single_hash = dataset_content_hash(single_cfg_path)
+
+    proposals = distribution_calibration.propose_calibrated(
+        single_diag,
+        single_cfg,
+        "needs",
+        diagnosis_ref=single_diag_ref,
+        config_hash=single_hash,
+        quantiles=[0.5],
+    )
+    assert len(proposals) == 1
+    assert proposals[0].basis == "needs:tools gte 0.5 -> 0.1 (p50 of n=3)"
+    assert proposals[0].candidate.ref == "calibrated:needs:tools=0.1"
+    assert [
+        (s.decision, s.label, s.value)
+        for s in rule_threshold.find_threshold_sites(proposals[0].candidate.config)
+    ] == [("agentic", "tools", 0.1)]
+    assert proposals[0].insight_refs == (
+        f"{single_diag_ref}#threshold.agentic.needs.tools",
+    )
+
+    # Missing exact label distribution must fail rather than falling back to aggregate.
+    _, aggregate_only_diag_path = _write_inputs(
+        "agg-only", single_cfg, aggregate_and_labels[:2]
+    )
+    with pytest.raises(ContractError, match="label 'tools'"):
+        distribution_calibration.propose_calibrated(
+            diagnose.load_diagnosis(aggregate_only_diag_path),
+            single_cfg,
+            "needs",
+            diagnosis_ref=f"diag:{aggregate_only_diag_path}@{dataset_content_hash(aggregate_only_diag_path)}",
+            config_hash=single_hash,
+            quantiles=[0.5],
+        )
+
+    # Sibling labels sharing the same threshold: bare signal is ambiguous and rejected;
+    # explicit `--label` or `signal:label` moves only `tools` and leaves `deliberation` intact.
+    sibling_cfg = _needs_config(
+        [("agentic", "tools", 0.5), ("deep", "deliberation", 0.5)]
+    )
+    sibling_cfg_path, sibling_diag_path = _write_inputs(
+        "siblings", sibling_cfg, aggregate_and_labels
+    )
+    sibling_diag = diagnose.load_diagnosis(sibling_diag_path)
+    sibling_diag_ref = (
+        f"diag:{sibling_diag_path}@{dataset_content_hash(sibling_diag_path)}"
+    )
+    sibling_hash = dataset_content_hash(sibling_cfg_path)
+
+    with pytest.raises(ContractError, match="mixed labels"):
+        distribution_calibration.propose_calibrated(
+            sibling_diag,
+            sibling_cfg,
+            "needs",
+            diagnosis_ref=sibling_diag_ref,
+            config_hash=sibling_hash,
+            quantiles=[0.5],
+        )
+
+    shorthand = distribution_calibration.propose_calibrated(
+        sibling_diag,
+        sibling_cfg,
+        "needs:tools",
+        diagnosis_ref=sibling_diag_ref,
+        config_hash=sibling_hash,
+        quantiles=[0.5],
+    )
+    assert len(shorthand) == 1
+    assert [
+        (s.decision, s.label, s.value)
+        for s in rule_threshold.find_threshold_sites(shorthand[0].candidate.config)
+    ] == [("agentic", "tools", 0.1), ("deep", "deliberation", 0.5)]
+
+    out_dir = tmp_path / "cands-labelled"
+    assert (
+        main(
+            [
+                "propose-calibrated",
+                "--diagnosis",
+                str(sibling_diag_path),
+                "--base-config",
+                str(sibling_cfg_path),
+                "--signal",
+                "needs",
+                "--label",
+                "tools",
+                "--quantiles",
+                "0.5",
+                "--output-dir",
+                str(out_dir),
+            ]
+        )
+        == 0
+    )
+    cli_payload = json.loads(capsys.readouterr().out)
+    assert cli_payload["candidates"] == ["needs:tools gte 0.5 -> 0.1 (p50 of n=3)"]
+    cand_path = Path(cli_payload["files"][0])
+    assert cand_path.name == "candidate-000-needs-tools-0.1.yaml"
+    cand_cfg = yaml.safe_load(cand_path.read_text(encoding="utf-8"))
+    assert [
+        (s.decision, s.label, s.value)
+        for s in rule_threshold.find_threshold_sites(cand_cfg)
+    ] == [("agentic", "tools", 0.1), ("deep", "deliberation", 0.5)]
+    sidecar = json.loads(
+        cand_path.with_suffix(".candidate.json").read_text(encoding="utf-8")
+    )
+    assert sidecar["ref"] == "calibrated:needs:tools=0.1"
+    assert sidecar["sites"] == [
+        {
+            "decision": "agentic",
+            "signal": "needs",
+            "label": "tools",
+            "op": "gte",
+            "from": 0.5,
+            "to": 0.1,
+            "negated": False,
+        }
+    ]
+    assert resolve_insight_refs(sidecar["provenance"]["insight_refs"]) == [
+        f"{sibling_diag_ref}#threshold.agentic.needs.tools"
+    ]
 
 
 @pytest.mark.parametrize(
