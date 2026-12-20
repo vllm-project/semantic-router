@@ -94,12 +94,14 @@ def test_only_explicit_confirmation_can_revisit_materialized_parent():
 
 
 def test_local_stop_does_not_block_other_branches():
+    gate = {"mode": "STOP", "reason": "confirmed no gain"}
     stop = {
         "search_stage_sha256": "old",
+        "requested_confirmation": "trial-one",
+        "mode": {"matched_rules": [gate]},
         "receipt": {
-            "mode": "STOP",
+            **gate,
             "effective_mode": "STOP",
-            "reason": "confirmed no gain",
         },
     }
     assert (
@@ -111,3 +113,5 @@ def test_local_stop_does_not_block_other_branches():
     result = portfolio.allocate(summary(), [stop, measure("new", "old")])
     assert result["status"] == "no_eligible_candidate"
     assert [p["state"] for p in result["proposals"]] == ["stopped", "paused"]
+    assert result["proposals"][0]["blocked_confirmation"] == "trial-one"
+    assert result["proposals"][0]["blocking_rules"] == [gate]

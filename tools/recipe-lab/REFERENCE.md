@@ -1546,8 +1546,14 @@ Optional settings inside `stability` include
 - `"confirmation_trials": 1` to allow a final slot for a full-cohort repeat
   when omitting a task changes the winner or removes all qualifiers, or a
   task's result has flipped. The default is zero. Confirmations use existing
-  slots and episode budgets, leaving at least one exploration slot. Existing
-  stop and measurement gates take precedence. For a confirmation, use the
+  slots and episode budgets, leaving at least one exploration slot. A
+  requested confirmation takes priority over a local repeat triggered only
+  by two non-positive rounds with complete evidence. The receipt records
+  the original trial in `measurement.confirmation_of` and the displaced
+  trial in `measurement.deferred_repeat`. Stops and evidence repairs still
+  take precedence on that branch. Inspect `blocked_confirmation` and
+  `blocking_rules` in the portfolio proposals when a gate intervenes.
+  For a confirmation, use the
   decision's stage, `receipt.parent` and `receipt.measurement.packet` to
   reproduce the original proposal with fresh executions. The active stage
   stays unchanged.

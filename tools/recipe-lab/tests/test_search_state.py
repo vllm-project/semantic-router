@@ -438,6 +438,13 @@ class SearchStateTest(unittest.TestCase):
         self.assertEqual(mode["mode"], "MEASURE")
         self.assertEqual(mode["measurement"]["target"]["study"], "s2")
         self.assertIsNone(mode["measurement"]["missing_evidence"])
+        self.assertEqual(mode["deferrable_repeat"], "s2")
+        for history in (
+            [*losses, second],
+            [*losses, repeated],
+            [event, {**second, "cases": []}],
+        ):
+            self.assertNotIn("deferrable_repeat", mode_control.diagnose(state, history))
         self.assertEqual(
             mode_control.diagnose(state, [*losses, second])["mode"], "MEASURE"
         )
@@ -471,9 +478,11 @@ class SearchStateTest(unittest.TestCase):
             ["STOP", "MEASURE", "MEASURE"],
         )
         self.assertIsNone(stopped["measurement"])
+        self.assertNotIn("deferrable_repeat", stopped)
         state["features"] = {"F7": {"value": 0.2}, "F4": {"value": 0.3}}
         self.assertEqual(mode_control.diagnose(state)["mode"], "EXPLORE")
         state["features"]["F4"]["value"] = 0.31
+        self.assertNotIn("deferrable_repeat", mode_control.diagnose(state, losses))
         missing = mode_control.diagnose(state)["measurement"]
         self.assertIsNone(missing["target"])
         self.assertTrue(missing["missing_evidence"])

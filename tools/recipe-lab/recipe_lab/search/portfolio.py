@@ -120,6 +120,14 @@ def _proposal(decision, info):
         "last_trial": branch["last_trial"],
         "mode": r["effective_mode"],
     }
+    requested = decision.get("requested_confirmation")
+    if requested and not (r.get("measurement") or {}).get("confirmation_of"):
+        detail["blocked_confirmation"] = requested
+        detail["blocking_rules"] = [
+            rule
+            for rule in decision["mode"]["matched_rules"]
+            if rule["mode"] in ("STOP", "MEASURE")
+        ]
     if r["mode"] == "MEASURE":
         measurement = r.get("measurement") or {}
         target = measurement.get("target") or {}

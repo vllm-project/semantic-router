@@ -8,7 +8,7 @@ import shutil
 import pytest
 import yaml
 from recipe_lab.loop import Ledger
-from recipe_lab.search import baselines, search_tree, stages
+from recipe_lab.search import baselines, mode_control, search_tree, stages
 from tests import test_improver_eval as evaluation
 from tests import test_schedule as schedules
 from tests import test_signature as prefixes
@@ -661,7 +661,10 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
 
 
 @pytest.mark.parametrize("portfolio", [False, True])
-def test_confirmation_replays_original_edit_after_promotion(trial, portfolio):
+@pytest.mark.parametrize("local_repeat", [False, True])
+def test_confirmation_replays_original_edit_after_promotion(
+    trial, portfolio, local_repeat, monkeypatch
+):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)
     evidence = observed_prefixes(trial, "fixed")
@@ -701,8 +704,32 @@ def test_confirmation_replays_original_edit_after_promotion(trial, portfolio):
             root, trial, first, evidence, "stage-one"
         )
     assert promoted["stability"]["no_qualifier"]
+    if local_repeat:
+        # Supply two local losses without spending the reserved final slot.
+        def history(tree):
+            return [
+                {
+                    "study": name,
+                    "candidate_sha256": name * 64,
+                    "class_id": "other",
+                    "parent": tree["root"]["record_id"],
+                    "cases": ["guard", "task"],
+                    "decision": "drop",
+                    "reward": -1,
+                    "mode": "EXPLORE",
+                }
+                for name in ("a", "b")
+            ]
+
+        monkeypatch.setattr(mode_control, "previous_from_tree", history)
     repeat = cli(*stage, "--decide")
     assert repeat["receipt"]["measurement"]["confirmation_of"] == "stage-one"
+    if local_repeat:
+        assert repeat["receipt"]["measurement"]["deferred_repeat"] == "b"
+    if portfolio:
+        assert (
+            repeat["receipt"]["parent_search"]["reason"] == "confirm_sensitive_result"
+        )
     assert repeat["search_stage_sha256"] == first["stage_sha256"]
     second, copy_path, _ = build_card(root, trial, first, evidence, "stage-two")
     assert copy_path.read_bytes() == child.read_bytes()

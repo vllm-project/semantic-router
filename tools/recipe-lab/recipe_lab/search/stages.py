@@ -181,10 +181,10 @@ def _local(ledger, events, closed, stage, enrollment, summary):
         else stability.confirmation(enrollment, summary, closed)
     )
     dispatch = stage
-    if (
-        source
-        and mode["mode"] in ("EXPLORE", "EXPLOIT")
-        and (not multi or closed[source]["stage_sha256"] == stage["stage_sha256"])
+    if multi and source and closed[source]["stage_sha256"] != stage["stage_sha256"]:
+        source = None
+    if source and (
+        mode["mode"] in ("EXPLORE", "EXPLOIT") or mode.get("deferrable_repeat")
     ):
         row = closed[source]
         dispatch = next(e for e in events if e["stage_sha256"] == row["stage_sha256"])
@@ -207,6 +207,7 @@ def _local(ledger, events, closed, stage, enrollment, summary):
         **({"packet": dispatch["inputs"]["packet"]} if multi else {}),
         "mode": mode,
         "receipt": receipt,
+        **({"requested_confirmation": source} if source else {}),
         **(
             {"status": "no_eligible_candidate"}
             if mode["mode"] in ("EXPLORE", "EXPLOIT") and not receipt["selected"]
@@ -234,6 +235,8 @@ def _confirmation_mode(mode, source, row, dispatch, enrollment):
         "cases": sorted(enrollment["development_controls"]),
     }
     reason = "confirm a development result sensitive to task omission or replication"
+    mode = mode.copy()
+    deferred = mode.pop("deferrable_repeat", None)
     return {
         **mode,
         "mode": "MEASURE",
@@ -243,6 +246,7 @@ def _confirmation_mode(mode, source, row, dispatch, enrollment):
         "measurement": {
             "target": target,
             "confirmation_of": source,
+            **({"deferred_repeat": deferred} if deferred else {}),
             "packet": dispatch["inputs"]["packet"],
             "missing_evidence": None,
         },

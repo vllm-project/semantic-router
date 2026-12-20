@@ -250,7 +250,8 @@ def diagnose(state, previous=(), *, tree=None):
     # Do not override an environment stop, a confirmed repeat, a longer
     # losing streak or a separate request to repair missing evidence.
     gates = [m for m, _ in rules if m in ("STOP", "MEASURE")]
-    if brake == "MEASURE" and gates == ["MEASURE"]:
+    repeat_only = brake == "MEASURE" and gates == ["MEASURE"]
+    if repeat_only:
         opportunity = _fresh_exploration(tree, state, history)
         if opportunity:
             overrides.append(
@@ -282,5 +283,10 @@ def diagnose(state, previous=(), *, tree=None):
         **({"untried_coverage": opportunity} if opportunity else {}),
         "history": history,
         "measurement": measurement,
+        **(
+            {"deferrable_repeat": target["study"]}
+            if repeat_only and measurement and not measurement["missing_evidence"]
+            else {}
+        ),
         "action_modes": ACTION_MODES,
     }
