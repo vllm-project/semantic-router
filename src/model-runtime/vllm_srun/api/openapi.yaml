@@ -1375,7 +1375,7 @@ components:
           description: Include meta in the response (default false).
         overflow:
           type: string
-          enum: [reject, truncate]
+          enum: [reject]
           description: What happens to a query-document pair longer than max_tokens (default reject).
         max_tokens:
           type: integer

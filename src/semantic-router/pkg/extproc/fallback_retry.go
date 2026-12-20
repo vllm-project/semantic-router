@@ -12,10 +12,11 @@ import (
 // Under the session policy's failover, a call of the routed model that failed
 // before any answer byte, such as a gateway's fast empty 500, gets one more
 // try on the same model and publisher before any fallback: most such errors
-// are transient, and the session then never leaves its model. The retry is
-// the chain's second attempt, on the request's budget; a retry that answers
-// leaves the session where it was routed, and one that fails falls back as
-// the first failure would have.
+// are transient, and the session then never leaves its model. The retry
+// spends the request's time but none of the fallback's max_attempts, which
+// counts candidates: a retry that answers leaves the session where it was
+// routed, and one that fails falls back as the first failure would have,
+// with as many candidates left.
 
 // sameModelRetryDelay is how long the Router waits before the retry.
 const sameModelRetryDelay = 250 * time.Millisecond

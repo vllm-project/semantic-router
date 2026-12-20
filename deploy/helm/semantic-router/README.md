@@ -159,9 +159,7 @@ the locked chart dependencies.
 | config.recipes[0].signals.domains[0].labels[0] | string | `"other"` |  |
 | config.recipes[0].signals.domains[0].name | string | `"general"` |  |
 | config.version | string | `"v0.5"` |  |
-| dependencies.observability.grafana.adminPassword | string | `"admin"` |  |
-| dependencies.observability.grafana.adminUser | string | `"admin"` |  |
-| dependencies.observability.grafana.enabled | bool | `false` |  |
+| dependencies.observability.grafana.enabled | bool | `false` | Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`. |
 | dependencies.observability.jaeger.enabled | bool | `false` |  |
 | dependencies.observability.jaeger.otlpGrpcPort | int | `4317` |  |
 | dependencies.observability.jaeger.serviceName | string | `""` |  |
@@ -311,6 +309,7 @@ the locked chart dependencies.
 | startupProbe.failureThreshold | int | `360` | Failure threshold (360 * 10s = 60 minutes total timeout for model downloads) |
 | startupProbe.periodSeconds | int | `10` | Period seconds |
 | startupProbe.timeoutSeconds | int | `5` | Timeout seconds |
+| strategy | object | `{}` | Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy given here without rollingUpdate also clears server-defaulted rolling parameters. |
 | terminationGracePeriodSeconds | int | `40` | Seconds Kubernetes waits, once it begins to stop the Router's Pod, before it kills it. 40 covers the default 5 s preStop delay, the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it, with 5 s of margin. A longer drain or preStop delay needs at least preStop delay + drain + 5 s, with some margin. Set null to use Kubernetes' 30 s. |
 | tolerations | list | `[]` |  |
 | toolsDb[0].category | string | `"weather"` |  |
@@ -581,6 +580,12 @@ Service, Dashboard Deployment, and PVCs retain their names.
 kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
 helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
 ```
+
+`--reuse-values` also carries forward the previous chart defaults, including
+`dependencies.observability.grafana.adminUser` and `adminPassword` (`admin`).
+The chart accepts those defaults. Any other value fails the render because
+those keys were never used: set `grafana.adminUser` and `grafana.adminPassword`,
+or `grafana.admin.existingSecret`, instead.
 
 After the upgrade, check that the Router Deployment is available, its selector
 includes the component label, and the HPA targets that Deployment. Rolling

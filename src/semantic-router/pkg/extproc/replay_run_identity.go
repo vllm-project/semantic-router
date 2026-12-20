@@ -152,6 +152,8 @@ func requestHarness(ctx *RequestContext) string {
 		return store.HarnessCodex
 	case isOpenCode(ctx):
 		return store.HarnessOpenCode
+	case isAntigravity(ctx):
+		return store.HarnessAntigravity
 	case isDeepSeekHarness(ctx):
 		return store.HarnessDeepSeekHarness
 	case isCursor(ctx):

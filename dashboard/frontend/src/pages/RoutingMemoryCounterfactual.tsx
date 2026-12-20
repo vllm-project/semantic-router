@@ -19,7 +19,7 @@ import type { ModelStep, TurnTrace } from './routingMemoryTypes'
 import { COST_PARTS, FEEDBACK_COLORS, formatUsd, stepKey } from './routingMemoryLayout'
 import { FEEDBACK_ICONS } from './routingMemoryIcons'
 import { isScored, shortRecordId } from './routingMemoryScoring'
-import { ModelLabel } from '../components/marks/BrandMarks'
+import { ModelLabel } from '../components/marks/BrandMarks.tsx'
 
 /** One label and its value in a facts list (`<dl>`). */
 export function Fact({

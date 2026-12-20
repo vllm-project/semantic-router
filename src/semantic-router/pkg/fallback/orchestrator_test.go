@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"syscall"
 	"testing"
 	"time"
@@ -382,6 +383,18 @@ func TestOrchestrator(t *testing.T) {
 		if eligibleModels[candIdx] != "model-fallback-2" {
 			t.Errorf("expected candidate model-fallback-2 (skipping open model-fallback-1), got %s", eligibleModels[candIdx])
 		}
+		want := []SkippedCandidate{{Model: "model-fallback-1", Reason: "circuit_open"}}
+		if !reflect.DeepEqual(exec.Skipped, want) {
+			t.Errorf("expected the open candidate recorded as skipped, got %+v", exec.Skipped)
+		}
+
+		exec.VisitedModels = append(exec.VisitedModels, "model-fallback-2")
+		if _, err := orchWithCB.SelectNextCandidateIndex(exec, len(eligibleModels), func(i int) string { return eligibleModels[i] }, resolver); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("expected the chain to end circuit_open, got %v", err)
+		}
+		if exec.FinalStatus != "circuit_open" || !reflect.DeepEqual(exec.Skipped, want) {
+			t.Errorf("expected one skip and status circuit_open, got %+v and %q", exec.Skipped, exec.FinalStatus)
+		}
 	})
 
 	t.Run("connection failure triggers connection trigger class", func(t *testing.T) {
@@ -687,6 +700,33 @@ func TestPerUserRefusalsLeaveTheSharedBreakerClosed(t *testing.T) {
 	perUser.EvaluateAttempt(context.Background(), perUser.NewExecutionRecord("req", "route", "m"), AttemptOutcome{AttemptID: "a", Ordinal: 1, Model: "m", Backend: "b", StatusCode: 503}, safe)
 	if state := perUser.circuitBreaker.GetState("b"); state != StateOpen {
 		t.Fatalf("a 503 left the per-user breaker %s", state)
+	}
+}
+
+// The session failover's retry of the routed model is no candidate's call: a
+// chain allowed one attempt per candidate still falls back after the retry
+// fails, and stops once its other candidate fails too.
+func TestTheRoutedModelsRetrySpendsNoAttempt(t *testing.T) {
+	policy := DefaultEnabledPolicy()
+	policy.MaxAttempts = 2
+	orch := NewOrchestrator(policy, nil)
+	exec := orch.NewExecutionRecord("req", "decision", "routed")
+	fail := func(model string, retry bool) EvaluationResult {
+		return orch.EvaluateAttempt(context.Background(), exec, AttemptOutcome{
+			Model: model, Backend: model, StatusCode: 503, RetrySameModel: retry,
+		}, CommitState{BodyReplayable: true})
+	}
+	if result := fail("routed", false); !result.CanFallback {
+		t.Fatalf("the routed model's failure ended the chain: %+v", result)
+	}
+	if result := fail("routed", true); !result.CanFallback {
+		t.Fatalf("the failed retry ended the chain: %+v", result)
+	}
+	if result := fail("other", false); result.CanFallback || !errors.Is(result.Err, ErrMaxAttemptsExceeded) {
+		t.Fatalf("the other candidate's failure: %+v", result)
+	}
+	if exec.FinalStatus != "max_attempts_exceeded" || len(exec.Attempts) != 3 {
+		t.Fatalf("record = %s with %d attempts", exec.FinalStatus, len(exec.Attempts))
 	}
 }
 

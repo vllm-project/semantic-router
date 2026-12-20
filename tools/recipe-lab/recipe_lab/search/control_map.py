@@ -17,7 +17,15 @@ import yaml
 
 SCHEMA = "recipe-lab-control-map-v1"
 PATH = Path(__file__).with_name("control_map.yaml")
-FAMILIES = ("trigger", "binding", "priority", "semantic", "choice", "projection")
+FAMILIES = (
+    "trigger",
+    "binding",
+    "priority",
+    "semantic",
+    "choice",
+    "projection",
+    "condition",
+)
 DIRECTIONS = (
     "window",
     "semantic",

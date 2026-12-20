@@ -98,13 +98,17 @@ func (o *Orchestrator) EvaluateAttempt(
 
 	exec.TotalDuration = o.nowFunc().Sub(exec.StartTime)
 
+	// The admission token belongs to this attempt regardless of its outcome; a
+	// client error or cancellation must not leave a half-open probe claimable.
+	token := exec.takeCircuitToken(attempt.Backend)
+
 	// 1. Success case
 	if classification.Reason == "success" && attempt.Error == nil {
 		attempt.Discarded = false
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		o.circuitBreaker.RecordSessionSuccess(attempt.Backend, exec.SessionID)
+		o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionID, token)
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,
@@ -201,8 +205,9 @@ func (o *Orchestrator) EvaluateAttempt(
 		}
 	}
 
-	// Safety Gate F: Attempt budget
-	if len(exec.Attempts) >= o.policy.MaxAttempts {
+	// Safety Gate F: Attempt budget. It counts the candidates' calls, so the
+	// routed model's same-model retry leaves a failed chain its fallback.
+	if exec.candidateAttempts() >= o.policy.MaxAttempts {
 		exec.FinalStatus = "max_attempts_exceeded"
 		return EvaluationResult{
 			CanFallback:  false,
@@ -281,9 +286,14 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 				// Candidate backend cannot be resolved; skip this candidate
 				continue
 			}
-			if backend != "" && !o.circuitBreaker.AllowSession(backend, exec.SessionID) {
-				sawCircuitOpen = true
-				continue
+			if backend != "" {
+				allowed, token := o.circuitBreaker.AllowSessionToken(backend, exec.SessionID)
+				if !allowed {
+					sawCircuitOpen = true
+					exec.noteSkipped(model, circuitOpen)
+					continue
+				}
+				exec.setCircuitToken(backend, token)
 			}
 		}
 
@@ -293,7 +303,7 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 	}
 
 	if sawCircuitOpen {
-		exec.FinalStatus = "circuit_open"
+		exec.FinalStatus = circuitOpen
 		return -1, ErrCircuitOpen
 	}
 

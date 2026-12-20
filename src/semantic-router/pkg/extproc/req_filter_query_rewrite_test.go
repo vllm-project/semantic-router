@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
 )
 
 type mockChatRequest struct {
@@ -220,4 +221,59 @@ func TestBuildSearchQuery_EmptyChoices(t *testing.T) {
 	result, err := BuildSearchQuery(context.Background(), nil, "original query", routerCfg)
 	require.NoError(t, err)
 	assert.Equal(t, "original query", result, "should fallback on empty choices")
+}
+
+type rewriteQueryStore struct {
+	noopMemoryStore
+	queries []string
+}
+
+func (s *rewriteQueryStore) Retrieve(_ context.Context, opts memory.RetrieveOptions) ([]*memory.RetrieveResult, error) {
+	s.queries = append(s.queries, opts.Query)
+	return []*memory.RetrieveResult{{
+		Memory: &memory.Memory{Content: "The user's deadline is Friday."}, Score: 0.9,
+	}}, nil
+}
+
+func TestMemoryRetrievalAfterQueryRewriteCleanup(t *testing.T) {
+	const original = "What is my deadline?"
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"whitespace", " \t\n", original},
+		{"quotes only", "\"\"", original},
+		{"quoted whitespace", "\"   \"", original},
+		{"thinking only", "<think>checking context</think>", original},
+		{"valid rewrite", "<think>checking context</think>\n\"Project deadline?\"", "Project deadline?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(mockChatResponse{
+					ID:      "chatcmpl-rewrite",
+					Choices: []mockChatChoice{{Message: mockChatMessage{Role: "assistant", Content: tc.content}}},
+				})
+			}))
+			defer server.Close()
+
+			cfg := createMockRouterConfig(server.URL)
+			cfg.GlobalPlugins = []config.DecisionPlugin{memoryTestPlugin()}
+			cfg.Memory.InUse, cfg.Memory.Backend = true, "milvus"
+			store := &rewriteQueryStore{}
+			router := &OpenAIRouter{Config: cfg, MemoryStore: store}
+			request := testNeutralRequest("entrypoint", original)
+			ctx := &RequestContext{
+				Headers:         map[string]string{"x-authz-user-id": "user-1"},
+				TraceContext:    context.Background(),
+				SemanticRequest: request,
+			}
+
+			require.NoError(t, router.retrieveContextSources(ctx, original, request))
+			assert.Equal(t, []string{tc.want}, store.queries)
+			assert.Equal(t, "injected", ctx.MemoryReason)
+			assert.False(t, ctx.MemoryFailOpen)
+		})
+	}
 }
