@@ -47,6 +47,8 @@ _VERSION = re.compile(r"\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?")
 # serve's platform for each platform of the recipes' taxonomy, and back
 SERVE_PLATFORMS = {"cpu": "cpu", "amd": "rocm", "nvidia": "cuda"}
 TAXONOMY_PLATFORMS = {serve: own for own, serve in SERVE_PLATFORMS.items()}
+# how far src/vllm-sr/cli/ sits below the repository root
+REPOSITORY_DEPTH = 3
 
 
 class RecipeError(ValueError):
@@ -194,12 +196,21 @@ class Resolved:
         return names
 
 
+def in_repository(module: Path, *parts: str) -> Path | None:
+    """parts under the repository a CLI module sits in (src/vllm-sr/cli/), or None
+    for a CLI installed where no repository is above it."""
+    parents = module.resolve().parents
+    if len(parents) <= REPOSITORY_DEPTH:
+        return None
+    return parents[REPOSITORY_DEPTH].joinpath(*parts)
+
+
 class RecipeCatalog:
     """The routing recipes recipes-core's tree holds, read where this vllm-sr
     finds it: the tree a built CLI carries, else the repository's own."""
 
     PACKAGED = Path(__file__).resolve().parent / "recipe_assets" / "recipes"
-    REPOSITORY = Path(__file__).resolve().parents[3] / "recipes"
+    REPOSITORY = in_repository(Path(__file__), "recipes")
 
     def __init__(self, root: Path):
         self.root = root
@@ -207,7 +218,7 @@ class RecipeCatalog:
     @classmethod
     def find(cls) -> RecipeCatalog:
         for root in (cls.PACKAGED, cls.REPOSITORY):
-            if (root / "routing").is_dir():
+            if root is not None and (root / "routing").is_dir():
                 return cls(root)
         raise RecipeError(
             f"this vllm-sr ({__version__}) carries no routing recipes: it was built"

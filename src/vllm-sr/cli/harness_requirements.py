@@ -20,7 +20,15 @@ from typing import Any
 import yaml
 
 PACKAGED = "harnesses.json"
-REPO_HARNESSES = Path(__file__).resolve().parents[3] / "recipes" / "harnesses"
+# how far src/vllm-sr/cli/ sits below the repository root; a CLI installed where
+# no repository is above it has REPO_HARNESSES None and reads its packaged copy
+REPOSITORY_DEPTH = 3
+_PARENTS = Path(__file__).resolve().parents
+REPO_HARNESSES = (
+    _PARENTS[REPOSITORY_DEPTH] / "recipes" / "harnesses"
+    if len(_PARENTS) > REPOSITORY_DEPTH
+    else None
+)
 PROTOCOLS = ("chat", "responses", "messages")
 # A backend's canonical api_format, as the Router names it
 BACKENDS = ("chat_completions", "responses", "messages")
@@ -263,7 +271,7 @@ def harnesses() -> dict[str, Harness]:
     """Every harness the harness layer names, by id."""
     packaged = _packaged()
     if packaged is None:
-        if not REPO_HARNESSES.is_dir():
+        if REPO_HARNESSES is None or not REPO_HARNESSES.is_dir():
             raise ValueError(
                 "this vllm-sr carries no harness requirements: it was built without"
                 " recipes/harnesses"

@@ -1,4 +1,5 @@
 import importlib
+import runpy
 import sys
 import textwrap
 from pathlib import Path
@@ -320,10 +321,39 @@ def test_export_to_standard_output_keeps_it_yaml_only(catalog):
     assert "Wrote" not in result.stderr
 
 
-@pytest.mark.skipif(
-    not (rl.RecipeCatalog.REPOSITORY / "tools" / "compose.py").is_file(),
+REPOSITORY_RECIPES = rl.RecipeCatalog.REPOSITORY
+STAGER = PROJECT_ROOT.parents[1] / "tools" / "release" / "stage_recipe_assets.py"
+needs_repository = pytest.mark.skipif(
+    REPOSITORY_RECIPES is None
+    or not (REPOSITORY_RECIPES / "tools" / "compose.py").is_file(),
     reason="needs the repository's recipes/",
 )
+
+
+def test_a_cli_installed_outside_a_repository_looks_for_no_repository_recipes():
+    assert rl.in_repository(Path("/app/cli/recipe_link.py"), "recipes") is None
+    module = Path("/r/src/vllm-sr/cli/recipe_link.py")
+    assert rl.in_repository(module, "recipes") == Path("/r/recipes")
+
+
+@needs_repository
+@pytest.mark.skipif(not STAGER.is_file(), reason="needs tools/release")
+def test_a_built_cli_composes_from_the_recipes_it_carries(tmp_path):
+    stage = runpy.run_path(str(STAGER))["stage"]
+    assert stage(destination=tmp_path) == 0
+    assert stage(destination=tmp_path, check=True) == 0
+    staged = rl.resolve(
+        "software-engineering", catalog=rl.RecipeCatalog(tmp_path / "recipes")
+    )
+    source = rl.resolve(
+        "software-engineering", catalog=rl.RecipeCatalog(REPOSITORY_RECIPES)
+    )
+    assert staged.config == source.config and staged.config["recipes"]
+    (tmp_path / "recipes" / "taxonomy.yaml").write_text("{}\n")
+    assert stage(destination=tmp_path, check=True) == 1
+
+
+@needs_repository
 def test_export_of_a_real_recipe_has_no_yaml_anchors():
     result = CliRunner().invoke(
         main, ["recipe", "export", "software-engineering", "-o", "-"]
