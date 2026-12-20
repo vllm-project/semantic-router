@@ -466,6 +466,9 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 }
 
 func requestWirePath(format llmprotocol.WireFormat) string {
+	if format == llmprotocol.OpenAIImageEditsV1 {
+		return imagesEditsPath
+	}
 	registry, err := modelcatalog.BuiltIn()
 	if err != nil {
 		return "/v1/chat/completions"
@@ -485,6 +488,8 @@ func requestWireProtocol(format llmprotocol.WireFormat) string {
 		return "anthropic/messages@1"
 	case llmprotocol.OpenAIImagesV1:
 		return "openai/images@1"
+	case llmprotocol.OpenAIImageEditsV1:
+		return "openai/image-edits@1"
 	case llmprotocol.OpenAISpeechV1:
 		return "openai/audio-speech@1"
 	default:

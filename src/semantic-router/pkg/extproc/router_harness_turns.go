@@ -24,7 +24,8 @@ import (
 // message:", whose <agent-message from="..."> carries a subagent's hand-back),
 // a background task's notification, a message the user sent while the agent
 // worked (the user's own words, even inside a <system-reminder>), a system
-// reminder, an interrupt marker. It echoes a local command in <command-name>,
+// reminder, an interrupt marker, and its note to go on with an answer that
+// ended short. It echoes a local command in <command-name>,
 // <command-message> and <command-args>, the command's output in
 // <local-command-stdout> and <local-command-stderr>, and a shell command in
 // <bash-input>, <bash-stdout>, <bash-stderr> and <bash-exit-code>, behind a
@@ -76,6 +77,15 @@ var (
 	// claudeCodeNotificationOpenings open, after any reminder opening, Claude
 	// Code's notification of a background task.
 	claudeCodeNotificationOpenings = []string{"[SYSTEM NOTIFICATION - NOT USER INPUT]", "<task-notification>"}
+	// claudeCodeContinuationNotes open the note Claude Code sends, as a user
+	// message of its own, to go on with an answer that ended short: one a
+	// provider's safety classifier stopped, one that hit its output token
+	// limit, or a stream that broke off.
+	claudeCodeContinuationNotes = []string{
+		"Your response above was stopped by a safety classifier",
+		"Output token limit hit. Resume directly",
+		"Your response above was cut off mid-stream",
+	}
 	// claudeCodeAgentMessageOpenings open the other agents' messages Claude
 	// Code sends without a preamble.
 	claudeCodeAgentMessageOpenings = []string{
@@ -258,8 +268,8 @@ func harnessTextOpening(text string, subagent bool) (string, bool) {
 		return headers.TurnKindInstruction, true
 	case hasAnyPrefix(body, claudeCodeSessionMessageOpenings), hasAnyPrefix(text, claudeCodeAgentMessageOpenings):
 		return headers.TurnKindAgentMessage, true
-	case hasAnyPrefix(body, claudeCodeNotificationOpenings), strings.HasPrefix(text, claudeCodeActivityObserved),
-		openClawRuntimeContext(text):
+	case hasAnyPrefix(body, claudeCodeNotificationOpenings), hasAnyPrefix(body, claudeCodeContinuationNotes),
+		strings.HasPrefix(text, claudeCodeActivityObserved), openClawRuntimeContext(text):
 		return headers.TurnKindContext, true
 	case text == openCodeUserToolNote:
 		return headers.TurnKindCommand, true

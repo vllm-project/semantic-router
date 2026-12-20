@@ -653,6 +653,51 @@ standalone mode:
 - A decision's own `per_try_timeout` bounds every candidate it tries, so a
   slower candidate fails the same way.
 
+### Answer a provider's refusal
+
+A provider can answer with a refusal: Anthropic ends such a reply with
+`stop_reason: refusal`, OpenAI with `finish_reason: content_filter` or a
+refusal in place of the answer. The reply is a success, so the fallback
+above does not act on it. `on_refusal` on a recipe, or on a decision in its
+place, says what to do:
+
+```yaml
+recipes:
+  - name: default
+    on_refusal: switch_vendor   # pass, the default, hands the refusal to the client
+    decisions:
+      - name: plan
+        modelRefs:
+          - model: claude-opus
+          - model: gpt-strong
+```
+
+- **Before the client receives any of it,** a refusal is asked once of the
+  decision's candidate from another vendor, nearest in rung to the model
+  that refused, and the client gets that answer: a buffered reply, and in
+  standalone mode a stream that ends refused before its answer starts. The
+  request's history goes to that model as to any other, so thinking another
+  vendor's model signed is projected as for a fallback.
+- **After a stream's answer has started,** the client already holds part of
+  it. Under protection's key, the instruction's next turn, such as the
+  continuation Claude Code sends once, goes to the held decision's candidate
+  from another vendor, and holds it for the rest of the instruction; the
+  next instruction starts again from the model the session was held on.
+  Claude Code's continuation note is a turn its harness wrote, so it is
+  held rather than decided.
+- **Recorded either way:** `x-vsr-finish-reason` is `refusal` when the
+  client's answer is the refusal and `refusal_retried` when another vendor
+  answered, where the Router knows it before the response starts; Router
+  Replay's terminal reason is `provider_refusal` when the client got the
+  refusal, a retry's refused call is in the fallback audit, and
+  `llm_provider_refusals_total{model, outcome}` counts each refusal by what
+  the Router did: `retried`, `retry_failed`, `no_other_vendor`, `passed` or
+  `next_turn`.
+
+A model's vendor is its card's publisher, else the backend its requests
+reach. Behind Envoy a stream's refusal is recorded and, after its answer
+started, switches the next turn, but is not asked again.
+
 ### Carry client headers on a fallback attempt
 
 Behind Envoy, the first attempt goes through Envoy with the client's

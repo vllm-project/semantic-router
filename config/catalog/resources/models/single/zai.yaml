@@ -1,3 +1,49 @@
+- id: zai/glm-5.4
+  display_name: GLM-5.4
+  description: Z.ai flagship Loop Transformer multimodal model for generalized coding, reasoning, and long-horizon agents.
+  kind: physical
+  publisher: Z.ai / GLM
+  presentation:
+    logo: package:zai
+    monogram: Z
+    monochrome: true
+  distribution:
+    type: proprietary_api
+    source: https://docs.z.ai/guides/llm/glm-5.4
+  family: glm-5
+  parameter_size: 750B
+  reasoning_family: glm-5.3
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 131072
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    - document
+    output:
+    - text
+  verification:
+    authority: Z.ai
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://docs.z.ai/guides/llm/glm-5.4
+  tags:
+  - proprietary
+  - multimodal
+  - frontier
+  - agentic
+  released_at: '2026-12-02'
 - id: zai/glm-5.3
   display_name: GLM-5.3
   description: Open-weight GLM frontier model for reasoning, coding, and long-horizon agents.
