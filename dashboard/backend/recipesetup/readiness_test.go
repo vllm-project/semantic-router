@@ -192,6 +192,21 @@ func TestASmallContextWindowWarnsButStillServes(t *testing.T) {
 	}
 }
 
+func TestAFailedToolProbeOutweighsDeclaredTools(t *testing.T) {
+	draft := &Draft{
+		Connections: []Connection{{ID: "gw", Provider: "openai-compatible"}},
+		Tests: []TestResult{{Connection: "gw", Model: "m", APIFormat: "chat_completions", Reply: ProbeOutcome{OK: true},
+			Tools: &ProbeOutcome{Code: "no_tool_call"}}},
+	}
+	recipe := &RecipeDraft{Bindings: map[string]Binding{
+		"fast.0": {Connection: "gw", Model: "m", APIFormat: "chat_completions", Facts: agentFacts()},
+	}}
+	position := Evaluate(testDocument(), draft, recipe).Groups[0].Positions[0]
+	if position.State != PositionLacks || position.Missing[0] != "tools" {
+		t.Fatalf("fast.0 = %+v, want lacks_capability for tools despite declaring them", position)
+	}
+}
+
 func TestAModelWithAnUnknownContextWindowCannotServe(t *testing.T) {
 	draft := &Draft{
 		Connections: []Connection{{ID: "local", Provider: "vllm"}},

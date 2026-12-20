@@ -192,10 +192,10 @@ func assessPosition(slot string, needs Needs, bindings map[string]Binding, draft
 		view.Detail = test.Reply.Message
 		return view
 	}
-	if needs.Tools && !hasCapability(binding.Facts, "tools") && (test.Tools == nil || !test.Tools.OK) {
+	if needs.Tools && !shown(test.Tools, hasCapability(binding.Facts, "tools")) {
 		view.Missing = append(view.Missing, "tools")
 	}
-	if needs.ImageInput && !takesImages(binding.Facts) && (test.Image == nil || !test.Image.OK) {
+	if needs.ImageInput && !shown(test.Image, takesImages(binding.Facts)) {
 		view.Missing = append(view.Missing, "image_input")
 	}
 	// The recipes' candidate_requirements route only to a model whose
@@ -253,6 +253,14 @@ func IsChatFormat(apiFormat string) bool {
 		return true
 	}
 	return false
+}
+
+// shown is what a test call's probe showed, else what the facts declare.
+func shown(probe *ProbeOutcome, declared bool) bool {
+	if probe != nil {
+		return probe.OK
+	}
+	return declared
 }
 
 func hasCapability(facts ModelFacts, capability string) bool {
