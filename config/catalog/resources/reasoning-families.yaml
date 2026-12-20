@@ -216,7 +216,6 @@
   type: reasoning_effort
   parameter: reasoning_effort
   levels: [low, medium, high, xhigh, max]
-  default: medium
   modes: [enabled]
   default_mode: enabled
 - id: minimax-m3.1-flash

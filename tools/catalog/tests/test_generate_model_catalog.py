@@ -846,7 +846,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
 
         buckets = _evaluation_benchmarks_by_bucket(resources, stepfun_models)
         self.assertGreaterEqual(
-            len(buckets[("stepfun/step-5", "enabled", "third_party")]),
+            len(buckets[("stepfun/step-5", "unspecified", "third_party")]),
             5,
         )
         self.assertGreaterEqual(
@@ -869,7 +869,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             reasoning_families["step-5"]["levels"],
             ["low", "medium", "high", "xhigh", "max"],
         )
-        self.assertEqual(reasoning_families["step-5"]["default"], "medium")
+        self.assertNotIn("default", reasoning_families["step-5"])
         models = {model["id"]: model for model in resources["models"]}
         self.assertEqual(
             models["stepfun/step-5"]["limits"],
@@ -952,25 +952,25 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             evaluation["id"]: evaluation for evaluation in resources["evaluations"]
         }
         expected_step_5_metrics = {
-            "independent/step-5-enabled-gdp-pdf@1.0.0": {"all_pass": 0.178},
-            "independent/step-5-enabled-terminal-bench@4.1.0": {
+            "independent/step-5-unspecified-gdp-pdf@1.1.0": {"all_pass": 0.332},
+            "independent/step-5-unspecified-terminal-bench@4.1.0": {
                 "resolved": 0.444444444444444
             },
-            "independent/step-5-enabled-briefcase@1.1.0": {
-                "elo": 1475.66,
-                "elo_lower": 1465.17,
-                "elo_upper": 1487.74,
+            "independent/step-5-unspecified-briefcase@1.1.0": {
+                "elo": 1475.46,
+                "elo_lower": 1464.42,
+                "elo_upper": 1487.06,
             },
-            "independent/step-5-enabled-omniscience@1.1.0": {
+            "independent/step-5-unspecified-omniscience@1.1.0": {
                 "accuracy": 0.5013333333333333,
                 "net_score": 32.13333333333333,
                 "hallucination_rate": 0.3609625668449198,
             },
-            "independent/step-5-enabled-hle-diamond@1.0.0": {"accuracy": 0.435},
+            "independent/step-5-unspecified-hle-diamond@1.0.0": {"accuracy": 0.435},
         }
         for evaluation_id, metrics in expected_step_5_metrics.items():
             evaluation = evaluations[evaluation_id]
-            self.assertEqual(evaluation["reasoning_effort"], "enabled")
+            self.assertEqual(evaluation["reasoning_effort"], "unspecified")
             self.assertEqual(evaluation["evidence"]["provenance"], "third_party")
             self.assertEqual(evaluation["metrics"], metrics)
         self.assertEqual(

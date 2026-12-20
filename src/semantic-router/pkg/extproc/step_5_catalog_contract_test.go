@@ -18,15 +18,14 @@ func TestStep5CatalogRequest(t *testing.T) {
 	for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max"} {
 		name := effort
 		if name == "" {
-			name = "default"
+			name = "omitted"
 		}
 		t.Run(name, func(t *testing.T) {
 			control := "use_reasoning: true"
-			wantEffort := effort
-			if effort == "" {
-				wantEffort = "medium"
-			} else {
+			wantControls := map[string]any{}
+			if effort != "" {
 				control += ", reasoning_effort: " + effort
+				wantControls["reasoning_effort"] = effort
 			}
 
 			cfg, err := config.ParseYAMLBytes(step5CatalogConfig(control))
@@ -57,7 +56,7 @@ func TestStep5CatalogRequest(t *testing.T) {
 			require.Equal(t, "step-5", body["model"])
 			require.Equal(t, "Bearer stepfun-fixture-key", headers["Authorization"])
 			require.Equal(t, "/v1/chat/completions", headers[":path"])
-			require.Equal(t, map[string]any{"reasoning_effort": wantEffort}, providerReasoningControls(body))
+			require.Equal(t, wantControls, providerReasoningControls(body))
 		})
 	}
 }
