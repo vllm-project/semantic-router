@@ -221,7 +221,7 @@ export default function RecipeSetupPage() {
                       aria-current={active ? 'step' : undefined}
                       onClick={() => goTo(stepIndex)}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-60 enabled:hover:bg-accent/50',
+                        'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:opacity-60 enabled:hover:bg-accent/50',
                         active && 'bg-surface shadow-xs ring-1 ring-border dark:bg-accent',
                       )}
                     >
