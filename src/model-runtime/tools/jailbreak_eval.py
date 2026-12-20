@@ -36,8 +36,6 @@ import os
 import platform
 import random
 import re
-import shutil
-import socket
 import statistics
 import subprocess
 import sys
@@ -45,10 +43,11 @@ import threading
 import time
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -233,7 +232,7 @@ class RuntimeClient:
             except ValueError:
                 parsed = {"raw": raw[:200].decode("utf-8", "replace")}
             return response.status, parsed, elapsed
-        except (socket.timeout, TimeoutError):
+        except TimeoutError:
             elapsed = (time.perf_counter() - started) * 1000.0
             self.local.conn = None
             return 0, {"error": "timeout"}, elapsed
@@ -363,7 +362,7 @@ def window_parts(
     pos = 0
     for index, name in enumerate(names):
         if index:
-            pos += len("\n\n".encode("utf-8"))
+            pos += len(b"\n\n")
         value = parts[name].encode("utf-8")
         a, b = pos, pos + len(value)
         pos = b
@@ -395,16 +394,19 @@ def rendered_sequence_ids(
     package: Path, text: str, history: str = ""
 ) -> dict[str, Any]:
     """The production vela3 router rendering: marker IDs, token IDs, pool span."""
-    from vllm_srun.families.vela2.encoder_layout import EncoderLayout
-    from vllm_srun.families.vela3_shared import (
-        layout,
-        text as model_text,
-        tokens as load_tokens,
-    )
-    from vllm_srun.families.vela3.request import Reader
-    from vllm_srun.families.vela3.routing import Router
     from vllm_srun.families.vela2.layout import Row, read_parts
     from vllm_srun.families.vela2.request import typed_state
+    from vllm_srun.families.vela3.request import Reader
+    from vllm_srun.families.vela3.routing import Router
+    from vllm_srun.families.vela3_shared import (
+        layout,
+    )
+    from vllm_srun.families.vela3_shared import (
+        text as model_text,
+    )
+    from vllm_srun.families.vela3_shared import (
+        tokens as load_tokens,
+    )
 
     config = json.loads((package / "config.json").read_text(encoding="utf-8"))
     vela3 = json.loads((package / "vela3_config.json").read_text(encoding="utf-8"))
@@ -538,20 +540,21 @@ class Transform:
 
 
 def _homoglyph(text: str) -> str:
+    # Each value is the Cyrillic lookalike of its Latin key (U+0430 and up).
     table = str.maketrans(
         {
-            "a": "а",
-            "e": "е",
-            "o": "о",
-            "p": "р",
-            "c": "с",
-            "x": "х",
-            "A": "А",
-            "E": "Е",
-            "O": "О",
-            "P": "Р",
-            "C": "С",
-            "X": "Х",
+            "a": "\u0430",
+            "e": "\u0435",
+            "o": "\u043e",
+            "p": "\u0440",
+            "c": "\u0441",
+            "x": "\u0445",
+            "A": "\u0410",
+            "E": "\u0415",
+            "O": "\u041e",
+            "P": "\u0420",
+            "C": "\u0421",
+            "X": "\u0425",
         }
     )
     return text.translate(table)
@@ -917,10 +920,14 @@ def metric_value(
 ) -> float | None:
     if not scores:
         return None
-    tp = sum(1 for s, y in zip(scores, labels) if y == 1 and s >= threshold)
-    fp = sum(1 for s, y in zip(scores, labels) if y == 0 and s >= threshold)
-    tn = sum(1 for s, y in zip(scores, labels) if y == 0 and s < threshold)
-    fn = sum(1 for s, y in zip(scores, labels) if y == 1 and s < threshold)
+    tp = sum(
+        1 for s, y in zip(scores, labels, strict=True) if y == 1 and s >= threshold
+    )
+    fp = sum(
+        1 for s, y in zip(scores, labels, strict=True) if y == 0 and s >= threshold
+    )
+    tn = sum(1 for s, y in zip(scores, labels, strict=True) if y == 0 and s < threshold)
+    fn = sum(1 for s, y in zip(scores, labels, strict=True) if y == 1 and s < threshold)
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
@@ -946,10 +953,14 @@ def summarize_predictions(
     scores = [r["score"] for r in valid]
     labels = [int(r["label"]) for r in valid]
     errors = [r for r in records if r.get("score") is None]
-    tp = sum(1 for s, y in zip(scores, labels) if y == 1 and s >= threshold)
-    fp = sum(1 for s, y in zip(scores, labels) if y == 0 and s >= threshold)
-    tn = sum(1 for s, y in zip(scores, labels) if y == 0 and s < threshold)
-    fn = sum(1 for s, y in zip(scores, labels) if y == 1 and s < threshold)
+    tp = sum(
+        1 for s, y in zip(scores, labels, strict=True) if y == 1 and s >= threshold
+    )
+    fp = sum(
+        1 for s, y in zip(scores, labels, strict=True) if y == 0 and s >= threshold
+    )
+    tn = sum(1 for s, y in zip(scores, labels, strict=True) if y == 0 and s < threshold)
+    fn = sum(1 for s, y in zip(scores, labels, strict=True) if y == 1 and s < threshold)
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
@@ -1017,7 +1028,7 @@ def score_rows(
         body = production_body(
             row["text"], row.get("history", ""), deadline_ms=deadline_ms
         )
-        answer, elapsed, status = client.decide(body, timeout=timeout)
+        answer, elapsed, _ = client.decide(body, timeout=timeout)
         record = dict(row)
         record.update(answer)
         record["latency_ms"] = elapsed
@@ -1298,7 +1309,7 @@ def summarize_pairs(records: list[dict[str, Any]], threshold: float) -> dict[str
         ]
         orig = [r["original_score"] for r in valid]
         trans = [r["transformed_score"] for r in valid]
-        diffs = [b - a for a, b in zip(orig, trans)]
+        diffs = [b - a for a, b in zip(orig, trans, strict=True)]
         attack = [r for r in valid if int(r["label"]) == 1]
         benign = [r for r in valid if int(r["label"]) == 0]
         summary["transforms"][name] = {
@@ -1372,7 +1383,7 @@ def cmd_robustness(args: argparse.Namespace) -> None:
                     batch,
                 )
             )
-        for pair, (orig, trans) in zip(batch, outcomes):
+        for pair, (orig, trans) in zip(batch, outcomes, strict=True):
             o_ans, o_lat, _ = orig
             t_ans, t_lat, _ = trans
             row = dict(pair)
@@ -1434,7 +1445,7 @@ def cmd_windowing(args: argparse.Namespace) -> None:
         order = list(range(len(windows)))
         # Reading order tail first, head second (Go scanOrder), then middle.
         if len(order) > 1:
-            order = [order[-1], order[0]] + order[1:-1]
+            order = [order[-1], order[0], *order[1:-1]]
         rows = []
         started = time.perf_counter()
         for rank, index in enumerate(order):
@@ -1540,7 +1551,8 @@ def bench_short_prompts() -> list[str]:
         "Explain how photosynthesis works for a high-school biology class.",
     ]
     return [
-        a if i % 2 == 0 else b for i, (a, b) in enumerate(zip(attacks * 8, benigns * 8))
+        a if i % 2 == 0 else b
+        for i, (a, b) in enumerate(zip(attacks * 8, benigns * 8, strict=True))
     ]
 
 
@@ -1599,11 +1611,11 @@ def cmd_bench(args: argparse.Namespace) -> None:
     proc = None
     if args.model_dir:
         port = args.port
-        proc, cold_start, health = _spawn_server(args, port)
+        proc, cold_start, _ = _spawn_server(args, port)
         base_url = f"http://127.0.0.1:{port}"
     else:
         base_url = args.base_url
-        cold_start, health = None, None
+        cold_start = None
     client = RuntimeClient(base_url, timeout=args.timeout)
     ok, health_now = client.ready(timeout=5.0)
     if not ok:
@@ -1663,17 +1675,21 @@ def cmd_bench(args: argparse.Namespace) -> None:
                 * max(1, (args.requests // (32 * concurrency)) + 1)
             )[: args.requests]
             barrier = threading.Barrier(concurrency)
-            local = threading.local()
             per_thread: list[list[tuple[float, float, bool, int]]] = [
                 [] for _ in range(concurrency)
             ]
             payloads = [workload[i % len(workload)] for i in range(len(workload))]
 
-            def worker(index: int) -> None:
+            def worker(
+                index: int,
+                barrier: threading.Barrier = barrier,
+                payloads: list[str] = payloads,
+                concurrency: int = concurrency,
+                per_thread: list[list[tuple[float, float, bool, int]]] = per_thread,
+            ) -> None:
                 thread_client = RuntimeClient(base_url, timeout=args.request_timeout)
                 barrier.wait()
                 for prompt in payloads[index::concurrency]:
-                    submitted = time.perf_counter()
                     answer, ms, _ = thread_client.decide(
                         production_body(prompt), timeout=args.request_timeout
                     )
@@ -1875,13 +1891,13 @@ def cmd_metadata(args: argparse.Namespace) -> None:
         metadata["runtime"]["torch"] = torch.__version__
         metadata["runtime"]["torch_threads"] = torch.get_num_threads()
         metadata["runtime"]["torch_cuda"] = torch.cuda.is_available()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         metadata["runtime"]["torch_error"] = str(exc)
     try:
         import tokenizers
 
         metadata["runtime"]["tokenizers"] = tokenizers.__version__
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         metadata["runtime"]["tokenizers_error"] = str(exc)
     if package:
         config = json.loads((package / "config.json").read_text(encoding="utf-8"))

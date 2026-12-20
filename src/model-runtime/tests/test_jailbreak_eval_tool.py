@@ -170,7 +170,7 @@ def test_summary_metrics_and_bootstrap_ci() -> None:
     scores = [0.95, 0.9, 0.81, 0.2, 0.1, 0.05]
     labels = [1, 1, 1, 0, 0, 0]
     summary = je.summarize_predictions(
-        [{"score": s, "label": y} for s, y in zip(scores, labels)], 0.8
+        [{"score": s, "label": y} for s, y in zip(scores, labels, strict=True)], 0.8
     )
     assert (summary["tp"], summary["fp"], summary["tn"], summary["fn"]) == (3, 0, 3, 0)
     assert summary["precision"] == 1.0
