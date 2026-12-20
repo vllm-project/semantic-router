@@ -17,17 +17,25 @@ func TestPreviewAgentReachesTheAgentSignalFacts(t *testing.T) {
 		"text": {Text: "Name this session in five words.", PreviewContext: &PreviewContext{
 			Agent: &PreviewAgent{Harness: config.AgentHarnessOpenCode, Role: config.AgentRoleMain, RequestClass: config.AgentRequestClassAuxiliary},
 		}},
-		"messages": {Messages: []IntentMessage{{Role: "user", Content: mustMessageContent(t, "Summarize the session so far.")}},
-			PreviewContext: &PreviewContext{SessionID: "s1",
-				Agent: &PreviewAgent{Harness: config.AgentHarnessClaudeCode, Role: config.AgentRoleSubagent, Type: "Explore",
-					RequestClass: config.AgentRequestClassCompaction}}},
+		"messages": {
+			Messages: []IntentMessage{{Role: "user", Content: mustMessageContent(t, "Summarize the session so far.")}},
+			PreviewContext: &PreviewContext{
+				SessionID: "s1",
+				Agent: &PreviewAgent{
+					Harness: config.AgentHarnessClaudeCode, Role: config.AgentRoleSubagent, Type: "Explore",
+					RequestClass: config.AgentRequestClassCompaction,
+				},
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			input, err := req.resolveSignalInputWith(nil)
 			require.NoError(t, err)
 			want := req.PreviewContext.Agent
-			assert.Equal(t, classification.AgentFacts{Harness: want.Harness, Role: want.Role, Type: want.Type,
-				RequestClass: want.RequestClass}, input.requestFacts.Agent)
+			assert.Equal(t, classification.AgentFacts{
+				Harness: want.Harness, Role: want.Role, Type: want.Type,
+				RequestClass: want.RequestClass,
+			}, input.requestFacts.Agent)
 		})
 	}
 }
