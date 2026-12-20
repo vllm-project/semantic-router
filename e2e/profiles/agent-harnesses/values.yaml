@@ -72,6 +72,11 @@ config:
         - {name: pi-call, priority: 100, rules: {type: agent, name: pi-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: other-client, priority: 1, rules: {operator: AND, conditions: []}, modelRefs: [{model: openai/gpt-oss-20b}]}
   global:
+    # Codex CLI speaks the Responses API, which the Router serves only with it on.
+    services:
+      response_api:
+        enabled: true
+        store_backend: memory
     router:
       strategy: priority
       # Protection reads each harness's own identity (no identity.headers),
