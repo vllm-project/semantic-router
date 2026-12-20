@@ -345,6 +345,34 @@ class ModelClaimRolloutTest(unittest.TestCase):
 
 
 class ConfigMapRolloutTest(unittest.TestCase):
+    def test_dashboard_management_noop_preserves_config_and_pod_template(self) -> None:
+        values = {"dashboard": {"enabled": True}, "persistence": {"enabled": False}}
+        templates = ("configmap.yaml", "deployment.yaml")
+        installed = {doc["kind"]: doc for doc in render(values, templates=templates)}
+        config_map = installed["ConfigMap"]
+
+        with (
+            TemporaryDirectory() as directory,
+            lookup_kubeconfig(Path(directory), config_map=config_map) as kubeconfig,
+        ):
+            upgraded = {
+                doc["kind"]: doc
+                for doc in render(
+                    values,
+                    "--is-upgrade",
+                    "--dry-run=server",
+                    "--kubeconfig",
+                    str(kubeconfig),
+                    templates=templates,
+                )
+            }
+
+        self.assertEqual(upgraded["ConfigMap"]["data"], config_map["data"])
+        self.assertEqual(
+            upgraded["Deployment"]["spec"]["template"],
+            installed["Deployment"]["spec"]["template"],
+        )
+
     def test_router_rolls_out_only_when_configmap_data_changes(self) -> None:
         values = {"dashboard": {"enabled": False}, "persistence": {"enabled": False}}
         templates = ("configmap.yaml", "deployment.yaml")
