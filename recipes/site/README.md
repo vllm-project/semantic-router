@@ -55,7 +55,7 @@ case per file. The `recipes-site` verification runs it for any change under `rec
 
 A Netlify site of its own, linked to `vllm-project/semantic-router` with **base directory
 `recipes/site`**; `netlify.toml` sets the build command, the publish directory (`out`) and the
-ignore rule (production builds `main` only, when `recipes/` or the logos change). Turn off
+ignore rule (production builds every commit to `main`, as the docs site does). Turn off
 automatic Deploy Previews and branch deploys in the site's settings, as for the docs site.
 
 PR previews come from a `/netlify` comment by a writer, through

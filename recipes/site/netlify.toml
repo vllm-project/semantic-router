@@ -3,13 +3,13 @@
 # are requested with /netlify and uploaded by .github/workflows/recipes-site-preview.yml.
 # Automatic Deploy Previews and branch deploys stay off in the site's settings.
 #
-# The ignore command runs in this directory. It builds production main only, and only when a
-# commit changes recipes/ (the data, its tools and this site) or the logos the site copies;
-# the first build has no cached commit and always runs.
+# Netlify builds production main only, on every commit as the docs site does: besides recipes/,
+# the build reads the logos, the model catalog, the runtime catalogs behind the decision models'
+# facts and the CLI that connect's matrix runs.
 [build]
   command = "npm run build"
   publish = "out"
-  ignore = 'if [ "$CONTEXT" != "production" ] || [ "$BRANCH" != "main" ]; then exit 0; fi; if [ -z "$CACHED_COMMIT_REF" ] || [ "$CACHED_COMMIT_REF" = "$COMMIT_REF" ]; then exit 1; fi; git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- .. ../../website/static/img'
+  ignore = 'if [ "$CONTEXT" = "production" ] && [ "$BRANCH" = "main" ]; then exit 1; else exit 0; fi'
 
 # Netlify installs requirements.txt (PyYAML, for recipes/tools/compose.py) and package.json's
 # lockfile before the command runs.

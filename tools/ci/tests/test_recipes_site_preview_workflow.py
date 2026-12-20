@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -122,67 +121,19 @@ class RecipesSitePreviewWorkflowTests(unittest.TestCase):
 
 
 class RecipesSiteAutomaticBuildTests(unittest.TestCase):
-    """The ignore command in recipes/site/netlify.toml, run in a scratch repository."""
+    """The ignore command in recipes/site/netlify.toml: Netlify builds when it exits 1."""
 
     def setUp(self) -> None:
         config = tomllib.loads(
             (REPO_ROOT / "recipes/site/netlify.toml").read_text("utf-8")
         )
         self.command = config["build"]["ignore"]
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.repo = Path(self.temp.name)
-        self.git("init", "-q", "-b", "main")
-        for path in (
-            "recipes/site/package.json",
-            "recipes/routing/a/recipe.yaml",
-            "website/static/img/logo.png",
-            "src/main.go",
-        ):
-            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.repo / path).write_text("1\n")
-        self.first = self.commit("first")
 
-    def git(self, *args: str) -> str:
-        env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "t",
-            "GIT_AUTHOR_EMAIL": "t@example.com",
-            "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@example.com",
-        }
-        return subprocess.run(
-            ["git", *args],
-            cwd=self.repo,
-            env=env,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-
-    def commit(self, message: str) -> str:
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", message)
-        return self.git("rev-parse", "HEAD")
-
-    def change(self, path: str) -> str:
-        (self.repo / path).write_text(f"{(self.repo / path).read_text()}x\n")
-        return self.commit(path)
-
-    def exit_code(
-        self, context: str, branch: str, cached: str | None, head: str
-    ) -> int:
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in {"CONTEXT", "BRANCH", "CACHED_COMMIT_REF", "COMMIT_REF"}
-        }
-        env.update(CONTEXT=context, BRANCH=branch, COMMIT_REF=head)
-        if cached is not None:
-            env["CACHED_COMMIT_REF"] = cached
+    def exit_code(self, context: str, branch: str) -> int:
+        env = {k: v for k, v in os.environ.items() if k not in {"CONTEXT", "BRANCH"}}
+        env.update(CONTEXT=context, BRANCH=branch)
         result = subprocess.run(
             ["bash", "-c", self.command],
-            cwd=self.repo / "recipes/site",
             env=env,
             capture_output=True,
             text=True,
@@ -190,31 +141,17 @@ class RecipesSiteAutomaticBuildTests(unittest.TestCase):
         )
         return result.returncode
 
-    def test_production_main_builds_when_recipes_or_logos_change(self) -> None:
-        recipe = self.change("recipes/routing/a/recipe.yaml")
-        self.assertEqual(self.exit_code("production", "main", self.first, recipe), 1)
-        logo = self.change("website/static/img/logo.png")
-        self.assertEqual(self.exit_code("production", "main", recipe, logo), 1)
-
-    def test_production_main_skips_commits_elsewhere(self) -> None:
-        other = self.change("src/main.go")
-        self.assertEqual(self.exit_code("production", "main", self.first, other), 0)
-
-    def test_the_first_build_always_runs(self) -> None:
-        self.assertEqual(self.exit_code("production", "main", None, self.first), 1)
-        self.assertEqual(
-            self.exit_code("production", "main", self.first, self.first), 1
-        )
+    def test_production_main_builds_every_commit(self) -> None:
+        self.assertEqual(self.exit_code("production", "main"), 1)
 
     def test_previews_and_branches_never_build_here(self) -> None:
-        recipe = self.change("recipes/routing/a/recipe.yaml")
         for context, branch in (
             ("deploy-preview", "main"),
             ("branch-deploy", "feature"),
             ("production", "feature"),
         ):
             with self.subTest(context=context, branch=branch):
-                self.assertEqual(self.exit_code(context, branch, self.first, recipe), 0)
+                self.assertEqual(self.exit_code(context, branch), 0)
 
 
 if __name__ == "__main__":
