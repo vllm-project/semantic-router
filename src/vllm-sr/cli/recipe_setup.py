@@ -544,7 +544,10 @@ def _harnesses(tree: Any) -> list[dict[str, Any]]:
         connect = harness.get("connect") or {}
         if not connect.get("command"):
             continue
-        entry: dict[str, Any] = {"id": harness_id, "title": harness.get("title", harness_id)}
+        entry: dict[str, Any] = {
+            "id": harness_id,
+            "title": harness.get("title", harness_id),
+        }
         for key in ("command", "undo", "launch"):
             if connect.get(key):
                 entry[key] = connect[key]

@@ -8163,9 +8163,6 @@
                           "items": {
                             "type": "object",
                             "properties": {
-                              "check": {
-                                "type": "string"
-                              },
                               "command": {
                                 "type": "string"
                               },
@@ -8175,10 +8172,7 @@
                               "id": {
                                 "type": "string"
                               },
-                              "manual": {
-                                "type": "string"
-                              },
-                              "tier": {
+                              "launch": {
                                 "type": "string"
                               },
                               "title": {
@@ -8191,7 +8185,7 @@
                             "required": [
                               "id",
                               "title",
-                              "tier"
+                              "command"
                             ]
                           }
                         },
@@ -8813,9 +8807,6 @@
                           "items": {
                             "type": "object",
                             "properties": {
-                              "check": {
-                                "type": "string"
-                              },
                               "command": {
                                 "type": "string"
                               },
@@ -8825,10 +8816,7 @@
                               "id": {
                                 "type": "string"
                               },
-                              "manual": {
-                                "type": "string"
-                              },
-                              "tier": {
+                              "launch": {
                                 "type": "string"
                               },
                               "title": {
@@ -8841,7 +8829,7 @@
                             "required": [
                               "id",
                               "title",
-                              "tier"
+                              "command"
                             ]
                           }
                         },
@@ -9748,9 +9736,6 @@
                       "items": {
                         "type": "object",
                         "properties": {
-                          "check": {
-                            "type": "string"
-                          },
                           "command": {
                             "type": "string"
                           },
@@ -9760,10 +9745,7 @@
                           "id": {
                             "type": "string"
                           },
-                          "manual": {
-                            "type": "string"
-                          },
-                          "tier": {
+                          "launch": {
                             "type": "string"
                           },
                           "title": {
@@ -9776,7 +9758,7 @@
                         "required": [
                           "id",
                           "title",
-                          "tier"
+                          "command"
                         ]
                       }
                     },
@@ -10718,6 +10700,13 @@
                           "slots",
                           "needs"
                         ]
+                      }
+                    },
+                    "why": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
                       }
                     }
                   },
