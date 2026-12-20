@@ -3770,7 +3770,7 @@ data:
       "timepicker": {},
       "timezone": "browser",
       "title": "LLM Router Metrics",
-      "uid": "llm-router-metrics",
+      "uid": "vllm-semantic-router",
       "version": 1,
       "weekStart": ""
     }
