@@ -128,8 +128,16 @@ See
 A harness such as Claude Code sends one session ID for a run and its subagents.
 Protection reads the agent each request is for and holds each agent on its own
 model, so a subagent keeps the model chosen for its first request, under the
-same rules as a session, while its parent keeps its own. Claude Code, Codex
-CLI and OpenCode need no identity headers configured for this:
+same rules as a session, while its parent keeps its own. Each subagent also
+routes in a routing session of its own, the session and its agent: it starts
+from none of its parent's models, its answers never become its parent's last
+model, and its parent's routing is unaffected. In a subagent's conversation
+the main agent plays the user's part: the task prompt that opens it and every
+later message the main agent sends it are the subagent's instructions, decided
+as a person's are (see
+[A turn the agent's harness wrote is held too](#hold-the-decision-on-tool-turns)),
+while its tool turns hold its own decision. Claude Code, Codex CLI and
+OpenCode need no identity headers configured for this:
 
 ```yaml
 protection:
@@ -333,9 +341,40 @@ the last user message item.
   `action=hold_decision` with the reason `compaction_continuation`, and the
   ladder move is `keep`. A new instruction that OpenClaw sends after its
   compressed history is a new decision, made from that step.
+- **A turn the agent's harness wrote is held too.** Harnesses send text of
+  their own as user turns, and none of it is a new instruction:
+  - Claude Code: a subagent's report handed back by another session
+    (`Another Claude session sent a message:` with an `<agent-message>`) and
+    other sessions' messages, a background task's notification, a turn of
+    `<system-reminder>` blocks alone, the echo of a local command
+    (`<command-name>` and `<local-command-stdout>` behind their caveat, or
+    `<bash-input>`), a `UserPromptSubmit` hook's output
+    (`<user-prompt-submit-hook>`), or `[Request interrupted by user]` alone;
+  - Codex: its `<environment_context>`, a directory's AGENTS.md, a
+    `<user_shell_command>`, a `<turn_aborted>` and a
+    `<subagent_notification>`;
+  - OpenCode: its note before a tool the user ran; OpenClaw: its runtime
+    context.
+
+  Such a turn keeps the decision and step the conversation was held on,
+  whatever its turn, with no routing question, so a subagent's report is
+  never read as the user's words; its tool loop is held after it, and the
+  model a failover handed the instruction to keeps answering. The user's own
+  words anywhere in the turn, such as after an interrupt marker or in a
+  message the user sent while the agent worked, or a picture, make it the
+  user's instruction, decided as usual. In a subagent's conversation the
+  main agent's messages are its instructions: Claude Code delivers one as
+  `The coordinator sent a message`, or to a teammate in a
+  `<teammate-message>` from `team-lead`, and Codex and OpenCode send the
+  parent's words as plain user messages. A nested subagent's report and a
+  peer's message stay the harness's. Replay and `x-vsr-trace` record
+  `action=hold_decision` with the reason `harness_turn_continuation`, and the
+  ladder move is `hold`.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the
   reason `tool_loop_continuation`, and the route's selection method is
-  `hold_decision`.
+  `hold_decision`. Every response names what its newest user turn is in
+  `x-vsr-turn-kind`, which Replay records as `turn_kind`: `instruction`,
+  `tool`, `agent_message`, `command`, `context` or `interrupt`.
 
 A tool turn is held only when all of these hold; any other is evaluated as
 before:

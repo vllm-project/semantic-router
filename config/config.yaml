@@ -237,6 +237,13 @@ providers:
         completion_per_1m: 3.4
       external_model_ids:
         internal: qwen3-32b
+      # A Messages request whose client marked no prompt-cache breakpoint, as
+      # a Chat Completions or Responses client never does, gets the Router's:
+      # the end of the tools and system prompt, the end of the conversation
+      # and the end of the previous user turn. ttl is 5m (the default) or 1h.
+      prompt_cache:
+        automatic: true
+        ttl: 5m
       backend_refs:
         - name: large-primary
           provider: anthropic-compatible
@@ -400,6 +407,17 @@ recipes:
     strategy: priority
     # Replaces global.router.hosted_tool_executors for this recipe's decisions.
     hosted_tool_executors: [qwen3-32b]
+    # An instruction whose request_kind the decision model could not read (its
+    # call failed, or no option reached the threshold) keeps the session's
+    # model and effort instead of the catch-all decision; a session that holds
+    # none starts on this step of static_business_route.
+    no_reading:
+      action: hold
+      rules: [request_kind]
+      start: {decision: static_business_route, model: qwen3-32b, reasoning_effort: low}
+    # A provider's refusal goes once to the decision's next candidate from
+    # another vendor; a decision can set its own.
+    on_refusal: switch_vendor
 
     signals:
       keywords:
@@ -1140,6 +1158,8 @@ recipes:
         description: Static fallback for standard business traffic.
         priority: 200
         tier: 2
+        # Business answers keep a provider's refusal as it was sent.
+        on_refusal: pass
         output_contract: Preserve any explicit user-requested output format exactly.
         annotations:
           policy_class: business

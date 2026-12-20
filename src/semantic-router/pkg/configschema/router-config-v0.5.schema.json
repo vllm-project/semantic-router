@@ -926,6 +926,7 @@
             "responses",
             "messages",
             "images",
+            "image_edits",
             "speech",
             "systemone",
             "openai",
@@ -969,6 +970,9 @@
         },
         "tokenizer": {
           "type": "string"
+        },
+        "prompt_cache": {
+          "$ref": "#/$defs/ModelPromptCache"
         },
         "display_name": {
           "type": "string"
@@ -1163,6 +1167,16 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "no_reading": {
+          "$ref": "#/$defs/NoReadingPolicy"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1965,6 +1979,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         },
         "plugins": {
           "items": {
@@ -3622,6 +3643,7 @@
               "responses",
               "messages",
               "images",
+              "image_edits",
               "speech",
               "systemone",
               "openai",
@@ -4679,6 +4701,22 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ModelPromptCache": {
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "ttl": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "ModelRef": {
       "properties": {
         "model": {
@@ -4949,6 +4987,46 @@
       "type": "object",
       "required": [
         "max_output_tokens"
+      ]
+    },
+    "NoReadingPolicy": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "route",
+            "hold"
+          ]
+        },
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "$ref": "#/$defs/NoReadingStart"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "NoReadingStart": {
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "decision"
       ]
     },
     "Normalization": {

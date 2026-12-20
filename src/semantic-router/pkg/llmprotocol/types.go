@@ -29,6 +29,10 @@ const (
 	// to /v1/images/generations, and the generated image is decoded back into
 	// the protocol-neutral GeneratedImage output item.
 	OpenAIImagesV1 WireFormat = "openai.images.v1"
+	// OpenAIImageEditsV1 is the OpenAI image-edit multipart dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as
+	// vLLM-Omni Qwen-Image-Edit.
+	OpenAIImageEditsV1 WireFormat = "openai.image_edits.v1"
 	// OpenAISpeechV1 is the OpenAI Speech API dialect (POST /v1/audio/speech)
 	// served by TTS backends such as vLLM-Omni. It is a sink dialect: the
 	// router reads the input text and forwards the other request fields, and
@@ -48,6 +52,8 @@ func (format WireFormat) APIName() string {
 		return "Anthropic Messages"
 	case OpenAIImagesV1:
 		return "Images"
+	case OpenAIImageEditsV1:
+		return "Image Edits"
 	default:
 		return string(format)
 	}

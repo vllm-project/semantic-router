@@ -137,6 +137,10 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 	seenModels := make(map[config.InferenceAPI]map[string]struct{})
 	var marked *EntrypointDecl
 	for _, entrypoint := range c.prog.Entrypoints {
+		if err := entrypoint.ClientAuth.Validate("client_auth"); err != nil {
+			c.addError(entrypoint.Pos, "ENTRYPOINT %v", err)
+			continue
+		}
 		api := entrypointAPI(entrypoint)
 		if api != config.ChatAPI && api != config.SystemOneAPI {
 			c.addError(entrypoint.Pos, "ENTRYPOINT api must be chat or systemone, got %q", entrypoint.API)
@@ -230,6 +234,7 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			Recipe:      recipeName,
 			Targets:     targets,
 			Default:     entrypoint.Default,
+			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 
