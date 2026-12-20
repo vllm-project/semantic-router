@@ -48,3 +48,4 @@ variants:
 records:
 - source: src/model-runtime/docs/records/decision3-parity.md
 - source: src/model-runtime/docs/records/npu-bf16-ascend950dt.md
+- source: src/model-runtime/docs/records/cpu-d3-mini-routing-recipes.md
