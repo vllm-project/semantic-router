@@ -38,7 +38,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
   useCopy,
 } from '../ui'
 import { countSignalsInProfile, type RoutingProfileLike } from '../utils/routingScopes'
@@ -499,8 +498,7 @@ export default function ConfigPageRecipeSheet({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => {
-                    copy(yaml)
-                    toast.success('Recipe YAML copied')
+                    void copy(yaml, { success: 'Recipe YAML copied' })
                   }}
                 >
                   <Copy />

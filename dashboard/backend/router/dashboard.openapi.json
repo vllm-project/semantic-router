@@ -3284,6 +3284,150 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/playground/protected-models": {
+      "get": {
+        "operationId": "listProtectedPlaygroundModels",
+        "summary": "List protected models available in Playground",
+        "description": "Returns protected chat entrypoints visible to the keys configured for Playground. Only Dashboard admins with playground.protected.run can see them.",
+        "tags": [
+          "playground"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Protected Playground models",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "created": {
+                            "type": "integer"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "logo_url": {
+                            "type": "string"
+                          },
+                          "object": {
+                            "type": "string"
+                          },
+                          "owned_by": {
+                            "type": "string"
+                          },
+                          "routing": {
+                            "type": "object",
+                            "properties": {
+                              "api": {
+                                "type": "string"
+                              },
+                              "default_route": {
+                                "type": "boolean"
+                              },
+                              "delegates": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "recipe": {
+                                "type": "string"
+                              },
+                              "resolution": {
+                                "type": "string"
+                              },
+                              "selectable": {
+                                "type": "boolean"
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "api",
+                              "resolution",
+                              "selectable"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "object",
+                          "created",
+                          "owned_by",
+                          "routing"
+                        ]
+                      }
+                    },
+                    "object": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The inference gateway configuration is unavailable",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "inference.run",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "inference",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
     "/api/recipe": {
       "get": {
         "operationId": "getApiRecipe",
@@ -5124,6 +5268,132 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/router/api/v1/observability/routing-memory/fleet": {
+      "get": {
+        "operationId": "getApiRouterApiV1ObservabilityRoutingMemoryFleet",
+        "summary": "GET /api/router/api/v1/observability/routing-memory/fleet",
+        "tags": [
+          "router"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "replay",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "replay.read.read",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/router/api/v1/observability/routing-memory/mock": {
+      "get": {
+        "operationId": "getApiRouterApiV1ObservabilityRoutingMemoryMock",
+        "summary": "GET /api/router/api/v1/observability/routing-memory/mock",
+        "tags": [
+          "router"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "replay",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "replay.read.read",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/router/api/v1/observability/routing-memory/sessions": {
+      "get": {
+        "operationId": "getApiRouterApiV1ObservabilityRoutingMemorySessions",
+        "summary": "GET /api/router/api/v1/observability/routing-memory/sessions",
+        "tags": [
+          "router"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "replay",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "replay.read.read",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/router/api/v1/observability/routing-memory/sessions/{ref}": {
+      "get": {
+        "operationId": "getApiRouterApiV1ObservabilityRoutingMemorySessionsRef",
+        "summary": "GET /api/router/api/v1/observability/routing-memory/sessions/{ref}",
+        "tags": [
+          "router"
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "replay",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "replay.read.read",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/router/api/v1/plugins": {
       "get": {
         "operationId": "getApiRouterApiV1Plugins",
@@ -6531,6 +6801,184 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/rsi/intent": {
+      "put": {
+        "operationId": "putApiRsiIntent",
+        "summary": "PUT /api/rsi/intent",
+        "tags": [
+          "rsi"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "rsi.intent.update",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 1048576,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/rsi/loop/start": {
+      "post": {
+        "operationId": "postApiRsiLoopStart",
+        "summary": "POST /api/rsi/loop/start",
+        "tags": [
+          "rsi"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.deploy",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "rsi.loop.start",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/rsi/loop/stop": {
+      "post": {
+        "operationId": "postApiRsiLoopStop",
+        "summary": "POST /api/rsi/loop/stop",
+        "tags": [
+          "rsi"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.deploy",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "rsi.loop.stop",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/rsi/rollback": {
+      "post": {
+        "operationId": "postApiRsiRollback",
+        "summary": "POST /api/rsi/rollback",
+        "tags": [
+          "rsi"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.deploy",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "rsi.rollback",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/rsi/run": {
+      "post": {
+        "operationId": "postApiRsiRun",
+        "summary": "POST /api/rsi/run",
+        "tags": [
+          "rsi"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.deploy",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "rsi.run",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/rsi/status": {
+      "get": {
+        "operationId": "getApiRsiStatus",
+        "summary": "GET /api/rsi/status",
+        "tags": [
+          "rsi"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/services": {
       "get": {
         "operationId": "getApiServices",
@@ -6632,6 +7080,9 @@
                     "envoyUrl": {
                       "type": "string"
                     },
+                    "gateway": {
+                      "type": "string"
+                    },
                     "hostMemoryBytes": {
                       "type": "integer"
                     },
@@ -6665,6 +7116,7 @@
                     "setupMode",
                     "platform",
                     "envoyUrl",
+                    "gateway",
                     "routerEvalEndpoint",
                     "hostMemoryBytes"
                   ]
@@ -6742,6 +7194,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "generated_runtime_hash": {
+                      "type": "string"
+                    },
                     "message": {
                       "type": "string"
                     },
@@ -6750,6 +7205,29 @@
                     },
                     "status": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "field",
+                          "message"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -6761,12 +7239,15 @@
             }
           },
           "202": {
-            "description": "Config saved to the Kubernetes ConfigMap; a rollout applies it",
+            "description": "Config saved to the Kubernetes ConfigMap; a rollout, or the kubelet sync with configMap.liveReload, applies it",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "generated_runtime_hash": {
+                      "type": "string"
+                    },
                     "message": {
                       "type": "string"
                     },
@@ -6775,6 +7256,29 @@
                     },
                     "status": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "field",
+                          "message"
+                        ]
+                      }
                     }
                   },
                   "required": [

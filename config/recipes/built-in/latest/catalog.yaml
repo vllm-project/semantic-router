@@ -630,6 +630,256 @@ providers:
       status: claimed
       verified_at: '2026-09-05'
       source: https://intl.cloud.baidu.com/en/doc/qianfan/s/7m95lyy43-intl-en
+- id: baseten
+  display_name: Baseten
+  description: Open models through Baseten Model APIs.
+  category: model_api
+  support_tier: compatible
+  default_base_url: https://inference.baseten.co/v1
+  protocols:
+  - openai/chat-completions@1
+  default_protocol: openai/chat-completions@1
+  supported_operations:
+  - openai/chat-completions@1#create
+  - openai/chat-completions@1#list_models
+  reasoning_transport: top_level_effort
+  auth:
+    strategy: bearer
+    header: Authorization
+    prefix: Bearer
+  presentation:
+    logo: monogram
+    monogram: B
+    monochrome: true
+  conformance:
+    status: unverified
+  models:
+  - catalog: deepseek/deepseek-v4.1-flash
+    relationship: managed_cloud
+    id: deepseek-ai/DeepSeek-V4.1-Flash
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.3
+      cached_input_per_1m: 0.007
+      completion_per_1m: 1.2
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: deepseek/deepseek-v4-pro
+    relationship: managed_cloud
+    id: deepseek-ai/DeepSeek-V4-Pro-0813
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 1.32
+      cached_input_per_1m: 0.132
+      completion_per_1m: 3.96
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: deepseek/deepseek-v4-flash
+    relationship: managed_cloud
+    id: deepseek-ai/DeepSeek-V4-Flash-0731
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.13
+      cached_input_per_1m: 0.028
+      completion_per_1m: 0.26
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: zai/glm-5.2
+    relationship: managed_cloud
+    id: zai-org/GLM-5.2
+    protocols:
+    - openai/chat-completions@1
+    reasoning_modes:
+    - enabled
+    reasoning_efforts:
+    - high
+    - max
+    pricing:
+      currency: USD
+      prompt_per_1m: 1.4
+      cached_input_per_1m: 0.14
+      completion_per_1m: 4.4
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: zai/glm-5.3
+    relationship: managed_cloud
+    id: zai-org/GLM-5.3
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 1.4
+      cached_input_per_1m: 0.14
+      completion_per_1m: 4.4
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: zai/glm-5.3-flash
+    relationship: managed_cloud
+    id: zai-org/GLM-5.3-Flash
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.15
+      cached_input_per_1m: 0.03
+      completion_per_1m: 0.5
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: moonshot/kimi-k3
+    relationship: managed_cloud
+    id: moonshotai/Kimi-K3
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 3.0
+      cached_input_per_1m: 0.3
+      completion_per_1m: 15.0
+    restrictions:
+      input_modalities:
+      - text
+      - image
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: moonshot/kimi-k3.1-pro
+    relationship: managed_cloud
+    id: moonshotai/Kimi-K3.1-Pro
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 2.0
+      cached_input_per_1m: 0.2
+      completion_per_1m: 10.0
+    restrictions:
+      input_modalities:
+      - text
+      - image
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: meta/muse-spark-open
+    relationship: managed_cloud
+    id: meta-models/muse-spark-open
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 1.25
+      cached_input_per_1m: 0.15
+      completion_per_1m: 4.25
+    restrictions:
+      input_modalities:
+      - text
+      - image
+      - audio
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: nvidia/nemotron-3.5-super-vl
+    relationship: managed_cloud
+    id: nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B
+    protocols:
+    - openai/chat-completions@1
+    reasoning_modes:
+    - enabled
+    reasoning_efforts:
+    - high
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.2
+      cached_input_per_1m: 0.04
+      completion_per_1m: 0.5
+    restrictions:
+      input_modalities:
+      - text
+      - image
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: nvidia/nemotron-3-ultra
+    relationship: managed_cloud
+    id: nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B
+    protocols:
+    - openai/chat-completions@1
+    reasoning_modes:
+    - enabled
+    reasoning_efforts:
+    - high
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.6
+      cached_input_per_1m: 0.12
+      completion_per_1m: 2.4
+    restrictions:
+      context_window_size: 262144
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: openai/gpt-oss-120b
+    relationship: managed_cloud
+    id: openai/gpt-oss-120b
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.1
+      completion_per_1m: 0.5
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
+  - catalog: reflection/beam-1.0
+    relationship: managed_cloud
+    id: reflection/Beam-1.0
+    protocols:
+    - openai/chat-completions@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.4
+      cached_input_per_1m: 0.04
+      completion_per_1m: 1.2
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-12'
+      source: https://www.baseten.co/pricing
 - id: bedrock
   display_name: Amazon Bedrock
   description: Custom models exposed through Amazon Bedrock's OpenAI-compatible Chat Completions API.
@@ -939,6 +1189,17 @@ providers:
   conformance:
     status: unverified
   models:
+  - catalog: qwen/qwen4-max
+    relationship: first_party
+    id: qwen4-max
+    protocols:
+    - openai/chat-completions@1
+    reasoning_transport: top_level_effort_boolean_switch
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-22'
+      source: https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope
   - catalog: qwen/qwen3.7-max
     relationship: first_party
     id: qwen3.7-max
@@ -962,6 +1223,26 @@ providers:
       status: claimed
       verified_at: '2026-09-05'
       source: https://www.alibabacloud.com/help/en/model-studio/text-generation-model
+  - catalog: qwen/qwen3.5-omni-plus
+    relationship: first_party
+    id: qwen3.5-omni-plus
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://chat.qwen.ai/
+  - catalog: qwen/qwen3.8-omni-flash
+    relationship: first_party
+    id: qwen3.8-omni-flash
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://chat.qwen.ai/
 - id: deepinfra
   display_name: DeepInfra
   description: Serverless inference across open models.
@@ -1328,6 +1609,26 @@ providers:
       status: claimed
       verified_at: '2026-11-20'
       source: https://aistudio.google.com/docs/models/gemini-4-neon
+  - catalog: google/gemini-2.5-flash
+    relationship: first_party
+    id: gemini-2.5-flash
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash
+  - catalog: google/gemini-2.0-flash
+    relationship: first_party
+    id: gemini-2.0-flash
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash
 - id: groq
   display_name: Groq
   description: Low-latency hosted inference.
@@ -3668,6 +3969,17 @@ providers:
   conformance:
     status: fixture_verified
     verified_at: '2026-11-17'
+  models:
+  - catalog: qwen/qwen3-tts-12hz-1.7b-customvoice
+    relationship: self_hosted
+    id: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    protocols:
+    - openai/audio-speech@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
 - id: vllm
   display_name: vLLM
   description: Connect a private vLLM endpoint.
@@ -4719,6 +5031,122 @@ providers:
       status: claimed
       verified_at: '2026-09-27'
       source: https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct
+  - catalog: qwen/qwen-image
+    relationship: self_hosted
+    id: Qwen/Qwen-Image
+    protocols:
+    - openai/images@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen-Image
+  - catalog: qwen/qwen-image-edit-2511
+    relationship: self_hosted
+    id: Qwen/Qwen-Image-Edit-2511
+    protocols:
+    - openai/images@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  - catalog: qwen/qwen3-omni-30b-a3b-instruct
+    relationship: self_hosted
+    id: Qwen/Qwen3-Omni-30B-A3B-Instruct
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+  - catalog: qwen/qwen3-omni-30b-a3b-thinking
+    relationship: self_hosted
+    id: Qwen/Qwen3-Omni-30B-A3B-Thinking
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking
+  - catalog: qwen/qwen2.5-omni-7b
+    relationship: self_hosted
+    id: Qwen/Qwen2.5-Omni-7B
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+  - catalog: qwen/qwen2.5-omni-3b
+    relationship: self_hosted
+    id: Qwen/Qwen2.5-Omni-3B
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://huggingface.co/Qwen/Qwen2.5-Omni-3B
+  - catalog: ola/ola-7b
+    relationship: self_hosted
+    id: Ola-Omni/Ola-7b
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://arxiv.org/abs/2502.04328
+  - catalog: videollama/videollama2-7b
+    relationship: self_hosted
+    id: DAMO-NLP-SG/VideoLLaMA2-7B
+    protocols:
+    - openai/chat-completions@1
+    - openai/responses@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://github.com/DAMO-NLP-SG/VideoLLaMA2
+  - catalog: allenai/unified-io-2-l
+    relationship: self_hosted
+    id: allenai/unified-io-2-large
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://arxiv.org/abs/2312.17172
+  - catalog: allenai/unified-io-2-xl
+    relationship: self_hosted
+    id: allenai/unified-io-2-xl
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://arxiv.org/abs/2312.17172
+  - catalog: allenai/unified-io-2-xxl
+    relationship: self_hosted
+    id: allenai/unified-io-2-xxl
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://arxiv.org/abs/2312.17172
 - id: volcengine-ark
   display_name: Volcengine Ark
   description: ByteDance Seed and Doubao models through the Ark OpenAI-compatible API.
@@ -5005,6 +5433,22 @@ providers:
   conformance:
     status: unverified
   models:
+  - catalog: zai/glm-5.4
+    relationship: first_party
+    id: glm-5.4
+    protocols:
+    - openai/chat-completions@1
+    reasoning_transport: thinking_object_effort
+    pricing:
+      currency: USD
+      prompt_per_1m: 1.4
+      cached_input_per_1m: 0.26
+      completion_per_1m: 4.4
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-12-14'
+      source: https://docs.z.ai/api-reference/llm/chat-completion
   - catalog: zai/glm-5.1
     relationship: first_party
     id: glm-5.1
@@ -5112,6 +5556,19 @@ reasoning_families:
   default: xhigh
   modes:
   - enabled
+  default_mode: enabled
+- id: qwen4
+  type: reasoning_effort
+  parameter: reasoning_effort
+  activation_parameter: enable_thinking
+  levels:
+  - low
+  - high
+  - xhigh
+  default: high
+  modes:
+  - enabled
+  - disabled
   default_mode: enabled
 - id: glm
   type: chat_template_kwargs
@@ -5748,6 +6205,135 @@ models:
   - long_context
   - agentic
   released_at: '2025-07-07'
+- id: allenai/unified-io-2-l
+  display_name: Unified-IO 2 L
+  description: AllenAI Unified-IO 2 L omni-modal model covering vision, language, audio, and action.
+  kind: physical
+  publisher: Allen Institute for AI
+  presentation:
+    logo: package:qwen
+    monogram: U
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2312.17172
+    license: Apache-2.0
+  family: unified-io-2
+  parameter_size: 1.1B
+  lifecycle: active
+  limits:
+    context_window_size: 8192
+    max_output_tokens: 2048
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+  verification:
+    authority: Allen Institute for AI
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://arxiv.org/abs/2312.17172
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  released_at: '2023-12-28'
+- id: allenai/unified-io-2-xl
+  display_name: Unified-IO 2 XL
+  description: AllenAI Unified-IO 2 XL omni-modal model covering vision, language, audio, and action.
+  kind: physical
+  publisher: Allen Institute for AI
+  presentation:
+    logo: package:qwen
+    monogram: U
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2312.17172
+    license: Apache-2.0
+  family: unified-io-2
+  parameter_size: 3.2B
+  lifecycle: active
+  limits:
+    context_window_size: 8192
+    max_output_tokens: 2048
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+  verification:
+    authority: Allen Institute for AI
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://arxiv.org/abs/2312.17172
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  released_at: '2023-12-28'
+- id: allenai/unified-io-2-xxl
+  display_name: Unified-IO 2 XXL
+  description: AllenAI Unified-IO 2 XXL omni-modal model covering vision, language, audio, and action.
+  kind: physical
+  publisher: Allen Institute for AI
+  presentation:
+    logo: package:qwen
+    monogram: U
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2312.17172
+    license: Apache-2.0
+  family: unified-io-2
+  parameter_size: 6.8B
+  lifecycle: active
+  limits:
+    context_window_size: 8192
+    max_output_tokens: 2048
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+  verification:
+    authority: Allen Institute for AI
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://arxiv.org/abs/2312.17172
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  released_at: '2023-12-28'
 - id: amazon/nova-2-lite
   display_name: Amazon Nova 2 Lite
   description: Amazon's second-generation efficient multimodal Nova model.
@@ -6590,6 +7176,7 @@ models:
     verified_at: '2026-09-23'
     source: https://seed.bytedance.com/en/seed2
   tags:
+  - omni-chat
   - proprietary
   - multimodal
   - agentic
@@ -7538,6 +8125,7 @@ models:
     verified_at: '2026-09-23'
     source: https://ai.google.dev/gemini-api/docs/models/gemini-3.1-pro-preview
   tags:
+  - omni-chat
   - proprietary
   - multimodal
   - agentic
@@ -7822,6 +8410,96 @@ models:
   - multimodal
   - dense
   released_at: '2025-03-12'
+- id: google/gemini-2.5-flash
+  display_name: Gemini 2.5 Flash
+  description: Google Gemini 2.5 Flash hybrid-reasoning multimodal model with audio and video understanding.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash
+  family: gemini-2.5
+  reasoning_family: gemini-flash-four-level-minimal
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 65536
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    - pdf
+    output:
+    - text
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash
+  tags:
+  - proprietary
+  - multimodal
+  - omni-chat
+  released_at: '2025-05-20'
+- id: google/gemini-2.0-flash
+  display_name: Gemini 2.0 Flash
+  description: Google Gemini 2.0 Flash multimodal model with native audio and video understanding.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash
+  family: gemini-2.0
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    - pdf
+    output:
+    - text
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://ai.google.dev/gemini-api/docs/models/gemini-2.0-flash
+  tags:
+  - proprietary
+  - multimodal
+  - omni-chat
+  released_at: '2025-02-05'
 - id: ibm/granite-4.2-30b
   display_name: Granite 4.2 30B
   description: IBM's flagship Granite 4.2 reasoning model for reasoning, coding, tool calling, agentic workflows and multilingual
@@ -9613,6 +10291,7 @@ models:
     verified_at: '2026-09-05'
     source: https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16
   tags:
+  - omni-chat
   - open_weights
   - multimodal
   - reasoning
@@ -9744,6 +10423,49 @@ models:
   - dense
   - efficient
   released_at: '2025-12-08'
+- id: ola/ola-7b
+  display_name: Ola 7B
+  description: Open-weight omni-modal Ola 7B model with image, video, and audio understanding.
+  kind: physical
+  publisher: Ola Team
+  presentation:
+    logo: package:qwen
+    monogram: O
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2502.04328
+    license: Apache-2.0
+  family: ola
+  parameter_size: 7B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+  verification:
+    authority: Ola Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://arxiv.org/abs/2502.04328
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  released_at: '2025-02-06'
 - id: openai/gpt-6.2-astra
   display_name: GPT-6.2 Astra
   description: Multimodal reasoning model for complex software, computer-use, and document tasks.
@@ -10239,6 +10961,49 @@ models:
   - reasoning
   - efficient
   released_at: '2025-08-05'
+- id: qwen/qwen4-max
+  display_name: Qwen4 Max
+  description: Alibaba Cloud flagship Qwen model for multimodal reasoning, coding, and agentic work.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://help.aliyun.com/en/model-studio/qwen4-max
+  family: qwen4
+  lifecycle: active
+  limits:
+    context_window_size: 1000000
+    max_output_tokens: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  reasoning_family: qwen4
+  verification:
+    authority: Alibaba Cloud
+    status: claimed
+    verified_at: '2026-11-22'
+    source: https://help.aliyun.com/en/model-studio/qwen4-max
+  tags:
+  - proprietary
+  - multimodal
+  - frontier
+  - agentic
+  released_at: '2026-11-16'
 - id: qwen/qwen3.8-max
   display_name: Qwen3.8 Max
   description: Alibaba Cloud current frontier Qwen model for multimodal reasoning and agents.
@@ -10716,6 +11481,383 @@ models:
   - moe
   - efficient
   released_at: '2025-07-29'
+- id: qwen/qwen-image
+  display_name: Qwen Image
+  description: Open-weight Qwen text-to-image diffusion model for generation backends such as vLLM-Omni.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen-Image
+    license: Apache-2.0
+  family: qwen-image
+  parameter_size: 20B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  modalities:
+    input:
+    - text
+    output:
+    - image
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen-Image
+  tags:
+  - open_weights
+  - multimodal
+  - t2i
+  - image_generation
+  - vllm-omni
+  released_at: '2025-08-04'
+- id: qwen/qwen-image-edit-2511
+  display_name: Qwen Image Edit 2511
+  description: Open-weight Qwen image-editing model for instruction-guided edits on vLLM-Omni and compatible image backends.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    license: Apache-2.0
+  family: qwen-image
+  parameter_size: 20B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  - vision
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - image
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  tags:
+  - open_weights
+  - multimodal
+  - image_edit
+  - image_generation
+  - vllm-omni
+  released_at: '2025-12-17'
+- id: qwen/qwen3-omni-30b-a3b-instruct
+  display_name: Qwen3 Omni 30B A3B Instruct
+  description: Native omni-modal Qwen instruct model with text, image, audio, and video input and text plus speech output
+    for vLLM-Omni serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    license: Apache-2.0
+  family: qwen3-omni
+  parameter_size: 30B (3B active)
+  lifecycle: active
+  limits:
+    context_window_size: 65536
+    max_output_tokens: 32768
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - moe
+  - vllm-omni
+  released_at: '2025-09-22'
+- id: qwen/qwen3-omni-30b-a3b-thinking
+  display_name: Qwen3 Omni 30B A3B Thinking
+  description: Native omni-modal Qwen thinking model with text, image, audio, and video input and text plus speech output
+    for vLLM-Omni serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking
+    license: Apache-2.0
+  family: qwen3-omni
+  parameter_size: 30B (3B active)
+  lifecycle: active
+  limits:
+    context_window_size: 65536
+    max_output_tokens: 32768
+  capabilities:
+  - chat
+  - reasoning
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - moe
+  - reasoning
+  - vllm-omni
+  released_at: '2025-09-22'
+- id: qwen/qwen2.5-omni-7b
+  display_name: Qwen2.5 Omni 7B
+  description: Open-weight Qwen2.5 omni-modal instruct model with text, image, audio, and video understanding for vLLM-Omni
+    and compatible runtimes.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    license: Apache-2.0
+  family: qwen2.5-omni
+  parameter_size: 7B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - vllm-omni
+  released_at: '2025-03-27'
+- id: qwen/qwen2.5-omni-3b
+  display_name: Qwen2.5 Omni 3B
+  description: Compact open-weight Qwen2.5 omni-modal instruct model for multimodal chat on vLLM-Omni and compatible runtimes.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-3B
+    license: Apache-2.0
+  family: qwen2.5-omni
+  parameter_size: 3B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-3B
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - vllm-omni
+  released_at: '2025-03-27'
+- id: qwen/qwen3.5-omni-plus
+  display_name: Qwen3.5 Omni Plus
+  description: Proprietary Qwen3.5 omni-modal API model on the Daily-Omni audiovisual leaderboard.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://chat.qwen.ai/
+  family: qwen3.5-omni
+  lifecycle: active
+  limits:
+    context_window_size: 131072
+    max_output_tokens: 32768
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://lliar-liar.github.io/Daily-Omni/
+  tags:
+  - proprietary
+  - multimodal
+  - omni-chat
+  released_at: '2026-01-01'
+- id: qwen/qwen3.8-omni-flash
+  display_name: Qwen3.8 Omni Flash
+  description: Proprietary Qwen3.8 omni-modal flash API model with thinking, scored on Daily-Omni and WorldSense.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://chat.qwen.ai/
+  family: qwen3.8-omni
+  lifecycle: active
+  limits:
+    context_window_size: 131072
+    max_output_tokens: 32768
+  capabilities:
+  - chat
+  - reasoning
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://lliar-liar.github.io/Daily-Omni/
+  tags:
+  - proprietary
+  - multimodal
+  - omni-chat
+  - reasoning
+  released_at: '2026-09-01'
+- id: qwen/qwen3-tts-12hz-1.7b-customvoice
+  display_name: Qwen3 TTS 12Hz 1.7B CustomVoice
+  description: Open-weight Qwen text-to-speech model with instruction-controlled timbre for vLLM-Omni speech serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    license: Apache-2.0
+  family: qwen3-tts
+  parameter_size: 1.7B
+  lifecycle: active
+  capabilities:
+  - audio_output
+  modalities:
+    input:
+    - text
+    output:
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+  tags:
+  - open_weights
+  - multimodal
+  - tts
+  - vllm-omni
+  released_at: '2026-01-23'
 - id: reflection/beam-1.0
   display_name: Reflection Beam 1.0
   description: Open-weight Reflection MoE model for coding, agentic tool use, and reasoning with a one-million-token context.
@@ -11442,6 +12584,49 @@ models:
   - reasoning
   - coding
   released_at: '2025-05-21'
+- id: videollama/videollama2-7b
+  display_name: VideoLLaMA2 7B
+  description: Open-weight VideoLLaMA2 7B omni-modal video-audio understanding model.
+  kind: physical
+  publisher: VideoLLaMA Team
+  presentation:
+    logo: package:qwen
+    monogram: V
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://github.com/DAMO-NLP-SG/VideoLLaMA2
+    license: Apache-2.0
+  family: videollama2
+  parameter_size: 7B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+  verification:
+    authority: VideoLLaMA Team
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://github.com/DAMO-NLP-SG/VideoLLaMA2
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  released_at: '2024-06-01'
 - id: writer/palmyra-x6
   display_name: Palmyra X6
   description: Writer's flagship agentic Palmyra model for long-horizon enterprise workflows, sub-agents, and MCP tool use.
@@ -11859,6 +13044,52 @@ models:
   - efficient
   - moe
   released_at: '2025-12-16'
+- id: zai/glm-5.4
+  display_name: GLM-5.4
+  description: Z.ai flagship Loop Transformer multimodal model for generalized coding, reasoning, and long-horizon agents.
+  kind: physical
+  publisher: Z.ai / GLM
+  presentation:
+    logo: package:zai
+    monogram: Z
+    monochrome: true
+  distribution:
+    type: proprietary_api
+    source: https://docs.z.ai/guides/llm/glm-5.4
+  family: glm-5
+  parameter_size: 750B
+  reasoning_family: glm-5.3
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 131072
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    - document
+    output:
+    - text
+  verification:
+    authority: Z.ai
+    status: claimed
+    verified_at: '2026-12-14'
+    source: https://docs.z.ai/guides/llm/glm-5.4
+  tags:
+  - proprietary
+  - multimodal
+  - frontier
+  - agentic
+  released_at: '2026-12-02'
 - id: zai/glm-5.3
   display_name: GLM-5.3
   description: Open-weight GLM frontier model for reasoning, coding, and long-horizon agents.
@@ -12085,6 +13316,7 @@ models:
     - vision
     recommended_pool:
     - zai/glm-5.3-flash
+    - qwen/qwen3-omni-30b-a3b-instruct
   - name: recovery
     required: true
     minimum_candidates: 1
@@ -12585,6 +13817,23 @@ benchmarks:
   - id: independent-agent
     display_name: Independent agent run
     description: Independently measured full 66-task Terminal-Bench 4.0 pass@1, with the agent, repeat count, and constraints
+      retained on the evaluation record.
+  metrics:
+  - id: resolved
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: harbor/terminal-bench@4.1.0
+  display_name: Terminal-Bench 4.1
+  domain: agentic_systems
+  source: https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0
+  default_profile: independent-agent
+  profiles:
+  - id: independent-agent
+    display_name: Independent agent run
+    description: Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints
       retained on the evaluation record.
   metrics:
   - id: resolved
@@ -14005,6 +15254,675 @@ benchmarks:
     range:
     - 0
     - 1
+- id: djghosh/geneval@1.0.0
+  display_name: GenEval
+  domain: image_generation
+  source: https://github.com/djghosh/geneval
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published GenEval overall score using the source's documented compositional generation setup.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: hu-nlp/dpg-bench@1.0.0
+  display_name: DPG-Bench
+  domain: image_generation
+  source: https://github.com/Hu-NLP/DPG
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published DPG overall prompt-adherence score on the dense-prompt generation set.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: oneig-bench/oneig@1.0.0
+  display_name: OneIG-Bench
+  domain: image_generation
+  source: https://github.com/OneIG-Bench/OneIG-Bench
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Vendor-published OneIG-Bench English-track overall average across the five published dimensions.
+  - id: published-zh
+    display_name: Published Chinese
+    description: Vendor-published OneIG-Bench Chinese-track overall average across the five published dimensions.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: geng-longtext/longtext-bench@1.0.0
+  display_name: LongText-Bench
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Vendor-published LongText-Bench English long-form text rendering accuracy.
+  - id: published-zh
+    display_name: Published Chinese
+    description: Vendor-published LongText-Bench Chinese long-form text rendering accuracy.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: qwen/chineseword@1.0.0
+  display_name: ChineseWord
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published ChineseWord overall character rendering accuracy across the three difficulty tiers.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: textcraft/cvtg-2k@1.0.0
+  display_name: CVTG-2K
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published CVTG-2K average English word-accuracy across 2-5 region prompts.
+  metrics:
+  - id: word_accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: stepfun/gedit-bench@1.0.0
+  display_name: GEdit-Bench
+  domain: image_editing
+  source: https://github.com/stepfun-ai/Step1X-Edit
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Vendor-published GEdit-Bench English overall quality (G_O) with GPT-4.1 judging.
+  - id: published-cn
+    display_name: Published Chinese
+    description: Vendor-published GEdit-Bench Chinese overall quality (G_O) with GPT-4.1 judging.
+  metrics:
+  - id: g_o
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 10
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+  - id: g_sc
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 10
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+  - id: g_pq
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 10
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+- id: imgedit/imgedit@1.0.0
+  display_name: ImgEdit
+  domain: image_editing
+  source: https://github.com/PKU-YuanGroup/ImgEdit
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published ImgEdit overall average across the nine editing tasks.
+  metrics:
+  - id: overall
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 5
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 5
+- id: red/rededit-bench@1.0.0
+  display_name: REDEdit-Bench
+  domain: image_editing
+  source: https://github.com/FireRedTeam/FireRed-Image-Edit
+  default_profile: published-en
+  profiles:
+  - id: published-en
+    display_name: Published English
+    description: Published REDEdit-Bench English overall editing score from the FireRed comparison table.
+  - id: published-cn
+    display_name: Published Chinese
+    description: Published REDEdit-Bench Chinese overall editing score from the FireRed comparison table.
+  metrics:
+  - id: overall
+    unit: score
+    direction: higher_is_better
+    range:
+    - 0
+    - 5
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 5
+- id: hongzhuyi/vdebench@1.0.0
+  display_name: VDEBench
+  domain: image_editing
+  source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  default_profile: published-local
+  profiles:
+  - id: published-local
+    display_name: Published local view
+    description: Community-published VDEBench local-view overall score with PaddleOCR-VL judging.
+  - id: published-global
+    display_name: Published global view
+    description: Community-published VDEBench global-view overall score with PaddleOCR-VL judging.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: geditbench/geditbench-v2@1.0.0
+  display_name: GEditBench v2
+  domain: image_editing
+  source: https://arxiv.org/abs/2603.28547
+  default_profile: published-overall
+  profiles:
+  - id: published-overall
+    display_name: Published overall
+    description: Published GEditBench v2 overall Elo from the OpenEdit pairwise leaderboard.
+  metrics:
+  - id: elo
+    unit: elo
+    direction: higher_is_better
+    range:
+    - -3000
+    - 3000
+    normalization:
+      type: linear_clamp
+      min: 800
+      max: 1400
+- id: llair/daily-omni@1.0.0
+  display_name: Daily-Omni
+  domain: omni_multimodal
+  source: https://github.com/Lliar-liar/Daily-Omni
+  default_profile: published-av
+  profiles:
+  - id: published-av
+    display_name: Published audiovisual
+    description: Published Daily-Omni average accuracy with both visual and audio inputs.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: worldsense/worldsense@1.0.0
+  display_name: WorldSense
+  domain: omni_multimodal
+  source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published WorldSense audiovisual understanding accuracy.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: mmstar/mmstar@1.0.0
+  display_name: MMStar
+  domain: visual_reasoning
+  source: https://github.com/MMStar-Benchmark/MMStar
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published MMStar accuracy on the vision question-answering set.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: hallusionlab/hallusion-bench@1.0.0
+  display_name: HallusionBench
+  domain: visual_reasoning
+  source: https://github.com/HallusionLab/HallusionBench
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published HallusionBench accuracy on visual hallucination questions.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: video-mme/video-mme@1.0.0
+  display_name: Video-MME
+  domain: video_understanding
+  source: https://github.com/BradyFU/Video-MME
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published Video-MME accuracy on the video understanding set.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: bytedance/seed-tts-eval@1.0.0
+  display_name: Seed-TTS Eval
+  domain: speech_generation
+  source: https://github.com/BytedanceSpeech/seed-tts-eval
+  default_profile: published-zero-shot
+  profiles:
+  - id: published-zero-shot
+    display_name: Published zero-shot
+    description: Published Seed-TTS test-set content consistency without voice cloning, as reported on the Open TTS Leaderboard.
+  metrics:
+  - id: wer_en
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+  - id: cer_zh
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: huggingface/open-tts-leaderboard@1.0.0
+  display_name: Open TTS Leaderboard
+  domain: speech_generation
+  source: https://huggingface.co/spaces/TTS-AGI/TTS-Arena
+  default_profile: published-overall
+  profiles:
+  - id: published-overall
+    display_name: Published overall
+    description: Published overall transcription error rate on Hugging Face Open TTS Leaderboard Seed-TTS-Eval aggregation.
+  metrics:
+  - id: wer
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: instructttseval/instructttseval@1.0.0
+  display_name: InstructTTSEval
+  domain: speech_generation
+  source: https://arxiv.org/abs/2506.16381
+  default_profile: published-target-speaker
+  profiles:
+  - id: published-target-speaker
+    display_name: Published target speaker
+    description: Vendor-published InstructTTSEval target-speaker instruction-following scores.
+  metrics:
+  - id: aps_zh
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: dsd_zh
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: rp_zh
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: aps_en
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: dsd_en
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+  - id: rp_en
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: minimax/tts-multilingual@1.0.0
+  display_name: TTS Multilingual
+  domain: speech_generation
+  source: https://arxiv.org/abs/2601.15621
+  default_profile: published-target-speaker
+  profiles:
+  - id: published-target-speaker
+    display_name: Published target speaker
+    description: Vendor-published average content-consistency WER across the ten-language target-speaker multilingual set.
+  metrics:
+  - id: wer
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: qwen/long-speech-eval@1.0.0
+  display_name: Long Speech Eval
+  domain: speech_generation
+  source: https://arxiv.org/abs/2601.15621
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published long-form speech content consistency on the Qwen3-TTS long-speech evaluation set.
+  metrics:
+  - id: wer_zh
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+  - id: wer_en
+    unit: proportion
+    direction: lower_is_better
+    range:
+    - 0
+    - 1
+- id: voicebench/voicebench@1.0.0
+  display_name: VoiceBench
+  domain: audio_understanding
+  source: https://github.com/MatthewCYM/VoiceBench
+  default_profile: published-overall
+  profiles:
+  - id: published-overall
+    display_name: Published overall
+    description: Vendor-published VoiceBench overall accuracy across the published spoken-instruction suite.
+  metrics:
+  - id: overall
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: videommmu/videommmu@1.0.0
+  display_name: VideoMMMU
+  domain: video_understanding
+  source: https://arxiv.org/abs/2507.06261
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published VideoMMMU test accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: activitynet/activitynet-qa@1.0.0
+  display_name: ActivityNet-QA
+  domain: video_understanding
+  source: https://arxiv.org/abs/2507.06261
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published ActivityNet-QA accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: videomme/videomme@1.0.0
+  display_name: VideoMME
+  domain: video_understanding
+  source: https://github.com/BradyFU/Video-MME
+  default_profile: published-wo-subs
+  profiles:
+  - id: published-wo-subs
+    display_name: Published without subtitles
+    description: Vendor-published VideoMME accuracy without subtitle input.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: mvbench/mvbench@1.0.0
+  display_name: MVBench
+  domain: video_understanding
+  source: https://github.com/OpenGVLab/Ask-Anything/tree/main/video_chat2
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published MVBench multiple-choice video QA accuracy.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: scienceqa/scienceqa@1.0.0
+  display_name: ScienceQA
+  domain: visual_reasoning
+  source: https://scienceqa.github.io/
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published ScienceQA accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: vqa/vqa-v2@1.0.0
+  display_name: VQA v2
+  domain: visual_reasoning
+  source: https://visualqa.org/
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published VQA v2 accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: omnivideobench/omnivideobench@1.0.0
+  display_name: OmniVideoBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+  - id: published-av
+    display_name: Published audiovisual
+    description: Published OmniVideoBench average accuracy with visual and audio inputs.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: lvomnibench/lvomnibench@1.0.0
+  display_name: LVOmniBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+  - id: published-av
+    display_name: Published audiovisual
+    description: Published LVOmniBench average accuracy with visual and audio inputs.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: video-mme/video-mme-v2@1.0.0
+  display_name: Video-MME v2
+  domain: video_understanding
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Published Video-MME v2 average accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: vqa/ok-vqa@1.0.0
+  display_name: OK-VQA
+  domain: visual_reasoning
+  source: https://okvqa.allenai.org/
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published OK-VQA accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: perception-test/perception-test@1.0.0
+  display_name: Perception Test
+  domain: video_understanding
+  source: https://github.com/google-deepmind/perception_test
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published Perception Test accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: egoschema/egoschema@1.0.0
+  display_name: EgoSchema
+  domain: video_understanding
+  source: https://egoschema.github.io/
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published EgoSchema accuracy under the source-published video setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: tallyqa/tallyqa@1.0.0
+  display_name: TallyQA
+  domain: visual_reasoning
+  source: https://github.com/manoja328/TallyQA
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published TallyQA accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: seed-bench/seed-bench@1.0.0
+  display_name: SEED-Bench
+  domain: visual_reasoning
+  source: https://github.com/AILab-CVC/SEED-Bench
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published SEED-Bench accuracy under the source-published multimodal setup.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
 evaluations:
 - id: independent/ai21-jamba2-mini-careqa-medmarks-v1@1.0.0
   model: ai21/jamba2-mini
@@ -14362,6 +16280,369 @@ evaluations:
     provenance: third_party
     verification: imported
     source: https://artificialanalysis.ai/evaluations/gpqa-diamond
+    redistributable: true
+- id: independent/unified-io-2-l-daily-omni@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 L (1B)
+    source_model_slug: unified-io-2-l
+    run_kind: independent
+  metrics:
+    accuracy: 0.274
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-l-worldsense@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 L (1B)
+    source_model_slug: unified-io-2-l
+    run_kind: independent
+  metrics:
+    accuracy: 0.233
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: allenai/unified-io-2-l-vqa-v2@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: vqa/vqa-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.753
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-l-scienceqa@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: scienceqa/scienceqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.816
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-l-ok-vqa@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: vqa/ok-vqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.502
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: independent/unified-io-2-xl-daily-omni@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XL (3B)
+    source_model_slug: unified-io-2-xl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2832
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xl-worldsense@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XL (3B)
+    source_model_slug: unified-io-2-xl
+    run_kind: independent
+  metrics:
+    accuracy: 0.247
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: allenai/unified-io-2-xl-vqa-v2@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: vqa/vqa-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.781
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xl-scienceqa@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: scienceqa/scienceqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.888
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xl-ok-vqa@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: vqa/ok-vqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.537
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: independent/unified-io-2-xxl-daily-omni@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XXL (8B)
+    source_model_slug: unified-io-2-xxl
+    run_kind: independent
+  metrics:
+    accuracy: 0.2824
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/unified-io-2-xxl-worldsense@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Unified-IO-2 XXL (8B)
+    source_model_slug: unified-io-2-xxl
+    run_kind: independent
+  metrics:
+    accuracy: 0.259
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: allenai/unified-io-2-xxl-vqa-v2@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: vqa/vqa-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.794
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-scienceqa@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: scienceqa/scienceqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.887
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-ok-vqa@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: vqa/ok-vqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.555
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-l-tallyqa@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: tallyqa/tallyqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.691
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-l-seed-bench@1.0.0
+  model: allenai/unified-io-2-l
+  benchmark: seed-bench/seed-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 L (1B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.511
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xl-tallyqa@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: tallyqa/tallyqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.722
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xl-seed-bench@1.0.0
+  model: allenai/unified-io-2-xl
+  benchmark: seed-bench/seed-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XL (3B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.602
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-tallyqa@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: tallyqa/tallyqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.759
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
+    redistributable: true
+- id: allenai/unified-io-2-xxl-seed-bench@1.0.0
+  model: allenai/unified-io-2-xxl
+  benchmark: seed-bench/seed-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Unified-IO-2 XXL (8B)
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.618
+  status: available
+  observed_at: '2023-12-28'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2312.17172
     redistributable: true
 - id: independent/nova-pro-critpt@1.0.0
   model: amazon/nova-pro-v1
@@ -19802,6 +22083,42 @@ evaluations:
     verification: claimed
     source: https://huggingface.co/ByteDance-Seed/Seed-OSS-36B-Instruct
     redistributable: true
+- id: independent/seed-2.0-lite-daily-omni@1.0.0
+  model: bytedance/seed-2.0-lite
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: unspecified
+  subject:
+    source_model: Doubao Seed 2.0 Lite
+    source_model_slug: doubao-seed-2-0-lite
+    run_kind: independent
+  metrics:
+    accuracy: 0.8212
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/seed-2.0-lite-worldsense@1.0.0
+  model: bytedance/seed-2.0-lite
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: Seed2.0 Lite (0428)
+    source_model_slug: seed-2-0-lite
+    run_kind: independent
+  metrics:
+    accuracy: 0.673
+  status: available
+  observed_at: '2026-04-28'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true
 - id: cohere/north-micro-vision-instruct-model-card-chartqa@1.0.0
   model: cohere/north-micro-vision-instruct
   benchmark: chartqa/chartqa@1.0.0
@@ -25129,6 +27446,338 @@ evaluations:
     provenance: third_party
     verification: imported
     source: https://artificialanalysis.ai/models/gemma-3-12b
+    redistributable: true
+- id: independent/gemini-3.1-pro-daily-omni@1.0.0
+  model: google/gemini-3.1-pro
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 3.1 Pro Preview
+    source_model_slug: gemini-3-1-pro-preview
+    run_kind: independent
+  metrics:
+    accuracy: 0.8279
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/gemini-3.1-pro-worldsense@1.0.0
+  model: google/gemini-3.1-pro
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 3.1 Pro
+    source_model_slug: gemini-3-1-pro
+    run_kind: independent
+  metrics:
+    accuracy: 0.655
+  status: available
+  observed_at: '2026-02-19'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true
+- id: independent/gemini-2.5-flash-daily-omni@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: minimal
+  subject:
+    source_model: Gemini 2.5 Flash
+    source_model_slug: gemini-2-5-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.7306
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/gemini-2.5-flash-worldsense@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    source_model: Gemini 2.5 Flash No-Thinking
+    source_model_slug: gemini-2-5-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.509
+  status: available
+  observed_at: '2026-02-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://jaaackhongggg.github.io/WorldSense/
+    redistributable: true
+- id: independent/gemini-2.5-flash-omnivideobench@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: minimal
+  subject:
+    source_model: Gemini-2.5-Flash
+    source_model_slug: gemini-2-5-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.524
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: google/gemini-2.5-flash-mmmu@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.797
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.5-flash-video-mme@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.755
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: independent/gemini-2.0-flash-daily-omni@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Gemini 2.0 Flash
+    source_model_slug: gemini-2-0-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.6784
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/gemini-2.0-flash-worldsense@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Gemini 2.0 Flash
+    source_model_slug: gemini-2-0-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.562
+  status: available
+  observed_at: '2026-02-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true
+- id: independent/gemini-2.0-flash-omnivideobench@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Gemini-2.0-Flash
+    source_model_slug: gemini-2-0-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.415
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/gemini-2.0-flash-lvomnibench@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Gemini-2.0-Flash
+    source_model_slug: gemini-2-0-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.429
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: google/gemini-2.0-flash-video-mme@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.728
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.5-flash-activitynet-qa@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.651
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.5-flash-videommmu@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: videommmu/videommmu@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.792
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-mmmu@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.717
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-activitynet-qa@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.564
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-videommmu@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: videommmu/videommmu@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.685
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.0-flash-perception-test@1.0.0
+  model: google/gemini-2.0-flash
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Gemini 2.0 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.688
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
+    redistributable: true
+- id: google/gemini-2.5-flash-perception-test@1.0.0
+  model: google/gemini-2.5-flash
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: minimal
+  subject:
+    variant: Gemini 2.5 Flash
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.751
+  status: available
+  observed_at: '2025-07-01'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/html/2507.06261
     redistributable: true
 - id: ibm/granite-4.2-30b-model-card-ifbench@1.0.0
   model: ibm/granite-4.2-30b
@@ -33392,6 +36041,163 @@ evaluations:
     verification: claimed
     source: https://huggingface.co/nvidia/Nemotron-Cascade-8B/blob/276a779fe0c1fe2d63a68fd573fec7b4b0a1907e/README.md
     redistributable: true
+- id: independent/nemotron-3-nano-omni-daily-omni@1.0.0
+  model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: enabled
+  subject:
+    source_model: NVIDIA Nemotron 3 Nano Omni 30B A3B
+    source_model_slug: nemotron-3-nano-omni-30b-a3b
+    run_kind: independent
+  metrics:
+    accuracy: 0.7452
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/nemotron-3-nano-omni-worldsense@1.0.0
+  model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: enabled
+  subject:
+    source_model: Nemotron 3 Nano Omni 30B-A3B
+    source_model_slug: nemotron-3-nano-omni-30b-a3b
+    run_kind: independent
+  metrics:
+    accuracy: 0.554
+  status: available
+  observed_at: '2026-04-29'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true
+- id: independent/ola-7b-daily-omni@1.0.0
+  model: ola/ola-7b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Ola (7B)
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.5071
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/ola-7b-worldsense@1.0.0
+  model: ola/ola-7b
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Ola-7B
+    source_model_slug: ola-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.442
+  status: available
+  observed_at: '2025-08-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.sota2.com/research/sota/audio-visual-understanding-on-worldsense
+    redistributable: true
+- id: ola/ola-7b-mmstar@1.0.0
+  model: ola/ola-7b
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.708
+  status: available
+  observed_at: '2025-02-06'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-mmmu@1.0.0
+  model: ola/ola-7b
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.57
+  status: available
+  observed_at: '2025-02-06'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-mathvista@1.0.0
+  model: ola/ola-7b
+  benchmark: mathvista/mathvista@1.0.0
+  benchmark_profile: mini
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.684
+  status: available
+  observed_at: '2025-02-06'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-ai2d@1.0.0
+  model: ola/ola-7b
+  benchmark: ai2d/ai2d@1.0.0
+  benchmark_profile: test
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.861
+  status: available
+  observed_at: '2025-02-06'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
+- id: ola/ola-7b-videomme@1.0.0
+  model: ola/ola-7b
+  benchmark: videomme/videomme@1.0.0
+  benchmark_profile: published-wo-subs
+  reasoning_effort: default
+  subject:
+    variant: Ola 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.684
+  status: available
+  observed_at: '2025-02-06'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2502.04328
+    redistributable: true
 - id: arc-prize/gpt-6-2-astra-xhigh-arc-agi-1@1.0.0
   model: openai/gpt-6.2-astra
   benchmark: arc-prize/arc-agi-1@1.0.0
@@ -39340,6 +42146,160 @@ evaluations:
     verification: imported
     source: https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/blob/bf77c3174f68ad409e1c2aa60daeb46e32d1c606/README.md
     redistributable: true
+- id: independent/qwen4-max-xhigh-gdp-pdf@1.0.0
+  model: qwen/qwen4-max
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen4 Max (xhigh)
+    source_model_slug: qwen4-max
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.262
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/qwen4-max
+    redistributable: true
+- id: independent/qwen4-max-xhigh-terminal-bench@4.0.0
+  model: qwen/qwen4-max
+  benchmark: harbor/terminal-bench@4.0.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen4 Max (xhigh)
+    source_model_slug: qwen4-max
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.484848484848485
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/qwen4-max
+    redistributable: true
+- id: independent/qwen4-max-xhigh-briefcase@1.1.0
+  model: qwen/qwen4-max
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen4 Max (xhigh)
+    source_model_slug: qwen4-max
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1686.07
+    elo_lower: 1675.59
+    elo_upper: 1696.55
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/qwen4-max
+    redistributable: true
+- id: independent/qwen4-max-xhigh-omniscience@1.1.0
+  model: qwen/qwen4-max
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen4 Max (xhigh)
+    source_model_slug: qwen4-max
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.437
+    net_score: 27.7
+    hallucination_rate: 0.2841918294849023
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/qwen4-max
+    redistributable: true
+- id: independent/qwen4-max-xhigh-hle-diamond@1.0.0
+  model: qwen/qwen4-max
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen4 Max (xhigh)
+    source_model_slug: qwen4-max
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.449
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/qwen4-max
+    redistributable: true
 - id: independent/qwen3-7-max-critpt@1.0.0
   model: qwen/qwen3.7-max
   benchmark: artificial-analysis/critpt@1.0.0
@@ -42104,6 +45064,1071 @@ evaluations:
     verification: imported
     source: https://artificialanalysis.ai/models/qwen3-30b-a3b-2507-reasoning
     redistributable: true
+- id: qwen/qwen-image-model-card-geneval@1.0.0
+  model: qwen/qwen-image
+  benchmark: djghosh/geneval@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.87
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-dpg-bench@1.0.0
+  model: qwen/qwen-image
+  benchmark: hu-nlp/dpg-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.8832
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-oneig-en@1.0.0
+  model: qwen/qwen-image
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.539
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-oneig-zh@1.0.0
+  model: qwen/qwen-image
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.548
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-longtext-en@1.0.0
+  model: qwen/qwen-image
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    accuracy: 0.943
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-longtext-zh@1.0.0
+  model: qwen/qwen-image
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    accuracy: 0.946
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-chineseword@1.0.0
+  model: qwen/qwen-image
+  benchmark: qwen/chineseword@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    overall: 0.583
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: qwen/qwen-image-model-card-cvtg-2k@1.0.0
+  model: qwen/qwen-image
+  benchmark: textcraft/cvtg-2k@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen-Image
+    source_kind: official_technical_report
+  metrics:
+    word_accuracy: 0.8288
+  status: available
+  observed_at: '2025-08-04'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2508.02324
+    redistributable: true
+- id: independent/qwen-image-edit-2511-gedit-en@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    g_o: 7.877
+    g_sc: 8.297
+    g_pq: 8.202
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-gedit-cn@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-cn
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    g_o: 7.819
+    g_sc: 8.252
+    g_pq: 8.134
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-imgedit@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: imgedit/imgedit@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 4.51
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-rededit-en@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: red/rededit-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 4.23
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-rededit-cn@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: red/rededit-bench@1.0.0
+  benchmark_profile: published-cn
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 4.18
+  status: available
+  observed_at: '2025-12-17'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/qwen-image-edit-2511-vdebench-local@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: hongzhuyi/vdebench@1.0.0
+  benchmark_profile: published-local
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 0.66
+  status: available
+  observed_at: '2026-11-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    redistributable: true
+- id: independent/qwen-image-edit-2511-vdebench-global@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: hongzhuyi/vdebench@1.0.0
+  benchmark_profile: published-global
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    overall: 0.7
+  status: available
+  observed_at: '2026-11-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    redistributable: true
+- id: independent/qwen-image-edit-2511-geditbench-v2@1.0.0
+  model: qwen/qwen-image-edit-2511
+  benchmark: geditbench/geditbench-v2@1.0.0
+  benchmark_profile: published-overall
+  reasoning_effort: default
+  subject:
+    source_model: Qwen-Image-Edit-2511
+    source_model_slug: qwen-image-edit-2511
+    run_kind: independent
+  metrics:
+    elo: 1038
+  status: available
+  observed_at: '2026-03-26'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/abs/2603.28547
+    redistributable: true
+- id: independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B-Instruct
+    source_model_slug: qwen3-omni-30b-a3b-instruct
+    run_kind: independent
+  metrics:
+    accuracy: 0.7185
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-worldsense@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.54
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-mmstar@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.685
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-hallusion-bench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: hallusionlab/hallusion-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.597
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-video-mme@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.705
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-instruct-voicebench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: voicebench/voicebench@1.0.0
+  benchmark_profile: published-overall
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Instruct
+    source_kind: official_model_card
+  metrics:
+    overall: 0.855
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: bytedance/seed-tts-eval@1.0.0
+  benchmark_profile: published-zero-shot
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+    setting: without_voice_cloning
+  metrics:
+    wer_en: 0.0094
+    cer_zh: 0.0085
+  status: available
+  observed_at: '2026-01-23'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/seed-tts-eval/
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-open-tts@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: huggingface/open-tts-leaderboard@1.0.0
+  benchmark_profile: published-overall
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+    setting: without_voice_cloning
+  metrics:
+    wer: 0.009
+  status: available
+  observed_at: '2026-01-23'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/seed-tts-eval/
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-instructttseval@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: instructttseval/instructttseval@1.0.0
+  benchmark_profile: published-target-speaker
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+  metrics:
+    aps_zh: 0.83
+    dsd_zh: 0.778
+    rp_zh: 0.612
+    aps_en: 0.773
+    dsd_en: 0.771
+    rp_en: 0.637
+  status: available
+  observed_at: '2026-01-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2601.15621
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-multilingual@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: minimax/tts-multilingual@1.0.0
+  benchmark_profile: published-target-speaker
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+  metrics:
+    wer: 0.023412
+  status: available
+  observed_at: '2026-01-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2601.15621
+    redistributable: true
+- id: independent/qwen3-tts-12hz-1.7b-customvoice-long-speech@1.0.0
+  model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  benchmark: qwen/long-speech-eval@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+    source_model_slug: qwen3-tts-12hz-1.7b-customvoice
+    run_kind: independent
+  metrics:
+    wer_zh: 0.02356
+    wer_en: 0.02812
+  status: available
+  observed_at: '2026-01-22'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2601.15621
+    redistributable: true
+- id: independent/qwen3-omni-30b-a3b-thinking-daily-omni@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B-Thinking
+    source_model_slug: qwen3-omni-30b-a3b-thinking
+    run_kind: independent
+  metrics:
+    accuracy: 0.736
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-mmstar@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.749
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-hallusion-bench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: hallusionlab/hallusion-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.628
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-mmmu@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.756
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-mmmu-pro@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: mmmu-benchmark/mmmu-pro@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.605
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: qwen/qwen3-omni-30b-a3b-thinking-video-mme@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-thinking
+  benchmark: video-mme/video-mme@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen3-Omni-30B-A3B-Thinking
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.697
+  status: available
+  observed_at: '2025-09-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-daily-omni@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B-Instruct
+    source_model_slug: qwen2-5-omni-7b-instruct
+    run_kind: independent
+  metrics:
+    accuracy: 0.6207
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-worldsense@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B
+    source_model_slug: qwen2-5-omni-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.454
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mmstar@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.64
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mmmu@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.592
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mmmu-pro@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mmmu-benchmark/mmmu-pro@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.366
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-mathvista@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: mathvista/mathvista@1.0.0
+  benchmark_profile: mini
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.679
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: independent/qwen2.5-omni-3b-daily-omni@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-3B-Instruct
+    source_model_slug: qwen2-5-omni-3b-instruct
+    run_kind: independent
+  metrics:
+    accuracy: 0.6023
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mmstar@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mmstar/mmstar@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.557
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mmmu@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mmmu-benchmark/mmmu@1.0.0
+  benchmark_profile: dev-val
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.531
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mmmu-pro@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mmmu-benchmark/mmmu-pro@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.297
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-mathvista@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: mathvista/mathvista@1.0.0
+  benchmark_profile: mini
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.594
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-3b-ai2d@1.0.0
+  model: qwen/qwen2.5-omni-3b
+  benchmark: ai2d/ai2d@1.0.0
+  benchmark_profile: test
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-3B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.795
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: qwen/qwen2.5-omni-7b-ai2d@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: ai2d/ai2d@1.0.0
+  benchmark_profile: test
+  reasoning_effort: default
+  subject:
+    variant: Qwen2.5-Omni-7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.832
+  status: available
+  observed_at: '2025-03-27'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-daily-omni@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.8468
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-worldsense@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.628
+  status: available
+  observed_at: '2026-04-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://jaaackhongggg.github.io/WorldSense/
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-omnivideobench@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.538
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-lvomnibench@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.532
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3.5-omni-plus-video-mme-v2@1.0.0
+  model: qwen/qwen3.5-omni-plus
+  benchmark: video-mme/video-mme-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3.5-Omni-Plus
+    source_model_slug: qwen3-5-omni-plus
+    run_kind: independent
+  metrics:
+    accuracy: 0.479
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-daily-omni@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.851
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-worldsense@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.685
+  status: available
+  observed_at: '2026-09-01'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-omnivideobench@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.634
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-lvomnibench@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.633
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3.8-omni-flash-video-mme-v2@1.0.0
+  model: qwen/qwen3.8-omni-flash
+  benchmark: video-mme/video-mme-v2@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Qwen3.8-Omni-Flash
+    source_model_slug: qwen3-8-omni-flash
+    run_kind: independent
+  metrics:
+    accuracy: 0.65
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-omnivideobench@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B
+    source_model_slug: qwen2-5-omni-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.293
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen2.5-omni-7b-lvomnibench@1.0.0
+  model: qwen/qwen2.5-omni-7b
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen2.5-Omni-7B
+    source_model_slug: qwen2-5-omni-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.32
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3-omni-30b-a3b-instruct-omnivideobench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B
+    source_model_slug: qwen3-omni-30b-a3b
+    run_kind: independent
+  metrics:
+    accuracy: 0.384
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/qwen3-omni-30b-a3b-instruct-lvomnibench@1.0.0
+  model: qwen/qwen3-omni-30b-a3b-instruct
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: Qwen3-Omni-30B-A3B
+    source_model_slug: qwen3-omni-30b-a3b
+    run_kind: independent
+  metrics:
+    accuracy: 0.358
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
 - id: reflection/beam-1.0-model-card-deep-swe@1.0.0
   model: reflection/beam-1.0
   benchmark: datacurve/deep-swe@1.1.0
@@ -44392,6 +48417,163 @@ evaluations:
     provenance: vendor_claimed
     verification: claimed
     source: https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct
+    redistributable: true
+- id: independent/videollama2-7b-daily-omni@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.3517
+  status: available
+  observed_at: '2026-03-11'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/videollama2-7b-worldsense@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.254
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/videollama2-7b-omnivideobench@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2-7B
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.292
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/videollama2-7b-lvomnibench@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2-7B
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.272
+  status: available
+  observed_at: '2026-11-04'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: videollama/videollama2-7b-videomme@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: videomme/videomme@1.0.0
+  benchmark_profile: published-wo-subs
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.451
+  status: available
+  observed_at: '2024-06-11'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-mvbench@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: mvbench/mvbench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.534
+  status: available
+  observed_at: '2024-06-11'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-activitynet-qa@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.499
+  status: available
+  observed_at: '2024-06-11'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-egoschema@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: egoschema/egoschema@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.505
+  status: available
+  observed_at: '2024-06-11'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-perception-test@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.496
+  status: available
+  observed_at: '2024-06-11'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
     redistributable: true
 - id: writer/palmyra-x6-model-catalog-finance-agent@1.0.0
   model: writer/palmyra-x6
@@ -47148,6 +51330,160 @@ evaluations:
     verification: claimed
     source: https://huggingface.co/XiaomiMiMo/MiMo-V2-Flash
     redistributable: true
+- id: independent/glm-5-4-max-gdp-pdf@1.0.0
+  model: zai/glm-5.4
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: max
+  subject:
+    source_model: GLM-5.4 (Max)
+    source_model_slug: glm-5-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.216
+  status: available
+  observed_at: '2026-12-14'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/glm-5-4
+    redistributable: true
+- id: independent/glm-5-4-max-terminal-bench@4.1.0
+  model: zai/glm-5.4
+  benchmark: harbor/terminal-bench@4.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: max
+  subject:
+    source_model: GLM-5.4 (Max)
+    source_model_slug: glm-5-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/terminalbench-4-1
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.464646464646465
+  status: available
+  observed_at: '2026-12-14'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/glm-5-4
+    redistributable: true
+- id: independent/glm-5-4-max-briefcase@1.1.0
+  model: zai/glm-5.4
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: max
+  subject:
+    source_model: GLM-5.4 (Max)
+    source_model_slug: glm-5-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1653.01
+    elo_lower: 1642.77
+    elo_upper: 1664.34
+  status: available
+  observed_at: '2026-12-14'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/glm-5-4
+    redistributable: true
+- id: independent/glm-5-4-max-omniscience@1.1.0
+  model: zai/glm-5.4
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: max
+  subject:
+    source_model: GLM-5.4 (Max)
+    source_model_slug: glm-5-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.26033333333333336
+    net_score: 17.2
+    hallucination_rate: 0.11942316358720144
+  status: available
+  observed_at: '2026-12-14'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/glm-5-4
+    redistributable: true
+- id: independent/glm-5-4-max-hle-diamond@1.0.0
+  model: zai/glm-5.4
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: max
+  subject:
+    source_model: GLM-5.4 (Max)
+    source_model_slug: glm-5-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.369
+  status: available
+  observed_at: '2026-12-14'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/glm-5-4
+    redistributable: true
 - id: independent/glm-5-3-aa-briefcase@1.0.0
   model: zai/glm-5.3
   benchmark: artificial-analysis/briefcase@1.0.0
@@ -48503,6 +52839,102 @@ indices:
     weight: 0.2
     normalization:
       type: identity
+- id: vllm-sr/t2i@1.0.0
+  display_name: Text-to-Image
+  description: Text-to-image generation quality measured by GenEval and DPG-Bench.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    image_generation: 1.0
+  components:
+  - benchmark: djghosh/geneval@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    weight: 0.5
+    normalization:
+      type: identity
+  - benchmark: hu-nlp/dpg-bench@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    weight: 0.5
+    normalization:
+      type: identity
+- id: vllm-sr/image-edit@1.0.0
+  display_name: Image Edit
+  description: Instruction-guided image editing quality measured by GEdit-Bench overall score.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    image_editing: 1.0
+  components:
+  - benchmark: stepfun/gedit-bench@1.0.0
+    metric: g_o
+    benchmark_profiles:
+    - published-en
+    weight: 1.0
+    normalization:
+      type: linear_clamp
+      min: 0
+      max: 10
+- id: vllm-sr/omni-chat@1.0.0
+  display_name: Omni Chat
+  description: Omni multimodal audiovisual understanding measured by Daily-Omni average accuracy.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    omni_multimodal: 1.0
+  components:
+  - benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    weight: 1.0
+    normalization:
+      type: identity
+- id: vllm-sr/tts@1.0.0
+  display_name: Text-to-Speech
+  description: Speech content consistency measured by Seed-TTS Eval English WER and Chinese CER.
+  methodology: https://vllm-sr.ai/docs/benchmarking/open-intelligence-index
+  aggregation: weighted_mean
+  scale:
+  - 0
+  - 100
+  missing:
+    policy: require_all
+  domains:
+    speech_generation: 1.0
+  components:
+  - benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: wer_en
+    benchmark_profiles:
+    - published-zero-shot
+    weight: 0.5
+    normalization:
+      type: one_minus
+  - benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: cer_zh
+    benchmark_profiles:
+    - published-zero-shot
+    weight: 0.5
+    normalization:
+      type: one_minus
 index_results:
 - model: ai21/jamba-reasoning-3b
   reasoning_effort: enabled
@@ -48574,6 +53006,69 @@ index_results:
   domains:
     frontier_reasoning: 3.66079703429101
     scientific_reasoning: 38.989898989899004
+- model: allenai/unified-io-2-l
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 27.400000000000002
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.274
+    normalized: 0.274
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/unified-io-2-l-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/unified-io-2-l-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 27.400000000000002
+- model: allenai/unified-io-2-xl
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 28.32
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.2832
+    normalized: 0.2832
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/unified-io-2-xl-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/unified-io-2-xl-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 28.32
+- model: allenai/unified-io-2-xxl
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 28.24
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.2824
+    normalized: 0.2824
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/unified-io-2-xxl-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/unified-io-2-xxl-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 28.24
 - model: amazon/nova-2-lite
   reasoning_effort: high
   index: vllm-sr/reasoning@1.0.0
@@ -49815,6 +54310,27 @@ index_results:
   - bytedance/seed-2.1-turbo-model-card-terminal-bench@1.0.0
   domains:
     agentic_systems: 67.60000000000001
+- model: bytedance/seed-2.0-lite
+  reasoning_effort: unspecified
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 82.12
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.8212
+    normalized: 0.8212
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/seed-2.0-lite-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/seed-2.0-lite-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 82.12
 - model: bytedance/seed-oss-36b-instruct
   reasoning_effort: default
   index: vllm-sr/general@1.0.0
@@ -51419,6 +55935,27 @@ index_results:
   - google/gemini-3.5-flash-lite-model-card-terminal-bench@2.1.0
   domains:
     agentic_systems: 54.0
+- model: google/gemini-3.1-pro
+  reasoning_effort: high
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 82.78999999999999
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.8279
+    normalized: 0.8279
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/gemini-3.1-pro-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/gemini-3.1-pro-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 82.78999999999999
 - model: google/gemma-4-31b-it
   reasoning_effort: enabled
   index: vllm-sr/general@1.0.0
@@ -51939,6 +56476,48 @@ index_results:
   - independent/gemma-3-12b-terminalbench-v2-1@1.0.0
   domains:
     agentic_systems: 0.0
+- model: google/gemini-2.5-flash
+  reasoning_effort: minimal
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 73.06
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.7306
+    normalized: 0.7306
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/gemini-2.5-flash-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/gemini-2.5-flash-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 73.06
+- model: google/gemini-2.0-flash
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 67.84
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.6784
+    normalized: 0.6784
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/gemini-2.0-flash-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/gemini-2.0-flash-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 67.84
 - model: ibm/granite-4.2-30b
   reasoning_effort: unspecified
   index: vllm-sr/general@1.0.0
@@ -54358,6 +58937,27 @@ index_results:
   - independent/nemotron-3-nano-omni-30b-a3b-terminalbench-v2-1@1.0.0
   domains:
     agentic_systems: 6.741573033707859
+- model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+  reasoning_effort: enabled
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 74.52
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.7452
+    normalized: 0.7452
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/nemotron-3-nano-omni-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/nemotron-3-nano-omni-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 74.52
 - model: nvidia/nemotron-cascade-2-30b-a3b
   reasoning_effort: unspecified
   index: vllm-sr/general@1.0.0
@@ -54550,6 +59150,27 @@ index_results:
   - nvidia/nemotron-cascade-8b-model-card-mmlu-pro@1.0.0
   domains:
     general_reasoning: 75.7
+- model: ola/ola-7b
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 50.71
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.5071
+    normalized: 0.5071
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/ola-7b-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/ola-7b-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 50.71
 - model: openai/gpt-6-astra
   reasoning_effort: low
   index: vllm-sr/reasoning@1.0.0
@@ -58082,6 +62703,216 @@ index_results:
   - independent/qwen3-30b-a3b-2507-reasoning-terminalbench-v2-1@1.0.0
   - mmlu-pro-leaderboard/qwen3-30b-a3b-thinking-2507@1.0.0
   - qwen/qwen3-30b-thinking-2507-livecodebench-v6@1.0.0
+- model: qwen/qwen-image
+  reasoning_effort: default
+  index: vllm-sr/t2i@1.0.0
+  status: available
+  score: 87.66000000000001
+  coverage: 1.0
+  components:
+  - weight: 0.5
+    status: available
+    value: 0.87
+    normalized: 0.87
+    benchmark: djghosh/geneval@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    evaluation: qwen/qwen-image-model-card-geneval@1.0.0
+    benchmark_profile: published-standard
+  - weight: 0.5
+    status: available
+    value: 0.8832
+    normalized: 0.8832
+    benchmark: hu-nlp/dpg-bench@1.0.0
+    metric: overall
+    benchmark_profiles:
+    - published-standard
+    evaluation: qwen/qwen-image-model-card-dpg-bench@1.0.0
+    benchmark_profile: published-standard
+  provenance:
+  - qwen/qwen-image-model-card-dpg-bench@1.0.0
+  - qwen/qwen-image-model-card-geneval@1.0.0
+  domains:
+    image_generation: 87.66000000000001
+- model: qwen/qwen-image-edit-2511
+  reasoning_effort: default
+  index: vllm-sr/image-edit@1.0.0
+  status: available
+  score: 78.77
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 7.877
+    normalized: 0.7877
+    benchmark: stepfun/gedit-bench@1.0.0
+    metric: g_o
+    benchmark_profiles:
+    - published-en
+    evaluation: independent/qwen-image-edit-2511-gedit-en@1.0.0
+    benchmark_profile: published-en
+  provenance:
+  - independent/qwen-image-edit-2511-gedit-en@1.0.0
+  domains:
+    image_editing: 78.77
+- model: qwen/qwen3-omni-30b-a3b-instruct
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 71.85000000000001
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.7185
+    normalized: 0.7185
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/qwen3-omni-30b-a3b-instruct-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 71.85000000000001
+- model: qwen/qwen3-omni-30b-a3b-thinking
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 73.6
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.736
+    normalized: 0.736
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/qwen3-omni-30b-a3b-thinking-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/qwen3-omni-30b-a3b-thinking-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 73.6
+- model: qwen/qwen2.5-omni-7b
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 62.07
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.6207
+    normalized: 0.6207
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/qwen2.5-omni-7b-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/qwen2.5-omni-7b-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 62.07
+- model: qwen/qwen2.5-omni-3b
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 60.23
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.6023
+    normalized: 0.6023
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/qwen2.5-omni-3b-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/qwen2.5-omni-3b-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 60.23
+- model: qwen/qwen3.5-omni-plus
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 84.68
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.8468
+    normalized: 0.8468
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/qwen3.5-omni-plus-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/qwen3.5-omni-plus-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 84.68
+- model: qwen/qwen3.8-omni-flash
+  reasoning_effort: xhigh
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 85.1
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.851
+    normalized: 0.851
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/qwen3.8-omni-flash-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/qwen3.8-omni-flash-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 85.1
+- model: qwen/qwen3-tts-12hz-1.7b-customvoice
+  reasoning_effort: default
+  index: vllm-sr/tts@1.0.0
+  status: available
+  score: 99.105
+  coverage: 1.0
+  components:
+  - weight: 0.5
+    status: available
+    value: 0.0094
+    normalized: 0.9906
+    benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: wer_en
+    benchmark_profiles:
+    - published-zero-shot
+    evaluation: independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+    benchmark_profile: published-zero-shot
+  - weight: 0.5
+    status: available
+    value: 0.0085
+    normalized: 0.9915
+    benchmark: bytedance/seed-tts-eval@1.0.0
+    metric: cer_zh
+    benchmark_profiles:
+    - published-zero-shot
+    evaluation: independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+    benchmark_profile: published-zero-shot
+  provenance:
+  - independent/qwen3-tts-12hz-1.7b-customvoice-seed-tts@1.0.0
+  domains:
+    speech_generation: 99.105
 - model: reflection/beam-1.0
   reasoning_effort: max
   index: vllm-sr/agentic@1.0.0
@@ -58477,6 +63308,27 @@ index_results:
   - tii/falcon-h1-34b-instruct-mmlu-pro@1.0.0
   domains:
     general_reasoning: 58.730000000000004
+- model: videollama/videollama2-7b
+  reasoning_effort: default
+  index: vllm-sr/omni-chat@1.0.0
+  status: available
+  score: 35.17
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.3517
+    normalized: 0.3517
+    benchmark: llair/daily-omni@1.0.0
+    metric: accuracy
+    benchmark_profiles:
+    - published-av
+    evaluation: independent/videollama2-7b-daily-omni@1.0.0
+    benchmark_profile: published-av
+  provenance:
+  - independent/videollama2-7b-daily-omni@1.0.0
+  domains:
+    omni_multimodal: 35.17
 - model: writer/palmyra-x5
   reasoning_effort: unspecified
   index: vllm-sr/general@1.0.0

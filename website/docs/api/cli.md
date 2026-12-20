@@ -96,10 +96,19 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr recipe plan`](#vllm-sr-recipe-plan) | Validate a recipe and bind the plan to the current config ETag. |
 | [`vllm-sr recipe validate`](#vllm-sr-recipe-validate) | Validate a recipe against the running Router without changing config. |
 | [`vllm-sr request`](#vllm-sr-request) | Send requests through the stack's listener. |
-| [`vllm-sr request chat`](#vllm-sr-request-chat) | Send a one-shot chat completion through the Envoy-routed HTTP API. |
+| [`vllm-sr request chat`](#vllm-sr-request-chat) | Send a one-shot chat completion through the routed HTTP API. |
 | [`vllm-sr route`](#vllm-sr-route) | Preview routing decisions or probe the routed inference path. |
 | [`vllm-sr route preview`](#vllm-sr-route-preview) | Preview signals and model selection without generating an answer. |
 | [`vllm-sr route probe`](#vllm-sr-route-probe) | Probe a real route and assert complete assistant delivery for expected 2xx. |
+| [`vllm-sr rsi`](#vllm-sr-rsi) | Router Self-Improvement control plane (see issue #8428). |
+| [`vllm-sr rsi bootstrap`](#vllm-sr-rsi-bootstrap) | Create Version 0 BootstrapRecipe if missing. |
+| [`vllm-sr rsi init`](#vllm-sr-rsi-init) | Write a minimal IntentSpec. |
+| [`vllm-sr rsi ledger`](#vllm-sr-rsi-ledger) | Show recent RSI ledger events. |
+| [`vllm-sr rsi plan`](#vllm-sr-rsi-plan) | Resolve IntentSpec and print effective RSI plan. |
+| [`vllm-sr rsi rollback`](#vllm-sr-rsi-rollback) | Rollback to a prior Version. |
+| [`vllm-sr rsi run`](#vllm-sr-rsi-run) | Run one RSI long-loop iteration. |
+| [`vllm-sr rsi set-autonomy`](#vllm-sr-rsi-set-autonomy) | Set autonomy mode (auto/canary fail closed on graduation). |
+| [`vllm-sr rsi status`](#vllm-sr-rsi-status) | Show active version, graduation, and ledger tail. |
 | [`vllm-sr serve`](#vllm-sr-serve) | Start vLLM Semantic Router. |
 | [`vllm-sr status`](#vllm-sr-status) | Show status of vLLM Semantic Router services. |
 | [`vllm-sr stop`](#vllm-sr-stop) | Stop vLLM Semantic Router. |
@@ -760,8 +769,10 @@ Usage: vllm-sr config apply [OPTIONS]
 
 Plan, compare-and-swap, persist, and hot-reload a configuration.
 
-A change the running Router can't take without a restart is saved for the
-next `vllm-sr serve` of a local stack, as the Dashboard saves one.
+For a change that requires a restart, a local stack can stage a complete
+configuration for the next `vllm-sr serve`; until then the Router serves the
+active config. Apply merge patches to the complete source configuration
+first, then use `--mode replace`.
 
 | Parameter | Description |
 | --- | --- |
@@ -1454,7 +1465,7 @@ Send requests through the stack's listener.
 Usage: vllm-sr request chat [OPTIONS] [MESSAGE]...
 ```
 
-Send a one-shot chat completion through the Envoy-routed HTTP API.
+Send a one-shot chat completion through the routed HTTP API.
 
 Uses the first listener port in config.yaml plus the stack port offset,
 over https when that listener has tls.
@@ -1474,6 +1485,10 @@ vllm-sr request chat --model vllm-sr/auto --prompt "Explain mixture of models"
 vllm-sr request chat --json "hello"
 ```
 
+```text
+vllm-sr request chat --api-key-env VSR_GATEWAY_KEY "hello"
+```
+
 | Parameter | Description |
 | --- | --- |
 | `[MESSAGE]...` | Optional argument. Type: text. Accepts multiple values. |
@@ -1482,6 +1497,7 @@ vllm-sr request chat --json "hello"
 | `--system TEXT` | Optional system message prepended to the conversation. |
 | `--config TEXT` | Config file used to resolve listener host port (Docker default only).  [default: config.yaml] |
 | `--base-url TEXT` | Explicit routed listener origin or OpenAI /v1 base URL for a remote or port-forwarded stack. |
+| `--api-key-env NAME` | Environment variable containing the routed listener's bearer API key. |
 | `--json` | Print the raw JSON response instead of assistant text. Default: false. |
 | `--timeout FLOAT` | HTTP timeout in seconds for the completion request.  [default: 120.0] |
 | `--temperature FLOAT` | Optional sampling temperature passed through to the API. |
@@ -1551,6 +1567,149 @@ Probe a real route and assert complete assistant delivery for expected 2xx.
 | `--expect-algorithm TEXT` | — |
 | `--expect-selected-model TEXT` | Assert the Router's x-vsr-selected-model receipt header. |
 | `--expect-response-model TEXT` | Assert the upstream OpenAI response body's top-level model field. |
+| `--help` | Show this message and exit. Default: false. |
+
+## `vllm-sr rsi` {#vllm-sr-rsi}
+
+```text
+Usage: vllm-sr rsi [OPTIONS] COMMAND [ARGS]...
+```
+
+Router Self-Improvement control plane (see issue #8428).
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi bootstrap` {#vllm-sr-rsi-bootstrap}
+
+```text
+Usage: vllm-sr rsi bootstrap [OPTIONS]
+```
+
+Create Version 0 BootstrapRecipe if missing.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi init` {#vllm-sr-rsi-init}
+
+```text
+Usage: vllm-sr rsi init [OPTIONS]
+```
+
+Write a minimal IntentSpec.
+
+| Parameter | Description |
+| --- | --- |
+| `--output PATH` | Write IntentSpec YAML  [required] |
+| `--name TEXT` | Default: default. |
+| `--provider-name TEXT` | Default: local. |
+| `--base-url TEXT` | Default: http://127.0.0.1:8000/v1. |
+| `--autonomy TEXT` | Default: shadow. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi ledger` {#vllm-sr-rsi-ledger}
+
+```text
+Usage: vllm-sr rsi ledger [OPTIONS]
+```
+
+Show recent RSI ledger events.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi plan` {#vllm-sr-rsi-plan}
+
+```text
+Usage: vllm-sr rsi plan [OPTIONS]
+```
+
+Resolve IntentSpec and print effective RSI plan.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi rollback` {#vllm-sr-rsi-rollback}
+
+```text
+Usage: vllm-sr rsi rollback [OPTIONS]
+```
+
+Rollback to a prior Version.
+
+| Parameter | Description |
+| --- | --- |
+| `--to TEXT` | — |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi run` {#vllm-sr-rsi-run}
+
+```text
+Usage: vllm-sr rsi run [OPTIONS]
+```
+
+Run one RSI long-loop iteration.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi set-autonomy` {#vllm-sr-rsi-set-autonomy}
+
+```text
+Usage: vllm-sr rsi set-autonomy [OPTIONS] {observe|propose|shadow|canary|auto}
+```
+
+Set autonomy mode (auto/canary fail closed on graduation).
+
+| Parameter | Description |
+| --- | --- |
+| `MODE` | Required argument. Type: choice. Choices: observe, propose, shadow, canary, auto. |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi status` {#vllm-sr-rsi-status}
+
+```text
+Usage: vllm-sr rsi status [OPTIONS]
+```
+
+Show active version, graduation, and ledger tail.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr serve` {#vllm-sr-serve}

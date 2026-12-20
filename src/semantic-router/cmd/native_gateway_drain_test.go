@@ -49,6 +49,35 @@ func heldBackend(arrived chan<- struct{}, release <-chan struct{}) *httptest.Ser
 // the gateway has drained.
 func startDrainTestGateway(t *testing.T, backendURL, global string) (string, context.CancelFunc, <-chan struct{}) {
 	t.Helper()
+	url, cancel, drained := startServingTestGateway(t, backendURL, global)
+	waitForProbe(t, url+"/ready", http.StatusOK)
+	return url, cancel, drained
+}
+
+// waitForProbe polls a probe path until it answers status.
+func waitForProbe(t *testing.T, url string, status int) {
+	t.Helper()
+	for deadline := time.Now().Add(readinessWait); ; time.Sleep(20 * time.Millisecond) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp, getErr := http.DefaultClient.Do(req); getErr == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == status {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never answered %d", url, status)
+		}
+	}
+}
+
+// startServingTestGateway starts the standalone listeners without waiting for
+// readiness.
+func startServingTestGateway(t *testing.T, backendURL, global string) (string, context.CancelFunc, <-chan struct{}) {
+	t.Helper()
 	t.Setenv(configsnapshot.HistoryDirEnv, t.TempDir())
 	previous := modelservice.DefaultManager()
 	modelservice.SetDefault(nil)
@@ -86,17 +115,7 @@ func startDrainTestGateway(t *testing.T, backendURL, global string) (string, con
 		t.Fatal(err)
 	}
 	url := "http://127.0.0.1:" + port
-	for deadline := time.Now().Add(readinessWait); ; time.Sleep(20 * time.Millisecond) {
-		if resp, getErr := http.Get(url + "/ready"); getErr == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				break
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("listener /ready never answered 200")
-		}
-	}
+	waitForProbe(t, url+"/health", http.StatusOK)
 	return url, cancel, drained
 }
 

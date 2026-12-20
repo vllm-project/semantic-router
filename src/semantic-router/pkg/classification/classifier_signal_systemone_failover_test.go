@@ -129,7 +129,6 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	})
-	classifier := newFailoverTestClassifier(t, primary.URL, spare.URL, cpu.URL)
 	for _, test := range []struct {
 		name, route, signalError, state string
 		status, backupStatus            int32
@@ -147,6 +146,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 		{name: "malformed answer", status: -1, route: "ordinary", signalError: "systemone_failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			classifier := newFailoverTestClassifier(t, primary.URL, spare.URL, cpu.URL)
 			unknownBefore := systemOneFailoverUnknownCounts(t)
 			mu.Lock()
 			order = nil
@@ -198,7 +198,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 			if !slices.Equal(asks, want) {
 				t.Fatalf("attempts = %v, want %v", asks, want)
 			}
-			wantPrimaryView := routingView(state, 256*routingViewBytesPerToken, config.DefaultRoutingViewHeadShare)
+			wantPrimaryView := routingView(state, int(256*bytesPerToken(state)), config.DefaultRoutingViewHeadShare)
 			if view != wantPrimaryView {
 				t.Fatalf("primary view = %d bytes, want its own %d-byte view of the original state", len(view), len(wantPrimaryView))
 			}
@@ -208,7 +208,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 				if last.Model == nil || *last.Model != "backup-model" || len(last.Questions) != 1 {
 					t.Fatalf("backup received the wrong model or questions: %+v", last)
 				}
-				wantBackupView := routingView(state, 512*routingViewBytesPerToken, config.DefaultRoutingViewHeadShare)
+				wantBackupView := routingView(state, int(512*bytesPerToken(state)), config.DefaultRoutingViewHeadShare)
 				if got, ok := last.State.(string); !ok || got != wantBackupView {
 					t.Fatalf("backup view = %d bytes (%T), want its own %d-byte view of the original state", len(got), last.State, len(wantBackupView))
 				}
@@ -254,7 +254,12 @@ func writeFailoverTestAnswer(w http.ResponseWriter, r *http.Request, status int)
 
 func newFailoverTestClassifier(t *testing.T, primary, spare, cpu string) *Classifier {
 	t.Helper()
-	cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(decisionFailoverRouteConfig, primary, spare, cpu)))
+	return newFailoverClassifierFromConfig(t, fmt.Sprintf(decisionFailoverRouteConfig, primary, spare, cpu))
+}
+
+func newFailoverClassifierFromConfig(t *testing.T, document string, opts ...modelservice.RemoteSystemOneOption) *Classifier {
+	t.Helper()
+	cfg, err := config.ParseYAMLBytes([]byte(document))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,10 +270,12 @@ func newFailoverTestClassifier(t *testing.T, primary, spare, cpu string) *Classi
 	t.Cleanup(func() { _ = lease.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if _, cardErr := lease.Card(ctx, "cpu-backup"); cardErr != nil {
-		t.Fatalf("backup not in the runtime plan or not ready: %v", cardErr)
+	if _, attached := cfg.ModelDeployments["cpu-backup"]; attached {
+		if _, cardErr := lease.Card(ctx, "cpu-backup"); cardErr != nil {
+			t.Fatalf("backup not in the runtime plan or not ready: %v", cardErr)
+		}
 	}
-	remote, err := modelservice.NewRemoteSystemOne(cfg)
+	remote, err := modelservice.NewRemoteSystemOne(cfg, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
