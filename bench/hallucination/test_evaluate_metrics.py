@@ -91,3 +91,24 @@ def test_false_positive_examples_print_once(capsys):
     assert out.count("False Positive Examples:") == 1
     for i in range(FALSE_POSITIVES):
         assert out.count(f"Sample ID: fp{i}") == 1
+
+
+def test_saved_json_has_null_accuracy_metrics_without_ground_truth(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        evaluate.requests, "post", lambda url, json, **kw: router_reply("hallucination")
+    )
+    results = HallucinationBenchmark().run_benchmark(
+        [labelled_sample()], model="m", verbose=False
+    )
+
+    path = tmp_path / "results.json"
+    evaluate.save_results_summary(results, path)
+    saved = json.loads(path.read_text())
+
+    # No row has a ground-truth label on the router path, so nothing was
+    # measured: the summary must say null, not a 0.0 that reads as a score.
+    for key in ("precision", "recall", "f1_score", "accuracy"):
+        assert saved[key] is None, key
+    assert saved["total_hallucinations_detected"] == 1

@@ -27,6 +27,7 @@ import time
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from pathlib import Path
+from typing import Optional
 
 import requests
 from router_trace import routing_headers, warning_codes
@@ -81,10 +82,12 @@ class BenchmarkResults:
     true_negatives: int  # Correctly identified faithful responses
     false_negatives: int  # Missed hallucinations
 
-    precision: float
-    recall: float
-    f1_score: float
-    accuracy: float
+    # None when no row has a ground-truth label (e.g. the router path, where
+    # the judged answer is generated and unlabelled): 0.0 would read as a score.
+    precision: Optional[float]
+    recall: Optional[float]
+    f1_score: Optional[float]
+    accuracy: Optional[float]
 
     # Latency
     avg_latency_ms: float
@@ -335,6 +338,8 @@ class HallucinationBenchmark:
             else 0.0
         )
         accuracy = (tp + tn) / total_with_gt if total_with_gt > 0 else 0.0
+        if total_with_gt == 0:
+            precision = recall = f1 = accuracy = None
 
         if fp > 0:
             print(f"\n⚠️  False Positives Detected: {fp}")
@@ -440,6 +445,15 @@ class HallucinationBenchmark:
             efficiency_gain_percent=efficiency_gain,
             results=[asdict(r) for r in self.results],
         )
+
+
+def save_results_summary(results: BenchmarkResults, path: Path) -> None:
+    """Write the summary JSON; unmeasured accuracy metrics are saved as null."""
+    # Don't include individual results in JSON to keep file small
+    summary = asdict(results)
+    summary["results"] = summary["results"][:10]  # Only first 10 for summary
+    with open(path, "w") as f:
+        json.dump(summary, f, indent=2)
 
 
 def print_results(results: BenchmarkResults):
@@ -636,11 +650,7 @@ def main():
 
     timestamp = time.strftime("%Y%m%d_%H%M%S")
     results_file = output_dir / f"results_{args.dataset}_{timestamp}.json"
-    with open(results_file, "w") as f:
-        # Don't include individual results in JSON to keep file small
-        summary = asdict(results)
-        summary["results"] = summary["results"][:10]  # Only first 10 for summary
-        json.dump(summary, f, indent=2)
+    save_results_summary(results, results_file)
     print(f"\n📁 Results saved to {results_file}")
 
 
