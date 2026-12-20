@@ -237,7 +237,8 @@ class PreviewTests(unittest.TestCase):
 
     def test_paths_build_only_prs_that_change_them(self):
         self.assertEqual(
-            preview.authorize(self.github, self.event, ("recipes/",)), {"build": "false"}
+            preview.authorize(self.github, self.event, ("recipes/",)),
+            {"build": "false"},
         )
         self.assertEqual(self.posts, [])
         self.file_pages = {
@@ -247,7 +248,9 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(
             preview.authorize(self.github, self.event, ("recipes/",))["build"], "true"
         )
-        self.file_pages = {1: [{"filename": "a.md", "previous_filename": "recipes/b.md"}]}
+        self.file_pages = {
+            1: [{"filename": "a.md", "previous_filename": "recipes/b.md"}]
+        }
         self.assertEqual(
             preview.authorize(self.github, self.event, ("recipes/",))["build"], "true"
         )
@@ -255,12 +258,17 @@ class PreviewTests(unittest.TestCase):
     def test_a_named_preview_keeps_its_own_status_and_comment(self):
         with patch.dict(
             os.environ,
-            {"NETLIFY_PREVIEW_NAME": "recipes-site-preview", "NETLIFY_PREVIEW_TITLE": "Recipes site preview"},
+            {
+                "NETLIFY_PREVIEW_NAME": "recipes-site-preview",
+                "NETLIFY_PREVIEW_TITLE": "Recipes site preview",
+            },
         ):
             self.pages[1] = [self.entry("success")]
             self.assertEqual(self.authorize()["build"], "true")
             self.assertEqual(self.posts[-1][1]["context"], "recipes-site-preview/PR-42")
-            preview.preview_comment(self.github, REPO, 42, SHA, "https://draft.netlify.app")
+            preview.preview_comment(
+                self.github, REPO, 42, SHA, "https://draft.netlify.app"
+            )
             body = self.posts[-1][1]["body"]
             self.assertTrue(body.startswith("<!-- recipes-site-preview -->"))
             self.assertIn("**Recipes site preview**", body)

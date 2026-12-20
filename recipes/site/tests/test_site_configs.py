@@ -24,7 +24,9 @@ ROUTER = os.environ.get("VLLM_SR_ROUTER_BINARY")
 
 
 def test_the_matrix_was_rendered():
-    assert CASES, f"no rendered configs at {INDEX}; run `npm run build` in recipes/site first"
+    assert (
+        CASES
+    ), f"no rendered configs at {INDEX}; run `npm run build` in recipes/site first"
 
 
 def test_every_selection_has_one_file():
@@ -39,7 +41,9 @@ def test_config_validates(case):
     assert cli, "the vllm-sr CLI is not on PATH"
     command = [cli, "config", "validate", "--config", str(CONFIGS / case["path"])]
     command += ["--router-binary", ROUTER] if ROUTER else ["--offline"]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run(
+        command, capture_output=True, text=True, timeout=120, check=False
+    )
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     if ROUTER:

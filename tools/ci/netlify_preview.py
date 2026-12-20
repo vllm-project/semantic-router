@@ -192,7 +192,10 @@ def touches(client, repo: str, number: int, prefixes: tuple[str, ...]) -> bool:
             f"repos/{repo}/pulls/{number}/files?per_page={API_PAGE_SIZE}&page={page}"
         )
         for changed in files:
-            names = (changed.get("filename") or "", changed.get("previous_filename") or "")
+            names = (
+                changed.get("filename") or "",
+                changed.get("previous_filename") or "",
+            )
             if any(name.startswith(prefixes) for name in names if name):
                 return True
         if len(files) < API_PAGE_SIZE or page * API_PAGE_SIZE >= 3000:
@@ -238,7 +241,9 @@ def authorize(client, event: dict, paths: tuple[str, ...] = ()) -> dict:
     ):
         raise PreviewError("The PR head is unavailable or invalid.")
     if paths and not touches(client, repo, number, paths):
-        summary(f"Preview skipped: PR #{number} changes nothing under {', '.join(paths)}.")
+        summary(
+            f"Preview skipped: PR #{number} changes nothing under {', '.join(paths)}."
+        )
         return result
     credentials()
     if already_requested(client, repo, number, sha):
