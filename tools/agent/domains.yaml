@@ -46,6 +46,7 @@ domains:
     owner: documentation
     paths:
       - recipes/**
+      - config/catalog/resources/**
       - tools/make/recipes-site.mk
       - .github/workflows/recipes-site-preview.yml
     checks: [make recipes-site-test]

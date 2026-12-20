@@ -137,7 +137,7 @@ export function EngineBuilder({ data, initial }) {
               />
               {judgmentSet.sample && (
                 <details className="mt-3 rounded-lg border border-border">
-                  <summary className="cursor-pointer px-3 py-2 text-[13px] font-medium">
+                  <summary className="px-3 py-2 text-[13px] font-medium">
                     A recorded answer <span className="text-muted-foreground font-normal">({judgmentSet.sample.model} on {judgmentSet.sample.platform}, {judgmentSet.sample.date})</span>
                   </summary>
                   <pre className="px-3 pb-3 text-[12px] font-mono overflow-x-auto">{JSON.stringify(judgmentSet.sample.response, null, 2)}</pre>

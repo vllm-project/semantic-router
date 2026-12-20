@@ -122,7 +122,7 @@ export function PillGroup({ label, value, options, onChange, renderOption }) {
 
 export function Pill({ id, active, disabled, title, onClick, children }) {
   const style = disabled
-    ? "border-dashed border-border text-muted-foreground/50 cursor-not-allowed bg-muted/30"
+    ? "border-dashed border-border text-muted-foreground/50 bg-muted/30"
     : active
       ? "border-vsr-blue bg-vsr-blue/5 text-foreground ring-1 ring-vsr-blue/25 shadow-sm"
       : "border-border text-muted-foreground hover:text-foreground hover:border-muted-foreground/40 hover:bg-muted/40";
@@ -161,7 +161,7 @@ export function Badge({ children, className = "" }) {
 export function Chip({ active, count, onClick, children }) {
   const disabled = !active && !count;
   const style = disabled
-    ? "border-dashed border-foreground/15 text-muted-foreground/50 cursor-not-allowed"
+    ? "border-dashed border-foreground/15 text-muted-foreground/50"
     : active
       ? "border-vsr-blue bg-vsr-blue/10 text-foreground ring-1 ring-vsr-blue/30 shadow-sm"
       : "border-foreground/20 text-foreground/80 hover:text-foreground hover:border-foreground/40 hover:bg-muted/40";

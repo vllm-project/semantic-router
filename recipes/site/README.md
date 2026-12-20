@@ -22,7 +22,7 @@ dependencies for connect's matrix):
 cd recipes/site
 python3 -m pip install -r requirements.txt
 npm ci
-npm run build        # prepare (logos, every composed config) + next build + internal link check
+npm run build        # prepare (logos, facts, matrix, default configs) + next build + link check
 npm test             # the link format, commands and Markdown parsing
 python3 -m http.server 4321 --directory out    # then open http://localhost:4321
 ```
