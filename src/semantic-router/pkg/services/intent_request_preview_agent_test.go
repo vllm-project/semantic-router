@@ -1,7 +1,6 @@
 package services
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -58,7 +57,7 @@ func TestPreviewAgentRefusesWhatTheAgentSignalCannotName(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := IntentRequest{Text: "hello", PreviewContext: &PreviewContext{Agent: &agent}}.resolveSignalInputWith(nil)
 			require.Error(t, err)
-			assert.True(t, errors.Is(err, ErrInvalidRequestFacts), err)
+			assert.ErrorIs(t, err, ErrInvalidRequestFacts)
 		})
 	}
 }
