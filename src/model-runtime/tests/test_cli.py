@@ -9,6 +9,7 @@ from vllm_srun.config import (
     ModelConfig,
     OptionError,
     ServeConfig,
+    load_models_file,
 )
 from vllm_srun.plugins import registry
 
@@ -382,6 +383,10 @@ def test_models_file_without_placement_flags_keeps_the_model_defaults(tmp_path):
             "max_num_seqs, max_num_batched_tokens, batch_window_ms, "
             "enable_shared_context or dtype instead",
         ),
+        (
+            "models:\n  - {model: a}\n  - {model: b, memory_budget_gib: 0}\n",
+            r"models\[1\]\.memory_budget_gib must be a positive number of GiB",
+        ),
     ],
 )
 def test_malformed_models_files_are_refused(tmp_path, content, message):
@@ -389,6 +394,72 @@ def test_malformed_models_files_are_refused(tmp_path, content, message):
     path.write_text(content)
     with pytest.raises(SystemExit, match=message):
         config_from_args(build_parser().parse_args(["serve", "--models", str(path)]))
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ("0", "0.0", "-1", "-0.5", "true", "false", ".nan", ".inf", "-.inf", '"8"', "[1]"),
+)
+def test_models_file_rejects_invalid_per_model_memory_budgets(tmp_path, raw):
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        f"models: [{{model: dummy, memory_budget_gib: {raw}}}]\n",
+        encoding="utf-8",
+    )
+    pattern = r"models\[0\]\.memory_budget_gib must be a positive number of GiB$"
+    with pytest.raises(ValueError, match=pattern):
+        load_models_file(path)
+    with pytest.raises(SystemExit, match=pattern):
+        config_from_args(
+            build_parser().parse_args(
+                ["serve", "--models", str(path), "--memory-budget", "8"]
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    (0, 0.0, -1, True, False, float("nan"), float("inf"), float("-inf"), "8"),
+)
+def test_serve_config_rejects_invalid_per_model_memory_budgets(bad):
+    models = (
+        ModelConfig(model="ok"),
+        ModelConfig(model="bad", memory_budget_gib=bad),
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"^models\[1\]\.memory_budget_gib must be a positive number of GiB$",
+    ):
+        ServeConfig(models=models, memory_budget_gib=8)
+
+
+def test_integer_memory_budget_does_not_require_float_conversion(tmp_path):
+    budget = 10**310
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        f"models: [{{model: dummy, memory_budget_gib: {budget}}}]\n",
+        encoding="utf-8",
+    )
+    config = ServeConfig(models=load_models_file(path))
+    assert config.models[0].memory_budget_gib == budget
+
+
+def test_models_file_preserves_omitted_null_and_fractional_memory_budgets(tmp_path):
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        "models:\n"
+        "  - {model: /models/omitted, name: omitted}\n"
+        "  - {model: /models/null, name: null-budget, memory_budget_gib: null}\n"
+        "  - {model: /models/fractional, name: fractional, memory_budget_gib: 1.25}\n",
+        encoding="utf-8",
+    )
+    config = config_from_args(
+        build_parser().parse_args(
+            ["serve", "--models", str(path), "--memory-budget", "8"]
+        )
+    )
+    assert config.memory_budget_gib == 8.0
+    assert [model.memory_budget_gib for model in config.models] == [None, None, 1.25]
 
 
 @pytest.mark.parametrize(

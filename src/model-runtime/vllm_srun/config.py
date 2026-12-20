@@ -146,11 +146,20 @@ MODEL_FIELDS = {
 }
 
 
+def _valid_memory_budget(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value > 0
+    return isinstance(value, float) and math.isfinite(value) and value > 0
+
+
 @dataclass(frozen=True)
 class ModelConfig:
     """One served model: its artifact, served name, placement, family options and engine arguments.
 
-    An engine argument left None takes the process's (``ServeConfig.engine_args``).
+    ``memory_budget_gib`` and any engine argument left None take the process's
+    (``ServeConfig.memory_budget_gib`` and ``ServeConfig.engine_args``).
     """
 
     model: str
@@ -256,13 +265,17 @@ class ServeConfig:
             if isinstance(value, bool) or not isinstance(value, int) or value < least:
                 kind = "positive" if least else "non-negative"
                 raise OptionError(name, f"must be a {kind} integer")
-        if self.memory_budget_gib is not None and (
-            isinstance(self.memory_budget_gib, bool)
-            or not isinstance(self.memory_budget_gib, (int, float))
-            or not math.isfinite(self.memory_budget_gib)
-            or self.memory_budget_gib <= 0
+        if self.memory_budget_gib is not None and not _valid_memory_budget(
+            self.memory_budget_gib
         ):
             raise OptionError("memory_budget_gib", "must be a positive number of GiB")
+        for index, model in enumerate(self.models):
+            if model.memory_budget_gib is not None and not _valid_memory_budget(
+                model.memory_budget_gib
+            ):
+                raise ValueError(
+                    f"models[{index}].memory_budget_gib must be a positive number of GiB"
+                )
         for name in (
             "load_retry_seconds",
             "forward_timeout_seconds",
@@ -349,6 +362,11 @@ def load_models_file(
         options = entry.get("options") or {}
         if not isinstance(options, Mapping):
             raise ValueError(f"{path}: models[{index}].options must be a mapping")
+        budget = entry.get("memory_budget_gib")
+        if budget is not None and not _valid_memory_budget(budget):
+            raise ValueError(
+                f"{path}: models[{index}].memory_budget_gib must be a positive number of GiB"
+            )
         config = ModelConfig(
             **{
                 **(placement or {}),
