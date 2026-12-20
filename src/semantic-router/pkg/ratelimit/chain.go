@@ -140,6 +140,7 @@ func (r *RateLimitResolver) checkProviders(ctx Context, check func(Provider) (*D
 	return merged, nil
 }
 
+// Reservation belongs to one request. Its owner must not finalize or release it concurrently.
 type Reservation struct {
 	model string
 	local []localReservation
@@ -171,6 +172,27 @@ func (r *RateLimitResolver) ReserveLocal(ctx Context) (*Reservation, *Decision) 
 	return reservation, decision
 }
 
+func (local *localReservation) refundModelCharges() {
+	kept := local.charges[:0]
+	for _, charge := range local.charges {
+		if charge.modelScoped {
+			charge.bucket.refund(charge.cost, charge.windowEnd)
+		} else {
+			kept = append(kept, charge)
+		}
+	}
+	local.charges = kept
+}
+
+// ReleaseModelQuota ends a reservation when no model can serve the request.
+// Request-wide charges still count for work done before final admission.
+func (r *Reservation) ReleaseModelQuota() {
+	for i := range r.local {
+		r.local[i].refundModelCharges()
+	}
+	r.local = nil
+}
+
 // Finalize checks the final model and keeps external providers' checks grouped.
 func (r *RateLimitResolver) Finalize(ctx Context, reservation *Reservation) (*Decision, error) {
 	if ctx.Model != reservation.model {
@@ -181,16 +203,8 @@ func (r *RateLimitResolver) Finalize(ctx Context, reservation *Reservation) (*De
 				reservation.refund()
 				return decision, nil
 			}
-			kept := local.charges[:0]
-			for _, charge := range local.charges {
-				if charge.modelScoped {
-					charge.bucket.refund(charge.cost, charge.windowEnd)
-				} else {
-					kept = append(kept, charge)
-				}
-			}
-			kept = append(kept, charges...)
-			local.charges = kept
+			local.refundModelCharges()
+			local.charges = append(local.charges, charges...)
 		}
 	}
 	decision, err := r.checkProviders(ctx, func(provider Provider) (*Decision, error) {

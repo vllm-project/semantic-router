@@ -160,6 +160,35 @@ func TestFinalAdmissionReselectsAfterRAGOverflow(t *testing.T) {
 	}
 }
 
+func TestFinalAdmissionMaskedOverflowReleasesModelQuota(t *testing.T) {
+	for mode, adapter := range looperAdapters {
+		t.Run(mode, func(t *testing.T) {
+			g := newFinalAdmissionGateway(t, adapter, llmprotocol.OpenAIChatV1, finalAdmissionModelPair, func(document string) string {
+				return strings.Replace(document, "context_window_size: 4096", "context_window_size: 96", 1)
+			})
+			g.router.RateLimiter = ratelimit.NewRateLimitResolver(ratelimit.NewLocalLimiter([]ratelimit.Rule{
+				{Name: "attempts", RequestsPerUnit: 2, Unit: time.Minute},
+				{Name: "small", Match: ratelimit.RuleMatch{Model: "small"}, RequestsPerUnit: 1, Unit: time.Minute},
+			}))
+			const path = "/v1/chat/completions"
+			rejected := g.post(path, finalAdmissionChatBody(strings.Repeat("x ", 30)), "alice")
+			require.Equal(t, http.StatusBadRequest, rejected.Code)
+			require.Contains(t, rejected.Body.String(), "context_length_exceeded")
+			require.Empty(t, g.small.ownCalls())
+			require.Empty(t, g.wide.ownCalls())
+
+			followUp := g.post(path, finalAdmissionChatBody("hi"), "alice")
+			require.Equal(t, http.StatusOK, followUp.Code, followUp.Body.String())
+			require.Len(t, g.small.ownCalls(), 1)
+			blocked := g.post(path, finalAdmissionChatBody("hi"), "alice")
+			require.Equal(t, http.StatusTooManyRequests, blocked.Code)
+			require.Equal(t, "2", blocked.Header().Get("X-RateLimit-Limit"), "both attempts should count")
+			require.Empty(t, g.small.ownCalls())
+			require.Empty(t, g.wide.ownCalls())
+		})
+	}
+}
+
 func TestFinalAdmissionModelDenialRefundsRequestQuota(t *testing.T) {
 	for mode, adapter := range looperAdapters {
 		t.Run(mode, func(t *testing.T) {
