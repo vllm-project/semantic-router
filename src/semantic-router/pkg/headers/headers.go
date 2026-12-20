@@ -178,8 +178,29 @@ const (
 	LadderMoveModelDown  = "model_down"  // another model down the ladder
 	LadderMoveKeep       = "keep"        // the held model at the held effort
 	LadderMoveEnd        = "end"         // a move that could go no further kept the held step
-	LadderMoveHold       = "hold"        // a tool turn held on its instruction's step
+	LadderMoveHold       = "hold"        // a tool turn or a harness's turn held on its instruction's step
 	LadderMoveFresh      = "fresh"       // a fresh choice of the decision that matched
+
+	// VSRFinishReason names a provider's refusal to answer. Value is one of
+	// the FinishReason* constants; absent from every other answer.
+	VSRFinishReason = "x-vsr-finish-reason"
+
+	// FinishReason* are the values of VSRFinishReason.
+	FinishReasonRefusal        = "refusal"         // the client's answer is the provider's refusal
+	FinishReasonRefusalRetried = "refusal_retried" // another vendor's model answered in place of a refusal
+
+	// VSRTurnKind is what the request's newest user turn is: the user's own
+	// words, tool results, or a turn the agent's harness wrote. Value is one
+	// of the TurnKind* constants.
+	VSRTurnKind = "x-vsr-turn-kind"
+
+	// TurnKind* are the values of VSRTurnKind.
+	TurnKindInstruction  = "instruction"   // the user's own words
+	TurnKindTool         = "tool"          // tool results, which continue a tool loop
+	TurnKindAgentMessage = "agent_message" // another agent's message, such as a subagent's report
+	TurnKindCommand      = "command"       // the echo of a command the user ran locally
+	TurnKindContext      = "context"       // reminders, hook output, notifications or environment context
+	TurnKindInterrupt    = "interrupt"     // an interrupt marker alone
 
 	// VSRReasoningTokens is how many of the response's output tokens went to
 	// reasoning, as the provider's usage reported them. Buffered responses

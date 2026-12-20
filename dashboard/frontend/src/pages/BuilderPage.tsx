@@ -21,6 +21,7 @@ import {
   SheetDescription,
   SheetTitle,
   Tooltip,
+  copyTextWithFeedback,
   toast,
 } from '../ui'
 import DslGuide from '../components/DslGuide'
@@ -813,8 +814,7 @@ const BuilderPage: React.FC = () => {
             onReloadFromRouter={() => void reloadFromRouter()}
             readOnly={serverReadonly}
             onCopyDsl={() => {
-              void navigator.clipboard?.writeText(dslSource)
-              toast.success('DSL copied')
+              void copyTextWithFeedback(dslSource, 'DSL copied')
             }}
             onDownloadDsl={() => downloadText(dslSource, 'routing.dsl')}
             onClear={clearEditor}
