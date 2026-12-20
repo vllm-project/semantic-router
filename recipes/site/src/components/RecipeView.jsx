@@ -8,9 +8,9 @@ import { RouterBuilder } from "@/components/RouterBuilder";
 import { RecipeSidebar } from "@/components/RecipeSidebar";
 import { recipeIcon } from "@/components/icons";
 
-export function RecipeView({ content, recipe, pack }) {
+export function RecipeView({ content, recipe }) {
   const data = routerData(content, recipe);
-  const initial = routerSelection(data, {}, pack);
+  const initial = routerSelection(data);
   const Icon = recipeIcon(recipe.id);
   const scenario = content.taxonomy.scenarios.find((s) => s.id === recipe.scenario);
   const levels = content.taxonomy.levels.filter((l) => recipe.levels.includes(l.id));
@@ -52,7 +52,7 @@ export function RecipeView({ content, recipe, pack }) {
             <dt className="text-muted-foreground">Ladder</dt>
             <dd>{recipe.ladder.length} steps, cheapest first; tool loops hold their step, and an answer that falls short moves one step up</dd>
             <dt className="text-muted-foreground">Harnesses</dt>
-            <dd>{harnesses.map((h) => h.title).join(", ")}; each passes connect&apos;s Router check in CI</dd>
+            <dd>{harnesses.map((h) => h.title).join(", ")}: one config serves them all, and each passes connect&apos;s Router check in CI</dd>
           </dl>
           <a href="#model-card" className="inline-block mt-2 text-[12px] text-vsr-blue-strong dark:text-vsr-blue hover:underline">Read the full model card</a>
         </section>

@@ -19,5 +19,5 @@ export default async function RecipePage({ params }) {
   const content = loadContent();
   const recipe = byId(content.recipes, id);
   if (!recipe) notFound();
-  return <RecipeView content={content} recipe={recipe} pack={recipe.packs.default} />;
+  return <RecipeView content={content} recipe={recipe} />;
 }

@@ -36,13 +36,13 @@ export function routerData(content, recipe) {
       packs: recipe.packs.validated.filter((id) => byId(content.packs, id)),
       defaultPack: recipe.packs.default,
       defaultDecisionModel: recipe.decisionModel.default,
-      harnesses: recipe.harnesses.filter((id) => byId(content.harnesses, id)),
+      harnesses: content.harnesses.map((h) => h.id),
     },
     packs: keyed(recipe.packs.validated.map((id) => byId(content.packs, id))),
     decisionModels: keyed(validated.filter(Boolean).map(dmCard)),
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,
-    harnesses: keyed(recipe.harnesses.map((id) => byId(content.harnesses, id))),
+    harnesses: keyed(content.harnesses),
     levels: content.taxonomy.levels,
   };
 }

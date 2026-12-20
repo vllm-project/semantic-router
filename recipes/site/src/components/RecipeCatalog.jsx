@@ -9,7 +9,7 @@ import { recipeIcon } from "@/components/icons";
 const FACETS = [
   { key: "scenario", label: "Scenario", values: (r) => [r.scenario] },
   { key: "harness", label: "Harness", values: (r) => r.harnesses.map((h) => h.id) },
-  { key: "pack", label: "Model pack", values: (r) => r.packs.map((p) => p.id) },
+  { key: "pack", label: "Models", values: (r) => r.packs.map((p) => p.id) },
 ];
 
 function readQuery() {
@@ -123,10 +123,12 @@ export function RecipeCatalog({ recipes, facets }) {
   );
 }
 
-// A card opens the recipe on the pack and harness the filters picked, in the link's own format.
+// A card opens the recipe on the style and harness the filters picked, in the link's own keys.
 function cardHref(r, pack, harness) {
-  const path = pack && pack !== r.defaultPack ? `/r/${r.id}/${pack}/` : `/r/${r.id}/`;
-  return harness ? `${path}?harness=${encodeURIComponent(harness)}` : path;
+  const q = new URLSearchParams();
+  if (pack) q.set("style", pack);
+  if (harness) q.set("harness", harness);
+  return `/r/${r.id}/${q.toString() ? `?${q}` : ""}`;
 }
 
 function RecipeCard({ recipe: r, pack, harness }) {

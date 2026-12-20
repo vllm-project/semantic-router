@@ -12,8 +12,8 @@ const data = {
     defaultDecisionModel: "vllm-sr/d3-turbo", harnesses: ["claude-code", "opencode"],
   },
   packs: {
-    "frontier-api": { id: "frontier-api", title: "Frontier API", harnessVariants: ["codex"], levels: { fast: ["anthropic/claude-haiku-5.5"], general: [] }, models: { "anthropic/claude-haiku-5.5": { provider: "anthropic" } } },
-    "open-weights": { id: "open-weights", title: "Open Weights", harnessVariants: [], levels: {}, models: {} },
+    "frontier-api": { id: "frontier-api", title: "Frontier API", levels: { fast: ["anthropic/claude-haiku-5.5"], general: [] }, models: { "anthropic/claude-haiku-5.5": { provider: "anthropic" } } },
+    "open-weights": { id: "open-weights", title: "Open Weights", levels: {}, models: {} },
   },
   decisionModels: {
     "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", platforms: { amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
@@ -27,19 +27,21 @@ const data = {
   levels: [{ id: "fast", title: "Fast" }, { id: "general", title: "General" }],
 };
 
-test("a recipe link has connect-x's path and key order", () => {
-  const sel = { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code" };
+test("a recipe link has connect-x's final path and key order", () => {
+  const sel = { pack: "open-weights", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code" };
   assert.equal(
     recipeLink("https://recipes.vllm-sr.ai", data, sel),
-    "https://recipes.vllm-sr.ai/r/software-engineering/frontier-api?decision_model=d3-turbo&hardware=mi300x&harness=claude-code&v=1.0.0",
+    "https://recipes.vllm-sr.ai/r/software-engineering?style=open-weights&decision_model=d3-turbo&hardware=mi300x&v=1.0.0&harness=claude-code",
   );
-  assert.equal(recipePath("software-engineering", "open-weights"), "/r/software-engineering/open-weights/");
+  assert.equal(recipePath("software-engineering"), "/r/software-engineering/");
 });
 
-test("the serve command single-quotes the link", () => {
+test("the serve and export commands single-quote the link", () => {
   const steps = routerSteps(data, { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code", target: "docker" });
   const serve = steps.docker.find((s) => s.id === "serve").code;
-  assert.match(serve, /^vllm-sr serve --recipe 'https:\/\/recipes\.vllm-sr\.ai\/r\/software-engineering\/frontier-api\?[^']+&v=1\.0\.0'$/);
+  assert.match(serve, /^vllm-sr serve --recipe 'https:\/\/recipes\.vllm-sr\.ai\/r\/software-engineering\?style=frontier-api&[^']+'$/);
+  const exported = steps.kubernetes.find((s) => s.id === "export").code;
+  assert.match(exported, /^vllm-sr recipe export '[^']+' --output config\.yaml$/);
   assert.equal(shellQuote("a'b"), "'a'\\''b'");
 });
 
@@ -58,17 +60,18 @@ test("no step asks for keys", () => {
   for (const step of [...docker, ...kubernetes]) assert.doesNotMatch(step.code || "", /export \w+_API_KEY/);
 });
 
-test("the config file follows the selection, and the harness only where the pack binds it", () => {
+test("the config file follows the selection; one serves every harness", () => {
   const sel = { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code" };
   assert.equal(configFile(data, sel), "/configs/software-engineering/frontier-api/d3-turbo/amd.yaml");
-  assert.equal(configFile(data, { ...sel, harness: "codex" }), "/configs/software-engineering/frontier-api/d3-turbo/amd--codex.yaml");
+  assert.equal(configFile(data, { ...sel, harness: "opencode" }), configFile(data, sel));
   assert.equal(configFile(data, { ...sel, hw: "cpu" }), "/configs/software-engineering/frontier-api/d3-turbo/cpu.yaml");
 });
 
-test("a page opens on the recipe's defaults and on hardware its decision model is verified on", () => {
-  assert.deepEqual(routerSelection(data, {}, null), { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code", target: "docker" });
+test("a page opens on the link's keys, else the recipe's defaults on verified hardware", () => {
+  assert.deepEqual(routerSelection(data, {}), { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code", target: "docker" });
+  assert.equal(routerSelection(data, { style: "open-weights" }).pack, "open-weights");
   assert.equal(routerSelection(data, { decision_model: "vela3-fast" }).hw, "cpu");
-  assert.equal(routerSelection(data, { decision_model: "nope", hardware: "nope" }).dm, "vllm-sr/d3-turbo");
+  assert.deepEqual(routerSelection(data, { style: "nope", decision_model: "nope", hardware: "nope" }), routerSelection(data, {}));
 });
 
 test("Engine mode serves with the platform's flags, replicas and target", () => {

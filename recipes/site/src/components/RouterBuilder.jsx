@@ -8,22 +8,22 @@ import {
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
 
-const QUERY_KEYS = ["decision_model", "hardware", "harness"];
+const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
 
 export function RouterBuilder({ data, initial }) {
   const [sel, setSel] = useState(initial);
   const [origin, setOrigin] = useState(SITE_URL);
   useEffect(() => {
-    setSel(routerSelection(data, readQuery(QUERY_KEYS), initial.pack));
+    setSel(routerSelection(data, readQuery(QUERY_KEYS)));
     setOrigin(window.location.origin);
-  }, [data, initial.pack]);
+  }, [data]);
 
   const result = useMemo(() => routerSteps(data, sel, origin), [data, sel, origin]);
   const choose = (patch) => {
     const next = { ...sel, ...patch };
     setSel(next);
     if (patch.target) return;
-    window.history.replaceState(null, "", `${recipePath(data.recipe.id, next.pack)}?${recipeQuery(data, next)}`);
+    window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, next)}`);
   };
 
   const dm = data.decisionModels[sel.dm];

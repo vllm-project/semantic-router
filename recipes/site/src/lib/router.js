@@ -8,41 +8,40 @@ export const INSTALL = "curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --
 export const INSTALL_PIP = "python3 -m venv .venv && source .venv/bin/activate\npython -m pip install --upgrade --pre vllm-sr";
 export const VLLM_RECIPES = "https://recipes.vllm.ai";
 
-// The page path of a recipe with a pack; its link adds the selection as a query.
-export function recipePath(recipeId, packId) {
-  return packId ? `/r/${recipeId}/${packId}/` : `/r/${recipeId}/`;
+export function recipePath(recipeId) {
+  return `/r/${recipeId}/`;
 }
 
-// connect-x's recipe link: /r/<recipe>/<pack>?decision_model=&hardware=&harness=&v=, keys in
-// that order, so a link is stable. The CLI reads only the path after /r/ and the query.
+// connect-x's recipe link: /r/<recipe>?style=&decision_model=&hardware=&v=, keys in that order so
+// a link is stable, then the site's own harness pick, which the CLI accepts and ignores. The CLI
+// reads only the path after /r/ and the query, and a page's address is its link.
 export function recipeQuery(data, sel) {
   const dm = data.decisionModels[sel.dm];
   const q = new URLSearchParams();
+  if (sel.pack) q.set("style", sel.pack);
   if (dm) q.set("decision_model", dm.slug);
   if (sel.hw) q.set("hardware", sel.hw);
-  if (sel.harness) q.set("harness", sel.harness);
   if (data.recipe.version) q.set("v", data.recipe.version);
+  if (sel.harness) q.set("harness", sel.harness);
   return q.toString();
 }
 
 export function recipeLink(origin, data, sel) {
-  return `${origin}/r/${data.recipe.id}/${sel.pack}?${recipeQuery(data, sel)}`;
+  return `${origin}/r/${data.recipe.id}?${recipeQuery(data, sel)}`;
 }
 
-// The composed file for a selection, pre-rendered at build time: one per recipe, pack, decision
-// model and platform, and per harness only where the pack binds that harness's own models.
-export function configName({ recipe, pack, dmSlug, platform, harness }) {
-  return `/configs/${recipe}/${pack}/${dmSlug}/${platform}${harness ? `--${harness}` : ""}.yaml`;
+// The composed file for a selection, pre-rendered at build time: one per recipe, style, decision
+// model and platform. One config serves every harness.
+export function configName({ recipe, pack, dmSlug, platform }) {
+  return `/configs/${recipe}/${pack}/${dmSlug}/${platform}.yaml`;
 }
 
 export function configFile(data, sel) {
-  const pack = data.packs[sel.pack];
   return configName({
     recipe: data.recipe.id,
     pack: sel.pack,
     dmSlug: data.decisionModels[sel.dm]?.slug,
     platform: platformOf(data, sel.hw),
-    harness: pack?.harnessVariants?.includes(sel.harness) ? sel.harness : null,
   });
 }
 

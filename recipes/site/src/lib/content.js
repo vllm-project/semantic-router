@@ -81,7 +81,6 @@ function routingRecipe(dir, root) {
     levels: r.levels || [],
     packs: { default: packs.default || packs.validated?.[0] || null, validated: packs.validated || [] },
     decisionModel: { default: dm.default || null, validated: dm.validated || [], judgment: dm.judgment || null },
-    harnesses: r.harnesses || [],
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
     readme,
     changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),
@@ -110,7 +109,6 @@ function pack(file, root) {
     providers: Object.keys(p.providers || {}),
     models,
     levels: p.levels || {},
-    harnessVariants: Object.keys(p.harnesses || {}),
     source: rel(root, file),
   };
 }

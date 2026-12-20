@@ -14,7 +14,8 @@ export function recipeCards(content) {
     steps: r.ladder.length,
     defaultPack: r.packs.default,
     packs: r.packs.validated.map((id) => ({ id, title: byId(content.packs, id)?.title || id })),
-    harnesses: r.harnesses.map((id) => ({ id, title: byId(content.harnesses, id)?.title || id })),
+    // One config serves every harness in the harness layer.
+    harnesses: content.harnesses.map((h) => ({ id: h.id, title: h.title })),
   }));
 }
 
@@ -22,10 +23,9 @@ export function recipeFacets(content) {
   const used = (pick) => new Set(content.recipes.flatMap(pick));
   const scenarios = used((r) => [r.scenario]);
   const packs = used((r) => r.packs.validated);
-  const harnesses = used((r) => r.harnesses);
   return {
     scenario: content.taxonomy.scenarios.filter((s) => scenarios.has(s.id)).map((s) => ({ id: s.id, label: s.title })),
-    harness: content.harnesses.filter((h) => harnesses.has(h.id)).map((h) => ({ id: h.id, label: h.title })),
+    harness: content.harnesses.map((h) => ({ id: h.id, label: h.title })),
     pack: content.packs.filter((p) => packs.has(p.id)).map((p) => ({ id: p.id, label: p.title })),
   };
 }

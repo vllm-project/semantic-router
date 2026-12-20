@@ -19,10 +19,10 @@ function firstVerifiedHardware(hardware, dm) {
   return null;
 }
 
-// Router mode: the pack comes from the path; the rest from connect-x's query keys.
-export function routerSelection(data, query = {}, pack = null) {
+// Router mode: connect-x's query keys, then the recipe's defaults.
+export function routerSelection(data, query = {}) {
   const { recipe } = data;
-  const p = valid(data.packs, pack) || valid(data.packs, recipe.defaultPack) || recipe.packs[0];
+  const p = valid(data.packs, query.style) || valid(data.packs, recipe.defaultPack) || recipe.packs[0];
   const dm = bySlug(data.decisionModels, query.decision_model)
     || valid(data.decisionModels, recipe.defaultDecisionModel) || Object.keys(data.decisionModels)[0];
   const hw = valid(data.hardware, query.hardware) || firstVerifiedHardware(data.hardware, data.decisionModels[dm])
