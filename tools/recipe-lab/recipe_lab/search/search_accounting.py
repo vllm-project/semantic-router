@@ -105,6 +105,11 @@ def enroll(ledger, args):
                 **({"ranking": report["ranking"]} if "ranking" in report else {}),
                 **({"stability": report["stability"]} if "stability" in report else {}),
                 **(
+                    {"parent_selection": report["parent_selection"]}
+                    if "parent_selection" in report
+                    else {}
+                ),
+                **(
                     {"max_concurrency": report["max_concurrency"]}
                     if "max_concurrency" in report
                     else {}
@@ -222,6 +227,7 @@ def load_enrollment(ledger, report):
             enrollment["baselines"] == report["baselines"]
             and enrollment.get("ranking") == report.get("ranking")
             and enrollment.get("stability") == report.get("stability")
+            and enrollment.get("parent_selection") == report.get("parent_selection")
             and enrollment.get("max_concurrency") == report.get("max_concurrency")
             and enrollment.get("parent_evaluation")
             in (None, report.get("parent_evaluation", "reuse_verified"))

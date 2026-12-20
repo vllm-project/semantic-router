@@ -1517,9 +1517,9 @@ Use the same priorities for the entire study. To change them, enroll a new study
 from exploration, including rejected trials. To compare distinct configurations
 with native tool replay, pass `--replay-bin /path/to/replay_tool_windows` to
 `search-stage` on promotion. Use the executable that produced both packets.
-Recipe Lab checks the model choices on the promoted parent's development
+Recipe Lab checks the model choices on the selected parent's development
 requests first. For possible matches it replays both policies on those requests
-and the initial parent's requests, including execution settings and handoff
+and the first distinct stage packet, including execution settings and handoff
 transitions. Only a match to the same policy on both packets excludes an edit.
 One changed request keeps it eligible. The stage saves distances, matches and
 exclusions in `evidence.behavior_history`. Without comparable evidence the
@@ -1617,6 +1617,35 @@ recipe-lab loop --workspace ledger search-stage --study tune --parent REC \
 recipe-lab loop --workspace ledger search-stage --study tune --decide
 ```
 
+**Optional parent selection.** By default, the search follows one active
+parent. To keep multiple parents eligible, add `parent_selection: portfolio`
+to the staged v3 protocol above. Use `parent_evaluation: reuse_verified`
+and a `ranking`, either explicit or supplied by `penalized_seconds`.
+Start with the enrolled measurement covering the full development cohort.
+Omitting `stability` enables per-task aggregation with zero confirmation
+trials. Any configured confirmations share the trial and episode budgets
+with exploration across all branches.
+
+Poll `search-stage --decide` after each closed trial.
+
+- For `status: prepare_parent`, read `parent_search.prepare`. Use its
+  `card_path` for `--promote` in the command below and the latest top-level
+  `stage_sha256` for `--from-stage`, even when the trial came from an older
+  branch. Reuse the trial's paid episodes for `NEW_REC`. This registers a
+  possible parent without committing the next trial to it. Poll again.
+- For a dispatch, use the decision's `search_stage_sha256`, `receipt.parent`
+  as `based_on`, and pinned `packet`. The selected branch can be older
+  than the latest stage. Preserve the whole receipt, including the head
+  recorded in `receipt.parent_search`.
+
+Inspect `parent_search.comparisons` for local improvements and baseline
+qualification. Branches share measured history and exclude exact duplicates
+and verified behavior matches. Partial reversions affect priority only.
+The allocator compares proposals using evidence available across branches,
+such as paired timing, new task coverage and extra strong calls. A paused
+branch can re-enter on a later decision. An eligible confirmation or
+required measurement takes priority over a new edit.
+
 Use the selected edit and the original allocator receipt in a v3 schedule
 card. Set its top-level `search_stage_sha256` to the stage returned by
 `--decide`. The scheduler verifies the decision before admitting a new
@@ -1645,8 +1674,9 @@ the Router counterfactual from recorded signals. It cannot recover absent
 client message roles or their content hash. A real paired gateway probe
 independently checks route execution on its probe inputs.
 
-After an `advance` decision, the next stage uses target-dev prefixes from
-the measured candidate. Supply the closed card and the previous stage ID.
+Register a stage after `advance` in the single-parent workflow or
+`prepare_parent` in portfolio mode. Supply the closed card, the latest
+stage ID and target-dev prefixes from the measured candidate.
 Use `--edit-space` to freeze an explicit legal edit space for the new parent.
 
 ```sh
@@ -1669,7 +1699,7 @@ The development cohort, controls and repeats stay fixed across stages.
 slots and remaining budget. For new stages, inspect the
 [coverage report](SEARCH.md#check-coverage-before-spending-a-trial)
 to identify unreachable development failures before dispatch.
-To resume from an ancestor, add
+To resume from an ancestor in the single-parent workflow, add
 `--from-stage CURRENT --rollback ANCESTOR`. Rollback preserves the verified
 best and all consumed slots and episodes. Freeze the best policy for the
 independent holdout with the same `search-freeze` entry point.

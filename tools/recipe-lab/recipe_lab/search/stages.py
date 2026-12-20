@@ -12,6 +12,7 @@ from recipe_lab.search import (
     coverage,
     mode_control,
     parameter_space,
+    portfolio,
     ranking,
     search_accounting,
     search_state,
@@ -85,10 +86,32 @@ def decide(ledger, folder, enrollment, events):
             ),
         }
     check(events, "initialize the first search stage")
-    stage = events[-1]
+    closed, _ = trial_receipts(folder, enrollment)
+    if not portfolio.enabled(enrollment):
+        return _local(ledger, events, closed, events[-1], enrollment, summary)
+    decisions = []
+    info = summary["parent_search"]
+    for stage in events:
+        decision = _local(ledger, events, closed, stage, enrollment, summary)
+        if decision.get("status") == "environment_blocked":
+            return decision
+        decisions.append(decision)
+    if info["prepare"]:
+        return {**summary, "status": "prepare_parent"}
+    return portfolio.allocate(summary, decisions)
+
+
+def _comparison(events, stage):
+    return (
+        events[-1]
+        .get("parent_history", {})
+        .get(stage["stage_sha256"], stage["evidence"].get("behavior_history", {}))
+    )
+
+
+def _local(ledger, events, closed, stage, enrollment, summary):
     inputs = stage["inputs"]
     cards = [_read_pin(ref) for ref in inputs["release_cards"]]
-    closed, _ = trial_receipts(folder, enrollment)
     for ref in closed.values():
         if ref["stage_sha256"] == stage["stage_sha256"] or ref[
             "stage_sha256"
@@ -107,9 +130,13 @@ def decide(ledger, folder, enrollment, events):
     )
     search_tree.require_sufficient_evidence(tree)
     visited = {e["parent"]["config_sha256"] for e in events}
-    comparison = stage["evidence"].get("behavior_history", {})
+    comparison = _comparison(events, stage)
     if comparison.get("status") == "compared":
-        _read_pin(events[0]["inputs"]["packet"])
+        first = events[0]["inputs"]["packet"]
+        anchor = comparison.get("anchor_sha256", first["sha256"])
+        pins = {e["inputs"]["packet"]["sha256"]: e["inputs"]["packet"] for e in events}
+        check(anchor in pins, "history anchor is missing")
+        _read_pin(pins[anchor])
     duplicates = comparison.get("duplicates", {})
     tested = {
         row["candidate_sha256"]
@@ -145,21 +172,39 @@ def decide(ledger, folder, enrollment, events):
     mode = mode_control.diagnose(
         state, mode_control.previous_from_tree(tree), tree=tree
     )
-    source = stability.confirmation(enrollment, summary, closed)
+    multi = portfolio.enabled(enrollment)
+    if multi and mode_control.environment_blocked(state):
+        return {**summary, "status": "environment_blocked", "mode": mode}
+    source = (
+        summary["parent_search"]["confirmation"]
+        if multi
+        else stability.confirmation(enrollment, summary, closed)
+    )
     dispatch = stage
-    if source and mode["mode"] in ("EXPLORE", "EXPLOIT"):
+    if (
+        source
+        and mode["mode"] in ("EXPLORE", "EXPLOIT")
+        and (not multi or closed[source]["stage_sha256"] == stage["stage_sha256"])
+    ):
         row = closed[source]
         dispatch = next(e for e in events if e["stage_sha256"] == row["stage_sha256"])
         _read_pin(dispatch["inputs"]["packet"])
         mode = _confirmation_mode(mode, source, row, dispatch, enrollment)
-    receipt = allocator.select(tree, state, mode)
+    receipt = allocator.select(
+        tree, state, mode, reversions=comparison.get("reversions") if multi else None
+    )
     receipt["parent"] = dispatch["parent"]["measurement"]
     if comparison:
         receipt["behavior_history"] = comparison
     return {
         "schema": "recipe-lab-decide-v1",
         "search_stage_sha256": dispatch["stage_sha256"],
-        **({"coverage": summary["coverage"]} if "coverage" in summary else {}),
+        **(
+            {"coverage": dispatch["evidence"]["coverage"]}
+            if multi
+            else {"coverage": summary["coverage"]} if "coverage" in summary else {}
+        ),
+        **({"packet": dispatch["inputs"]["packet"]} if multi else {}),
         "mode": mode,
         "receipt": receipt,
         **(
@@ -178,11 +223,12 @@ def _confirmation_mode(mode, source, row, dispatch, enrollment):
     check(
         card["study"] == source
         and card["based_on"] == dispatch["parent"]["measurement"]
-        and card["tree_node"]["config_sha256"] == row["candidate_sha256"],
+        and card["tree_node"].get("config_sha256", edit.get("config_sha256"))
+        == row["candidate_sha256"],
         "confirmation differs from original trial",
     )
     target = {
-        **{k: edit[k] for k in ("family", "class_id", "proposal")},
+        **{k: edit[k] for k in ("family", "class_id", "proposal") if k in edit},
         "parent": card["based_on"],
         "candidate_sha256": row["candidate_sha256"],
         "cases": sorted(enrollment["development_controls"]),
@@ -341,7 +387,7 @@ def status(folder, enrollment, events):
     if "coverage" in stage.get("evidence", {}):
         evidence["coverage"] = stage["evidence"]["coverage"]
     repeats = cohort.get("repeats", 1)
-    return {
+    report = {
         "study": enrollment["study"],
         "stage_sha256": stage.get("stage_sha256"),
         "parent": stage.get("parent"),
@@ -387,6 +433,9 @@ def status(folder, enrollment, events):
         - spent
         - prefix_cost(events),
     }
+    if portfolio.enabled(enrollment):
+        report["parent_search"] = portfolio.describe(enrollment, events, closed, report)
+    return report
 
 
 def _indices(tree):
@@ -540,6 +589,22 @@ def transition(ledger, args):
             "close the active trial before a stage transition",
         )
         check(prev == summary["stage_sha256"], "active stage changed")
+        multi = portfolio.enabled(enrollment)
+        source = prev
+        if multi and events:
+            check(
+                not args.rollback, "portfolio reuses original stages through --decide"
+            )
+            decision = decide(ledger, folder, enrollment, events)
+            plan_next = summary["parent_search"]["prepare"]
+            check(
+                decision.get("status") == "prepare_parent"
+                and plan_next
+                and args.promote
+                and digest(args.promote.read_bytes()) == plan_next["card_sha256"],
+                "portfolio requires the recommended expansion from --decide",
+            )
+            source = plan_next["source_stage_sha256"]
         if args.rollback:
             earlier = _rollback(events, sha(args.rollback))
             check(
@@ -574,11 +639,17 @@ def transition(ledger, args):
                 "a new parent requires a promotion card",
             )
             promotion = (
-                _promote(ledger, args.promote, prev, enrollment, folder)
+                _promote(ledger, args.promote, source, enrollment, folder)
                 if args.promote
                 else None
             )
             parent = ledger.measure(args.parent)
+            if multi:
+                check(
+                    (promotion or args.parent == plan["initial_parent"])
+                    and parent["cases"].keys() == plan["development_controls"].keys(),
+                    "portfolio needs the enrolled starting measurement and complete development cohort",
+                )
             expected = (
                 promotion["candidate_sha256"]
                 if promotion
@@ -650,6 +721,12 @@ def transition(ledger, args):
                 if "initial_assessment" in enrollment:
                     best.update(origin="trial", study=promotion["study"])
             attempts = _paid_prefixes(ledger, enrollment, folder, events, parent)
+            if multi and promotion:
+                check(
+                    len(attempts) + summary["minimum_trial_episodes"]
+                    <= summary["remaining_episodes"],
+                    "reuse paid prefixes to leave budget for a portfolio trial",
+                )
             check(
                 len(attempts) <= summary["remaining_episodes"],
                 "new prefix executions exceed the remaining search budget",
@@ -669,7 +746,7 @@ def transition(ledger, args):
             stage = {
                 "kind": "promotion" if promotion else "initial",
                 "parent": profile,
-                "ancestor": prev,
+                "ancestor": source,
                 "best": best,
                 "promotion": promotion,
                 "tree_sha256": digest(
@@ -689,6 +766,20 @@ def transition(ledger, args):
                 "candidates": candidates,
                 "new_prefix_attempts": attempts,
             }
+            if multi and events:
+                stage["parent_history"] = {
+                    old["stage_sha256"]: behavior_history.compare(
+                        ledger,
+                        [*events, stage],
+                        trial_receipts(folder, enrollment)[0],
+                        ledger.measure(old["parent"]["measurement"]),
+                        _read_pin(old["inputs"]["packet"]),
+                        getattr(args, "replay_bin", None),
+                        old["candidates"].values(),
+                        previous=_comparison(events, old),
+                    )
+                    for old in events
+                }
         row = {
             **stage,
             "schema": "recipe-lab-search-stage-v1",
@@ -723,6 +814,11 @@ def validate_trial(folder, enrollment, stage, binding, prior):
     key, class_id, mode = binding[:3]
     selected = next((e for e in events if e["stage_sha256"] == key), None)
     expected = prior["stage_sha256"] if prior else events[-1]["stage_sha256"]
+    if not prior and portfolio.enabled(enrollment):
+        head = (binding[3].get("parent_search") or {}).get("head_stage_sha256")
+        check(head == events[-1]["stage_sha256"], "trial names a stale portfolio head")
+        # The global decision is reproduced before any new card is registered.
+        expected = key
     if not prior and mode == "MEASURE":
         source = (binding[3].get("measurement") or {}).get("confirmation_of")
         if source:
@@ -812,6 +908,7 @@ def freeze_method(folder, enrollment, policy):
                 "incumbent_comparison",
                 "incumbent_assessment",
                 "stability",
+                "parent_search",
             )
             if key in current
         },

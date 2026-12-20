@@ -188,6 +188,11 @@ def _fresh_exploration(tree, state, history):
     return None
 
 
+def environment_blocked(state):
+    invalid = _value(state, "F7")
+    return invalid is not None and invalid > 0.2  # noqa: PLR2004
+
+
 def diagnose(state, previous=(), *, tree=None):
     """Keep every triggered rule and select one action in priority order."""
     parent = state.get("parent")
@@ -198,7 +203,7 @@ def diagnose(state, previous=(), *, tree=None):
         _value(state, name) for name in ("F2", "F3", "F4", "F5", "F7")
     )
     rules = []
-    if f7 is not None and f7 > 0.2:  # noqa: PLR2004
+    if environment_blocked(state):
         rules.append(("STOP", f"F7={f7} (invalid attempts); repair the environment"))
     brake, target = _repeat(history)
     overrides = []

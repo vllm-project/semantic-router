@@ -1,0 +1,223 @@
+"""Allocate full development trials among immutable, independently scored parents."""
+
+from recipe_lab.search import parent_comparison, ranking, stability
+
+
+def enabled(enrollment):
+    return enrollment.get("parent_selection") == "portfolio"
+
+
+def describe(enrollment, events, closed, summary):
+    """Separate eligibility to expand, preferred search parent and frozen winner."""
+    positions = {slot: i for i, slot in enumerate(closed, 1)}
+    branches = {
+        stage["stage_sha256"]: {
+            **stage["parent"],
+            "trials": 0,
+            "episodes": 0,
+            "last_trial": positions.get((stage.get("promotion") or {}).get("study"), 0),
+            "prefix_episodes": len(stage.get("new_prefix_attempts", [])),
+            "improvements": 0,
+            "qualified_trials": 0,
+        }
+        for stage in events
+    }
+    by_id = {e["stage_sha256"]: e for e in events}
+    seen = {s["config_sha256"] for s in branches.values()}
+    available = min(
+        summary["remaining_trials"],
+        summary["remaining_episodes"] // summary["minimum_trial_episodes"],
+    )
+    evidence = summary.get("stability", {}).get("policies", {})
+    comparisons = {}
+    choices = []
+    initial = summary.get("initial_assessment", enrollment["initial_assessment"])
+    if initial.get("rank") is not None:
+        choices.append(
+            {
+                "config_sha256": enrollment["initial_parent_sha256"],
+                "rank": initial["rank"],
+            }
+        )
+    pending = None
+    for index, (slot, r) in enumerate(closed.items(), 1):
+        key = r["stage_sha256"]
+        branch = branches[key]
+        branch["trials"] += 1
+        branch["episodes"] += r["spent_episodes"]
+        branch["last_trial"] = index
+        result = parent_comparison.compare(enrollment, closed, by_id[key], slot)
+        config = r["candidate_sha256"]
+        rank = evidence.get(config, {}).get("rank")
+        comparisons[slot] = {
+            **result,
+            "source_stage_sha256": key,
+            "status": r["status"],
+            "qualified": rank is not None,
+        }
+        if (
+            r["status"] != "advance"
+            or result["protected_losses"]
+            or result["relation"] == "unknown"
+        ):
+            continue
+        improves = result["relation"] == "better"
+        branch["improvements"] += int(improves)
+        branch["qualified_trials"] += int(rank is not None)
+        if rank is not None and improves and config in seen:
+            choices.append({"config_sha256": config, "rank": rank})
+        # Only the latest receipt can request materialization. Confirmations
+        # of an existing node update its evidence without creating another node.
+        if (
+            index == len(closed)
+            and config not in seen
+            and available > 0
+            and not summary["open_slots"]
+            and (improves or available > 1)
+        ):
+            pending = {
+                "study": slot,
+                "source_stage_sha256": key,
+                "card_path": r["card_path"],
+                "card_sha256": r["card_sha256"],
+                "candidate_sha256": config,
+                "role": "improvement" if improves else "exploration",
+            }
+    leader = (
+        ranking.choose(choices, enrollment["ranking"])["config_sha256"]
+        if choices
+        else enrollment["initial_parent_sha256"]
+    )
+    main = next((k for k, v in branches.items() if v["config_sha256"] == leader), None)
+    if main is None and branches:
+        main = events[0]["stage_sha256"]
+    confirmation = None
+    if not summary["open_slots"] and available > 0:
+        confirmation = stability.confirmation(
+            enrollment, {**summary, "remaining_trials": available}, closed
+        )
+    if confirmation:
+        pending = None
+    return {
+        "main_stage_sha256": main,
+        "branches": branches,
+        "comparisons": comparisons,
+        "available_trials": max(0, available),
+        "confirmation": confirmation,
+        "prepare": pending,
+    }
+
+
+def _proposal(decision, info):
+    r = decision["receipt"]
+    stage = decision["search_stage_sha256"]
+    branch = info["branches"][stage]
+    selected = r.get("selected")
+    detail = {
+        "stage_sha256": stage,
+        "main": stage == info["main_stage_sha256"],
+        "trials": branch["trials"],
+        "last_trial": branch["last_trial"],
+        "mode": r["effective_mode"],
+    }
+    if r["mode"] == "MEASURE":
+        measurement = r.get("measurement") or {}
+        target = measurement.get("target") or {}
+        key = target.get("candidate_sha256")
+        confirmation = measurement.get("confirmation_of")
+        if not confirmation and any(
+            key == b["config_sha256"] for b in info["branches"].values()
+        ):
+            return {**detail, "state": "paused", "reason": "already_expanded"}
+        if (
+            key
+            and target.get("class_id")
+            and target.get("cases")
+            and not measurement.get("missing_evidence")
+        ):
+            return {
+                **detail,
+                "state": "measure",
+                "candidate_sha256": key,
+                "confirmation_of": confirmation,
+            }
+    if not selected:
+        return {
+            **detail,
+            "state": "stopped" if r["mode"] == "STOP" else "paused",
+            "reason": r.get("reason") or r["search_scope"]["status"],
+            "exclusions": sorted({e["reason"] for e in r.get("excluded", [])}),
+        }
+    c = r["candidates"][0]
+    coverage = c.get("exploration_tie", {}).get("marginal_coverage", {})
+    cost = c.get("intervention_cost") or {}
+    change = c.get("reversion") or {}
+    return {
+        **detail,
+        "state": "available",
+        "candidate_sha256": selected["config_sha256"],
+        "new_first_tasks": coverage.get("new_first_tasks"),
+        "added_strong_calls": cost.get("added_strong_calls"),
+        "paired": c.get("timing_evidence") == "paired",
+        "restored_fraction": change.get("ratio"),
+    }
+
+
+def _choose(proposals, remaining):
+    """Compare only shared evidence, never local PUCT values or a weighted sum."""
+    options = [p for p in proposals if p["state"] == "available"]
+    fields = [
+        ("paired", 1),
+        ("new_first_tasks", 1),
+        ("added_strong_calls", -1),
+        ("restored_fraction", -1),
+    ]
+    shared = [(k, sign) for k, sign in fields if all(p[k] is not None for p in options)]
+
+    def dominates(a, b):
+        deltas = [sign * (a[k] - b[k]) for k, sign in shared]
+        return min(deltas) >= 0 and max(deltas) > 0
+
+    frontier = [a for a in options if not any(dominates(b, a) for b in options)]
+    for p in options:
+        p["on_frontier"] = p in frontier
+    if not frontier:
+        return None
+    if remaining == 1:
+        # There is no value in unlocking descendants after the final slot.
+        return max(
+            frontier, key=lambda p: (p["main"], *(p[k] * sign for k, sign in shared))
+        )
+    # Give neglected, non-dominated alternatives a turn. The order of
+    # registration breaks ties, including a newly opened child's first turn.
+    return min(frontier, key=lambda p: p["last_trial"])
+
+
+def allocate(summary, decisions):
+    info = summary["parent_search"]
+    proposals = [_proposal(d, info) for d in decisions]
+    chosen = next((p for p in proposals if p.get("confirmation_of")), None)
+    reason = "confirm_sensitive_result"
+    if not chosen:
+        chosen = next((p for p in proposals if p["state"] == "measure"), None)
+        reason = "repair_measurement"
+    if not chosen:
+        chosen = _choose(proposals, info["available_trials"])
+        reason = (
+            "last_trial_frontier"
+            if info["available_trials"] == 1
+            else "least_recent_frontier"
+        )
+    if not chosen:
+        return {**summary, "status": "no_eligible_candidate", "proposals": proposals}
+    selected = decisions[proposals.index(chosen)]
+    receipt = selected["receipt"]
+    receipt["parent_search"] = {
+        "head_stage_sha256": summary["stage_sha256"],
+        "available_trials": info["available_trials"],
+        "completed_trials": summary["completed_trials"],
+        "main_stage_sha256": info["main_stage_sha256"],
+        "reason": reason,
+        "proposals": proposals,
+    }
+    return selected

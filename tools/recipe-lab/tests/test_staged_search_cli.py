@@ -448,6 +448,108 @@ def test_register_promote_resume_and_freeze(trial, reuse):
     assert report["tried_candidates_per_method"][METHOD] == 2
 
 
+def test_portfolio_opens_a_sibling_and_resumes_the_preferred_child(trial, capsys):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    protocol, common, enrolled = enroll(
+        trial,
+        slots=("stage-one", "stage-two", "stage-three"),
+        parent_selection="portfolio",
+        ranking={"priorities": ["resolved", "seconds"]},
+    )
+    stage = ["search-stage", "--study", STUDY]
+    args = ["--fast", "B", "--signal-evidence", evidence]
+    other = trial.run.record("fixed", "--hypothesis", "new prefixes")
+    with pytest.raises(SystemExit):
+        cli(*stage, "--parent", other, *args)
+    assert "starting measurement" in capsys.readouterr().err
+    first = cli(*stage, "--parent", trial.base, *args)
+    second, card, child, packet = paired_stage(
+        root, trial, first, evidence, "stage-one"
+    )
+    info = second["parent_search"]
+    assert info["comparisons"]["stage-one"]["relation"] == "better"
+    assert info["main_stage_sha256"] == second["stage_sha256"]
+    choice = cli(*stage, "--decide")
+    assert choice["search_stage_sha256"] == first["stage_sha256"]
+    assert choice["packet"] == stages._pinned(evidence)
+    assert len(choice["receipt"]["parent_search"]["proposals"]) == 2
+    assert (
+        choice["receipt"]["selected"]["config_sha256"]
+        != evaluation.pin(child)["sha256"]
+    )
+
+    def deploy(name, source, config):
+        following = copy.copy(trial)
+        following.run = copy.copy(trial.run)
+        following.root = following.run.root = root / name
+        following.base = source["parent"]["measurement"]
+        for arm in ("fixed", "draft"):
+            shutil.copytree(root / arm, following.root / arm)
+        following.candidate = following.root / "draft/config.yaml"
+        shutil.copyfile(config, following.root / "fixed/config.yaml")
+        observed_prefixes(following, "fixed")
+        return following
+
+    sibling = deploy("sibling", first, root / "fixed/config.yaml")
+    card2, _, packet2 = build_card(root, sibling, first, evidence, "stage-two")
+    invalid = get(card2)
+    invalid["allocator_receipt"]["parent_search"]["head_stage_sha256"] = first[
+        "stage_sha256"
+    ]
+    stale = root / "stale.json"
+    put(stale, invalid)
+    with pytest.raises(SystemExit):
+        cli("schedule", "--card", stale)
+    assert "stale portfolio head" in capsys.readouterr().err
+    run_card(sibling, card2)
+    ready = cli(*stage, "--decide")
+    assert ready["status"] == "prepare_parent"
+    assert (
+        ready["parent_search"]["prepare"]["source_stage_sha256"]
+        == first["stage_sha256"]
+    )
+    third = cli(
+        *stage,
+        "--from-stage",
+        second["stage_sha256"],
+        "--promote",
+        card2,
+        "--parent",
+        sibling.run.record("draft"),
+        "--fast",
+        "B",
+        "--signal-evidence",
+        packet2,
+    )
+    assert third["parent_search"]["branches"][first["stage_sha256"]]["trials"] == 2
+    final = cli(*stage, "--decide")
+    assert final["search_stage_sha256"] == second["stage_sha256"]
+    assert final["receipt"]["parent_search"]["reason"] == "last_trial_frontier"
+    deeper = deploy("descendant", second, child)
+    card3, _, _ = build_card(root, deeper, second, packet, "stage-three")
+    run_card(deeper, card3)
+    done = cli(*stage, "--decide")
+    assert done["status"] == "budget_exhausted"
+    assert done["parent_search"]["prepare"] is None
+    assert done["prefix_episodes"] == 4 and done["trial_episodes"] == 6
+    frozen = freeze(
+        root,
+        cli,
+        enrolled,
+        protocol,
+        common,
+        done["best"]["config_sha256"],
+        [card, card2, card3],
+    )
+    assert (
+        frozen["methods"][METHOD]["stage_history"]["parent_search"]
+        == done["parent_search"]
+    )
+
+
 def test_reuse_binds_verified_parent_and_charges_only_new_attempts(trial, capsys):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)
@@ -558,7 +660,8 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
     )
 
 
-def test_confirmation_replays_original_edit_after_promotion(trial):
+@pytest.mark.parametrize("portfolio", [False, True])
+def test_confirmation_replays_original_edit_after_promotion(trial, portfolio):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)
     evidence = observed_prefixes(trial, "fixed")
@@ -571,6 +674,7 @@ def test_confirmation_replays_original_edit_after_promotion(trial):
         trial,
         stability={"confirmation_trials": 1},
         ranking={"priorities": ["seconds"]},
+        **({"parent_selection": "portfolio"} if portfolio else {}),
         baselines=[
             {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "time"}
         ],
@@ -585,7 +689,17 @@ def test_confirmation_replays_original_edit_after_promotion(trial):
     first = cli(
         *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
     )
-    promoted, card, child, _ = paired_stage(root, trial, first, evidence, "stage-one")
+    if portfolio:
+        card, child, _ = build_card(root, trial, first, evidence, "stage-one")
+        run_card(trial, card)
+        promoted = cli(*stage)
+        assert promoted["parent_search"]["prepare"] is None
+        assert promoted["parent_search"]["confirmation"] == "stage-one"
+        assert promoted["parent"] == first["parent"]
+    else:
+        promoted, card, child, _ = paired_stage(
+            root, trial, first, evidence, "stage-one"
+        )
     assert promoted["stability"]["no_qualifier"]
     repeat = cli(*stage, "--decide")
     assert repeat["receipt"]["measurement"]["confirmation_of"] == "stage-one"

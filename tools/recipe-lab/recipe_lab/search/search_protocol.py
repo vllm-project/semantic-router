@@ -363,6 +363,7 @@ def preflight(ledger, args):
                     "objectives",
                     "ranking",
                     "stability",
+                    "parent_selection",
                     "stage_transitions",
                     "protected_tasks",
                     "parent_evaluation",
@@ -391,6 +392,13 @@ def preflight(ledger, args):
     )
     staged = protocol.get("stage_transitions", False)
     check(type(staged) is bool, "stage_transitions must be boolean")
+    if "parent_selection" in protocol:
+        check(
+            staged and protocol["parent_selection"] == "portfolio",
+            "parent_selection requires a staged portfolio search",
+        )
+        # Use the same task evidence for direct comparisons and final ranking.
+        protocol.setdefault("stability", {})
     check(
         protocol.get("parent_evaluation", "reuse_verified")
         in ("reuse_verified", "fresh_paired"),
@@ -672,6 +680,20 @@ def preflight(ledger, args):
                 == "reuse_verified",
                 "stability requires ranked staged search with verified parent reuse",
             )
+            if "parent_selection" in protocol:
+                check(
+                    not targets
+                    or (
+                        all(
+                            t["measurement"] == base["record_id"]
+                            for t in target_tasks.values()
+                        )
+                        and {t["task"] for t in target_tasks.values()}
+                        == base["cases"].keys()
+                    ),
+                    "portfolio requires the complete initial development measurement",
+                )
+                declared["parent_selection"] = protocol["parent_selection"]
             declared["stability"] = stability.resolve(
                 ledger, protocol, declared["baselines"], trials, base
             )

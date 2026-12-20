@@ -1,0 +1,113 @@
+"""Branch scheduling works from evidence shared by independently scored trees."""
+
+import pytest
+from recipe_lab.search import portfolio
+
+
+def summary(budget=2):
+    return {
+        "stage_sha256": "new",
+        "completed_trials": 2,
+        "parent_search": {
+            "main_stage_sha256": "new",
+            "available_trials": budget,
+            "branches": {
+                name: {"config_sha256": name, "trials": n, "last_trial": n}
+                for n, name in enumerate(("old", "new"), 1)
+            },
+        },
+    }
+
+
+def proposal(stage, tasks, calls, *, ratio=None):
+    return {
+        "search_stage_sha256": stage,
+        "receipt": {
+            "mode": "EXPLORE",
+            "effective_mode": "EXPLORE",
+            "selected": {"config_sha256": stage + "-child"},
+            "candidates": [
+                {
+                    "score": 100 if stage == "old" else 0,
+                    "intervention_cost": {"added_strong_calls": calls},
+                    "exploration_tie": {
+                        "marginal_coverage": {"new_first_tasks": tasks}
+                    },
+                    "reversion": {"ratio": ratio},
+                }
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize(("budget", "expected"), [(2, "old"), (1, "new")])
+def test_tradeoff_uses_budget_and_not_local_scores(budget, expected):
+    result = portfolio.allocate(
+        summary(budget), [proposal("old", 1, 0), proposal("new", 3, 1)]
+    )
+    assert result["search_stage_sha256"] == expected
+    assert all(
+        r["on_frontier"] for r in result["receipt"]["parent_search"]["proposals"]
+    )
+
+
+def test_dominated_proposal_waits_even_if_its_local_score_was_larger():
+    a, b = proposal("old", 1, 3), proposal("new", 2, 1)
+    assert portfolio.allocate(summary(), [a, b]) is b
+    assert b["receipt"]["parent_search"]["proposals"][0]["on_frontier"] is False
+
+
+def test_missing_fields_do_not_imply_zero_cost_or_novelty():
+    a = proposal("old", 1, 5, ratio=1)
+    b = proposal("new", 1, None)
+    assert portfolio.allocate(summary(), [a, b]) is a
+
+
+def measure(stage, config, confirmation=None):
+    return {
+        "search_stage_sha256": stage,
+        "receipt": {
+            "mode": "MEASURE",
+            "effective_mode": "MEASURE",
+            "measurement": {
+                "target": {
+                    "class_id": "edit",
+                    "candidate_sha256": config,
+                    "cases": ["a", "b"],
+                },
+                "confirmation_of": confirmation,
+            },
+        },
+    }
+
+
+def test_only_explicit_confirmation_can_revisit_materialized_parent():
+    retry = measure("old", "new")
+    candidate = proposal("new", 1, 2)
+    assert portfolio.allocate(summary(), [retry, candidate]) is candidate
+    assert (
+        candidate["receipt"]["parent_search"]["proposals"][0]["reason"]
+        == "already_expanded"
+    )
+    confirm = measure("old", "new", "trial-one")
+    assert portfolio.allocate(summary(1), [measure("new", "other"), confirm]) is confirm
+
+
+def test_local_stop_does_not_block_other_branches():
+    stop = {
+        "search_stage_sha256": "old",
+        "receipt": {
+            "mode": "STOP",
+            "effective_mode": "STOP",
+            "reason": "confirmed no gain",
+        },
+    }
+    assert (
+        portfolio.allocate(summary(), [stop, proposal("new", 2, 0)])[
+            "search_stage_sha256"
+        ]
+        == "new"
+    )
+    result = portfolio.allocate(summary(), [stop, measure("new", "old")])
+    assert result["status"] == "no_eligible_candidate"
+    assert [p["state"] for p in result["proposals"]] == ["stopped", "paused"]
