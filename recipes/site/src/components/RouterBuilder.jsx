@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, Link2 } from "lucide-react";
 import { CommandCard, ConfigRow, CopyButton, PillGroup, StatusDot, Tabs } from "@/components/ui";
+import { LevelBadge } from "@/components/support";
 import {
   SITE_URL, configFile, decisionModelFor, fitNote, harnessVerified, memoryFit, platformOf, providerName, recipePath, recipeQuery,
   routerSteps, verification, vllmRecipeUrl,
@@ -134,31 +135,34 @@ export function RouterBuilder({ data, initial }) {
             ))}
           </div>
         </ConfigRow>
-        <ConfigRow
-          id="row-harness"
-          label="Harness"
-          hint={data.connect && <><StatusDot status="verified" className="mr-1 align-middle" /> connect&apos;s Router check finds nothing missing for this recipe and style.</>}
-        >
-          <div className="space-y-1.5">
-            {harnessTiers.map((tier) => (
-              <div key={tier.id} className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-28 shrink-0">{tier.label}</span>
-                <PillGroup
-                  label={`${tier.label} harnesses`}
-                  value={sel.harness}
-                  onChange={(harness) => choose({ harness })}
-                  options={tier.ids.map((id) => ({ id, label: data.harnesses[id].title, verified: harnessVerified(data, sel.pack, id) }))}
-                  renderOption={(o) => (
-                    <>
-                      <StatusDot status={o.verified ? "verified" : null} className="mr-1.5" />
-                      <span className="font-semibold">{o.label}</span>
-                    </>
-                  )}
-                />
-              </div>
-            ))}
-          </div>
-        </ConfigRow>
+        {harnessTiers.length > 0 && (
+          <ConfigRow
+            id="row-harness"
+            label="Harness"
+            hint={data.connect && <><StatusDot status="verified" className="mr-1 align-middle" /> connect&apos;s Router check finds nothing missing for this recipe and style.</>}
+          >
+            <div className="space-y-1.5">
+              {harnessTiers.map((tier) => (
+                <div key={tier.id} className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-28 shrink-0">{tier.label}</span>
+                  <PillGroup
+                    label={`${tier.label} harnesses`}
+                    value={sel.harness}
+                    onChange={(harness) => choose({ harness })}
+                    options={tier.ids.map((id) => ({ id, h: data.harnesses[id], verified: harnessVerified(data, sel.pack, id) }))}
+                    renderOption={(o) => (
+                      <>
+                        <StatusDot status={o.verified ? "verified" : null} className="mr-1.5" />
+                        <span className="font-semibold">{o.h.title}</span>
+                        {o.h.level === "preview" && <span className="ml-1.5 text-amber-700 dark:text-amber-400">Preview</span>}
+                      </>
+                    )}
+                  />
+                </div>
+              ))}
+            </div>
+          </ConfigRow>
+        )}
       </section>
 
       <section aria-labelledby="link-title" className="rounded-xl border border-vsr-blue/30 bg-vsr-blue/5 px-4 py-3">
@@ -244,10 +248,21 @@ function Step({ n, step, data, sel }) {
             {step.verifiedWith?.length > 0 && <li>Tested with {step.verifiedWith.join(", ")}.</li>}
           </ul>
         )}
-        {step.docs && (
-          <a href={step.docs} className="inline-flex items-center gap-1 text-[12px] text-vsr-blue-strong dark:text-vsr-blue hover:underline">
-            Harness guide <ExternalLink size={11} aria-hidden />
-          </a>
+        {(step.support || step.docs) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
+            {step.support && (
+              <a href={`/harnesses/${step.support.harness}/`} className="inline-flex items-center gap-1.5 text-vsr-blue-strong dark:text-vsr-blue hover:underline">
+                <span className="sr-only">{step.support.title} support:</span>
+                <LevelBadge level={step.support.level} />
+                {step.support.done} of {step.support.applicable} support checks done
+              </a>
+            )}
+            {step.docs && (
+              <a href={step.docs} className="inline-flex items-center gap-1 text-vsr-blue-strong dark:text-vsr-blue hover:underline">
+                Harness guide <ExternalLink size={11} aria-hidden />
+              </a>
+            )}
+          </div>
         )}
       </div>
     </StepShell>

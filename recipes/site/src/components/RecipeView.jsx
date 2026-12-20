@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ExternalLink, FileText, Pencil } from "lucide-react";
 import { connectSummary, routerData } from "@/lib/builder-data";
 import { routerSelection } from "@/lib/selection";
@@ -53,13 +54,23 @@ export function RecipeView({ content, recipe }) {
             <dd className="flex flex-wrap gap-1">{levels.map((l) => <Badge key={l.id} className="text-foreground/80">{l.title}</Badge>)}</dd>
             <dt className="text-muted-foreground">Ladder</dt>
             <dd>{recipe.ladder.length} steps, cheapest first; tool loops hold their step, and an answer that falls short moves one step up</dd>
-            <dt className="text-muted-foreground">Harnesses</dt>
-            <dd>
-              {harnesses.map((h) => h.title).join(", ")}: one config serves them all
-              {connect && (connect.passed === connect.total
-                ? <>, and connect&apos;s Router check passes for each, with every style</>
-                : <>; connect&apos;s Router check passes {connect.passed} of {connect.total} harness and style pairs so far</>)}
-            </dd>
+            {harnesses.length > 0 && (
+              <>
+                <dt className="text-muted-foreground">Harnesses</dt>
+                <dd>
+                  {harnesses.map((h, i) => (
+                    <span key={h.id}>
+                      {i > 0 && ", "}
+                      <Link prefetch={false} href={`/harnesses/${h.id}/`} className="underline decoration-foreground/30 hover:text-vsr-blue-strong dark:hover:text-vsr-blue">{h.title}</Link>
+                    </span>
+                  ))}
+                  : one config serves them all
+                  {connect && (connect.passed === connect.total
+                    ? <>, and connect&apos;s Router check passes for each, with every style</>
+                    : <>; connect&apos;s Router check passes {connect.passed} of {connect.total} harness and style pairs so far</>)}
+                </dd>
+              </>
+            )}
           </dl>
           <a href="#model-card" className="inline-block mt-2 text-[12px] text-vsr-blue-strong dark:text-vsr-blue hover:underline">Read the full model card</a>
         </section>

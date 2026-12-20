@@ -31,9 +31,30 @@ export function recipeGroups(content) {
   return g.list.filter((x) => used.has(x.id)).map((x) => ({ id: x.id, label: x.title }));
 }
 
-// Every recipe works with every harness in the harness layer, one command or manual settings.
+// Every recipe works with every listed harness, one command or manual settings.
 export function worksWith(content) {
-  return content.harnesses.map((h) => ({ id: h.id, title: h.title, oneCommand: !!h.connect }));
+  return content.harnesses.map((h) => ({ id: h.id, title: h.title, oneCommand: !!h.connect, level: h.support.level }));
+}
+
+// The support matrix: the contract's layers, each check with every listed harness's status.
+export function supportMatrix(content) {
+  const { layers, checks } = content.taxonomy.support;
+  return {
+    harnesses: content.harnesses.map((h) => ({
+      id: h.id, title: h.title, vendor: h.vendor, protocol: h.protocol,
+      level: h.support.level, done: h.support.done, applicable: h.support.applicable,
+    })),
+    layers: layers.map((layer) => ({
+      ...layer,
+      checks: checks.filter((c) => c.layer === layer.id).map((c) => ({
+        ...c,
+        cells: content.harnesses.map((h) => {
+          const s = h.support.checks.find((x) => x.id === c.id);
+          return { harness: h.id, status: s.status, note: s.note };
+        }),
+      })),
+    })).filter((layer) => layer.checks.length > 0),
+  };
 }
 
 // Whether connect's Router check passed for every style and harness of a recipe.

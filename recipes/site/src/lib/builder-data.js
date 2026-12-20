@@ -31,6 +31,20 @@ function dmCard(dm) {
   };
 }
 
+function harnessCard(h) {
+  return {
+    id: h.id,
+    title: h.title,
+    connect: h.connect,
+    manual: h.manual,
+    docs: h.docs,
+    verifiedWith: h.verifiedWith,
+    level: h.support.level,
+    done: h.support.done,
+    applicable: h.support.applicable,
+  };
+}
+
 export function routerData(content, recipe) {
   const validated = decisionModelsFor(content, recipe);
   return {
@@ -50,7 +64,7 @@ export function routerData(content, recipe) {
     decisionModels: keyed(validated.filter(Boolean).map(dmCard)),
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,
-    harnesses: keyed(content.harnesses),
+    harnesses: keyed(content.harnesses.map(harnessCard)),
     levels: content.taxonomy.levels,
     // style -> harness -> whether connect's Router check passed; null when the matrix didn't run.
     connect: content.connect ? content.connect[recipe.id] || {} : null,

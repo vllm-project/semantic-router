@@ -10,7 +10,9 @@ export default function sitemap() {
     page("/"),
     page("/engine/"),
     page("/changelog/"),
+    page("/harnesses/"),
     ...content.recipes.map((r) => page(`/r/${r.id}/`, r.dateUpdated)),
     ...content.decisionModels.map((dm) => page(`/e/${dm.slug}/`, dm.dateUpdated)),
+    ...content.harnesses.map((h) => page(`/harnesses/${h.id}/`)),
   ];
 }

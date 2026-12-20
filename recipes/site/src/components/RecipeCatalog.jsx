@@ -90,14 +90,29 @@ export function RecipeCatalog({ recipes, groups, worksWith }) {
         </div>
         <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5">
           <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-28 sm:pt-0.5 shrink-0">Works with</div>
-          <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-[13px]">
-            {tiers.map((t) => (
-              <div key={t.label} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <dt className="text-[11px] text-muted-foreground">{t.label}</dt>
-                <dd className="flex flex-wrap gap-1.5">{t.items.map((h) => <Badge key={h.id} className="text-foreground/80 text-[12px]">{h.title}</Badge>)}</dd>
-              </div>
-            ))}
-          </dl>
+          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5">
+            <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5 text-[13px]">
+              {tiers.map((t) => (
+                <div key={t.label} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <dt className="text-[11px] text-muted-foreground">{t.label}</dt>
+                  <dd className="flex flex-wrap gap-1.5">
+                    {t.items.map((h) => (
+                      <Link
+                        key={h.id}
+                        prefetch={false}
+                        href={`/harnesses/${h.id}/`}
+                        className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[12px] text-foreground/80 hover:border-vsr-blue/60 hover:text-foreground transition-colors"
+                      >
+                        {h.title}
+                        {h.level === "preview" && <span className="text-[11px] text-amber-700 dark:text-amber-400">Preview</span>}
+                      </Link>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <Link prefetch={false} href="/harnesses/" className="text-[12px] text-vsr-blue-strong dark:text-vsr-blue underline">Support matrix</Link>
+          </div>
         </div>
       </div>
 

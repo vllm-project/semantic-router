@@ -4,6 +4,7 @@ import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePat
 import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { routerSelection } from "../../src/lib/selection.js";
+import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
 
 const data = {
   recipe: {
@@ -127,6 +128,55 @@ test("parameters print as the docs' model pages print them", async () => {
   assert.equal(formatParameters(595000000), "0.595B");
   assert.equal(formatParameters(153000000), "0.153B");
   assert.equal(formatParameters("8.39B"), "8.39B");
+});
+
+const contract = contractOf({
+  support_layers: [{ id: "connect", title: "Connect" }, { id: "recognition", title: "Recognition" }],
+  support_checks: [
+    { id: "connect", layer: "connect", title: "One-command connect" },
+    { id: "identity", layer: "recognition", title: "Harness identity" },
+    { id: "subagents", layer: "recognition", title: "Subagents" },
+  ],
+});
+
+test("a harness is Supported with every applicable check done, Preview once it connects and is identified", () => {
+  const level = (checks) => supportOf({ checks }, contract).level;
+  assert.equal(level({ connect: { status: "done" }, identity: { status: "done" }, subagents: { status: "not-applicable" } }), "supported");
+  assert.equal(level({ connect: { status: "done" }, identity: { status: "done" } }), "preview");
+  assert.equal(level({ connect: { status: "done" }, identity: { status: "open" }, subagents: { status: "done" } }), null);
+  assert.equal(supportOf(null, contract).level, null);
+  assert.equal(supportOf({ checks: { connect: { status: "done" } } }, contractOf({})).level, null);
+});
+
+test("an undeclared or unknown status is open; not applicable leaves the count", () => {
+  const s = supportOf({ checks: { connect: { status: "done", evidence: { test: "t.py::x" } }, identity: { status: "yes" }, subagents: { status: "not-applicable" } } }, contract);
+  assert.deepEqual(s.checks.map((c) => c.status), ["done", "open", "not-applicable"]);
+  assert.deepEqual([s.done, s.applicable], [1, 2]);
+  assert.deepEqual(s.checks[1].evidence, { test: null, docs: null, versions: [] });
+  assert.deepEqual(contract.checks.map((c) => c.number), [1, 2, 3]);
+});
+
+test("harnesses follow the taxonomy's Router order, then their titles", () => {
+  const list = [
+    { title: "Pi", routerId: null }, { title: "Codex", routerId: "codex" },
+    { title: "Antigravity", routerId: null }, { title: "Claude Code", routerId: "claude_code" },
+  ];
+  assert.deepEqual(list.sort(harnessOrder(["claude_code", "codex"])).map((h) => h.title), ["Claude Code", "Codex", "Antigravity", "Pi"]);
+});
+
+test("a test id that names a file links to it", () => {
+  assert.equal(testPath("src/vllm-sr/tests/test_connect.py::test_claude_code"), "src/vllm-sr/tests/test_connect.py");
+  assert.equal(testPath("src/semantic-router/pkg/agent/harness_test.go"), "src/semantic-router/pkg/agent/harness_test.go");
+  assert.equal(testPath("make recipes-test"), null);
+});
+
+test("the connect step carries the harness's level, and goes away without a listed harness", () => {
+  const listed = { ...data, harnesses: { ...data.harnesses, "claude-code": { ...data.harnesses["claude-code"], level: "preview", done: 8, applicable: 11 } } };
+  const sel = { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code", target: "docker" };
+  assert.deepEqual(routerSteps(listed, sel).docker.at(-1).support, { harness: "claude-code", title: "Claude Code", level: "preview", done: 8, applicable: 11 });
+  const none = routerSteps({ ...data, harnesses: {} }, { ...sel, harness: undefined });
+  assert.deepEqual(none.docker.map((s) => s.id), ["install", "serve", "dashboard"]);
+  assert.deepEqual(none.kubernetes.map((s) => s.id), ["install", "export", "deploy"]);
 });
 
 test("the changelog and the model card summary come out of the Markdown", () => {

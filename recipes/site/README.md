@@ -11,6 +11,11 @@ The site for the recipes in this directory's parent, `recipes/`. It reads the la
   page's address is the link `--recipe` takes.
 - **Engine mode** (`/engine/`, `/e/<model>/`): the decision models and the judgment sets, with
   `vllm-sr serve <model> -e`, its readiness check and requests in curl, Python and TypeScript.
+- **Harness support** (`/harnesses/`, `/harnesses/<harness>/`): the support contract's checks for
+  every harness, each with its status and evidence, from the `support:` block of
+  `harnesses/<id>.yaml` and the checks in `taxonomy.yaml`. A harness is Supported when every
+  applicable check is done and Preview once it connects and the Router identifies it; below
+  Preview it isn't listed anywhere on the site.
 - **`/changelog/`**: every routing recipe's `CHANGELOG.md`, newest first.
 
 ## Build and preview
@@ -23,7 +28,7 @@ cd recipes/site
 python3 -m pip install -r requirements.txt
 npm ci
 npm run build        # prepare (logos, facts, matrix, default configs) + next build + link check
-npm test             # the link format, commands and Markdown parsing
+npm test             # the link format, commands, support levels and Markdown parsing
 python3 -m http.server 4321 --directory out    # then open http://localhost:4321
 ```
 

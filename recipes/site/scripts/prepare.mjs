@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { FACTS_FILE, MATRIX_FILE, recipesRoot } from "../src/lib/content.js";
+import { FACTS_FILE, MATRIX_FILE, loadContent, recipesRoot } from "../src/lib/content.js";
 import { renderConfigs } from "./render-configs.mjs";
 
 const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -36,6 +36,12 @@ if (fs.existsSync(path.join(tools, "connect_matrix.py"))) {
     const why = (run.stderr || run.error?.message || "").trim().split("\n").at(-1) || "no cells in its output";
     console.warn(`connect matrix not used (${why}); no harness is shown as verified`);
   }
+}
+
+// A static export can't have a harness page route with no pages.
+if (loadContent().harnesses.length === 0) {
+  console.error("no harness in recipes/harnesses reaches Preview: the site lists only Supported and Preview harnesses, and needs one");
+  process.exit(1);
 }
 
 const BRAND_FILES = ["vllm-sr-logo.light.png", "vllm-sr-logo.white.png", "vllm-sr-logo.social.png", "vllm-sr-mark.svg", "vllm.png"];

@@ -15,7 +15,7 @@ export default function HomePage() {
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">vLLM-SR Recipes</h1>
         <p className="text-sm text-muted-foreground max-w-3xl">
           Agent-native routing recipes for <a href="https://vllm-sr.ai" className="text-vsr-blue-strong dark:text-vsr-blue underline underline-offset-2">vLLM Semantic Router</a>.
-          Pick a recipe, the recommended models and where its decision model runs, then start it with one
+          Pick a recipe, a style of recommended models and the hardware for its decision model, then start it with one
           command: <code className="font-mono text-[12px] bg-muted px-1 py-0.5 rounded">vllm-sr serve --recipe</code>. You
           choose the models in the Dashboard, from any provider or your own servers, and connect your agent.
         </p>

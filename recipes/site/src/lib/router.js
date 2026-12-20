@@ -120,12 +120,15 @@ export function harnessVerified(data, style, harness) {
 
 export function connectStep(data, sel, { baseUrl }) {
   const h = data.harnesses[sel.harness];
+  if (!h) return null;
   const values = { base_url: baseUrl, model: data.recipe.entrypoint, api_key_env: "VLLM_SR_API_KEY" };
   const verified = harnessVerified(data, sel.pack, sel.harness);
-  if (h?.connect) {
+  const support = { harness: h.id, title: h.title, level: h.level, done: h.done, applicable: h.applicable };
+  if (h.connect) {
     return {
       tier: "command",
       verified,
+      support,
       title: `Connect ${h.title}`,
       summary: `Once every decision has a model that answers, this points ${h.title} at the Router and checks it end to end. Until then it says what's missing.`,
       code: [h.connect.command, h.connect.then].filter(Boolean).join("\n"),
@@ -138,12 +141,13 @@ export function connectStep(data, sel, { baseUrl }) {
   return {
     tier: "manual",
     verified,
+    support,
     title: `Point ${h.title} at the Router`,
     summary: `${h.title} has no vllm-sr connect yet; set it up by hand once every decision has a model.`,
-    steps: (h?.manual?.steps || []).map((s) => fill(s, values)),
-    file: h?.manual?.file ? { ...h.manual.file, content: fill(h.manual.file.content, values) } : null,
+    steps: (h.manual?.steps || []).map((s) => fill(s, values)),
+    file: h.manual?.file ? { ...h.manual.file, content: fill(h.manual.file.content, values) } : null,
     settings: { baseUrl, model: data.recipe.entrypoint },
-    docs: h?.docs,
+    docs: h.docs,
   };
 }
 
@@ -151,7 +155,10 @@ export function routerSteps(data, sel, origin = SITE_URL) {
   const link = recipeLink(origin, data, sel);
   const recs = recommendations(data, sel.pack);
   const pack = data.packs[sel.pack];
-  const connect = connectStep(data, sel, { baseUrl: `http://localhost:${ROUTER_PORT}/v1` });
+  const connectTo = (baseUrl) => {
+    const step = connectStep(data, sel, { baseUrl });
+    return step ? [{ id: "connect", ...step }] : [];
+  };
   const docker = [
     {
       id: "install",
@@ -179,7 +186,7 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       ],
       recommendations: recs,
     },
-    { id: "connect", ...connect },
+    ...connectTo(`http://localhost:${ROUTER_PORT}/v1`),
   ];
   const kubernetes = [
     { ...docker[0], summary: "The CLI writes the recipe's config and deploys it with Helm." },
@@ -197,7 +204,7 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       code: "vllm-sr config validate --config config.yaml\nvllm-sr serve --target kubernetes --config config.yaml --namespace vllm-sr",
       recommendations: recs,
     },
-    { id: "connect", ...connectStep(data, sel, { baseUrl: "http://<router-address>:8899/v1" }) },
+    ...connectTo(`http://<router-address>:${ROUTER_PORT}/v1`),
   ];
   return { link, docker, kubernetes };
 }

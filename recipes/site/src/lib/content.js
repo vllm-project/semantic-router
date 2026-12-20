@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import yaml from "js-yaml";
 import { parseChangelog, summaryOf } from "./markdown-meta.js";
+import { contractOf, harnessOrder, supportOf } from "./support.js";
 
 export function recipesRoot() {
   return path.resolve(process.env.RECIPES_ROOT || path.join(process.cwd(), ".."));
@@ -86,6 +87,8 @@ function taxonomyOf(t) {
     hardware,
     questionTypes: t.question_types || [],
     modalities: t.modalities || [],
+    routerHarnesses: t.router_harnesses || [],
+    support: contractOf(t),
   };
 }
 
@@ -199,7 +202,7 @@ function judgment(dir, root) {
   };
 }
 
-function harness(file) {
+function harness(file, root, contract) {
   const h = readYaml(file);
   return {
     id: h.id || path.basename(file).replace(/\.ya?ml$/, ""),
@@ -208,11 +211,22 @@ function harness(file) {
     vendor: h.vendor || null,
     homepage: h.homepage || null,
     protocol: h.protocol || null,
+    identity: h.identity || "",
     connect: h.connect || null,
     manual: h.manual || null,
     docs: h.docs || null,
     verifiedWith: h.verified_with || [],
+    support: supportOf(h.support, contract),
+    source: rel(root, file),
   };
+}
+
+// The harnesses at Preview or above, in the taxonomy's order.
+function listedHarnesses(root, taxonomy) {
+  return yamlFiles(path.join(root, "harnesses"))
+    .map((f) => harness(f, root, taxonomy.support))
+    .filter((h) => h.support.level)
+    .sort(harnessOrder(taxonomy.routerHarnesses));
 }
 
 let cached = null;
@@ -220,14 +234,15 @@ let cached = null;
 export function loadContent(root = recipesRoot()) {
   if (cached && cached.root === root) return cached;
   const facts = generatedFacts();
+  const taxonomy = taxonomyOf(readYaml(path.join(root, "taxonomy.yaml")));
   cached = {
     root,
-    taxonomy: taxonomyOf(readYaml(path.join(root, "taxonomy.yaml"))),
+    taxonomy,
     recipes: subdirs(path.join(root, "routing"), "recipe.yaml").map((d) => routingRecipe(d, root)),
     packs: yamlFiles(path.join(root, "packs")).map((f) => pack(f, root)),
     decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, facts)),
     judgments: subdirs(path.join(root, "judgments"), "judgment.yaml").map((d) => judgment(d, root)),
-    harnesses: yamlFiles(path.join(root, "harnesses")).map(harness),
+    harnesses: listedHarnesses(root, taxonomy),
     connect: connectMatrix(),
   };
   return cached;

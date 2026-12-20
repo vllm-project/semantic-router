@@ -23,8 +23,10 @@ export const viewport = {
   themeColor: "#ffffff",
 };
 
+// A phone's header has room for one link; the footer carries the rest.
 const NAV = [
   { href: "/", label: "Recipes", internal: true },
+  { href: "/harnesses/", label: "Harnesses", internal: true, phone: true },
   { href: "/changelog/", label: "Changelog", internal: true },
   { href: SITE.docs, label: "Docs" },
   { href: SITE.recipesTree, label: "GitHub" },
@@ -53,7 +55,7 @@ export default function RootLayout({ children }) {
             </Link>
             <nav aria-label="Site" className="ml-auto flex items-center gap-4 text-sm text-muted-foreground">
               {NAV.map((item) => item.internal ? (
-                <Link prefetch={false} key={item.href} href={item.href} className={`hover:text-foreground transition-colors ${item.href === "/" ? "hidden sm:inline" : ""}`}>{item.label}</Link>
+                <Link prefetch={false} key={item.href} href={item.href} className={`hover:text-foreground transition-colors ${item.phone ? "" : "hidden sm:inline"}`}>{item.label}</Link>
               ) : (
                 <a key={item.href} href={item.href} className="hover:text-foreground transition-colors hidden sm:inline">{item.label}</a>
               ))}
@@ -67,6 +69,8 @@ export default function RootLayout({ children }) {
         <footer className="border-t border-border mt-auto">
           <div className="max-w-[1480px] mx-auto px-4 sm:px-6 py-5 text-xs text-muted-foreground flex flex-wrap gap-x-5 gap-y-2">
             <a href={SITE.home} className="hover:text-foreground transition-colors">vllm-sr.ai</a>
+            <Link prefetch={false} href="/harnesses/" className="hover:text-foreground transition-colors">Harness support</Link>
+            <Link prefetch={false} href="/changelog/" className="hover:text-foreground transition-colors">Changelog</Link>
             <a href={SITE.docs} className="hover:text-foreground transition-colors">Documentation</a>
             <a href={SITE.recipesTree} className="hover:text-foreground transition-colors">Recipes on GitHub</a>
             <a href={`${SITE.repo}/issues`} className="hover:text-foreground transition-colors">Report an issue</a>
