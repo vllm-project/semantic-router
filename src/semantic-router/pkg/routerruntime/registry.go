@@ -38,6 +38,7 @@ type MemoryStatus struct {
 type Registry struct {
 	modelPool              *binding.Pool
 	configPublicationMu    sync.Mutex
+	parsedConfig           parsedConfigSlot
 	mu                     sync.RWMutex
 	config                 *config.RouterConfig
 	classificationService  *services.ClassificationService

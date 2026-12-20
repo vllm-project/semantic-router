@@ -1,4 +1,4 @@
-"""Helm render assertions for the Router's model claim rollout strategy."""
+"""Helm render assertions for Router rollouts and rollout strategy."""
 
 from __future__ import annotations
 
@@ -19,22 +19,24 @@ import yaml
 CHART = Path(__file__).resolve().parent / "semantic-router"
 RELEASE = "rollout"
 EXCLUSIVE = "ReadWriteOncePod"
+RECREATE = {"type": "Recreate", "rollingUpdate": None}
 EXTERNAL_CLAIM = "external-models"
 FORBIDDEN = f'persistentvolumeclaims "{EXTERNAL_CLAIM}" is forbidden'
 
 
-def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> dict:
+def render(values: dict, *args: str, templates: tuple[str, ...]) -> list[dict]:
+    selected_templates = []
+    for template in templates:
+        selected_templates.extend(("--show-only", f"templates/{template}"))
     result = subprocess.run(
         [
             "helm",
             "template",
             RELEASE,
             str(CHART),
-            "--is-upgrade",
             "--namespace",
             "default",
-            "--show-only",
-            f"templates/{template}",
+            *selected_templates,
             "-f",
             "-",
             *args,
@@ -47,12 +49,21 @@ def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> 
     )
     if result.returncode:
         raise AssertionError(result.stderr)
-    return yaml.safe_load(result.stdout)["spec"]
+    return list(yaml.safe_load_all(result.stdout))
+
+
+def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> dict:
+    return render(values, "--is-upgrade", *args, templates=(template,))[0]["spec"]
 
 
 @contextmanager
-def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterator[Path]:
-    """Expose discovery, a migrated Router Deployment, and an optional claim."""
+def lookup_kubeconfig(
+    directory: Path,
+    access_mode: str | list[str] | None = None,
+    *,
+    config_map: dict | None = None,
+) -> Iterator[Path]:
+    """Expose discovery and the live objects read by Helm during an upgrade."""
     apps_version = {"groupVersion": "apps/v1", "version": "v1"}
     discovery = {
         "/version": {"major": "1", "minor": "34", "gitVersion": "v1.34.3"},
@@ -94,6 +105,7 @@ def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterato
     deployment_name = f"{RELEASE}-semantic-router"
     deployment_path = f"/apis/apps/v1/namespaces/default/deployments/{deployment_name}"
     claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{EXTERNAL_CLAIM}"
+    config_path = f"/api/v1/namespaces/default/configmaps/{deployment_name}-config"
 
     class KubernetesAPI(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -112,12 +124,20 @@ def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterato
                         }
                     },
                 }
+            elif path == config_path and config_map is not None:
+                status, body = HTTPStatus.OK, config_map
             elif path == claim_path and access_mode:
                 status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
                     "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
-                    "spec": {"accessModes": [access_mode]},
+                    "spec": {
+                        "accessModes": (
+                            access_mode
+                            if isinstance(access_mode, list)
+                            else [access_mode]
+                        )
+                    },
                 }
             else:
                 forbidden = path == claim_path
@@ -195,9 +215,60 @@ class ModelClaimRolloutTest(unittest.TestCase):
                         models_volume["persistentVolumeClaim"]["claimName"], claim
                     )
 
-    def test_other_model_storage_keeps_default_rollout(self) -> None:
+    def test_single_node_model_claim_recreates_the_pod(self) -> None:
+        # A rolling update of one Router replica on a claim one node mounts at a time
+        # waits for room on that node and can stall for good (issue #8290).
         for values in (
             {},
+            {"persistence": {"accessMode": "ReadWriteOnce"}},
+            {"persistence": {"accessMode": "auto"}},
+            {"persistence": {"accessMode": ""}},
+            {"persistence": {"accessMode": EXCLUSIVE}},
+        ):
+            with self.subTest(values=values):
+                self.assertEqual(render_spec(values).get("strategy"), RECREATE)
+
+    def test_strategy_value_is_rendered_as_given(self) -> None:
+        rolling = {
+            "type": "RollingUpdate",
+            "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
+        }
+        for values, expected in (
+            # It wins over the detection, both ways.
+            ({"strategy": rolling}, rolling),
+            ({"strategy": rolling, "persistence": {"accessMode": EXCLUSIVE}}, rolling),
+            (
+                {"strategy": {"type": "Recreate"}, "persistence": {"enabled": False}},
+                RECREATE,
+            ),
+            # A Recreate given without rollingUpdate also clears server defaults, once.
+            ({"strategy": {"type": "Recreate"}}, RECREATE),
+            ({"strategy": RECREATE}, RECREATE),
+        ):
+            with self.subTest(values=values):
+                self.assertEqual(render_spec(values).get("strategy"), expected)
+
+    def test_shared_read_write_once_claim_keeps_rolling_update(self) -> None:
+        # Several replicas already share the claim's node; Recreate would stop them all.
+        for values in (
+            {"replicaCount": 2},
+            {"autoscaling": {"enabled": True, "minReplicas": 1, "maxReplicas": 3}},
+        ):
+            with self.subTest(values=values):
+                self.assertNotIn("strategy", render_spec(values))
+                # A ReadWriteOncePod claim still cannot take a second Pod.
+                exclusive = {**values, "persistence": {"accessMode": EXCLUSIVE}}
+                self.assertEqual(render_spec(exclusive).get("strategy"), RECREATE)
+
+    def test_autoscaler_capped_at_one_replica_recreates_the_pod(self) -> None:
+        # maxReplicas 1 can never add a second Pod to share the node, so it is a
+        # single replica, and a surge Pod could stall on a full node.
+        values = {"autoscaling": {"enabled": True, "minReplicas": 1, "maxReplicas": 1}}
+        self.assertEqual(render_spec(values).get("strategy"), RECREATE)
+
+    def test_other_model_storage_keeps_default_rollout(self) -> None:
+        for values in (
+            {"persistence": {"enabled": False}},
             {"persistence": {"accessMode": "ReadWriteMany"}},
             {"persistence": {"existingClaim": EXTERNAL_CLAIM}},
             {"persistence": {"enabled": False, "accessMode": EXCLUSIVE}},
@@ -225,7 +296,7 @@ class ModelClaimRolloutTest(unittest.TestCase):
     ) -> None:
         with (
             TemporaryDirectory() as directory,
-            claim_kubeconfig(Path(directory)) as config,
+            lookup_kubeconfig(Path(directory)) as config,
         ):
             args = ("--dry-run=server", "--kubeconfig", str(config))
             for mode, strategy in (
@@ -252,19 +323,125 @@ class ModelClaimRolloutTest(unittest.TestCase):
         }
         with TemporaryDirectory() as directory:
             for mode, expected in (
-                (EXCLUSIVE, {"type": "Recreate", "rollingUpdate": None}),
-                ("ReadWriteOnce", None),
+                (EXCLUSIVE, RECREATE),
+                ("ReadWriteOnce", RECREATE),
+                ("ReadWriteMany", None),
+                # Mountable from any node: the surge Pod can schedule elsewhere.
+                (["ReadWriteOnce", "ReadWriteMany"], None),
             ):
                 with (
                     self.subTest(mode=mode),
-                    claim_kubeconfig(Path(directory), mode) as config,
+                    lookup_kubeconfig(Path(directory), mode) as config,
                 ):
                     args = ("--dry-run=server", "--kubeconfig", str(config))
                     self.assertEqual(
                         render_spec(values, *args).get("strategy"), expected
                     )
             with (
-                claim_kubeconfig(Path(directory)) as config,
+                lookup_kubeconfig(Path(directory)) as config,
                 self.assertRaisesRegex(AssertionError, FORBIDDEN),
             ):
                 render_spec(values, "--dry-run=server", "--kubeconfig", str(config))
+
+
+class ConfigMapRolloutTest(unittest.TestCase):
+    def test_dashboard_management_noop_preserves_config_and_pod_template(self) -> None:
+        values = {"dashboard": {"enabled": True}, "persistence": {"enabled": False}}
+        templates = ("configmap.yaml", "deployment.yaml")
+        installed = {doc["kind"]: doc for doc in render(values, templates=templates)}
+        config_map = installed["ConfigMap"]
+
+        with (
+            TemporaryDirectory() as directory,
+            lookup_kubeconfig(Path(directory), config_map=config_map) as kubeconfig,
+        ):
+            upgraded = {
+                doc["kind"]: doc
+                for doc in render(
+                    values,
+                    "--is-upgrade",
+                    "--dry-run=server",
+                    "--kubeconfig",
+                    str(kubeconfig),
+                    templates=templates,
+                )
+            }
+
+        self.assertEqual(upgraded["ConfigMap"]["data"], config_map["data"])
+        self.assertEqual(
+            upgraded["Deployment"]["spec"]["template"],
+            installed["Deployment"]["spec"]["template"],
+        )
+
+    def test_router_rolls_out_only_when_configmap_data_changes(self) -> None:
+        values = {"dashboard": {"enabled": False}, "persistence": {"enabled": False}}
+        templates = ("configmap.yaml", "deployment.yaml")
+        installed = {doc["kind"]: doc for doc in render(values, templates=templates)}
+        config_map = installed["ConfigMap"]
+        installed_template = installed["Deployment"]["spec"]["template"]
+        installed_annotations = installed_template["metadata"]["annotations"]
+
+        with (
+            TemporaryDirectory() as directory,
+            lookup_kubeconfig(Path(directory), config_map=config_map) as kubeconfig,
+        ):
+            upgrade_args = (
+                "--is-upgrade",
+                "--dry-run=server",
+                "--kubeconfig",
+                str(kubeconfig),
+            )
+            unchanged = {
+                doc["kind"]: doc
+                for doc in render(values, *upgrade_args, templates=templates)
+            }
+            self.assertEqual(unchanged["ConfigMap"]["data"], config_map["data"])
+            self.assertEqual(
+                unchanged["Deployment"]["spec"]["template"], installed_template
+            )
+
+            # Reapply the same data under a new chart-config revision.
+            metadata_only = {
+                doc["kind"]: doc
+                for doc in render(
+                    {**values, "configMap": {"applyValuesRevision": "same-data"}},
+                    *upgrade_args,
+                    templates=templates,
+                )
+            }
+            updated_config_map = metadata_only["ConfigMap"]
+            annotations = updated_config_map["metadata"]["annotations"]
+            self.assertEqual(
+                annotations["semantic-router.vllm.ai/chart-config-revision"],
+                "same-data",
+            )
+            self.assertEqual(updated_config_map["data"], config_map["data"])
+            self.assertEqual(
+                metadata_only["Deployment"]["spec"]["template"], installed_template
+            )
+
+            # Update the chart-managed tools database while keeping the live router config.
+            changed_tools = render(
+                {**values, "toolsDb": []}, *upgrade_args, templates=templates
+            )
+            config = yaml.safe_load(config_map["data"]["config.yaml"])
+            skip_processing = config["global"]["router"]["skip_processing"]
+            skip_processing["enabled"] = not skip_processing["enabled"]
+            config_map["data"]["config.yaml"] = yaml.safe_dump(config)
+            changed_router_config = render(values, *upgrade_args, templates=templates)
+
+        for docs, changed_key, unchanged_key in (
+            (changed_tools, "tools_db.json", "config.yaml"),
+            (changed_router_config, "config.yaml", "tools_db.json"),
+        ):
+            with self.subTest(changed_key=changed_key):
+                upgraded = {doc["kind"]: doc for doc in docs}
+                data = upgraded["ConfigMap"]["data"]
+                unchanged_data = unchanged["ConfigMap"]["data"]
+                self.assertNotEqual(data[changed_key], unchanged_data[changed_key])
+                self.assertEqual(data[unchanged_key], unchanged_data[unchanged_key])
+                pod_template = upgraded["Deployment"]["spec"]["template"]
+                self.assertNotEqual(
+                    pod_template["metadata"]["annotations"]["checksum/config"],
+                    installed_annotations["checksum/config"],
+                )

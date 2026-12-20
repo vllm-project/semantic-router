@@ -56,6 +56,7 @@ from .context_bands import (
     validate_context_band,
 )
 from .durations import parse_duration
+from .runtime_env_names import valid_entrypoint_key_env_name
 
 RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
@@ -2553,6 +2554,26 @@ class ProviderReliability(BaseModel):
         return 0 if self.retry_on else DEFAULT_RETRY_COUNT
 
 
+class ModelPromptCache(BaseModel):
+    """How the Router marks prompt-cache breakpoints in the requests it sends
+    one provider model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    automatic: bool = Field(
+        default=False,
+        description="Add breakpoints to a request sent over Anthropic Messages "
+        "whose client sent no cache_control: the end of the tools and system "
+        "prompt, the end of the conversation, and the end of the previous "
+        "user turn.",
+    )
+    ttl: Optional[Literal["5m", "1h"]] = Field(
+        default=None,
+        description="How long the provider keeps what the breakpoints mark; "
+        "omitted, 5m.",
+    )
+
+
 TOKENIZER_BUILTINS = ("o200k_base", "cl100k_base")
 _TOKENIZER_HUB_REPO = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
@@ -3011,6 +3032,14 @@ class Model(ModelFacts):
         "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
         "Router leaves out of this model's requests, or developer_role.",
     )
+    max_tools: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The most tools the model's backends accept in one "
+        "request, such as 512 for Gemini on Vertex AI. Auto routing passes the "
+        "model over for a request that declares more; unset, "
+        "global.router.max_tools_per_request bounds it.",
+    )
     tokenizer: Optional[str] = Field(
         default=None,
         description="Counts the model's prompts for the context window check: "
@@ -3019,6 +3048,11 @@ class Model(ModelFacts):
         "(o200k_base, cl100k_base), or a path to a tokenizer.json. Omitted, it "
         "is the repo the model comes from, if any; else "
         "global.router.context_window.proxy_tokenizer counts.",
+    )
+    prompt_cache: Optional[ModelPromptCache] = Field(
+        default=None,
+        description="How the Router marks prompt-cache breakpoints in the "
+        "requests it sends the model.",
     )
 
     @field_validator("api_format")
@@ -3257,14 +3291,33 @@ class CandidateRequirements(BaseModel):
     context: Optional[Literal["known_limits"]] = None
 
 
+class EntrypointClientAuth(BaseModel):
+    """Client key references carried by configuration tools."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    type: Literal["bearer_api_key"]
+    api_key_envs: List[StrictStr] = Field(min_length=1, strict=True)
+
+    @field_validator("api_key_envs")
+    @classmethod
+    def validate_key_env_names(cls, names: list[str]) -> list[str]:
+        if any(not valid_entrypoint_key_env_name(name) for name in names):
+            raise ValueError("api_key_envs entries must be environment variable names")
+        if len(set(names)) != len(names):
+            raise ValueError("api_key_envs entries must be distinct")
+        return names
+
+
 class Entrypoint(BaseModel):
     """Request-facing virtual model names mapped to one routing recipe."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
     recipe: str = Field(min_length=1)
+    client_auth: EntrypointClientAuth | None = None
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)
@@ -3324,7 +3377,9 @@ class Recipe(BaseModel):
 class UserConfig(BaseModel):
     """Canonical v0.5 user configuration."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(
+        populate_by_name=True, extra="forbid", hide_input_in_errors=True
+    )
 
     version: str
     listeners: List[Listener] = Field(default_factory=list)

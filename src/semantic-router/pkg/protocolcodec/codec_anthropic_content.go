@@ -841,6 +841,9 @@ func encodeAnthropicContentBlock(content llmprotocol.Content) (anthropicContentW
 	case llmprotocol.ContentText:
 		return anthropicContentWire{Type: "text", Text: content.Text, Citations: content.Raw, CacheControl: encodeAnthropicCacheControl(content.Cache)}, nil
 	case llmprotocol.ContentServerTool:
+		if content.ServerToolFormat() != llmprotocol.AnthropicMessagesV1 {
+			return anthropicContentWire{}, errForeignServerToolBlock
+		}
 		return anthropicContentWire{raw: content.Raw}, nil
 	case llmprotocol.ContentReasoning:
 		if err := requireReasoningRepresentation(llmprotocol.AnthropicMessagesV1, []llmprotocol.Content{content}); err != nil {

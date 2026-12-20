@@ -125,7 +125,8 @@ func (b *replayRunBuilder) build() (routerreplay.RunSummary, []routerreplay.RunC
 	linkReplayRunTools(entries, calls)
 	joinReplayToolReports(calls, b.toolReports)
 	summary := routerreplay.RunSummary{
-		SessionID: b.sessionID, Name: b.sessionName(), Prompt: b.firstMain.prompt, Calls: len(calls),
+		SessionID: b.sessionID, RoutingMemoryRef: routingMemorySessionRef(b.sessionID),
+		Name: b.sessionName(), Prompt: b.firstMain.prompt, Calls: len(calls),
 		Agents: lanes.agents(b.agentCost, calls), Cost: replayRunCost(b.cost, calls),
 		Outcome: replayRunOutcome(entries, calls), Events: replayRunEvents(calls), Models: replayRunModels(calls),
 	}
