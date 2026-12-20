@@ -54,6 +54,27 @@ func protectionAgentID(ctx *RequestContext, cfg config.RouterLearningProtectionC
 	return agentID, header
 }
 
+// resolveResponseThreadObservationKey scopes selection observations to the
+// configured thread on stateless Responses calls. Read the raw configured
+// agent header here: the root Codex thread can equal the session ID, which
+// Protection and Replay represent as the main agent without a child ID.
+func (r *OpenAIRouter) resolveResponseThreadObservationKey(ctx *RequestContext) string {
+	if r.Config == nil || !ctx.ResponseObjectState.CarriesWholeConversation() || requestBypassesRouting(ctx) {
+		return ""
+	}
+	cfg := r.Config.RouterLearning.Protection
+	if cfg.HeaderName("agent") == "" {
+		return ""
+	}
+	sessionID, _ := protectionSessionID(ctx, cfg)
+	threadID, _ := protectionIdentityHeader(ctx, cfg, "agent", "")
+	parts := []string{sessionID, threadID}
+	if class := protectionSideRequestClass(ctx); class != "" {
+		parts = append(parts, "class", class)
+	}
+	return sessionKey(ctx, ctx.Routing.RecipeName(), parts...)
+}
+
 // codexConversationThread is the thread a Codex request names, which is its
 // conversation, and where it came from: thread-id, else the thread of its turn
 // metadata. A thread outlives the compactions that rewrite a conversation's
@@ -74,16 +95,21 @@ func codexConversationThread(ctx *RequestContext) (string, string) {
 // protectionSideRequestClass is the class of a side request, such as a
 // compaction or an auxiliary call that names the session's title: any class
 // but main and the subagent classes, whose requests name their agent. Claude
-// Code names it in a header; a Codex or Antigravity call shows it
-// (codexRequestClass, antigravityRequestClass). A side request is held under
-// a key of its own beside its agent's, so it neither sets nor moves the model
-// that agent is held on.
+// Code names it in a header; an OpenCode, Codex, OpenClaw or Antigravity call
+// shows it (openCodeRequestClass, codexRequestClass, openClawRequestClass,
+// antigravityRequestClass). A side request is held under a key of its own
+// beside its agent's, so it neither sets nor moves the model that agent is
+// held on, nor becomes the conversation a compaction continues.
 func protectionSideRequestClass(ctx *RequestContext) string {
 	class := boundedHeader(ctx, headers.XClaudeCodeRequestClass)
 	if class == "" {
 		switch requestHarness(ctx) {
+		case config.AgentHarnessOpenCode:
+			class = openCodeRequestClass(ctx.SemanticRequest, false)
 		case config.AgentHarnessCodex:
 			class = codexRequestClass(ctx, false)
+		case config.AgentHarnessOpenClaw:
+			class = openClawRequestClass(ctx.SemanticRequest, false)
 		case config.AgentHarnessAntigravity:
 			class = antigravityRequestClass(ctx.SemanticRequest, false)
 		}

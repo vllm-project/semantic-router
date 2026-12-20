@@ -35,6 +35,9 @@ type semanticResponseStreamState struct {
 	// sawContent marks the first model content, including a choice held by
 	// the decoder for ordering. It ignores keepalive and metadata frames.
 	sawContent bool
+	// sawAnswer marks the first content that answers: text, a refusal, a tool
+	// call or an image. Reasoning is content but no answer.
+	sawAnswer  bool
 	createdAt  time.Time
 	stop       llmprotocol.StopReason
 	sourceStop string
@@ -155,7 +158,8 @@ func (buffers *semanticStreamBuffers) push(responseBody []byte, ctx *RequestCont
 		}
 		observeProtocolStream(ctx, events, diagnostics)
 		if state := ctx.SemanticStreamState; err == nil && state != nil && ctx.ProtocolResponseStream.HasPendingContent() {
-			state.sawContent = true
+			// A held opening choice carries answer text.
+			state.sawContent, state.sawAnswer = true, true
 		}
 		buffers.recordError(ctx, err, true)
 	}
@@ -465,6 +469,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 	state.decoded = state.decoded || len(events) > 0
 	for _, event := range events {
 		state.sawContent = state.sawContent || streamEventCarriesContent(event)
+		state.sawAnswer = state.sawAnswer || streamEventCarriesAnswer(event)
 		if event.ResponseID != "" {
 			state.responseID = event.ResponseID
 		}
@@ -600,6 +605,14 @@ func streamEventCarriesContent(event llmprotocol.Event) bool {
 	default:
 		return streamBlockCarriesContent(event.Content)
 	}
+}
+
+// streamEventCarriesAnswer reports content that answers: any but reasoning.
+func streamEventCarriesAnswer(event llmprotocol.Event) bool {
+	if event.Type == llmprotocol.EventReasoningDelta || event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
+		return false
+	}
+	return streamEventCarriesContent(event)
 }
 
 func streamBlockCarriesContent(block *llmprotocol.Content) bool {
@@ -752,6 +765,9 @@ func (r *OpenAIRouter) finalizeSemanticStreamingResponseWith(
 	ctx *RequestContext, streamErr error, replace func(*llmprotocol.Response) *llmprotocol.Response,
 ) {
 	clean := streamErr == nil && !ctx.StreamingAborted
+	if replace == nil && !ctx.StreamingComplete {
+		r.noteStreamedRefusal(ctx)
+	}
 	if semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace); semanticResponse != nil {
 		if !ctx.StreamingAborted {
 			r.finishNativeFallbackResponse(ctx, "")

@@ -11,6 +11,7 @@ export const loadPlaygroundPage = () => import('../pages/PlaygroundPage')
 export const loadConfigPage = () => import('../pages/ConfigPage')
 export const loadTopologyPage = () => import('../pages/TopologyPage')
 export const loadEditorPage = () => import('../pages/BuilderPage')
+export const loadSelfEvolutionPage = () => import('../pages/SelfEvolutionPage')
 export const loadDecisionModelsWorkspace = () => import('../pages/DecisionModelsWorkspace')
 export const loadModelHubPage = () => import('../pages/ModelHubPage')
 export const loadInsightsPage = () => import('../pages/InsightsPage')
@@ -48,6 +49,10 @@ const routeLoaders: Array<{ matches: (pathname: string) => boolean; load: RouteL
   },
   { matches: (pathname) => pathname.startsWith('/routing/topology'), load: loadTopologyPage },
   { matches: (pathname) => pathname.startsWith('/routing/editor'), load: loadEditorPage },
+  {
+    matches: (pathname) => pathname.startsWith('/routing/self-evolution'),
+    load: loadSelfEvolutionPage,
+  },
   {
     matches: (pathname) => pathname.startsWith('/models/decision'),
     load: loadDecisionModelsWorkspace,
