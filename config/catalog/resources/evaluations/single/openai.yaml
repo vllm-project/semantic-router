@@ -1,6 +1,6 @@
-- id: independent/gpt-6-3-astra-xhigh-gdp-pdf@1.0.0
+- id: independent/gpt-6-3-astra-xhigh-gdp-pdf@1.1.0
   model: openai/gpt-6.3-astra
-  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark: artificial-analysis/gdp-pdf@1.1.0
   benchmark_profile: published-standard
   reasoning_effort: xhigh
   subject:
@@ -9,18 +9,20 @@
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
     implementation: Artificial Analysis
+    agent_harness: Stirrup
+    harness_version: not disclosed
     task_count: 100
     repeats: 5
-    tool_policy: no_tools
-    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when
-      context and payload limits permit
-    max_turns: 1
-    judge: GPT-5.6 Luna (medium)
-    grading: Each rubric criterion judged independently; all criteria must pass
+    tool_policy: Code execution, plus image viewing for image-capable models
+    document_preparation: Original PDF only; the model performs text extraction, OCR, or page rendering
+    max_turns: 100
+    network_access: false
+    judge: GPT-6 Luna (medium), five agentic sessions per attempt
+    grading: Majority verdict per criterion; all criteria must pass
   metrics:
-    all_pass: 0.332
+    all_pass: 0.47
   status: available
-  observed_at: 2026-12-13
+  observed_at: 2026-12-20
   evidence:
     provenance: third_party
     verification: imported
@@ -48,7 +50,7 @@
   metrics:
     resolved: 0.666666666666667
   status: available
-  observed_at: 2026-12-13
+  observed_at: 2026-12-20
   evidence:
     provenance: third_party
     verification: imported
@@ -85,11 +87,11 @@
     judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and
       matches
   metrics:
-    elo: 1690.92
-    elo_lower: 1680.46
-    elo_upper: 1701.39
+    elo: 1689.2
+    elo_lower: 1678.3
+    elo_upper: 1701.05
   status: available
-  observed_at: 2026-12-13
+  observed_at: 2026-12-20
   evidence:
     provenance: third_party
     verification: imported
@@ -115,7 +117,7 @@
     net_score: 44.9
     hallucination_rate: 0.5818181818181818
   status: available
-  observed_at: 2026-12-13
+  observed_at: 2026-12-20
   evidence:
     provenance: third_party
     verification: imported
@@ -147,7 +149,7 @@
   metrics:
     accuracy: 0.691
   status: available
-  observed_at: 2026-12-13
+  observed_at: 2026-12-20
   evidence:
     provenance: third_party
     verification: imported

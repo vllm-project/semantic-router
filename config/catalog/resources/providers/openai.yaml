@@ -43,6 +43,8 @@ models:
   - openai/responses@1
   reasoning_modes: [enabled]
   reasoning_efforts: [low, medium, high, xhigh, max]
+  reasoning_efforts_by_protocol:
+    openai/chat-completions@1: [low, medium, high, xhigh]
   pricing:
     currency: USD
     prompt_per_1m: 8.0
@@ -73,7 +75,7 @@ models:
   lifecycle: active
   verification:
     status: claimed
-    verified_at: 2026-12-13
+    verified_at: 2026-12-20
     source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
 - catalog: openai/gpt-6.2-astra
   relationship: first_party

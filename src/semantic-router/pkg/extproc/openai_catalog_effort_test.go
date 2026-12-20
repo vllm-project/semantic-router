@@ -55,6 +55,10 @@ recipes:
 		require.ErrorContains(t, err, `reasoning_effort "minimal" is not supported`)
 		return
 	}
+	if model == "gpt-6.3-astra" && format == config.APIFormatChatCompletions && effort == "max" {
+		require.ErrorContains(t, err, `reasoning_effort "max" is not supported`)
+		return
+	}
 	require.NoError(t, err)
 	require.Equal(t, model, cfg.ResolveExternalModelID("routed", "routed_primary"))
 	request, _ := renderCatalogReasoningWire(t, wire)

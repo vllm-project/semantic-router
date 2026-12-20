@@ -1012,6 +1012,31 @@ const builtInCatalogJSON = `{
       "source": "https://artificialanalysis.ai/evaluations/gdp-pdf"
     },
     {
+      "default_profile": "published-standard",
+      "display_name": "GDP.pdf v1.1",
+      "domain": "document_reasoning",
+      "id": "artificial-analysis/gdp-pdf@1.1.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "all_pass",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Source-published agentic all-pass result for the named model variant and reasoning effort.",
+          "display_name": "Published standard",
+          "id": "published-standard"
+        }
+      ],
+      "source": "https://artificialanalysis.ai/evaluations/gdp-pdf"
+    },
+    {
       "default_profile": "independent-agent",
       "display_name": "Briefcase",
       "domain": "knowledge_work",
@@ -29073,7 +29098,7 @@ const builtInCatalogJSON = `{
       }
     },
     {
-      "benchmark": "artificial-analysis/gdp-pdf@1.0.0",
+      "benchmark": "artificial-analysis/gdp-pdf@1.1.0",
       "benchmark_profile": "published-standard",
       "evidence": {
         "provenance": "third_party",
@@ -29081,27 +29106,30 @@ const builtInCatalogJSON = `{
         "source": "https://artificialanalysis.ai/models/gpt-6-3-astra",
         "verification": "imported"
       },
-      "id": "independent/gpt-6-3-astra-xhigh-gdp-pdf@1.0.0",
+      "id": "independent/gpt-6-3-astra-xhigh-gdp-pdf@1.1.0",
       "metrics": {
-        "all_pass": 0.332
+        "all_pass": 0.47
       },
       "model": "openai/gpt-6.3-astra",
-      "observed_at": "2026-12-13",
+      "observed_at": "2026-12-20",
       "reasoning_effort": "xhigh",
       "status": "available",
       "subject": {
-        "document_preparation": "LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload limits permit",
-        "grading": "Each rubric criterion judged independently; all criteria must pass",
+        "agent_harness": "Stirrup",
+        "document_preparation": "Original PDF only; the model performs text extraction, OCR, or page rendering",
+        "grading": "Majority verdict per criterion; all criteria must pass",
+        "harness_version": "not disclosed",
         "implementation": "Artificial Analysis",
-        "judge": "GPT-5.6 Luna (medium)",
-        "max_turns": 1,
+        "judge": "GPT-6 Luna (medium), five agentic sessions per attempt",
+        "max_turns": 100,
         "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "network_access": false,
         "repeats": 5,
         "run_kind": "independent",
         "source_model": "GPT-6.3 Astra (Xhigh)",
         "source_model_slug": "gpt-6-3-astra-xhigh",
         "task_count": 100,
-        "tool_policy": "no_tools"
+        "tool_policy": "Code execution, plus image viewing for image-capable models"
       }
     },
     {
@@ -29118,7 +29146,7 @@ const builtInCatalogJSON = `{
         "resolved": 0.666666666666667
       },
       "model": "openai/gpt-6.3-astra",
-      "observed_at": "2026-12-13",
+      "observed_at": "2026-12-20",
       "reasoning_effort": "xhigh",
       "status": "available",
       "subject": {
@@ -29148,12 +29176,12 @@ const builtInCatalogJSON = `{
       },
       "id": "independent/gpt-6-3-astra-xhigh-briefcase@1.1.0",
       "metrics": {
-        "elo": 1690.92,
-        "elo_lower": 1680.46,
-        "elo_upper": 1701.39
+        "elo": 1689.2,
+        "elo_lower": 1678.3,
+        "elo_upper": 1701.05
       },
       "model": "openai/gpt-6.3-astra",
-      "observed_at": "2026-12-13",
+      "observed_at": "2026-12-20",
       "reasoning_effort": "xhigh",
       "status": "available",
       "subject": {
@@ -29200,7 +29228,7 @@ const builtInCatalogJSON = `{
         "net_score": 44.9
       },
       "model": "openai/gpt-6.3-astra",
-      "observed_at": "2026-12-13",
+      "observed_at": "2026-12-20",
       "reasoning_effort": "xhigh",
       "status": "available",
       "subject": {
@@ -29229,7 +29257,7 @@ const builtInCatalogJSON = `{
         "accuracy": 0.691
       },
       "model": "openai/gpt-6.3-astra",
-      "observed_at": "2026-12-13",
+      "observed_at": "2026-12-20",
       "reasoning_effort": "xhigh",
       "status": "available",
       "subject": {
@@ -194911,6 +194939,14 @@ const builtInCatalogJSON = `{
             "xhigh",
             "max"
           ],
+          "reasoning_efforts_by_protocol": {
+            "openai/chat-completions@1": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          },
           "reasoning_modes": [
             "enabled"
           ],
@@ -194946,7 +194982,7 @@ const builtInCatalogJSON = `{
           "verification": {
             "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
             "status": "claimed",
-            "verified_at": "2026-12-13"
+            "verified_at": "2026-12-20"
           }
         },
         {

@@ -31,13 +31,17 @@ class GPT63AstraCatalogTests(unittest.TestCase):
             binding["reasoning_efforts"],
             ["low", "medium", "high", "xhigh", "max"],
         )
+        self.assertEqual(
+            binding["reasoning_efforts_by_protocol"],
+            {"openai/chat-completions@1": ["low", "medium", "high", "xhigh"]},
+        )
         self.assertEqual(provider["reasoning_transport"], "top_level_effort")
 
     def test_published_xhigh_records_keep_exact_versions_and_metrics(self) -> None:
         expected = {
-            "artificial-analysis/gdp-pdf@1.0.0": (
+            "artificial-analysis/gdp-pdf@1.1.0": (
                 "published-standard",
-                {"all_pass": 0.332},
+                {"all_pass": 0.47},
             ),
             "harbor/terminal-bench@4.1.0": (
                 "independent-agent",
@@ -45,7 +49,7 @@ class GPT63AstraCatalogTests(unittest.TestCase):
             ),
             "artificial-analysis/briefcase@1.1.0": (
                 "independent-agent",
-                {"elo": 1690.92, "elo_lower": 1680.46, "elo_upper": 1701.39},
+                {"elo": 1689.2, "elo_lower": 1678.3, "elo_upper": 1701.05},
             ),
             "artificial-analysis/omniscience@1.1.0": (
                 "independent-standard",
