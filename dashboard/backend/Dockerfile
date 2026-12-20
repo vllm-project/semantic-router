@@ -207,6 +207,8 @@ RUN groupadd --gid 65532 nonroot && \
 # unreadable package data.
 RUN cd /tmp && gosu nonroot python3 -m cli.model_catalog_export >/dev/null
 RUN cd /tmp && gosu nonroot python3 -m cli.builtin_recipes_json list >/dev/null
+RUN cd /tmp && echo '{"selection": {"recipe": "software-engineering"}}' | \
+    gosu nonroot python3 -m cli.recipe_setup_json describe >/dev/null
 # This directory contains only bundled public ToolsDB and knowledge-base
 # assets at build time. Keep them readable under a restrictive build context
 # umask without changing mounted runtime configuration or user state.
