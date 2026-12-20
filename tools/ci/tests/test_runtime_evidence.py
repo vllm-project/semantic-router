@@ -116,9 +116,11 @@ class RuntimeEvidenceTests(unittest.TestCase):
                 runtime_evidence.recipe_evidence(path, self.bundles)
 
     def test_recipe_evidence_fails_closed_without_the_bundles(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(FileNotFoundError, "recipe catalog"):
-                runtime_evidence.recipe_evidence(Path(tmp), Path(tmp) / "bundles")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            self.assertRaisesRegex(FileNotFoundError, "recipe catalog"),
+        ):
+            runtime_evidence.recipe_evidence(Path(tmp), Path(tmp) / "bundles")
 
 
 if __name__ == "__main__":

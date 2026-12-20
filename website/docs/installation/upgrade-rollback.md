@@ -205,7 +205,6 @@ docker stop vllm-sr-sim-container
 docker rm vllm-sr-sim-container
 ```
 
-
 #### The built-in recipes are the routing recipes {#built-in-recipes}
 
 Earlier releases bundled the five MoM V1 models (`vllm-sr/mom-v1-blend`,

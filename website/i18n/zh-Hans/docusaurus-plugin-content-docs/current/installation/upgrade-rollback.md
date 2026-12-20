@@ -175,7 +175,6 @@ docker stop vllm-sr-sim-container
 docker rm vllm-sr-sim-container
 ```
 
-
 #### 内置配方现在是路由配方 {#built-in-recipes}
 
 早先的版本内置了五个 MoM V1 模型（`vllm-sr/mom-v1-blend`、`-lite`、`-flash`、`-ultra` 和 `-vault`），以及 `config/recipes/` 下的独立配方（accuracy、agent、amd-ai-pc、balance、feedback、knowledge、multi-objective、privacy、standalone-greetings 和 vela-amd）。本版本用路由配方取代了两者：每个场景一个智能体原生配方，它的模型以等级表示，由推荐风格填充。[recipes.vllm-sr.ai](https://recipes.vllm-sr.ai) 列出了它们的模型、风格和支持的 harness。

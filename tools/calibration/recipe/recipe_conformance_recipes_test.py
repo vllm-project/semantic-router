@@ -157,7 +157,9 @@ class RoutingRecipeConformanceTest(unittest.TestCase):
             )
             receipt = json.loads(
                 (
-                    Path(directory) / sources.RECIPES_REPORT_SUBDIR / "cpu-eligibility.json"
+                    Path(directory)
+                    / sources.RECIPES_REPORT_SUBDIR
+                    / "cpu-eligibility.json"
                 ).read_text()
             )
             self.assertEqual(

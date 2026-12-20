@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from cli import recipe_link
 from cli.config_schema import routing_surface_catalog, schema_document, surface_types
 from cli.config_schema.validation import validate_config_structure
 from cli.config_schema.views import schema_view
@@ -196,8 +197,6 @@ RECIPES_ROOT = Path(__file__).resolve().parents[3] / "recipes"
 
 
 def _routing_recipes() -> list[str]:
-    from cli import recipe_link
-
     if not (RECIPES_ROOT / "routing").is_dir():
         return []
     return sorted(recipe_link.RecipeCatalog(RECIPES_ROOT).recipes)
@@ -205,8 +204,6 @@ def _routing_recipes() -> list[str]:
 
 @pytest.mark.parametrize("recipe", _routing_recipes())
 def test_routing_recipes_match_generated_structure(recipe: str) -> None:
-    from cli import recipe_link
-
     catalog = recipe_link.RecipeCatalog(RECIPES_ROOT)
     config = recipe_link.resolve(recipe, catalog=catalog).config
 

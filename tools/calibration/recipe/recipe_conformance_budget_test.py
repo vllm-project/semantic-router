@@ -71,8 +71,9 @@ class RuntimePreviewBudgetTest(unittest.TestCase):
             self.recipes_root / self.name / "probes.yaml"
         )
         for timeout in (0, 1201, "invalid", float("nan"), float("inf"), float("-inf")):
-            with tempfile.TemporaryDirectory() as directory, self.subTest(
-                timeout=timeout
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                self.subTest(timeout=timeout),
             ):
                 output = Path(directory) / "runtime/config.yaml"
                 invalid = {
@@ -107,8 +108,9 @@ class RuntimePreviewBudgetTest(unittest.TestCase):
         authored = conformance.load_yaml_mapping(recipe / "config.yaml")
         manifest, _probes = conformance.load_probe_manifest(recipe / "probes.yaml")
         for explicit in (None, 100):
-            with tempfile.TemporaryDirectory() as directory, self.subTest(
-                explicit=explicit
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                self.subTest(explicit=explicit),
             ):
                 config = copy.deepcopy(authored)
                 if explicit is not None:
