@@ -136,7 +136,13 @@
 {{- $renderedConfig = $liveConfig -}}
 {{- end -}}
 {{- if $dashboardManagement -}}
-{{- $renderedConfig = include "semantic-router.dashboardManagementConfig" (dict "root" . "config" ($renderedConfig | fromYaml)) -}}
+{{- $dashboardConfig := fromYaml $renderedConfig -}}
+{{- $beforeManagement := toYaml $dashboardConfig -}}
+{{- $managedConfig := include "semantic-router.dashboardManagementConfig" (dict "root" . "config" $dashboardConfig) -}}
+{{- /* A no-op must preserve the original bytes used by checksum/config. */ -}}
+{{- if ne $managedConfig $beforeManagement -}}
+{{- $renderedConfig = $managedConfig -}}
+{{- end -}}
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap
