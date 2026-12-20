@@ -33,6 +33,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from recipe_lab.authoring.recipe_template import (
+    compose_bound,
+    into_provider_config,
+    render,
+    template_info,
+)
 from recipe_lab.cli import main
 from recipe_lab.core.contract import API_VERSION
 from recipe_lab.eval.model_eval_tasks import render_mcq_prompt
@@ -52,6 +58,7 @@ CATEGORIES = ("math", "physics", "law", "history")
 PER_CATEGORY = 20
 ALIAS_A = "team/model-a"
 ALIAS_B = "team/model-b"
+TEMPLATE_RECIPE = "software-engineering"
 SEED_SERVED = "local/seed-backend"
 METRIC_KEY = "capability.accuracy"
 
@@ -103,11 +110,10 @@ def _answer_plan() -> dict:
 
 
 def _template_fixture_cases() -> list[dict]:
-    """Exercise balance's deterministic long_context guard and short fast lane.
-
-    The built-in balance probes use 960001 input bytes for the 240K boundary.
-    Put the padding inside the question so the MCQ renderer preserves it.
-    The response plan remains fixed by category before splitting.
+    """Pad the law and history questions with 960001 bytes, past every
+    context band a routing recipe reads, so they differ in length from the
+    rest. The padding sits inside the question so the MCQ renderer preserves
+    it. The response plan remains fixed by category before splitting.
     """
     cases = _fixture_cases()
     for case in cases:
@@ -506,23 +512,21 @@ def test_cold_start_template_chain_end_to_end(
     tmp_path: Path,
 ) -> None:
     """MODE=template (sub-issue-8 §2.2): observe-lanes -> profile --lanes ->
-    bindings -> run -> verify --final --lanes -> bundle --bindings, with the
-    REAL ``vllm-sr recipe builtin list/init`` (never a stand-in).
+    bindings -> run -> verify --final --lanes -> bundle --bindings, on the
+    software-engineering routing recipe composed by the recipes' composer.
 
     Gated on ``RECIPE_LAB_TEMPLATE_STACK=1``: the observation config and the
-    generated candidates serve the mom-v1 bundle's pinned decision model
-    (Vela 2.0 0.8B on CPU through model-runtime), which the plain mock stack
-    cannot answer for. Run this where that artifact is available; the
-    baseline arm is an all-weak bindings derivative built here with the real
-    init (the "route everything to the cheapest model" reference).
+    generated candidates serve the recipe's CPU decision model through
+    model-runtime, which the plain mock stack cannot answer for. Run this
+    where that artifact is available; the baseline arm binds every group to
+    the cheap model (the "route everything to the cheapest model" reference).
     """
     if not _openai_available():
         pytest.skip("openai is not installed; the model_eval driver needs it")
     if os.environ.get("RECIPE_LAB_TEMPLATE_STACK") != "1":
         pytest.skip(
             "RECIPE_LAB_TEMPLATE_STACK is not set; the template path needs "
-            "the mom-v1 decision model (Vela 2.0 0.8B) servable by "
-            "model-runtime"
+            "the template recipe's decision model servable by model-runtime"
         )
 
     cases_path = tmp_path / "cases.jsonl"
@@ -568,9 +572,9 @@ def test_cold_start_template_chain_end_to_end(
 
     # The providers config is the template path's only endpoint/credential
     # source: both candidate models point at the long-lived mock backend and
-    # carry the declared capabilities the recipe's candidate_requirements
-    # demand. The bundle's decision model is intentionally NOT declared -
-    # init copies the pinned deployment.
+    # carry the declared capabilities the recipe's model groups need. The
+    # decision model is intentionally NOT declared - the composer brings the
+    # recipe's.
     providers = {
         "version": "v0.5",
         "listeners": [
@@ -675,7 +679,7 @@ def test_cold_start_template_chain_end_to_end(
                 "capabilities": {"tools": True, "context_window": 262144},
             },
         ],
-        "template": {"bundle": "mom-v1", "recipe": "balance"},
+        "template": {"recipe": TEMPLATE_RECIPE},
         "providers_config": "providers.yaml",
         "bootstrap": {"min_lane_cases": 1, "lambdas": [0]},
         "generation": {"temperature": 0, "max_tokens": 64},
@@ -685,71 +689,38 @@ def test_cold_start_template_chain_end_to_end(
     spec_path = tmp_path / "spec.yaml"
     spec_path.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
 
-    # The baseline arm: every lane bound to the cheap model via the REAL
-    # `recipe builtin init` (the "all-weakest" reference config).
+    # The baseline arm: every model group bound to the cheap model, composed
+    # by the recipes' composer (the "all-weakest" reference config).
     baseline_dir = tmp_path / "baseline"
     baseline_dir.mkdir()
-    # This independent reference is initialized outside recipe-lab. Use a
+    # This independent reference is composed outside recipe-lab. Use a
     # local replay store for this ephemeral gateway on the integration host.
     baseline_providers = yaml.safe_load(providers_path.read_text(encoding="utf-8"))
     baseline_providers["global"]["services"] = {
         "router_replay": {"store_backend": "memory"}
     }
-    baseline_providers_path = baseline_dir / "providers.yaml"
-    baseline_providers_path.write_text(
-        yaml.safe_dump(baseline_providers), encoding="utf-8"
+    template = template_info(recipe=TEMPLATE_RECIPE)
+    composed = compose_bound(
+        template,
+        {group: [ALIAS_A] for group in template["groups"]},
+        baseline_providers["providers"]["models"],
     )
-    all_weak_bindings = baseline_dir / "bindings.yaml"
-    lanes = [
-        "long_context",
-        "vision",
-        "recovery",
-        "agentic",
-        "facts",
-        "frontier",
-        "code",
-        "hard",
-        "standard",
-        "fast",
-    ]
-    all_weak_bindings.write_text(
-        yaml.safe_dump(
-            {
-                lane: (
-                    [{"model": ALIAS_A}, {"model": ALIAS_B}]
-                    if lane == "frontier"
-                    else [{"model": ALIAS_A}]
-                )
-                for lane in lanes
-            }
+    baseline_config = baseline_dir / "baseline.yaml"
+    baseline_config.write_text(
+        render(
+            template,
+            into_provider_config(baseline_providers, composed, OBSERVE_MODEL_NAME),
         ),
         encoding="utf-8",
     )
-    baseline_config = baseline_dir / "baseline.yaml"
-    init = subprocess.run(
-        [
-            validate_bin,
-            "recipe",
-            "builtin",
-            "init",
-            "balance",
-            "--bundle",
-            "mom-v1",
-            "--config",
-            str(baseline_providers_path),
-            "--bindings",
-            str(all_weak_bindings),
-            "--model-name",
-            OBSERVE_MODEL_NAME,
-            "--output",
-            str(baseline_config),
-        ],
+    check = subprocess.run(
+        [validate_bin, "config", "validate", "--offline", "--config", str(baseline_config)],
         capture_output=True,
         text=True,
         timeout=300,
         check=False,
     )
-    assert init.returncode == 0, init.stdout + init.stderr
+    assert check.returncode == 0, check.stdout + check.stderr
 
     env = dict(os.environ)
     env.update(
@@ -805,17 +776,18 @@ def test_cold_start_template_chain_end_to_end(
 def _assert_template_outputs(tmp_path: Path, splits_dir: Path) -> None:
     work_dir = tmp_path / "work"
     (work,) = list(work_dir.glob("cold-start-*"))
+    lanes = set(template_info(recipe=TEMPLATE_RECIPE)["lanes"])
 
     # The template chain's artifacts: lanes observations and the bindings
     # sidecar. No bundle exists: the final gate refused a PASS because the
     # spec declares no direct-model controls.
     calib_lanes = _read_jsonl(work / "observe-lanes" / "lanes-calib.jsonl")
-    assert {"fast", "long_context"} <= {row["lane"] for row in calib_lanes}
+    assert calib_lanes and {row["lane"] for row in calib_lanes} <= lanes
     sidecars = list((work / "cands").glob("bindings-lambda-*.provenance.json"))
     assert sidecars, "bindings produced no provenance sidecar"
     sidecar = json.loads(sidecars[0].read_text(encoding="utf-8"))
     assert sidecar["schema"] == "recipe-lab-bindings-v1"
-    assert sidecar["template"]["bundle"] == "mom-v1"
+    assert sidecar["template"]["recipe"] == TEMPLATE_RECIPE
     assert sidecar["measured_lanes"] or sidecar["unmeasured_lanes"]
 
     assert not (work / "bundle").exists()
@@ -830,18 +802,11 @@ def _assert_template_outputs(tmp_path: Path, splits_dir: Path) -> None:
     frozen = _read_jsonl(splits_dir / "frozen_test.jsonl")
     result = json.loads((work / "verify" / "result.json").read_text(encoding="utf-8"))
     assert result["verdict"] == "INCONCLUSIVE"
-    assert result["metrics"]["baseline"] == pytest.approx(
-        _category_share(frozen, ("math", "physics"))
-    )
-    assert result["metrics"]["candidate"] == pytest.approx(1.0)
-    expected_fast = sum(row["category"] in {"math", "physics"} for row in frozen)
     # The fixture has no references section, so the random-mix distribution
     # is unavailable and the final verdict stays INCONCLUSIVE. Check the
-    # gateway's actual frozen requests.
-    for arm, fast_alias, long_alias in (
-        ("baseline", ALIAS_A, ALIAS_A),
-        ("candidate", ALIAS_A, ALIAS_B),
-    ):
+    # gateway's actual frozen requests: every one is routed to a lane of the
+    # recipe and served by a model its arm's config binds to that lane.
+    for arm in ("baseline", "candidate"):
         log = work / "verify" / f"{arm}-router.log"
         events = [
             json.loads(line)
@@ -860,27 +825,19 @@ def _assert_template_outputs(tmp_path: Path, splits_dir: Path) -> None:
         ]
         assert len(routed) == len(completed) == len(frozen)
         assert {event["request_id"] for event in routed} == completed
-        actual = [(event["decision"], event["selected_model"]) for event in routed]
-        # The padded long-input cases are decided by the deterministic
-        # context signal (a token count, no classifier in the loop), so
-        # exactly the non-padded count can land outside long_context. The
-        # fast-vs-standard split of those needs the classifier's effort
-        # projection to arrive inside the signal deadline: on a loaded NPU
-        # stack the semantic classifier can miss it and `standard`'s
-        # on_unknown catch-all fires instead (the observe-lanes phase, which
-        # drives the same template serially, shows the split the classifier
-        # makes under no load). What the bundled config guarantees is the
-        # lane -> model binding: long_context rides the long-context model
-        # and everything else stays on the fast lane's alias.
-        assert actual.count(("long_context", long_alias)) == len(frozen) - expected_fast
-        for decision, model in actual:
-            if decision == "long_context":
-                assert model == long_alias
-            else:
-                assert (decision, model) in {
-                    ("fast", fast_alias),
-                    ("standard", fast_alias),
-                }, (decision, model)
+        config_path = (
+            tmp_path / "baseline" / "baseline.yaml"
+            if arm == "baseline"
+            else Path(sidecar["candidate"]["path"])
+        )
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        bound = {
+            decision["name"]: {ref["model"] for ref in decision.get("modelRefs") or []}
+            for decision in config["recipes"][0]["decisions"]
+        }
+        for event in routed:
+            assert event["decision"] in lanes, event["decision"]
+            assert event["selected_model"] in bound[event["decision"]], event
 
 
 def test_profile_rejects_truncating_generation(tmp_path: Path) -> None:
