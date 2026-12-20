@@ -718,7 +718,7 @@ class AgentRule(BaseModel):
                 f"harness must be one of {', '.join(AGENT_HARNESSES)},"
                 f" got {self.harness!r}"
             )
-        if self.request_classes and self.harness in ("deepseek_harness", "cursor"):
+        if self.request_classes and self.harness == "cursor":
             raise ValueError(
                 f"{self.harness} calls carry no request class, so"
                 f" request_classes cannot go with harness {self.harness}"
