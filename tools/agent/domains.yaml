@@ -718,6 +718,7 @@ domains:
       - e2e/go.sum
       - tools/make/e2e.mk
       - tools/ci/run_e2e_unit.py
+      - src/semantic-router/pkg/extproc/testdata/harness_sessions/**
     checks: [make test-e2e-unit]
     verifications: [e2e-unit]
 

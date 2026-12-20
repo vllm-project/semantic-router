@@ -21,8 +21,9 @@ import (
 // The sessions in harnessRecordingsDir were recorded from official installs of
 // OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi, with every request
 // labelled with what the Router must read from it. These tests replay them in
-// process; the e2e case agent-harness-recordings replays them through Envoy.
-const harnessRecordingsDir = "../../../../e2e/testcases/testdata/agent_clients/sessions"
+// process; the e2e case agent-harness-recordings replays its identical copies
+// through Envoy.
+const harnessRecordingsDir = "testdata/harness_sessions"
 
 // harnessRecording is one recorded session.
 type harnessRecording struct {

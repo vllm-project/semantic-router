@@ -1,12 +1,20 @@
 package testcases
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// agentHarnessRouterCopies holds the copies the Router's unit tests replay,
+// since its code may not read this module's files.
+const agentHarnessRouterCopies = "../../src/semantic-router/pkg/extproc/testdata/harness_sessions"
 
 var (
 	agentHarnessIDs       = []string{"opencode", "openclaw", "antigravity", "deepseek_harness", "pi"}
@@ -79,6 +87,31 @@ func TestAgentHarnessRecordingsAreSanitizedAndLabelled(t *testing.T) {
 	for _, harness := range agentHarnessIDs {
 		if !seen[harness] {
 			t.Errorf("no recording of %s", harness)
+		}
+	}
+}
+
+// The Router's unit tests replay the same recordings, byte for byte.
+func TestAgentHarnessRecordingsMatchTheRouterCopies(t *testing.T) {
+	names, err := fs.Glob(agentHarnessRecordingFiles, "testdata/agent_clients/sessions/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies, err := filepath.Glob(filepath.Join(agentHarnessRouterCopies, "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(copies) != len(names) {
+		t.Errorf("%d recordings here and %d in %s", len(names), len(copies), agentHarnessRouterCopies)
+	}
+	for _, name := range names {
+		data, readErr := agentHarnessRecordingFiles.ReadFile(name)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		routerCopy, readErr := os.ReadFile(filepath.Join(agentHarnessRouterCopies, path.Base(name)))
+		if readErr != nil || !bytes.Equal(data, routerCopy) {
+			t.Errorf("%s does not match its copy in %s: %v", name, agentHarnessRouterCopies, readErr)
 		}
 	}
 }

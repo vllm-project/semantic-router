@@ -6,7 +6,10 @@ subagent where the harness has one, the titles and compactions it asks for on
 its own, and the turns it writes into the conversation itself. The
 `agent-harness-recordings` case of the `agent-harnesses` profile replays every
 request through the gateway, and `TestRecordedHarnessSessions*` in
-`src/semantic-router/pkg/extproc` replays them in process.
+`src/semantic-router/pkg/extproc` replays them in process from identical copies
+in that package's `testdata/harness_sessions`, since the Router's code may not
+read this module's files. `TestAgentHarnessRecordingsMatchTheRouterCopies`
+fails when the two copies differ.
 
 | File | Recorded with |
 | --- | --- |
@@ -48,3 +51,4 @@ sent, and `expect`, what the Router must read from it:
    rejects the common leaks and any file over 128 KiB.
 3. Label each request from the harness's own formats, and name the version in
    the agent signal and protection docs.
+4. Copy the file to `src/semantic-router/pkg/extproc/testdata/harness_sessions`.
