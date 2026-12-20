@@ -94,11 +94,12 @@ long-context rates such as the five-times rate Claude Haiku 5.5
 ## GPT-6.3 Astra, GPT-6.2 Astra and Sol, and GPT-6.1 Terra
 
 Bind `openai/gpt-6.3-astra`, `openai/gpt-6.2-astra`, `openai/gpt-6.2-sol` or
-`openai/gpt-6.1-terra` to the `openai` Provider. All four accept `low`,
-`medium`, `high`, `xhigh` and `max` on Chat Completions and Responses. Only
-Terra can turn reasoning off: `use_reasoning: false` sends `none`. Terra
-defaults to `medium`. Tool calling requires Responses (`api_format:
-responses`).
+`openai/gpt-6.1-terra` to the `openai` Provider. GPT-6.3 Astra accepts `low`,
+`medium`, `high` and `xhigh` on Chat Completions; Responses additionally
+accepts `max`. GPT-6.2 Astra and Sol and GPT-6.1 Terra accept all five efforts
+on both protocols. Only Terra can turn reasoning off: `use_reasoning: false`
+sends `none`. Terra defaults to `medium`. Tool calling requires Responses
+(`api_format: responses`).
 
 The catalog records five published evaluations per card: GPT-6.3 Astra,
 GPT-6.2 Astra and Sol at `xhigh`, and Terra at `high`. GPT-6.3 Astra uses the

@@ -36,7 +36,7 @@ recipes:
 
 ## GPT-6.3 Astra、GPT-6.2 Astra 与 Sol，以及 GPT-6.1 Terra
 
-将 `openai/gpt-6.3-astra`、`openai/gpt-6.2-astra`、`openai/gpt-6.2-sol` 或 `openai/gpt-6.1-terra` 绑定到 `openai` Provider。四者在 Chat Completions 和 Responses 上均支持 `low`、`medium`、`high`、`xhigh`、`max`。只有 Terra 支持关闭推理：设置 `use_reasoning: false` 会发送 `none`。Terra 默认使用 `medium`。工具调用需要 Responses（`api_format: responses`）。
+将 `openai/gpt-6.3-astra`、`openai/gpt-6.2-astra`、`openai/gpt-6.2-sol` 或 `openai/gpt-6.1-terra` 绑定到 `openai` Provider。GPT-6.3 Astra 在 Chat Completions 上支持 `low`、`medium`、`high` 和 `xhigh`，Responses 还支持 `max`。GPT-6.2 Astra、Sol 与 GPT-6.1 Terra 在两种协议上均支持这五档。只有 Terra 支持关闭推理：设置 `use_reasoning: false` 会发送 `none`。Terra 默认使用 `medium`。工具调用需要 Responses（`api_format: responses`）。
 
 目录为每张卡收录五条已发布的评测。GPT-6.3 Astra、GPT-6.2 Astra 和 Sol 的记录来自 `xhigh`，Terra 的记录来自 `high`。GPT-6.3 Astra 使用 Terminal-Bench 4.1 定义；GPT-6.2 卡片保留其独立的 Terminal-Bench 4.0 结果。分数不会复制到其他档位。只有同一评测条件下可比模型数量足够时，结果才会进入 Model Hub 的公开对比。
 
