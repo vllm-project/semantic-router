@@ -281,7 +281,9 @@ def config_named_entrypoints(config: dict[str, Any]) -> dict[str, str]:
 def config_entrypoints(config: dict[str, Any]) -> dict[str, str]:
     if is_portable_bundle(config):
         return {}
-    result = dict.fromkeys(config_auto_entrypoints(config), config_default_recipe(config))
+    result = dict.fromkeys(
+        config_auto_entrypoints(config), config_default_recipe(config)
+    )
     for model_name, recipe in config_named_entrypoints(config).items():
         existing = result.get(model_name)
         if existing is not None and existing != recipe:
@@ -762,13 +764,18 @@ def command_check_cpu(args: argparse.Namespace) -> int:
 
 def recipe_bundles(recipes_root: Path) -> Path | None:
     """The recipes tree's bundles beside the default catalog, once make recipes-bundles composed them."""
-    if recipes_root.resolve() == DEFAULT_RECIPE_ROOT.resolve() and RECIPE_BUNDLES_ROOT.is_dir():
+    if (
+        recipes_root.resolve() == DEFAULT_RECIPE_ROOT.resolve()
+        and RECIPE_BUNDLES_ROOT.is_dir()
+    ):
         return RECIPE_BUNDLES_ROOT
     return None
 
 
 def command_static_all(args: argparse.Namespace) -> int:
-    for source in discover_recipe_sources(args.recipes_root, recipe_bundles(args.recipes_root)):
+    for source in discover_recipe_sources(
+        args.recipes_root, recipe_bundles(args.recipes_root)
+    ):
         source_args = argparse.Namespace(**vars(args))
         source_args.recipes_root = source.recipes_root
         source_args.output_dir = args.output_dir / source.report_subdir
@@ -1050,7 +1057,10 @@ def command_report_all(args: argparse.Namespace) -> int:
     result = 0
     bundles = recipe_bundles(args.recipes_root)
     # The report job has the inventory, not the bundles.
-    if bundles is None and (args.output_dir / RECIPES_REPORT_SUBDIR / "inventory.json").is_file():
+    if (
+        bundles is None
+        and (args.output_dir / RECIPES_REPORT_SUBDIR / "inventory.json").is_file()
+    ):
         bundles = RECIPE_BUNDLES_ROOT
     for source in discover_recipe_sources(args.recipes_root, bundles):
         source_args = argparse.Namespace(**vars(args))

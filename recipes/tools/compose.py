@@ -34,7 +34,11 @@ LISTENER = {"name": "http-8899", "address": "0.0.0.0", "port": 8899, "timeout": 
 DECISION_DEPLOYMENT = "primary"
 GPU_PLATFORMS = ("amd", "nvidia")
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
-API_FORMATS = {"chat": "chat_completions", "responses": "responses", "messages": "messages"}
+API_FORMATS = {
+    "chat": "chat_completions",
+    "responses": "responses",
+    "messages": "messages",
+}
 # Agent calls run for minutes and stream; the listener's timeout would cut them off, so no model call has a total
 # timeout (the idle timeout still ends a stream that stalls).
 MODEL_RELIABILITY = {"total_timeout": "0s"}
@@ -88,13 +92,17 @@ class Catalog:
         return self.families.get(family) if family else None
 
     def max_output(self, model: str) -> int | None:
-        return ((self.models.get(model) or {}).get("limits") or {}).get("max_output_tokens")
+        return ((self.models.get(model) or {}).get("limits") or {}).get(
+            "max_output_tokens"
+        )
 
     def capabilities(self, model: str) -> list[str]:
         return list((self.models.get(model) or {}).get("capabilities") or [])
 
     def context_window(self, model: str) -> int | None:
-        return ((self.models.get(model) or {}).get("limits") or {}).get("context_window_size")
+        return ((self.models.get(model) or {}).get("limits") or {}).get(
+            "context_window_size"
+        )
 
 
 @dataclass
@@ -118,7 +126,10 @@ class Recipes:
 
     @cached_property
     def styles(self) -> dict[str, dict[str, Any]]:
-        return {doc["id"]: doc for doc in (_load(p) for p in sorted((self.root / "packs").glob("*.yaml")))}
+        return {
+            doc["id"]: doc
+            for doc in (_load(p) for p in sorted((self.root / "packs").glob("*.yaml")))
+        }
 
     @cached_property
     def decision_models(self) -> dict[str, dict[str, Any]]:
@@ -130,7 +141,12 @@ class Recipes:
 
     @cached_property
     def harnesses(self) -> dict[str, dict[str, Any]]:
-        return {doc["id"]: doc for doc in (_load(p) for p in sorted((self.root / "harnesses").glob("*.yaml")))}
+        return {
+            doc["id"]: doc
+            for doc in (
+                _load(p) for p in sorted((self.root / "harnesses").glob("*.yaml"))
+            )
+        }
 
     # Lookups, each naming the known ids when it fails.
 
@@ -172,7 +188,10 @@ class Recipes:
         """A harness's level under the support contract: Supported when every check is done or not applicable,
         Preview when connect and identity are done, else None (not listed)."""
         checks = self.harness(harness_id)["support"]["checks"]
-        status = {check["id"]: (checks.get(check["id"]) or {}).get("status") for check in self.taxonomy["support_checks"]}
+        status = {
+            check["id"]: (checks.get(check["id"]) or {}).get("status")
+            for check in self.taxonomy["support_checks"]
+        }
         if all(value in ("done", "not-applicable") for value in status.values()):
             return "supported"
         if status.get("connect") == "done" and status.get("identity") == "done":
@@ -181,7 +200,9 @@ class Recipes:
 
     # Binding.
 
-    def bindings(self, recipe: dict[str, Any], style: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    def bindings(
+        self, recipe: dict[str, Any], style: dict[str, Any]
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
         """A recipe's levels and pools under a style: the style's, then its adjustments for the recipe."""
         levels = copy.deepcopy(style.get("levels") or {})
         pools = copy.deepcopy(style.get("pools") or {})
@@ -190,7 +211,9 @@ class Recipes:
         pools.update(copy.deepcopy(adjust.get("pools") or {}))
         return levels, pools
 
-    def default_decision_model(self, recipe_id: str, platform: str | None = None) -> str:
+    def default_decision_model(
+        self, recipe_id: str, platform: str | None = None
+    ) -> str:
         """The recipe's decision model for a platform: its GPU default on amd or nvidia, else its CPU default."""
         default = self.recipe(recipe_id)["decision_model"]["default"]
         return default["gpu" if platform in GPU_PLATFORMS else "cpu"]
@@ -208,21 +231,30 @@ class Recipes:
         """
         recipe = self.recipe(recipe_id)
         style = self.style(style_id or recipe["packs"]["default"])
-        dm = self.decision_model(decision_model or self.default_decision_model(recipe_id, platform))
+        dm = self.decision_model(
+            decision_model or self.default_decision_model(recipe_id, platform)
+        )
         device = self.platform(platform)["device"] if platform else None
         binder = _Binder(recipe, style, self, *self.bindings(recipe, style))
 
         policy = copy.deepcopy(recipe["recipe"])
         for decision in policy["decisions"]:
             binder.bind(decision)
-        if "no_reading" in policy and (policy["no_reading"].get("start") or {}).get("decision"):
+        if "no_reading" in policy and (policy["no_reading"].get("start") or {}).get(
+            "decision"
+        ):
             start = policy["no_reading"]["start"]
-            ref = next(d for d in policy["decisions"] if d["name"] == start["decision"])["modelRefs"][0]
+            ref = next(
+                d for d in policy["decisions"] if d["name"] == start["decision"]
+            )["modelRefs"][0]
             start["model"] = ref["model"]
             if ref.get("reasoning_effort"):
                 start["reasoning_effort"] = ref["reasoning_effort"]
 
-        deployment: dict[str, Any] = {"provider": "model_runtime", "artifact": dm["model"]["model_id"]}
+        deployment: dict[str, Any] = {
+            "provider": "model_runtime",
+            "artifact": dm["model"]["model_id"],
+        }
         if device:
             deployment["device"] = device
         models = [binder.provider_model(m) for m in binder.used]
@@ -299,7 +331,9 @@ class _Binder:
         level, n = parse_slot(slot)
         ids = self.levels.get(level)
         if not ids:
-            raise RecipeError(f"style {self.style['id']!r} names no model for level {level!r} ({slot})")
+            raise RecipeError(
+                f"style {self.style['id']!r} names no model for level {level!r} ({slot})"
+            )
         return ids[min(n, len(ids) - 1)]
 
     def effort(self, model: str, effort: str | None) -> str | None:
@@ -314,7 +348,9 @@ class _Binder:
         below = [lvl for lvl in levels if lvl in EFFORTS and EFFORTS.index(lvl) <= want]
         return below[-1] if below else levels[0]
 
-    def ref(self, model: str, effort: str | None, rung: int | None = None) -> dict[str, Any]:
+    def ref(
+        self, model: str, effort: str | None, rung: int | None = None
+    ) -> dict[str, Any]:
         if model not in self.used:
             self.used.append(model)
         ref: dict[str, Any] = {"model": model}
@@ -330,7 +366,9 @@ class _Binder:
                 ref["reasoning_effort"] = clamped
         return ref
 
-    def step_refs(self, step: dict[str, Any], rung: int | None = None) -> list[dict[str, Any]]:
+    def step_refs(
+        self, step: dict[str, Any], rung: int | None = None
+    ) -> list[dict[str, Any]]:
         refs: list[dict[str, Any]] = []
         for slot in [step["model"], *(step.get("failover") or [])]:
             model = self.model(slot)
@@ -344,13 +382,17 @@ class _Binder:
         order = [lvl["id"] for lvl in self.tree.taxonomy["levels"]]
         at = order.index(level)
         for lvl in [order[at], *reversed(order[:at]), *order[at + 1 :]]:
-            steps = [s for s in self.recipe["ladder"] if parse_slot(s["model"])[0] == lvl]
+            steps = [
+                s for s in self.recipe["ladder"] if parse_slot(s["model"])[0] == lvl
+            ]
             for step in steps:
                 if effort and step.get("effort") == effort:
                     return step
             if steps:
                 return steps[0]
-        raise RecipeError(f"recipe {self.recipe['id']!r} has no step to start on at {level!r}")
+        raise RecipeError(
+            f"recipe {self.recipe['id']!r} has no step to start on at {level!r}"
+        )
 
     def refs(self, binding: dict[str, Any]) -> list[dict[str, Any]]:
         if binding.get("ladder"):
@@ -370,11 +412,21 @@ class _Binder:
             return refs
         if binding.get("start"):
             step = self.fresh(binding["start"], binding.get("effort"))
-            return self.step_refs({**step, "failover": [*(step.get("failover") or []), *(binding.get("failover") or [])]})
+            return self.step_refs(
+                {
+                    **step,
+                    "failover": [
+                        *(step.get("failover") or []),
+                        *(binding.get("failover") or []),
+                    ],
+                }
+            )
         if binding.get("pool"):
             pool = self.pools.get(binding["pool"])
             if not pool:
-                raise RecipeError(f"style {self.style['id']!r} has no pool {binding['pool']!r}")
+                raise RecipeError(
+                    f"style {self.style['id']!r} has no pool {binding['pool']!r}"
+                )
             return [self.ref(m, None) for m in pool]
         return []
 
@@ -386,22 +438,38 @@ class _Binder:
         plugins = list(decision.get("plugins") or [])
         limits = [n for n in (self.catalog.max_output(r["model"]) for r in refs) if n]
         if limits:
-            plugins.append({"type": "request_params", "configuration": {"default_max_tokens": min(limits)}})
+            plugins.append(
+                {
+                    "type": "request_params",
+                    "configuration": {"default_max_tokens": min(limits)},
+                }
+            )
         if any(self.protocol(r["model"]) == "messages" for r in refs):
             plugins.append({"type": "prompt_cache", "configuration": {"enabled": True}})
         if plugins:
             decision["plugins"] = plugins
         if len(refs) > 1 and self.recipe.get("failover"):
-            decision["fallback"] = {**copy.deepcopy(self.recipe["failover"]), "max_attempts": len(refs)}
+            decision["fallback"] = {
+                **copy.deepcopy(self.recipe["failover"]),
+                "max_attempts": len(refs),
+            }
 
     def protocol(self, model: str) -> str:
-        return ((self.style.get("models") or {}).get(model) or {}).get("protocol", "chat")
+        return ((self.style.get("models") or {}).get(model) or {}).get(
+            "protocol", "chat"
+        )
 
     def provider_model(self, model: str) -> dict[str, Any]:
         spec = (self.style.get("models") or {}).get(model)
         if spec is None:
-            raise RecipeError(f"style {self.style['id']!r} binds {model!r} but doesn't say how it is reached")
-        entry: dict[str, Any] = {"name": model, "catalog": model, "api_format": API_FORMATS[spec.get("protocol", "chat")]}
+            raise RecipeError(
+                f"style {self.style['id']!r} binds {model!r} but doesn't say how it is reached"
+            )
+        entry: dict[str, Any] = {
+            "name": model,
+            "catalog": model,
+            "api_format": API_FORMATS[spec.get("protocol", "chat")],
+        }
         provider = spec["provider"]
         if spec.get("port"):
             backend: dict[str, Any] = {
@@ -412,7 +480,9 @@ class _Binder:
             }
         else:
             backend = {"name": provider, "provider": provider}
-            key = ((self.style.get("providers") or {}).get(provider) or {}).get("api_key_env")
+            key = ((self.style.get("providers") or {}).get(provider) or {}).get(
+                "api_key_env"
+            )
             if key:
                 backend["auth"] = {"api_key_env": key}
         entry["backend_refs"] = [backend]
@@ -425,12 +495,26 @@ class _Binder:
         """A binding's steps for the Dashboard, each with its recommended models."""
         if binding.get("pool"):
             name = binding["pool"]
-            return [{"pool": name, "needs": POOL_NEEDS.get(name, dict(STEP_NEEDS)), "recommended": list(self.pools.get(name, []))}]
+            return [
+                {
+                    "pool": name,
+                    "needs": POOL_NEEDS.get(name, dict(STEP_NEEDS)),
+                    "recommended": list(self.pools.get(name, [])),
+                }
+            ]
         if binding.get("ladder"):
             steps = self.recipe["ladder"]
         elif binding.get("start"):
             step = self.fresh(binding["start"], binding.get("effort"))
-            steps = [{**step, "failover": [*(step.get("failover") or []), *(binding.get("failover") or [])]}]
+            steps = [
+                {
+                    **step,
+                    "failover": [
+                        *(step.get("failover") or []),
+                        *(binding.get("failover") or []),
+                    ],
+                }
+            ]
         else:
             return []
         out = []
@@ -459,7 +543,12 @@ def default() -> Recipes:
     return _DEFAULT
 
 
-def compose(recipe: str, style: str | None = None, decision_model: str | None = None, platform: str | None = None) -> dict[str, Any]:
+def compose(
+    recipe: str,
+    style: str | None = None,
+    decision_model: str | None = None,
+    platform: str | None = None,
+) -> dict[str, Any]:
     return default().compose(recipe, style, decision_model, platform)
 
 
@@ -468,16 +557,32 @@ def setup(recipe: str, style: str | None = None) -> dict[str, Any]:
 
 
 def recipes() -> list[dict[str, Any]]:
-    keys = ("id", "title", "summary", "category", "scenario", "version", "levels", "packs", "decision_model")
+    keys = (
+        "id",
+        "title",
+        "summary",
+        "category",
+        "scenario",
+        "version",
+        "levels",
+        "packs",
+        "decision_model",
+    )
     return [{k: r[k] for k in keys if k in r} for r in default().routing.values()]
 
 
 def styles() -> list[dict[str, Any]]:
-    return [{k: s[k] for k in ("id", "title", "summary", "deployment") if k in s} for s in default().styles.values()]
+    return [
+        {k: s[k] for k in ("id", "title", "summary", "deployment") if k in s}
+        for s in default().styles.values()
+    ]
 
 
 def decision_models() -> dict[str, str]:
-    return {slug: doc["model"]["model_id"] for slug, doc in default().decision_models.items()}
+    return {
+        slug: doc["model"]["model_id"]
+        for slug, doc in default().decision_models.items()
+    }
 
 
 def hardware(hardware_id: str) -> dict[str, Any]:
@@ -497,7 +602,9 @@ class _Dumper(yaml.SafeDumper):
 
 def dump(data: Any) -> str:
     """YAML as every recipes tool writes it."""
-    return yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=120)
+    return yaml.dump(
+        data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=120
+    )
 
 
 def render(config: dict[str, Any]) -> str:
@@ -506,17 +613,33 @@ def render(config: dict[str, Any]) -> str:
 
 def combinations(tree: Recipes) -> list[tuple[str, str]]:
     """Every recipe with every style it supports."""
-    return [(rid, sid) for rid, r in tree.routing.items() for sid in r["packs"]["supported"]]
+    return [
+        (rid, sid) for rid, r in tree.routing.items() for sid in r["packs"]["supported"]
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("recipe", nargs="?", help="a routing recipe id")
-    parser.add_argument("--style", help="a recommendation style (packs/<id>); default: the recipe's")
-    parser.add_argument("--decision-model", help="a decision model slug or id; default: the recipe's")
-    parser.add_argument("--platform", help="cpu, amd or nvidia; default: the Router picks (auto)")
-    parser.add_argument("--all", action="store_true", help="write every recipe with every style it supports")
-    parser.add_argument("--out", type=Path, help="with --all, the directory to write <recipe>/<style>.yaml into")
+    parser.add_argument(
+        "--style", help="a recommendation style (packs/<id>); default: the recipe's"
+    )
+    parser.add_argument(
+        "--decision-model", help="a decision model slug or id; default: the recipe's"
+    )
+    parser.add_argument(
+        "--platform", help="cpu, amd or nvidia; default: the Router picks (auto)"
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="write every recipe with every style it supports",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        help="with --all, the directory to write <recipe>/<style>.yaml into",
+    )
     args = parser.parse_args(argv)
     tree = default()
     try:
@@ -526,11 +649,20 @@ def main(argv: list[str] | None = None) -> int:
             for rid, sid in combinations(tree):
                 path = args.out / rid / f"{sid}.yaml"
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(render(tree.compose(rid, sid, args.decision_model, args.platform)), encoding="utf-8")
+                path.write_text(
+                    render(tree.compose(rid, sid, args.decision_model, args.platform)),
+                    encoding="utf-8",
+                )
             return 0
         if not args.recipe:
             parser.error("name a recipe, or use --all")
-        sys.stdout.write(render(tree.compose(args.recipe, args.style, args.decision_model, args.platform)))
+        sys.stdout.write(
+            render(
+                tree.compose(
+                    args.recipe, args.style, args.decision_model, args.platform
+                )
+            )
+        )
         return 0
     except RecipeError as error:
         print(f"compose: {error}", file=sys.stderr)

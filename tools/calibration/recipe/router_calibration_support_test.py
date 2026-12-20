@@ -281,7 +281,9 @@ decisions:
 
             _, probes = router_calibration_manifest.load_probe_manifest(manifest_path)
 
-        self.assertEqual(probes[0].agent, {"harness": "opencode", "request_class": "auxiliary"})
+        self.assertEqual(
+            probes[0].agent, {"harness": "opencode", "request_class": "auxiliary"}
+        )
         self.assertEqual(
             probes[1].agent,
             {"harness": "claude_code", "role": "main", "request_class": "auxiliary"},
@@ -300,7 +302,9 @@ decisions:
             router_calibration_support, "http_json", return_value=(500, {})
         ) as http_json:
             with self.assertRaises(RuntimeError):
-                router_calibration_support.evaluate_probe("http://router.example:8080", probe)
+                router_calibration_support.evaluate_probe(
+                    "http://router.example:8080", probe
+                )
         self.assertEqual(
             http_json.call_args.args[2]["preview_context"],
             {"agent": {"harness": "opencode", "request_class": "auxiliary"}},
