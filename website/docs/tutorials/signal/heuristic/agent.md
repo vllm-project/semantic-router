@@ -94,7 +94,9 @@ settings it writes. Without it, a rule with `role` or `harness` still matches,
 and a rule with `types` or `request_classes` does not. The type comes only with
 a subagent's own turns: a subagent's compaction or side request keeps its
 agent id, so its role, and carries its class but no type. These headers were
-checked with Claude Code 2.1.325 and Codex CLI 0.166.0.
+checked with Claude Code 2.1.325 and Codex CLI 0.166.0, and with Claude Code
+2.1.353 and Codex CLI 0.179.0 from sessions recorded with each and replayed in
+CI.
 
 OpenCode is known by its User-Agent, `opencode/<version>`. A subagent runs in a
 child session of its own, so the Router files its calls under the session that

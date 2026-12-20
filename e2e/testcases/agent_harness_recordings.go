@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -60,9 +61,13 @@ type agentHarnessExpect struct {
 // agentHarnessLadderMoves is the ladder move a held request reports.
 var agentHarnessLadderMoves = map[string]string{"tool_loop": "hold", "harness_turn": "hold", "compaction": "keep"}
 
+// agentHarnessEndpoints are the APIs a recording can replay through, without
+// a query such as Claude Code's ?beta=true.
+var agentHarnessEndpoints = []string{"/v1/chat/completions", "/v1/messages", "/v1/responses"}
+
 func init() {
 	pkgtestcases.Register("agent-harness-recordings", pkgtestcases.TestCase{
-		Description: "Sessions recorded from official installs of OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi are routed by harness, subagent and housekeeping class, name each turn's kind, and hold their tool turns, the turns their harness wrote and the first request after a compaction on the instruction's step",
+		Description: "Sessions recorded from official installs of Claude Code, Codex CLI, OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi are routed by harness, subagent and housekeeping class, name each turn's kind, and hold their tool turns, the turns their harness wrote and the first request after a compaction on the instruction's step",
 		Tags:        []string{"agents", "session", "learning", "harness", "functional"},
 		Fn:          testAgentHarnessRecordings,
 	})
@@ -100,8 +105,9 @@ func loadAgentHarnessRecordings() ([]agentHarnessRecording, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		recording.Name = strings.TrimSuffix(path.Base(name), ".json")
-		if recording.Client == "" || recording.Version == "" || recording.Path != "/v1/chat/completions" || len(recording.Requests) == 0 {
-			return nil, fmt.Errorf("%s: want a client, a version, the Chat Completions path and requests", name)
+		endpoint, _, _ := strings.Cut(recording.Path, "?")
+		if recording.Client == "" || recording.Version == "" || !slices.Contains(agentHarnessEndpoints, endpoint) || len(recording.Requests) == 0 {
+			return nil, fmt.Errorf("%s: want a client, a version, a Chat Completions, Messages or Responses path and requests", name)
 		}
 		recordings = append(recordings, recording)
 	}

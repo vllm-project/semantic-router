@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +19,7 @@ import (
 const agentHarnessRouterCopies = "../../src/semantic-router/pkg/extproc/testdata/harness_sessions"
 
 var (
-	agentHarnessIDs       = []string{"opencode", "openclaw", "antigravity", "deepseek_harness", "pi"}
+	agentHarnessIDs       = []string{"claude_code", "codex", "opencode", "openclaw", "antigravity", "deepseek_harness", "pi"}
 	agentHarnessRoles     = []string{"", "main", "subagent"}
 	agentHarnessClasses   = []string{"main", "subagent", "compaction", "auxiliary"}
 	agentHarnessTurnKinds = []string{"", "instruction", "tool", "agent_message", "command", "context", "interrupt"}
@@ -28,6 +30,17 @@ var (
 	// wrote: Pi writes its summaries and shell echoes ahead of the user's next
 	// prompt.
 	agentHarnessesWithoutTrailingTurns = []string{"pi"}
+	// agentHarnessRecordingLeaks are the capture leaks but for Claude Code's
+	// session header, which a recording keeps (its ids must be placeholders),
+	// and with a key starting a word, unlike the sk- of <task-notification>.
+	agentHarnessRecordingLeaks = func() map[string]*regexp.Regexp {
+		leaks := maps.Clone(agentClientCaptureLeaks)
+		leaks["credential header"] = regexp.MustCompile(`(?i)"(authorization|x-api-key|api-key|cookie)"\s*:`)
+		leaks["secret"] = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}|(?i)bearer\s+[A-Za-z0-9._-]{8,}`)
+		return leaks
+	}()
+	agentHarnessUUID        = regexp.MustCompile(`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	agentHarnessPlaceholder = regexp.MustCompile(`^00000000-0000-4000-8000-[0-9]{12}$`)
 )
 
 // The recordings hold no credentials, local paths, addresses or personal data,
@@ -45,9 +58,14 @@ func TestAgentHarnessRecordingsAreSanitizedAndLabelled(t *testing.T) {
 		if len(data) > 128<<10 {
 			t.Errorf("%s is %d bytes; shorten it below 128 KiB", name, len(data))
 		}
-		for kind, pattern := range agentClientCaptureLeaks {
+		for kind, pattern := range agentHarnessRecordingLeaks {
 			if match := pattern.Find(data); match != nil {
 				t.Errorf("%s contains a %s: %q", name, kind, match)
+			}
+		}
+		for _, id := range agentHarnessUUID.FindAll(data, -1) {
+			if !agentHarnessPlaceholder.Match(id) {
+				t.Errorf("%s keeps an id that is no placeholder: %s", name, id)
 			}
 		}
 	}
@@ -68,8 +86,8 @@ func TestAgentHarnessRecordingsAreSanitizedAndLabelled(t *testing.T) {
 			}
 			holds[expect.Hold], classes[expect.RequestClass], roles[expect.Role] = true, true, true
 			var body map[string]json.RawMessage
-			if err := json.Unmarshal(call.Body, &body); err != nil || body["messages"] == nil {
-				t.Errorf("%s request %d is not a Chat Completions body: %v", recording.Name, index, err)
+			if err := json.Unmarshal(call.Body, &body); err != nil || body["messages"] == nil && body["input"] == nil {
+				t.Errorf("%s request %d is not a Chat Completions, Messages or Responses body: %v", recording.Name, index, err)
 			}
 		}
 		for _, hold := range []string{"tool_loop", "harness_turn", "compaction"} {

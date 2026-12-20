@@ -27,6 +27,12 @@ config:
     - name: harnesses
       signals:
         agent:
+          - {name: claude_code-housekeeping, harness: claude_code, request_classes: [compaction, auxiliary]}
+          - {name: claude_code-subagent, harness: claude_code, role: subagent}
+          - {name: claude_code-call, harness: claude_code}
+          - {name: codex-housekeeping, harness: codex, request_classes: [compaction, auxiliary]}
+          - {name: codex-subagent, harness: codex, role: subagent}
+          - {name: codex-call, harness: codex}
           - {name: opencode-housekeeping, harness: opencode, request_classes: [compaction, auxiliary]}
           - {name: opencode-subagent, harness: opencode, role: subagent}
           - {name: opencode-call, harness: opencode}
@@ -43,6 +49,12 @@ config:
           - {name: pi-subagent, harness: pi, role: subagent}
           - {name: pi-call, harness: pi}
       decisions:
+        - {name: claude_code-housekeeping, priority: 300, rules: {type: agent, name: claude_code-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: claude_code-subagent, priority: 200, rules: {type: agent, name: claude_code-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: claude_code-call, priority: 100, rules: {type: agent, name: claude_code-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: codex-housekeeping, priority: 300, rules: {type: agent, name: codex-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: codex-subagent, priority: 200, rules: {type: agent, name: codex-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: codex-call, priority: 100, rules: {type: agent, name: codex-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: opencode-housekeeping, priority: 300, rules: {type: agent, name: opencode-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: opencode-subagent, priority: 200, rules: {type: agent, name: opencode-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: opencode-call, priority: 100, rules: {type: agent, name: opencode-call}, modelRefs: [{model: openai/gpt-oss-20b}]}

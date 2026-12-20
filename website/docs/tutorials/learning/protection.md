@@ -101,7 +101,8 @@ its first user message, OpenClaw's instruction in flight sent again, or the
 turn OpenClaw 2026.12.16 sends to go on with it (`Continue the current task
 from the existing transcript`); Claude Code's summary (`This session is being
 continued from a previous conversation that ran out of context.`) before the
-conversation's first answer; Pi's summary (`The conversation history before
+conversation's first answer, after any system reminders Claude Code 2.1.353
+sends ahead of it in the same message; Pi's summary (`The conversation history before
 this point was compacted into the following summary:`); or DeepSeek Harness's
 checkpoint (`This is an automatically generated checkpoint condensing an
 earlier span of the conversation to free up context.`). It must come within
@@ -223,9 +224,10 @@ when a decision routes the subagent's request elsewhere.
 These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
 2.1.325 and OpenCode 1.18.10, configured as the
 [protocol compatibility guide](../../installation/protocol-compatibility)
-requires, and with OpenCode 2.6.6, OpenClaw 2026.12.16, Antigravity (agy)
-1.6.1, DeepSeek Harness 0.3.0-rc.4 and Pi 1.10.0 through the settings `vllm-sr
-connect` writes, from sessions recorded with each and replayed in CI.
+requires, and with Claude Code 2.1.353, Codex CLI 0.179.0, OpenCode 2.6.6,
+OpenClaw 2026.12.16, Antigravity (agy) 1.6.1, DeepSeek Harness 0.3.0-rc.4 and
+Pi 1.10.0 through the settings `vllm-sr connect` writes, from sessions recorded
+with each and replayed in CI.
 
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high

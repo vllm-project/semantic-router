@@ -1,9 +1,10 @@
 # Recorded agent-harness sessions
 
 Each file is one session an official install of an agent harness sent
-through its normal Chat Completions path: its main agent's tool loops, a
-subagent where the harness has one, the titles and compactions it asks for on
-its own, and the turns it writes into the conversation itself. The
+through its own API (Chat Completions, Messages or Responses, the file's
+`path`): its main agent's tool loops, a subagent where the harness has one,
+the titles and compactions it asks for on its own, and the turns it writes
+into the conversation itself. The
 `agent-harness-recordings` case of the `agent-harnesses` profile replays every
 request through the gateway, and `TestRecordedHarnessSessions*` in
 `src/semantic-router/pkg/extproc` replays them in process from identical copies
@@ -13,6 +14,8 @@ fails when the two copies differ.
 
 | File | Recorded with |
 | --- | --- |
+| `claude-code-2.1.353-session.json` | `claude -p` and `claude -p --continue` with the settings `vllm-sr connect claude-code` writes, over Messages; the subagent through its `Agent` tool; an auto-compaction in the middle of an instruction, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` |
+| `codex-cli-0.179.0-session.json` | `codex exec --subagents` and `codex exec resume` with the profile `vllm-sr connect codex` writes, over Responses; the subagent through `spawn_agent`; an auto-compaction with `model_auto_compact_token_limit`; then `codex exec review --uncommitted` |
 | `opencode-2.6.6-session.json` | `opencode run` and `opencode run --continue`, its 2.x `providers` entry for an OpenAI-compatible endpoint |
 | `openclaw-2026.12.16-session.json` | `openclaw agent --local --session-id`, a `models.providers` entry with `compat.supportsPromptCacheKey: true`; the subagent through `sessions_spawn` |
 | `antigravity-1.6.1-session.json` | `agy -p` and `agy -p --continue` in gateway mode (`gateway.wireProtocol: openai`); the subagent through `invoke_subagent`; first, the title call of an interactive `agy -i` run, which only the TUI makes |

@@ -19,11 +19,18 @@ import (
 )
 
 // The sessions in harnessRecordingsDir were recorded from official installs of
-// OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi, with every request
-// labelled with what the Router must read from it. These tests replay them in
-// process; the e2e case agent-harness-recordings replays its identical copies
-// through Envoy.
+// Claude Code, Codex CLI, OpenCode, OpenClaw, Antigravity, DeepSeek Harness and
+// Pi, with every request labelled with what the Router must read from it.
+// These tests replay them in process; the e2e case agent-harness-recordings
+// replays its identical copies through Envoy.
 const harnessRecordingsDir = "testdata/harness_sessions"
+
+// recordedWireFormats are the APIs a recording's path can name.
+var recordedWireFormats = map[string]llmprotocol.WireFormat{
+	"/v1/chat/completions": llmprotocol.OpenAIChatV1,
+	"/v1/messages":         llmprotocol.AnthropicMessagesV1,
+	"/v1/responses":        llmprotocol.OpenAIResponsesV1,
+}
 
 // harnessRecording is one recorded session.
 type harnessRecording struct {
@@ -64,15 +71,22 @@ func loadHarnessRecordings(t *testing.T) []harnessRecording {
 		decoder.DisallowUnknownFields()
 		var recording harnessRecording
 		require.NoError(t, decoder.Decode(&recording), path)
-		require.Equal(t, "/v1/chat/completions", recording.Path, path)
+		require.Contains(t, recordedWireFormats, recording.endpoint(), path)
 		recordings = append(recordings, recording)
 	}
 	return recordings
 }
 
-func (call recordedHarnessCall) context(t *testing.T) *RequestContext {
+// endpoint is the recording's path without its query, such as Claude Code's
+// ?beta=true.
+func (recording harnessRecording) endpoint() string {
+	endpoint, _, _ := strings.Cut(recording.Path, "?")
+	return endpoint
+}
+
+func (call recordedHarnessCall) context(t *testing.T, format llmprotocol.WireFormat) *RequestContext {
 	t.Helper()
-	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, call.Body)
+	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(format, call.Body)
 	require.NoError(t, err)
 	values := make(map[string]string, len(call.Headers))
 	for name, value := range call.Headers {
@@ -108,8 +122,9 @@ func TestRecordedHarnessSessionsAreRecognized(t *testing.T) {
 	for _, recording := range loadHarnessRecordings(t) {
 		t.Run(recording.Client+"-"+recording.Version, func(t *testing.T) {
 			sessions, agents := map[string]string{}, map[string]string{}
+			format := recordedWireFormats[recording.endpoint()]
 			for index, call := range recording.Requests {
-				at, want, ctx := fmt.Sprintf("request %d", index), call.Expect, call.context(t)
+				at, want, ctx := fmt.Sprintf("request %d", index), call.Expect, call.context(t, format)
 				require.Equal(t, want.Harness, requestHarness(ctx), at)
 				facts := agentFacts(ctx, config.RouterLearningProtectionConfig{})
 				require.Equal(t, want.Role, facts.Role, at)
@@ -143,8 +158,9 @@ func TestRecordedHarnessSessionsHoldTheirSteps(t *testing.T) {
 		t.Run(recording.Client+"-"+recording.Version, func(t *testing.T) {
 			starts := slices.Repeat([]string{"start"}, 4*len(recording.Requests))
 			router, _ := compactionRouter(t, starts...)
+			format := recordedWireFormats[recording.endpoint()]
 			for index, call := range recording.Requests {
-				ctx := call.context(t)
+				ctx := call.context(t, format)
 				_, _, _, _, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(ctx.SemanticRequest), ctx)
 				require.NoError(t, err)
 				require.NoError(t, commitAgenticSessionDecision(ctx))

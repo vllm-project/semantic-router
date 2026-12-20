@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -67,6 +68,10 @@ const (
 	// that continues a compacted conversation.
 	compactionContinuationReason = "compaction_continuation"
 )
+
+// claudeCodeLeadingReminders are the system reminders Claude Code 2.1.353
+// sends before its summary, in the summary's message.
+var claudeCodeLeadingReminders = regexp.MustCompile(`(?s)^(?:\s*<system-reminder(?: id="[0-9a-f]{16,32}")?>.*?</system-reminder(?: id="[0-9a-f]{16,32}")?>)+\s*`)
 
 // routerCompactionContinuity keeps, per session, the conversation in flight
 // and the conversation each compacted start continues.
@@ -221,8 +226,7 @@ func compactionSign(ctx *RequestContext, previous conversationInFlight) (continu
 		if !opensWithClaudeCodeSummary(request) {
 			return false, false
 		}
-		resent = strings.HasPrefix(instruction, claudeCodeContinuation) ||
-			previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
+		resent = strings.HasPrefix(claudeCodeLeadingReminders.ReplaceAllString(instruction, ""), claudeCodeContinuation) || sentAgain
 		return true, resent
 	}
 	return false, false
