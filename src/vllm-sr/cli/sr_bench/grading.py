@@ -10,12 +10,18 @@ FINAL_GRADER_VERSION = "sr-bench-final-v3"
 ARC_MAX_COLOR = 9
 
 _STRICT_ANSWER = re.compile(r"(?:ANSWER\s*:\s*)?\(?([A-J])\)?[.]?", re.IGNORECASE)
-_MARK = re.compile(r"\*\*([^*\r\n]+)\*\*|__([^_\r\n]+)__|`([^`\r\n]+)`")
+_MARK = re.compile(
+    r"(\*{2,3})(?=\S)([^*\r\n]*[^*\s])\1"
+    r"|(__)(?=\S)([^_\r\n]*[^_\s])\3"
+    r"|`([^`\r\n]+)`"
+)
 _TAIL_GUARD = r"(?![*_`]*[A-Za-z0-9_])"
-_LABEL = r"\(?([A-J])\)?" + _TAIL_GUARD
+_LABEL = r"\(?(?P<choice>[A-J])\)?" + _TAIL_GUARD
+# Consume an attached qualifier so matching cannot restart at "answer:"
+# inside a malformed declaration such as "fooFinal answer: A".
 _DECLARATION = re.compile(
     r"\b(?:the\s+(?:correct\s+|final\s+)?answer\s+is\b|"
-    r"(?:final\s+|correct\s+)?answer\s*:)\s*" + _LABEL,
+    r"(?:(?P<attached>\w+)?(?:final|correct)\s+)?answer\s*:)\s*" + _LABEL,
     re.IGNORECASE,
 )
 _ALTERNATIVE = re.compile(r"\s*(?:or|and|/|,)\s*" + _LABEL, re.IGNORECASE)
@@ -23,9 +29,17 @@ _BOXED = re.compile(r"\\boxed\{\s*([A-J])\s*\}", re.IGNORECASE)
 
 
 def _unwrapped(text):
-    # Restore word boundaries before matching any declaration or alternative.
-    # For example, "foo**Answer:**" and "**b**ased" each remain one word.
-    return _MARK.sub(r"\1\2\3", text)
+    # Each pass removes paired delimiters and can expose another nested span.
+    while (plain := _MARK.sub(r"\2\4\5", text)) != text:
+        text = plain
+    return text
+
+
+def _is_answer_line(line):
+    if _STRICT_ANSWER.fullmatch(line):
+        return True
+    declaration = _DECLARATION.fullmatch(line.removesuffix("."))
+    return declaration is not None and not declaration["attached"]
 
 
 def multiple_choice_grade(case, final):
@@ -50,13 +64,15 @@ def multiple_choice_grade(case, final):
         ]
         # A leading answer line may be followed by explanation. Other isolated
         # letters are not an answer unless part of an explicit declaration.
-        if lines and _STRICT_ANSWER.fullmatch(lines[0]):
+        if lines and _is_answer_line(lines[0]):
             candidates.update(standalone)
         for match in _DECLARATION.finditer(text):
-            candidates.add(match.group(1).upper())
+            if match["attached"]:
+                continue
+            candidates.add(match["choice"].upper())
             tail = text[match.end() :]
             while alternative := _ALTERNATIVE.match(tail):
-                candidates.add(alternative.group(1).upper())
+                candidates.add(alternative["choice"].upper())
                 tail = tail[alternative.end() :]
         candidates.update(m.group(1).upper() for m in _BOXED.finditer(text))
     answer = next(iter(candidates)) if len(candidates) == 1 else None
