@@ -18,7 +18,6 @@ configOverride:
       address: 0.0.0.0
       port: 8898
       timeout: 300s
-      api_keys: [e2e-rules-key]
       apis:
         systemone:
           models: [vllm-sr/Vela-2.0-0.3B]

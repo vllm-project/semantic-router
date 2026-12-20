@@ -54,8 +54,6 @@ global:
 | 字段 | 含义 | 默认值 |
 | --- | --- | --- |
 | `timeout` | 整个调用的时长，包括流式响应；它同时限制停滞的流。`0s` 取消这两个限制。若只想取消某个模型的调用时长限制，请为该模型设置 `total_timeout: 0s`。 | `300s` |
-| `api_keys` | listener 要求的客户端 API key。 | 无 |
-| `api_key_files` | 仅所有者可读的文件绝对路径，每个文件保存一个额外的客户端 key，每次加载都会读取。standalone 模式会读取它们；`--gateway extproc` 会拒绝。见[将凭据排除在配置之外](security-hardening.md#keep-credentials-out-of-configuration)。 | 无 |
 | `apis` | listener 提供的 API，按 API 名称：`chat_completions`、`responses`、`messages`、`images` 和 `systemone`（`openai` 和 `anthropic` 是 `chat_completions` 和 `messages` 的别名）。其他 API 路径返回 `404`，`detail` 中写明 listener。`systemone` 由 standalone 模式提供；`--gateway extproc` 拒绝提供它的 listener。 | 四个 LLM API，不含 `systemone` |
 | `apis.<api>.prefix` | API 同时对外提供的路径根，正如 AI Gateway 注册某个 provider 的端点：在 `messages` 上设置 `prefix: /anthropic` 时，`/anthropic/v1/messages` 和 `/anthropic/v1/messages/count_tokens` 也按 `/v1/messages` 提供。API 自身的路径仍然可用，上游请求从不携带该前缀。只接受路径段，需带前导斜杠且没有尾随斜杠。 | 无 |
 | `apis.<api>.models` | 某个 API 只接受的请求模型。 | 该类全部模型 |

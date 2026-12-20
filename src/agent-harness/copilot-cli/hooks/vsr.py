@@ -41,8 +41,7 @@ DEFAULTS = {
     "shieldInject": 0.9,
     "redactPii": 0.7,
     "timeoutSeconds": 3.0,
-    # The variable that holds the listener's key, as a listener with api_keys names it; the
-    # key itself never sits in vsr.json.
+    # Read the System One entrypoint key from the environment. Keep it out of vsr.json.
     "runtimeTokenEnv": "",
 }
 # The apps a Router listener's vsr profile (listeners[].apis.systemone.vsr, set in its config

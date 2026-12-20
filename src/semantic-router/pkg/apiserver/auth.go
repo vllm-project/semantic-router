@@ -53,7 +53,8 @@ func (s *ClassificationAPIServer) managementAPIConfig() config.ManagementAPIConf
 }
 
 func (policy managementAuthPolicy) authorize(route apiRoute, r *http.Request) (managementPrincipal, int, string) {
-	if route.Permission == PermHealthRead {
+	// Model discovery authenticates the client against the entrypoint policy in the handler.
+	if route.Permission == PermHealthRead || route.Permission == PermModelDiscovery {
 		return managementPrincipal{Role: "anonymous", Anonymous: true}, 0, ""
 	}
 

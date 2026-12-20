@@ -69,10 +69,10 @@ and token sources in the management API configuration. Then send:
 Authorization: Bearer <token>
 ```
 
-`GET /health` remains public. When bearer authentication is enabled, other
-routes enforce their assigned permission. On the management port,
-`GET /v1/models` requires `config.read` and returns a catalog with
-`Cache-Control: no-store`. Configuration and replay responses can redact
+`GET /health` remains public. `GET /v1/models` uses the caller's entrypoint
+Bearer key, even on the management port. It lists public models and authorized
+aliases with `Cache-Control: no-store`. All other routes enforce their assigned
+permission when management authentication is enabled. Configuration and replay responses can redact
 sensitive fields according to the principal's detail permission.
 
 ## Health and discovery
@@ -361,11 +361,9 @@ because relative assets can resolve in a different directory.
 
 A mutation stores keys rather than writing them literally. Before it writes
 the document and its history, the Router replaces each literal backend
-`api_key`, and in standalone mode each literal listener `api_keys` entry, with
+`api_key` with
 a reference to a stored copy: a mode `600` file in `router-keys/` beside the
-config file (`auth.api_key_file`, `api_key_files`), or on a Kubernetes
-ConfigMap target an entry of the chart's key Secret (`auth.api_key_env`, a
-`"${NAME}"` listener key). A value that holds an environment reference the
+config file (`auth.api_key_file`) or a Kubernetes Secret entry (`auth.api_key_env`). A value that holds an environment reference the
 Router expands is not literal and stays as written. The response's `ETag` is
 that of the stored document, and a mutation that fails to write the document
 removes the copies it stored. `POST /api/v1/config/plan` reads keys already
@@ -403,8 +401,7 @@ A request in standalone mode is served by the version it started on, from routin
 its fallback chain to the last byte. Such a Router binds its listeners at
 startup, so a change to the set of listeners or to a listener's `address`,
 `port`, `timeout` or `tls` is rejected with code `restart_required` at that
-listener's path; restart the Router to apply it. A listener's `api_keys`,
-`apis` and `identity` change without a restart.
+listener's path; restart the Router to apply it. A listener's `apis` and `identity` change without a restart.
 
 The Router records every activation, from any source, in one history of the
 last 10 versions (`-config-history-limit` changes it). Every configuration file
@@ -789,7 +786,7 @@ Inspect and invoke recipe-scoped prepared models, classifiers, embeddings, and r
 | `POST` | `/api/v1/diagnostics/classify/user-feedback` | Classify user feedback type (satisfied, need_clarification, wrong_answer, want_different) |
 | `POST` | `/api/v1/diagnostics/classify/combined` | Perform combined classification (intent, PII, and security) |
 | `POST` | `/api/v1/diagnostics/classify/batch` | Batch classification with configurable task_type parameter |
-| `POST` | `/api/v1/diagnostics/models/systemone/forward` | Forward a public native inference or discovery request through one active listener grant; requires management authorization and the original listener credentials |
+| `POST` | `/api/v1/diagnostics/models/systemone/forward` | Forward a public native inference or discovery request through one active listener grant; requires management authorization and checks the original caller against the entrypoint policy |
 | `GET` | `/api/v1/instance` | Read the serving frontend capability mode and default native deployment |
 | `GET` | `/api/v1/diagnostics/models/tasks` | List shared judgment task templates, structural model capabilities and binding provenance |
 | `GET` | `/api/v1/diagnostics/models/systemone` | List published model deployments and their native System One question capabilities |

@@ -23,7 +23,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
-// A keyed listener restricted to the router's auto model, whose apis names
+// A listener restricted to a protected auto entrypoint, whose apis names
 // Chat Completions by its alias openai: the key is checked first, a provider
 // model named by the client never reaches a backend (not even through the
 // skip-processing opt-out), the auto model's in-process hops still call the
@@ -48,14 +48,18 @@ func TestStandaloneListenerServesOnlyItsModels(t *testing.T) {
 	previous := modelservice.DefaultManager()
 	modelservice.SetDefault(nil)
 	t.Cleanup(func() { modelservice.SetDefault(previous) })
+	t.Setenv("WORKSHOP_KEY", "workshop-key")
 	document := strings.ReplaceAll(`version: v0.5
 listeners:
   - name: public
     address: 127.0.0.1
     port: 8899
-    api_keys: [workshop-key]
     apis:
       openai: {models: [vllm-sr/auto]}
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [WORKSHOP_KEY]}
 providers:
   defaults:
     model: a

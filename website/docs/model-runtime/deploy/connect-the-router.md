@@ -77,8 +77,8 @@ vllm-sr serve --config config.yaml
   without initializing its signals or Chat backends.
 - Dashboard displays this startup mode and manages model deployments
   independently. It does not switch modes.
-- The native API is available in either mode. Listener keys and native model
-  grants still apply.
+- The native API is available in either mode. Entrypoint policies and native
+  model grants still apply.
 - On the docker target, Engine mode starts only the Router container unless
   `--dashboard`, `--observability` or `--no-minimal` asks for more.
 
@@ -243,7 +243,7 @@ global:
   `POST /v1/systemone` or `POST /v1/decisions` with that `model` ID.
 - A deployment uses its Hub artifact ID unless you set `public_name`; local
   artifacts need an explicit public name.
-- Add listener `api_keys` when clients must authenticate.
+- Configure `entrypoints[].client_auth` when clients must authenticate.
 - The native grant is separate from the Chat APIs' `listeners[].apis.<api>.models` allow-lists and
   works in either startup mode. An existing grant stays unchanged when a model
   is replaced or scaled; update it when you intend to publish another model.

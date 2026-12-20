@@ -4,24 +4,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
 // A configuration save, from the Dashboard or the Router's management API,
-// moves each literal provider backend api_key and each literal listener
-// api_keys entry into a KeyStore and writes the reference in its place. A
+// moves literal provider backend keys to a KeyStore and saves references. A
 // value is literal when it holds no environment reference the Router expands
 // (EnvironmentReferenceNames): an uppercase ${NAME} or $NAME, with or without
 // a default. Any other text, ${lowercase} included, is a literal key.
 
-// KeyRef is where a saved configuration reads a key from: a file, which a
-// backend names in auth.api_key_file and a listener in api_key_files, or an
-// environment variable, which a backend names in auth.api_key_env and a
-// listener as a "${NAME}" api_keys entry.
+// KeyRef names a provider key through auth.api_key_file or auth.api_key_env.
 type KeyRef struct {
 	File string
 	Env  string
@@ -70,7 +64,7 @@ func (s KeySave) Warnings() []ConfigWarning {
 			Field: path,
 			Message: "the key stays in the configuration as written: this deployment has no key store it can write, " +
 				"such as a Kubernetes ConfigMap without the chart's key Secret; keep the key in a Secret and " +
-				"reference it with auth.api_key_env, or as a ${NAME} listener key",
+				"reference it with auth.api_key_env",
 		})
 	}
 	for _, path := range s.createdEnv {
@@ -84,11 +78,8 @@ func (s KeySave) Warnings() []ConfigWarning {
 	return warnings
 }
 
-// StoreLiteralKeys moves each literal backend key of data, and with listeners
-// each literal listener key, into store. Listener keys stay for a gateway that
-// renders them itself, such as the Envoy listener of --gateway extproc. The
-// save's Data is data unchanged when no key moves.
-func StoreLiteralKeys(data []byte, store KeyStore, create, listeners bool) (KeySave, error) {
+// StoreLiteralKeys moves literal provider keys into store and saves their references.
+func StoreLiteralKeys(data []byte, store KeyStore, create bool) (KeySave, error) {
 	save := KeySave{Data: data, store: store}
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
@@ -105,15 +96,6 @@ func StoreLiteralKeys(data []byte, store KeyStore, create, listeners bool) (KeyS
 				save.Discard()
 				return KeySave{Data: data}, err
 			}
-		}
-	}
-	for index, listener := range sequenceAt(root, "listeners") {
-		if !listeners {
-			break
-		}
-		if err := mover.listener("listeners["+itemLabel(listener, index)+"].api_keys", listener); err != nil {
-			save.Discard()
-			return KeySave{Data: data}, err
 		}
 	}
 	if !mover.moved {
@@ -171,49 +153,6 @@ func (m *keyMover) backend(path string, backend *yaml.Node) error {
 		setNode(auth, "api_key_file", Scalar(ref.File))
 	} else {
 		setNode(auth, "api_key_env", Scalar(ref.Env))
-	}
-	return nil
-}
-
-// listener moves a listener's literal api_keys entries: a file joins
-// api_key_files, an environment variable stays in api_keys as a reference.
-func (m *keyMover) listener(path string, listener *yaml.Node) error {
-	keys := mappingValue(listener, "api_keys")
-	if keys == nil || keys.Kind != yaml.SequenceNode {
-		return nil
-	}
-	var kept, files []*yaml.Node
-	for index, key := range keys.Content {
-		ref, err := m.ref(path+"["+strconv.Itoa(index)+"]", key)
-		switch {
-		case err != nil:
-			return err
-		case ref.File != "":
-			files = append(files, Scalar(ref.File))
-		case ref.Env != "":
-			kept = append(kept, Scalar("${"+ref.Env+"}"))
-		default:
-			kept = append(kept, key)
-		}
-	}
-	if slices.Equal(kept, keys.Content) {
-		return nil
-	}
-	if keys.Content = kept; len(kept) == 0 {
-		deleteKey(listener, "api_keys")
-	}
-	if len(files) == 0 {
-		return nil
-	}
-	stored := mappingValue(listener, "api_key_files")
-	if stored == nil || stored.Kind != yaml.SequenceNode {
-		stored = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		setNode(listener, "api_key_files", stored)
-	}
-	for _, file := range files {
-		if !slices.ContainsFunc(stored.Content, func(node *yaml.Node) bool { return node.Value == file.Value }) {
-			stored.Content = append(stored.Content, file)
-		}
 	}
 	return nil
 }

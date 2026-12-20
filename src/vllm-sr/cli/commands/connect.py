@@ -25,6 +25,7 @@ from cli import harness_session as hs
 from cli.chat_client import resolve_chat_base_url
 from cli.commands import runtime
 from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
+from cli.runtime_env_names import requires_client_key
 from cli.runtime_management_config import _configured_management_port
 from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import echo, fields, heading, output_width, success, warning
@@ -81,7 +82,7 @@ def _options(command, launch_and_vsr: bool = True):
                 "--api-key-env",
                 default="VLLM_SR_API_KEY",
                 show_default=True,
-                help="The variable that holds the listener's API key.",
+                help="The variable that holds the entrypoint's API key.",
             ),
             click.option(
                 "--dry-run",
@@ -165,7 +166,7 @@ def _options(command, launch_and_vsr: bool = True):
                 "--key-command",
                 metavar="CMD",
                 default=None,
-                help="A shell command that prints the listener's API key, in place of"
+                help="A shell command that prints the entrypoint's API key, in place of"
                 " --api-key-env: written as the harness's own key helper (Claude"
                 " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
                 ' "!command" apiKey), which the harness runs itself: Claude Code and'
@@ -206,8 +207,8 @@ def connect() -> None:
     default=None,
     help="Also let Claude Code hand a task to Codex, which works on its own default"
     " config and login: installs OpenAI's Codex plugin and keeps Claude Code's"
-    " variables out of the commands Codex runs. Needs --key-command for a keyed"
-    " listener, so the gateway key never sits in Claude Code's env.",
+    " variables out of the commands Codex runs. Needs --key-command for a protected"
+    " entrypoint, so the gateway key never sits in Claude Code's env.",
 )
 @click.option(
     "--delegate-source",
@@ -263,7 +264,7 @@ def claude_code(
     token, from_env = hc.token_from(env, api_key_env)
     login = _caller_login("claude-code", doc, model)
     # a key command gives the key, so the variable may be unset
-    _require_key(doc, base_url, from_env, api_key_env, login or key_command)
+    _require_key(doc, base_url, from_env, api_key_env, login or key_command, model)
     if login or key_command:
         # the Router presents Claude Code's own login to Anthropic, or Claude Code
         # runs the key command itself, and a gateway token would go in its place
@@ -568,7 +569,16 @@ def codex(
         review_model=review_model if catalog else None,
         memory_model=memory_model,
     )
-    _require_key(doc, base_url, from_env, api_key_env, login or key_command)
+    _require_key(
+        doc,
+        base_url,
+        from_env,
+        api_key_env,
+        login or key_command,
+        model,
+        review_model if catalog else None,
+        memory_model,
+    )
     if login or key_command:
         # the Router presents Codex's own ChatGPT login or API key to OpenAI, or
         # Codex runs the key command itself, and a gateway key would go in its place
@@ -653,9 +663,7 @@ def codex(
     )
     plan = [shlex.join(argv) for argv in install]
     if options:
-        # the listener checks its key on System One too: the plugin reads it from the
-        # variable named here, so the key itself stays out of vsr.json; without a key
-        # none is named, so a variable an earlier listener's key sits in is not sent.
+        # The plugin reads a client key from the named variable. Never store its value in vsr.json.
         # The turn line reads each turn's records from the management API.
         options = {
             **options,
@@ -1448,19 +1456,17 @@ def _answers(gateway: str) -> bool:
         return False
 
 
-def _require_key(doc, base_url, from_env, api_key_env, login) -> None:
-    """Refuse to write a placeholder key for a listener that takes keys: it would
-    replace a key written before, and every request would be refused."""
-    first = ((doc or {}).get("listeners") or [{}])[0] or {}
+def _require_key(doc, base_url, from_env, api_key_env, login, *models) -> None:
+    """Do not install a placeholder for a protected local alias."""
     if (
         base_url
         or from_env
         or login
-        or not (first.get("api_keys") or first.get("api_key_files"))
+        or not any(requires_client_key(doc, model) for model in models if model)
     ):
         return
     raise click.ClickException(
-        f"The listener takes an API key and ${api_key_env} is not set. Export it"
+        f"The entrypoint takes an API key and ${api_key_env} is not set. Export it"
         " (or name another variable with --api-key-env) and run this again."
     )
 
@@ -1547,7 +1553,7 @@ def _vsr_claude_start(env, gateway, doc, vsr, from_env, key_env, key_command=Non
         warning(
             f"vSR is not set up: {plugin_id} holds a runtime token from before, which"
             f" it would send to {options['runtimeUrl']}. Set ${key_env} to this"
-            f" listener's key, or remove the token with /plugin configure {plugin_id}."
+            f" entrypoint's key, or remove the token with /plugin configure {plugin_id}."
         )
         return None, None, None
     if options and (state is None or "managementUrl" in state[0]):
@@ -1637,7 +1643,7 @@ def _check_vsr(
 ) -> None:
     """With the vSR plugin installed, its router app should leave model choice to the
     gateway, and it can ask the System One the same listener serves. key_env names
-    the variable holding the listener's key, which System One checks too."""
+    the variable holding a key accepted by the System One entrypoint."""
     plugin = _vsr_plugin(env)
     if plugin is None:
         return
@@ -1657,7 +1663,7 @@ def _check_vsr(
         )
         # the shell fills in the key, so it is never printed here
         feed = (
-            f"printf '{values[:-1].replace('%', '%%')}, \"runtimeToken\": \"%s\"}}'"
+            f'printf \'{values[:-1].replace("%", "%%")}, "runtimeToken": "%s"}}\''
             f' "${key_env}"'
             if key_env
             else f"echo '{values}'"

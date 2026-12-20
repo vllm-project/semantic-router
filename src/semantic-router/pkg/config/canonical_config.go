@@ -193,9 +193,6 @@ func normalizeCanonicalConfig(canonical *CanonicalConfig, skipExternalAssets boo
 	if err := normalizeListenerAPIs(cfg.Listeners); err != nil {
 		return nil, err
 	}
-	if err := readListenerKeyFiles(cfg.Listeners, skipExternalAssets); err != nil {
-		return nil, err
-	}
 	cfg.ModelConfig = make(map[string]ModelParams)
 	cfg.GlobalPlugins = copyDecisionPlugins(global.Plugins)
 	if err := applyCanonicalRecipeState(&cfg, canonical); err != nil {

@@ -119,8 +119,8 @@ state. [Supported models](../supported-models/overview.md) lists every model.
   `~/.local/state/vllm-sr/engine/<model>`.
 - The initial Engine configuration publishes the selected model on the default
   listener. An existing config keeps its explicit
-  `listeners[].apis.systemone.models` allowlist and API keys; restarting in another
-  mode or selecting a model never broadens it.
+  `listeners[].apis.systemone.models` allowlist and entrypoint policies. Restarting
+  in another mode or selecting a model never broadens access.
 - Every start without `--engine` uses Router mode; MODEL alone does not select
   Engine mode. Bare `vllm-sr serve` preserves the configured default judgment
   deployment, or initializes Vela 3.0 vela3-fast in a new configuration.

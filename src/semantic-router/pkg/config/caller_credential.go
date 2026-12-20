@@ -52,11 +52,6 @@ func validateCallerUpstreams(cfg *RouterConfig) error {
 			}
 		}
 	}
-	for index, listener := range cfg.Listeners {
-		if len(listener.APIKeys) > 0 || len(listener.APIKeyFiles) > 0 {
-			return fmt.Errorf("listeners[%d]: api_keys and api_key_files authenticate clients with the Authorization header, which carries the caller's login to %s; serve caller backends from a listener without client keys", index, first)
-		}
-	}
 	for index, entrypoint := range cfg.Entrypoints {
 		if entrypoint.ClientAuth != nil {
 			return fmt.Errorf("entrypoints[%d].client_auth authenticates clients with the Authorization header, which carries the caller's login to %s; serve caller backends without entrypoint client keys", index, first)

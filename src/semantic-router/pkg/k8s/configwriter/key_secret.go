@@ -25,8 +25,7 @@ import (
 // KeySecretNameEnv names the Secret, in the ConfigMap's namespace, that keeps
 // the keys a ConfigMap save moves out of the configuration. The chart loads
 // its entries into the Router's and the Dashboard's environment, so the saved
-// configuration names each key by its entry: auth.api_key_env for a backend,
-// a "${NAME}" entry in api_keys for a listener. A pod reads them when it
+// configuration names each backend key in auth.api_key_env. A pod reads it when it
 // starts, which is when a ConfigMap save takes effect.
 const KeySecretNameEnv = "VLLM_SR_K8S_KEY_SECRET_NAME" //nolint:gosec // G101: a variable name, not a credential.
 

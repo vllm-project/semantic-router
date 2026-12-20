@@ -19,7 +19,7 @@ import type { InsightsUnavailableReason } from './insightsPageApi'
 export const DEFAULT_PUBLIC_MODEL = 'vllm-sr/auto'
 /** The listener port of the local quickstart, when nothing else names one. */
 export const DEFAULT_LISTENER_PORT = 8899
-/** The variable `vllm-sr connect` and the agent settings read the listener key from. */
+/** The variable `vllm-sr connect` and the agent settings read the client key from. */
 export const API_KEY_ENV = 'VLLM_SR_API_KEY'
 /** The Dashboard variable that declares the gateway address clients use behind a proxy. */
 export const PUBLIC_BASE_URL_ENV = 'VLLM_SR_PUBLIC_BASE_URL'
@@ -31,8 +31,6 @@ interface ListenerLike {
   port?: unknown
   tls?: unknown
   apis?: unknown
-  api_keys?: unknown
-  api_key_files?: unknown
 }
 
 /**
@@ -49,12 +47,10 @@ export interface GatewayEndpoint {
   apiBase: string
   /** The listener that serves chat. */
   listener?: string
-  /** Clients send a key: the listener checks client keys, or the public address requires one. */
+  /** Clients send a key: the public address requires one. */
   requiresKey: boolean
   source: GatewayEndpointSource
 }
-
-const nonEmpty = (value: unknown) => Array.isArray(value) && value.length > 0
 
 // A listener without `apis` serves Chat Completions; with them, only the ones it names.
 function servesChat(listener: ListenerLike): boolean {
@@ -86,8 +82,7 @@ export function normalizeBaseUrl(value: string): string | undefined {
  * The inference address clients call: a base URL the viewer typed, else the
  * public URL the deployment declares, else the first listener that serves
  * Chat Completions, as `vllm-sr connect` reaches it, on the host the
- * dashboard is open at. The listener checks its client keys behind any
- * proxy, so they count for every address.
+ * dashboard is open at.
  */
 export function resolveGatewayEndpoint({
   listeners,
@@ -109,11 +104,8 @@ export function resolveGatewayEndpoint({
     : []
   const listener = candidates.find(servesChat)
   const listenerName = typeof listener?.name === 'string' ? listener.name : undefined
-  const listenerKey = Boolean(
-    listener && (nonEmpty(listener.api_keys) || nonEmpty(listener.api_key_files)),
-  )
   const declared = publicBaseUrl ? normalizeBaseUrl(publicBaseUrl) : undefined
-  const requiresKey = listenerKey || Boolean(declared && publicRequiresKey)
+  const requiresKey = Boolean(declared && publicRequiresKey)
   const custom = override ? normalizeBaseUrl(override) : undefined
   const chosen = custom ?? declared
   if (chosen) {
@@ -148,6 +140,7 @@ export interface PublicModel {
   name: string
   recipe: string
   api: 'chat' | 'systemone'
+  requiresKey: boolean
   isDefault: boolean
   description?: string
   decisions: number
@@ -157,6 +150,7 @@ export interface PublicModel {
 }
 
 interface EntrypointLike {
+  client_auth?: unknown
   api?: string
   model_names?: unknown
   recipe?: unknown
@@ -226,6 +220,13 @@ export function listPublicModels(config: RouterConfig | null): PublicModel[] {
       name,
       recipe,
       api,
+      requiresKey: authored.some(
+        (entry) =>
+          (entry.api ?? 'chat') === api &&
+          Array.isArray(entry.model_names) &&
+          entry.model_names.includes(name) &&
+          Boolean(entry.client_auth),
+      ),
       isDefault: defaults.has(name),
       description: scope?.description,
       decisions: Array.isArray(scope?.routing.decisions) ? scope.routing.decisions.length : 0,
@@ -293,7 +294,7 @@ export function buildRequestSnippets({ apiBase, model, requiresKey }: SnippetTar
 
 client = OpenAI(
     base_url="${apiBase}",
-    api_key=${requiresKey ? `os.environ["${API_KEY_ENV}"]` : '"none"  # the listener checks no key'},
+    api_key=${requiresKey ? `os.environ["${API_KEY_ENV}"]` : '"none"  # public entrypoint'},
 )
 
 response = client.chat.completions.with_raw_response.create(
@@ -310,7 +311,7 @@ print(response.parse().choices[0].message.content)`,
 
 const client = new OpenAI({
   baseURL: "${apiBase}",
-  apiKey: ${requiresKey ? `process.env.${API_KEY_ENV}` : '"none" // the listener checks no key'},
+  apiKey: ${requiresKey ? `process.env.${API_KEY_ENV}` : '"none" // public entrypoint'},
 })
 
 const { data, response } = await client.chat.completions
@@ -326,7 +327,12 @@ console.log(data.choices[0].message.content)`,
   ]
 }
 
-export type AgentHarnessId = 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'antigravity'
+export type AgentHarnessId =
+  | 'claude_code'
+  | 'codex'
+  | 'opencode'
+  | 'deepseek_harness'
+  | 'antigravity'
 
 export interface AgentSnippet extends Snippet {
   harness: AgentHarnessId
@@ -342,7 +348,7 @@ function connectCommand(harness: string, { origin, model }: SnippetTarget): stri
 }
 
 const keyExport = (requiresKey: boolean) =>
-  requiresKey ? `export ${API_KEY_ENV}=<the listener's API key>\n` : ''
+  requiresKey ? `export ${API_KEY_ENV}=<your entrypoint key>\n` : ''
 
 // OpenCode sends a models entry's id; its key only names it inside the provider.
 function openCodeModelKey(model: string): string {

@@ -12,15 +12,6 @@ const clientAuthRecipeYAML = `
   - name: privacy
 `
 
-// allowClientAuth admits client_auth for one test, as the Router will once
-// every request path enforces it.
-func allowClientAuth(t *testing.T) {
-	t.Helper()
-	previous := clientAuthAvailable
-	clientAuthAvailable = true
-	t.Cleanup(func() { clientAuthAvailable = previous })
-}
-
 func clientAuthDocument(auth string) []byte {
 	return []byte(recipeTestBaseYAML + clientAuthRecipeYAML + `
 entrypoints:
@@ -33,16 +24,25 @@ entrypoints:
 `)
 }
 
-func TestEntrypointClientAuthIsNotAvailableYet(t *testing.T) {
-	for _, auth := range []string{"{type: bearer_api_key, api_key_envs: [FAST_KEY]}", "null", ""} {
-		_, err := ParseYAMLBytes(clientAuthDocument(auth))
-		if err == nil || !strings.Contains(err.Error(), "entrypoints[1].client_auth: entrypoint client authentication is not available yet") {
-			t.Fatalf("client_auth: %q gave error %v, want it rejected until it is enforced", auth, err)
+func TestRemovedListenerKeys(t *testing.T) {
+	for _, field := range []string{"api_keys", "api_key_files"} {
+		for _, value := range []string{"[]", "null", "[legacy-canary]"} {
+			document := []byte("version: v0.5\nlisteners:\n  - name: http\n    port: 8899\n    " + field + ": " + value + "\n")
+			if value == "[legacy-canary]" {
+				_, _, migrationErr := MigrateConfig(document)
+				if migrationErr == nil || !strings.Contains(migrationErr.Error(), "client_auth") || strings.Contains(migrationErr.Error(), "legacy-canary") {
+					t.Fatalf("migration must preserve a nonempty gate until the operator replaces it: %v", migrationErr)
+				}
+			}
+			_, err := ParseYAMLBytes(document)
+			if err == nil || !strings.Contains(err.Error(), field) || !strings.Contains(err.Error(), "client_auth") || strings.Contains(err.Error(), "legacy-canary") {
+				t.Fatalf("expected safe migration diagnostic for %s, got %v", field, err)
+			}
 		}
 	}
 }
 
-func TestRoutingFragmentRejectsUnavailableClientAuth(t *testing.T) {
+func TestRoutingFragmentRejectsInvalidClientAuth(t *testing.T) {
 	const fragment = `recipes:
   - name: default
 entrypoints:
@@ -54,9 +54,9 @@ entrypoints:
 		auth string
 		want string
 	}{
-		{"policy", "{type: bearer_api_key, api_key_envs: [FAST_KEY]}", "entrypoint client authentication is not available yet"},
-		{"null", "null", "entrypoint client authentication is not available yet"},
-		{"empty", "", "entrypoint client authentication is not available yet"},
+		{"policy", "{type: bearer_api_key}", "api_key_envs"},
+		{"null", "null", "expected a bearer_api_key policy"},
+		{"empty", "", "expected a bearer_api_key policy"},
 		{"env reference", `{type: bearer_api_key, api_key_envs: ["${FAST_KEY}"]}`, "must not contain $ references"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,7 +89,6 @@ func TestEntrypointClientAuthNeverExpandsAKeyIntoAnError(t *testing.T) {
 }
 
 func TestEntrypointClientAuthValidation(t *testing.T) {
-	allowClientAuth(t)
 	for _, tc := range []struct {
 		name    string
 		auth    string
@@ -117,19 +116,7 @@ func TestEntrypointClientAuthValidation(t *testing.T) {
 	}
 }
 
-func TestNullClientAuthIsPublicOnceAvailable(t *testing.T) {
-	allowClientAuth(t)
-	cfg, err := ParseYAMLBytes(clientAuthDocument("null"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if entry, ok := cfg.ResolveEntrypoint(ChatAPI, "company/fast"); !ok || entry.ClientAuth != nil {
-		t.Fatalf("entrypoint = %+v (found=%v), want a public one", entry, ok)
-	}
-}
-
 func TestEntrypointClientAuthKeepsDeclarationsIndependent(t *testing.T) {
-	allowClientAuth(t)
 	const secret = "entrypoint-round-trip-fixture"
 	t.Setenv("FAST_KEY_CURRENT", secret)
 	cfg, err := ParseYAMLBytes([]byte(recipeTestBaseYAML + clientAuthRecipeYAML + `
@@ -187,7 +174,7 @@ entrypoints:
 }
 
 func TestValidateRawFieldsSeesFieldsDecodingDrops(t *testing.T) {
-	if err := ValidateRawFields(clientAuthDocument("null")); err == nil || !strings.Contains(err.Error(), "entrypoints[1].client_auth: entrypoint client authentication is not available yet") {
+	if err := ValidateRawFields(clientAuthDocument("null")); err == nil || !strings.Contains(err.Error(), "entrypoints[1].client_auth: expected a bearer_api_key policy") {
 		t.Fatalf("ValidateRawFields(client_auth: null) = %v, want the client_auth rejection", err)
 	}
 	if err := ValidateRawFields([]byte("global:\n  router:\n    auto_model_names: null\n")); err == nil || !strings.Contains(err.Error(), "global.router.auto_model_names: removed_field: the auto model names are removed") {

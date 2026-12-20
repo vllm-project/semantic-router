@@ -274,7 +274,7 @@ func decodeYAMLBytes(data []byte, expand func(map[string]interface{})) (*RouterC
 
 // ValidateRawFields runs the checks the loader applies to a document before it
 // decodes it: the removed forms fail and renamed forms are rewritten, then the
-// fields the Router rejects by their presence, such as entrypoints[].client_auth,
+// fields the Router rejects by their presence, such as listeners[].api_keys,
 // even when they are null. Decoding into the canonical types drops a null field,
 // so a component that decodes a document itself and writes it back runs this
 // check on the original bytes.

@@ -144,7 +144,7 @@ func literalKeyDocument(t *testing.T, configPath string) []byte {
 		t.Fatal(err)
 	}
 	document := strings.Replace(string(data), "weight: 1\n", "weight: 1\n          api_key: "+providerKeyFixture+"\n", 1)
-	return []byte(strings.Replace(document, "port: 8801\n", "port: 8801\n    api_keys: [gateway-key-fixture]\n", 1))
+	return []byte(document)
 }
 
 func TestAConfigMapSaveKeepsTheKeysInTheKeySecret(t *testing.T) {
@@ -160,18 +160,15 @@ func TestAConfigMapSaveKeepsTheKeysInTheKeySecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	document := saved.Data["config.yaml"]
-	if strings.Contains(document, providerKeyFixture) || strings.Contains(document, "gateway-key-fixture") {
+	if strings.Contains(document, providerKeyFixture) {
 		t.Fatalf("the ConfigMap holds a key:\n%s", document)
 	}
 	secret, err := client.CoreV1().Secrets("router-test").Get(t.Context(), "router-keys", metav1.GetOptions{})
-	if err != nil || len(secret.Data) != 2 {
-		t.Fatalf("key Secret = %v (%v), want both keys", secret, err)
+	if err != nil || len(secret.Data) != 1 {
+		t.Fatalf("key Secret = %v (%v), want the provider key", secret, err)
 	}
 	for name, key := range secret.Data {
 		reference := "api_key_env: " + name
-		if string(key) == "gateway-key-fixture" {
-			reference = "${" + name + "}"
-		}
 		if !strings.Contains(document, reference) {
 			t.Fatalf("the ConfigMap does not name %s:\n%s", reference, document)
 		}
@@ -182,7 +179,7 @@ func TestAConfigMapSaveKeepsTheKeysInTheKeySecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.VLLMEndpoints[0].APIKey != providerKeyFixture || cfg.Listeners[0].ClientKeys()[0] != "gateway-key-fixture" {
+	if cfg.VLLMEndpoints[0].APIKey != providerKeyFixture {
 		t.Fatal("the Router does not resolve the stored keys from its environment")
 	}
 	// Model verification reads the backend's key from the same environment.
@@ -205,7 +202,7 @@ func TestAConfigMapSaveWithoutAKeySecretKeepsTheKeyAndWarns(t *testing.T) {
 	if err != nil || string(stored) != string(document) {
 		t.Fatalf("save = %s (%v), want the document as written", stored, err)
 	}
-	if len(warnings) != 2 || warnings[0].Code != "literal_key_kept" {
+	if len(warnings) != 1 || warnings[0].Code != "literal_key_kept" {
 		t.Fatalf("warnings = %+v, want both kept keys", warnings)
 	}
 	response := httptest.NewRecorder()
@@ -231,29 +228,5 @@ func TestAFailedSaveLeavesNoKeyFile(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(filepath.Dir(configPath), "provider-keys"))
 	if err == nil && len(entries) != 0 {
 		t.Fatalf("the failed save left %d key files", len(entries))
-	}
-}
-
-func TestASaveMovesListenerKeysOnlyWhenTheRouterServesTheListener(t *testing.T) {
-	for _, gateway := range []string{"standalone", "extproc"} {
-		t.Run(gateway, func(t *testing.T) {
-			t.Setenv("VLLM_SR_GATEWAY", gateway)
-			configPath := createValidTestConfig(t, t.TempDir())
-			stored, _, err := persistConfig(configPath, literalKeyDocument(t, configPath))
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := routerconfig.ParseYAMLBytes(stored)
-			if err != nil {
-				t.Fatal(err)
-			}
-			listener := cfg.Listeners[0]
-			if moved := len(listener.APIKeyFiles) == 1 && len(listener.APIKeys) == 0; moved != (gateway == "standalone") {
-				t.Fatalf("%s listener = %+v; Envoy renders its own keys, the Router reads files", gateway, listener)
-			}
-			if keys := listener.ClientKeys(); len(keys) != 1 || keys[0] != "gateway-key-fixture" {
-				t.Fatal("the listener no longer accepts its key")
-			}
-		})
 	}
 }

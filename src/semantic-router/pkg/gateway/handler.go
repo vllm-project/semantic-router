@@ -34,8 +34,6 @@ type Serving struct {
 	RoutingDisabled bool
 	Engine          routing.Engine
 	Upstream        Upstream
-	// APIKeys, when set, are the only client keys the listener accepts.
-	APIKeys []string
 	// Models, when set, are the only request models the listener's LLM APIs
 	// accept together, which GET /v1/models lists; the routing core enforces
 	// a path's own models, which Gate gives, on the model it parses.
@@ -207,20 +205,14 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 		serving.SystemOne.ServeHTTP(w, r)
 		return
 	}
-	keys := newAPIKeys(serving.APIKeys)
-	if !keys.check(r) {
-		writeUnauthorized(w)
-		return
-	}
 	if serving.RoutingDisabled {
 		writeError(w, http.StatusNotFound, "routing_disabled", "Chat routing is disabled for this instance.")
 		return
 	}
 	if listing && serving.ListsSystemOne && serving.SystemOne != nil {
-		h.serveListing(w, r, serving, x, keys)
+		h.serveListing(w, r, serving, x)
 		return
 	}
-	keys.strip(r)
 	route := ""
 	if serving.UnservedRoute != nil && !listing {
 		route = serving.UnservedRoute(r.URL.Path)
@@ -241,12 +233,9 @@ func isSystemOnePath(path string) bool {
 // systemone: the LLM models as OpenAI data, with the System One listing's
 // models beside them. A listing that already carries models, the empty
 // catalog Codex asks for, stays as the routing core wrote it.
-func (h *Handler) serveListing(w http.ResponseWriter, r *http.Request, serving Serving, x *exchange, keys *apiKeys) {
-	// The systemone listing checks the listener's key itself, so it gets the
-	// request before the credential is removed; the routed listing forwards a
-	// request that carries none.
+func (h *Handler) serveListing(w http.ResponseWriter, r *http.Request, serving Serving, x *exchange) {
+	// Both catalogs need the caller credential to filter their own aliases.
 	systemOneRequest := r.Clone(r.Context())
-	keys.strip(r)
 	llm := newBufferedResponse()
 	h.serveRouted(llm, r, serving, x, serving.Models, "")
 	systemOne := newBufferedResponse()

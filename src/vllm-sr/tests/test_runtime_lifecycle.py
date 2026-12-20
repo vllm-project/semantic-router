@@ -477,6 +477,14 @@ def test_engine_summary_uses_published_native_name_port_and_key_placeholder(caps
             },
         }
     }
+    config["entrypoints"] = [
+        {
+            "api": "systemone",
+            "model_names": ["judgment"],
+            "recipe": "default",
+            "client_auth": {"type": "bearer_api_key", "api_key_envs": ["CLIENT_KEY"]},
+        }
+    ]
     runtime_lifecycle.log_runtime_summary(
         [
             {
@@ -489,7 +497,6 @@ def test_engine_summary_uses_published_native_name_port_and_key_placeholder(caps
                 "port": 8900,
                 "tls": {"cert_file": "server.crt"},
                 "apis": {"systemone": {"models": ["judgment"]}},
-                "api_keys": ["secret-do-not-print"],
             },
         ],
         resolve_runtime_stack(stack_name="native-test", port_offset=200),

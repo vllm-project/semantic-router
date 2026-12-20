@@ -312,8 +312,8 @@ def test_cli_chat_sends_explicit_listener_api_key(monkeypatch: pytest.MonkeyPatc
 @pytest.mark.parametrize(
     ("value", "expected_message"),
     [
-        (None, "must contain a listener API key"),
-        ("  ", "must contain a listener API key"),
+        (None, "must contain an entrypoint API key"),
+        ("  ", "must contain an entrypoint API key"),
         ("first-part\nsecond-part", "must contain a single-line API key"),
     ],
 )

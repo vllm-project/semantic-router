@@ -146,7 +146,7 @@ with vSR 0.1.10, Claude Code 2.1.317 without it, and Codex CLI 0.166.0, against
 ### Connect with `vllm-sr connect`
 
 ```bash
-export VLLM_SR_API_KEY=<the listener's API key>   # leave unset when it has none
+export VLLM_SR_API_KEY=<the entrypoint's API key>   # leave unset when it has none
 vllm-sr connect claude-code --config claude-code.yaml
 vllm-sr connect codex --config codex.yaml
 codex --profile vllm-sr
@@ -159,8 +159,8 @@ another origin. When nothing answers at that listener, the command first starts
 the Router with `vllm-sr serve --config <the same file> --image-pull-policy
 ifnotpresent`, the images this machine has, and goes on once it is healthy (run
 `vllm-sr serve` yourself to pull newer ones); `--dry-run` only says it would, `--no-serve` leaves it stopped, and a
-gateway named by `--base-url` is never started. When that listener has
-`api_keys` or `api_key_files` and the variable is unset, the command stops
+gateway named by `--base-url` is never started. When the selected entrypoint requires
+a key and the variable is unset, the command stops
 before writing anything, so a key written before is never replaced.
 
 The command shows the changes and asks before writing them:
@@ -464,7 +464,7 @@ vllm-sr connect codex --config codex.yaml --key-command "pass show vllm-sr/gatew
 
 Where exporting `VLLM_SR_API_KEY` into a shell is awkward, as for a service or
 an IDE that starts the harness, `--key-command` names a shell command that
-prints the listener's key. The command writes it as the harness's own key
+prints the entrypoint's key. The command writes it as the harness's own key
 helper in place of the key or a variable, and the harness runs it:
 
 - Claude Code: `apiKeyHelper` in the settings, with `ANTHROPIC_AUTH_TOKEN` and
@@ -575,10 +575,10 @@ Claude Code's settings `env` reaches every program Claude Code starts, the
 plugin's Codex and each command Codex runs included. Two settings keep Claude
 Code's credentials out of them:
 
-- For a listener that takes a key, `--delegate codex` needs `--key-command`,
+- For a protected entrypoint, `--delegate codex` needs `--key-command`,
   which Claude Code runs itself as its `apiKeyHelper`, and refuses to write the
   key from `VLLM_SR_API_KEY` into the settings. Claude Code on its own Claude
-  login, or a listener without keys, needs no key command.
+  login, or a public entrypoint, needs no key command.
 - It adds `ANTHROPIC_*` to `exclude` under `[shell_environment_policy]` in
   Codex's `config.toml`, keeping the rest of that table, so a command Codex runs
   sees no `ANTHROPIC_` variable. Codex's own provider still works, since it
@@ -1492,7 +1492,7 @@ In the Dashboard, Settings › Router settings › vSR agent plugins › Rules o
 own picks the recipe and lists its rules that fit each app, each Off, Advisory
 or Required. Once an app binds a rule, the rules left Off fold behind a
 "Show N more rules" button. Try it under each app sends a sample command or output through
-the Dashboard, which adds the listener's key on the server, and says which
+the Dashboard, which uses the management transport, and says which
 rules match or what they would hide, as the Router runs the saved rules.
 
 `enforce: required` makes a rule fail closed for the plugin that applies it:
@@ -1507,11 +1507,10 @@ answer for another revision, such as after a change in the Dashboard, reads the
 listing again and asks once more in the same call, so a change applies to a
 running session at once. A rule's pattern or
 question never leaves the Router. To evaluate them, a client sends the texts
-to the same listener, with the same key as any System One call:
+to the same listener. Protect this model-less route at your deployment gateway.
 
 ```bash
 curl -s http://localhost:8899/v1/systemone/rules \
-  -H 'Authorization: Bearer <listener key>' \
   -d '{"app": "redact", "parts": [{"id": "out-1", "text": "Paid by E-104233"}]}'
 ```
 
@@ -1567,7 +1566,7 @@ The command writes these. Claude Code reads them from its settings:
 {
   "env": {
     "ANTHROPIC_BASE_URL": "http://localhost:8899",
-    "ANTHROPIC_AUTH_TOKEN": "<the listener's API key, or any value without one>",
+    "ANTHROPIC_AUTH_TOKEN": "<the entrypoint's API key, or any value without one>",
     "ANTHROPIC_API_KEY": "",
     "ANTHROPIC_MODEL": "vllm-sr/auto",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "vllm-sr/auto",
@@ -1608,7 +1607,7 @@ wire_api = "responses"
 env_key = "VLLM_SR_API_KEY"
 ```
 
-Leave `env_key` out for a listener without keys: Codex refuses to start while
+Leave `env_key` out for a public entrypoint: Codex refuses to start while
 the variable it names is unset, and `vllm-sr connect` writes it only when
 `VLLM_SR_API_KEY` is set.
 
@@ -1641,7 +1640,7 @@ Router, run `codex exec` with `[features] multi_agent = false` instead.
 ## Pi
 
 ```bash
-export VLLM_SR_API_KEY=<the listener's API key>   # leave unset when it has none
+export VLLM_SR_API_KEY=<the entrypoint's API key>   # leave unset when it has none
 vllm-sr connect pi --config pi.yaml
 pi --provider vllm-sr --model vllm-sr/auto
 ```
@@ -1660,7 +1659,7 @@ above, or with `/model`, where Ctrl+S saves it for new sessions.
   reply names, the backend's `provider_model_id`, as `responseModel`.
 - The file holds no key. `apiKey` is `$VLLM_SR_API_KEY`, which Pi reads from its
   environment before each request, or `!<the command>` with `--key-command`. A
-  listener without keys gets a placeholder value, since Pi lists a model only
+  public entrypoint gets a placeholder value, since Pi lists a model only
   once its provider has a key. A key Pi stored for `vllm-sr` in `auth.json`
   wins over `apiKey`, so the command refuses to connect while one is there.
 - The model gets the context window the command works out as `contextWindow`
@@ -1848,7 +1847,7 @@ agy --model vllm-sr/auto
 ```
 
 - `AGY_LLM_GATEWAY_URL` has no `/v1`: agy adds `/v1/chat/completions` itself.
-  It sends the key as a bearer token; when the listener has no `api_keys`,
+  It sends the key as a bearer token; when the entrypoint is public,
   any value works, but the variable must be set.
 - Leave `AGY_LLM_GATEWAY_MODELS` unset. agy then lists the gateway's models
   from `/v1/models` and asks each for up to 65,535 output tokens; a model named
@@ -1882,7 +1881,7 @@ its tooltip the decision, from `x-vsr-selected-decision`.
 
 It needs VS Code 1.104 or later and installs from source, as its README
 describes. Set `vllm-sr.gatewayUrl` to the inference address, run **vLLM
-Semantic Router: Set Gateway API Key** when the listener has `api_keys`, and
+Semantic Router: Set Gateway API Key** when the entrypoint requires a key, and
 set `vllm-sr.maxInputTokens` as the next section describes. Each VS Code window
 sends one `x-session-id`, and no `x-conversation-id`.
 
@@ -1896,8 +1895,8 @@ so name the model with `--model`.
 Add the provider to `providers.json` in the Copilot home (`$COPILOT_HOME`, by
 default `~/.copilot`). Copilot CLI does not add `/v1` to `baseUrl`, and it
 reads `apiKey` as literal text, not as the name of a variable. Write the key
-itself and keep the file private, or leave `apiKey` out when the listener has
-no `api_keys`:
+itself and keep the file private, or leave `apiKey` out when the entrypoint is
+public:
 
 ```json
 {
@@ -1906,7 +1905,7 @@ no `api_keys`:
       "name": "vllm-sr",
       "type": "openai",
       "baseUrl": "http://localhost:8899/v1",
-      "apiKey": "<the listener's API key>"
+      "apiKey": "<the entrypoint's API key>"
     }
   ],
   "models": [
@@ -1967,8 +1966,8 @@ the plugin its address:
 }
 ```
 
-`runtimeTokenEnv` names the variable that holds the listener's API key; leave
-it out when the listener has no `api_keys`. The listener's `apis.systemone.vsr`
+`runtimeTokenEnv` names the variable that holds the entrypoint's API key; leave
+it out when the entrypoint is public. The listener's `apis.systemone.vsr`
 settings and rules reach this plugin too, and the plugin's
 [README](https://github.com/vllm-project/semantic-router/blob/main/src/agent-harness/copilot-cli/README.md)
 lists every setting.
@@ -2200,8 +2199,8 @@ line for each request it refused. The messages are those of Claude Code
 
 | Symptom | Check | Fix |
 | --- | --- | --- |
-| The gateway refuses the key. `claude -p` prints nothing for about three minutes while it retries, then `Failed to authenticate. API Error: 401 Unauthorized: missing or invalid API key`. Codex: `unexpected status 401 Unauthorized`. Pi: `401: {"message":"Unauthorized: missing or invalid API key"`. VS Code: `The gateway answered 401: Unauthorized: missing or invalid API key.` | `vllm-sr connect status` says `the gateway did not accept the key`. `claude -p --output-format stream-json --verbose` shows each retry as an `api_retry` event with `"error_status":401`. The Router logs an `access` line with `"response_code":401`. | The key is wrong, or the listener's `api_keys` changed. Claude Code keeps the key in its settings: export the current key as `VLLM_SR_API_KEY` and run `vllm-sr connect claude-code` again. Codex and Pi read the variable when they start, so export it in the shell that starts them. In VS Code, run **vLLM Semantic Router: Set Gateway API Key**. |
-| Codex says `` Missing environment variable: `VLLM_SR_API_KEY`. `` Pi says `No API key found for vllm-sr.` | `vllm-sr connect status` says `not probed: $VLLM_SR_API_KEY is not set`. | Export the listener's key as `VLLM_SR_API_KEY` before you start the harness, or connect again with `--key-command` ([Fetch the key with a command](#fetch-the-key-with-a-command)). |
+| The gateway refuses the key. `claude -p` prints nothing for about three minutes while it retries, then `Failed to authenticate. API Error: 401 Unauthorized: missing or invalid API key`. Codex: `unexpected status 401 Unauthorized`. Pi: `401: {"message":"Unauthorized: missing or invalid API key"`. VS Code: `The gateway answered 401: Unauthorized: missing or invalid API key.` | `vllm-sr connect status` says `the gateway did not accept the key`. `claude -p --output-format stream-json --verbose` shows each retry as an `api_retry` event with `"error_status":401`. The Router logs an `access` line with `"response_code":401`. | The key is wrong, or the entrypoint key changed. Claude Code keeps the key in its settings: export the current key as `VLLM_SR_API_KEY` and run `vllm-sr connect claude-code` again. Codex and Pi read the variable when they start, so export it in the shell that starts them. In VS Code, run **vLLM Semantic Router: Set Gateway API Key**. |
+| Codex says `` Missing environment variable: `VLLM_SR_API_KEY`. `` Pi says `No API key found for vllm-sr.` | `vllm-sr connect status` says `not probed: $VLLM_SR_API_KEY is not set`. | Export the entrypoint's key as `VLLM_SR_API_KEY` before you start the harness, or connect again with `--key-command` ([Fetch the key with a command](#fetch-the-key-with-a-command)). |
 | The gateway does not answer at that address. `claude -p` retries for about three minutes, then `API Error: Connection refused`. Codex keeps printing `Reconnecting... waiting for network`. Pi: `Connection error.: connect ECONNREFUSED`. VS Code: `The gateway at <address> refused the connection`. | `vllm-sr connect status` says `no connection (Connection refused). Is the gateway running there?` after the URL it tried. | Start the Router, or run connect again with the `--config` the Router serves or with `--base-url`. In VS Code, set `vllm-sr.gatewayUrl`. |
 | A `--key-command` fails or prints nothing. `vllm-sr connect` stops with `--key-command exited with status 1`, `--key-command printed no key` or `--key-command did not finish in 5 s`, and writes nothing. When it stops working after connect: Claude Code says `apiKeyHelper failed: did not return a value`, then `Your apiKeyHelper script is failing`. Codex: ``provider auth command `/bin/sh` produced an empty token``. Pi: `API key auth failed for provider vllm-sr`. | `vllm-sr connect status` runs the command as the harness does and says `--key-command printed no key` or `--key-command exited with status 1`. Run the command in a shell to see its error. | Make the command print the key, for example by unlocking the password store, and start a new session. The settings keep the command, so connect does not need to run again. |
 | The harness asks for a model the gateway does not serve. The gateway answers `404` `model_not_found`: ``The model `<name>` does not exist or you do not have access to it.`` Codex first warns that it found no model metadata. | `GET /v1/models` lists what the gateway serves. The Router logs `specified_model_not_found` with the `model` the harness sent. `codex exec` names it on its `model:` line. | Ask for an entrypoint such as `vllm-sr/auto`, or add the ID to an entrypoint's `model_names` ([Model names the harness picks itself](#model-names-the-harness-picks-itself)). When a project's settings name the model, see the next two rows. |

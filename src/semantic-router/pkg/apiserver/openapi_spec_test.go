@@ -206,6 +206,13 @@ func TestOpenAPISpecPublishesRuntimeBearerAuthentication(t *testing.T) {
 	if security := spec.Paths["/health"].Get.Security; len(security) != 0 {
 		t.Fatalf("health must remain public, got security=%+v", security)
 	}
+	catalog := spec.Paths["/v1/models"].Get.Security
+	if len(catalog) != 2 || len(catalog[0]) != 0 {
+		t.Fatalf("discovery auth alternatives = %+v", catalog)
+	}
+	if _, ok := catalog[1]["entrypointBearer"]; !ok {
+		t.Fatal("model discovery must use a client key")
+	}
 	security := spec.Paths["/api/v1/config"].Get.Security
 	if len(security) != 2 {
 		t.Fatalf("config auth alternatives = %+v, want anonymous and bearer", security)

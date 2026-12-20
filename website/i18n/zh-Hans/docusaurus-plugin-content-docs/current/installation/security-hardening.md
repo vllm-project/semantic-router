@@ -37,7 +37,7 @@ flowchart LR
 
 ## 保护公共监听器 {#protect-the-public-listener}
 
-standalone 前端会移除不受信任的身份和代理控制标头。请分别配置 listener API key、Chat 模型允许列表和原生模型访问权限，见 [Gateway 模式](gateway-modes)。Dashboard 登录凭据不能代替公网推理凭据。
+standalone 前端会移除不受信任的身份和代理控制标头。请分别配置 入口密钥、Chat 模型允许列表和原生模型访问权限，见 [Gateway 模式](gateway-modes)。Dashboard 登录凭据不能代替公网推理凭据。
 
 维护中的 Envoy 配置也会移除内部控制标头。自定义 Envoy 或网关配置应保持该边界，例如：
 
@@ -313,7 +313,7 @@ docker run --rm -v <volume>:/v:ro alpine ls /v
 
 | 检查项 | 做法 | 详情 |
 | --- | --- | --- |
-| 对公共推理监听器和管理表面进行身份验证 | listener API key；管理 API 上的 bearer 认证 | [保护公共监听器](#protect-the-public-listener) |
+| 对公共推理监听器和管理表面进行身份验证 | 入口密钥和部署网关访问控制；管理 API 上的 bearer 认证 | [保护公共监听器](#protect-the-public-listener) |
 | 在受信任代理处剥离内部控制和身份标头 | `request_headers_to_remove`；在 ext_proc 之前移除委托凭据 | [委托用户的凭据](#delegate-the-users-credential-to-an-upstream) |
 | 将 Router 管理、ExtProc、指标和存储端口绑定到私有接口 | 只暴露推理监听器 | [保护公共监听器](#protect-the-public-listener) |
 | 按角色或租户限制模型访问和速率限制 | Chat 模型允许列表、原生模型访问权限、`role_bindings` | [Gateway 模式](gateway-modes) |

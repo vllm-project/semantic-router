@@ -26,7 +26,7 @@ The router log names each managed runtime process and why it stopped.
 
 For `vllm-sr serve ARTIFACT --engine`, use the frontend listener and
 `/v1/systemone/models` instead. Public `/v1/models` describes Chat models, not
-the private worker inventory. Include the listener API key when configured.
+the private worker inventory. Send the entrypoint key to see protected aliases.
 
 ## Startup waits for the models
 

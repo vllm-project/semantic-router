@@ -57,7 +57,7 @@ def pi(
         # Pi runs the key command itself, or sends its own login in place of a key
         token, from_env = "", False
     else:
-        base._require_key(doc, base_url, from_env, api_key_env, False)
+        base._require_key(doc, base_url, from_env, api_key_env, False, model)
     key = base._key("pi", key_command, login, env, Path.cwd(), check or not dry_run)
     key_env = api_key_env if from_env else None
     context_window, notes = base._context_window(doc, model, context_window)

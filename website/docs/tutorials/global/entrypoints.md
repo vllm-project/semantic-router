@@ -84,7 +84,7 @@ none, so two agent harnesses can share one gateway with different losses. See
 | An explicitly declared ReMoM, Fusion, or Flow entrypoint | Evaluate its recipe; the matched decision selects the looper algorithm. |
 | A concrete provider model or LoRA name | Send directly to that backend without recipe routing. A LoRA name that more than one model declares is refused with `model_not_found`; a decision selects it through `model` and `lora_name`. |
 
-Entrypoints are listed by `/v1/models` with routing metadata. With
+`GET /v1/models` lists visible entrypoints with routing metadata. With
 `global.router.list_backend_models: true` the list also names, sorted, every
 model and LoRA name a direct request is served for. Successful routed
 responses expose `x-vsr-selected-recipe`; Router Replay and the Dashboard's
@@ -92,14 +92,79 @@ responses expose `x-vsr-selected-recipe`; Router Replay and the Dashboard's
 
 Set `global.router.entrypoints_only: true` to serve only the names explicitly
 declared in `entrypoints` for the requested API, on every listener. A public
-entrypoint needs no entrypoint key; listener credentials and model grants still
-apply. A listener cannot redirect a withheld name to its catch-all entrypoint.
+entrypoint needs no key. Listener model grants still apply. A listener cannot redirect a withheld name to its catch-all entrypoint.
 A direct backend or LoRA name, or the built-in
 `vllm-sr/auto` without an explicit declaration, cannot be used as a shortcut:
 the Router refuses the request before routing, even with skip-processing enabled.
 Model discovery then lists only explicit entrypoints, even if `list_backend_models`
 is on. With no explicit entrypoints for an API, there are no eligible models.
 The default is `false`. This setting does not change access to stored Responses.
+
+## Protect an entrypoint
+
+The Router can serve public and protected aliases on the same listener. This
+example assumes a recipe named `default`. Set both variables in the Router
+process before activating the configuration.
+
+```yaml
+global:
+  router:
+    entrypoints_only: true
+entrypoints:
+  - model_names: [company/public]
+    recipe: default
+    default: true
+  - model_names: [company/fast, company/fast-v2]
+    recipe: default
+    client_auth:
+      type: bearer_api_key
+      api_key_envs: [FAST_CURRENT, FAST_NEXT]
+```
+
+Send `Authorization: Bearer <key>` for either fast alias. Missing or invalid
+credentials return `401` before routing. The two aliases accept the same keys.
+Use a separate entrypoint for a different set of keys, even when both entries
+use the same recipe. Omit `client_auth` for public access. An empty policy,
+`null`, a literal key, or a dollar-prefixed reference is invalid. Only put
+variable **names** in `api_key_envs`. Any missing or empty value prevents activation.
+
+`GET /v1/models` returns public names and those the caller can use. With no
+visible models the result is an empty list. On the management port this route
+also uses the entrypoint key and needs no management token. Both catalogs send
+`Cache-Control: no-store`. In Dashboard Playground, an administrator with the
+dedicated protected-model permission can use a key held by the Dashboard
+server. A Router denial leaves the Dashboard session signed in.
+
+### Migrate and rotate keys
+
+1. Before upgrading, put any listener-wide restrictions at the deployment
+   gateway. This includes `POST /v1/systemone/rules`, which has no model.
+   Replace `listeners[].api_keys` and `listeners[].api_key_files`. For example,
+   move a secret from a key file to the Router environment as `FAST_CURRENT`
+   and add that name to the protected entrypoint's `api_key_envs`. Validation
+   rejects both old fields even when empty. `vllm-sr config migrate` removes
+   empty lists and stops for manual migration if credentials are present.
+2. Declare every protected name. Enable `entrypoints_only` on public deployments
+   to exclude direct models and implicit aliases. Keep ExtProc fail-closed.
+   Clients must send a Bearer token. The Azure `api-key` header cannot unlock
+   a protected alias. The Router removes the client token before forwarding.
+   Configure upstream keys separately in provider auth. A `credential: caller`
+   backend uses the same header for provider login and cannot share a Router
+   configuration with protected entrypoints.
+3. Supply keys through the process environment or Kubernetes Secret references.
+   To rotate without interrupting clients, deploy both names, switch clients,
+   then remove the old name and apply the configuration again. Restart pods
+   when changing their environment. Verify that only the new key works.
+4. Stored Responses follow their creation alias's current policy. Continue
+   only through that same alias. Removing the alias denies access until the
+   object expires or the alias returns. Reusing an alias or making it public
+   also changes access to retained objects. Records without an origin are
+   accessible only while all entrypoints are public.
+5. Before rolling back, restore gateway protection and isolate retained
+   history. Older binaries do not enforce these policies and may discard
+   origin data when rewriting records.
+
+## Rename the default entrypoint
 
 To rename the default entrypoint, give the entrypoint marked `default: true`
 your desired `model_names`. This replaces the built-in `vllm-sr/auto` name, so

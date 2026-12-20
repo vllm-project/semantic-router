@@ -344,19 +344,7 @@ func (c *compiler) listeners() {
 			Path: path,
 			Spec: ListenerSpec{Address: listener.Address, Port: listener.Port, Timeout: listener.Timeout},
 		}
-		if keys := listener.ClientKeys(); len(keys) > 0 {
-			secret := &Resource{
-				Ref:  Ref{Kind: KindSecret, Name: "listener/" + listener.Name},
-				Path: path + ".api_keys",
-				Spec: SecretSpec{Inline: len(listener.APIKeys), Files: listener.APIKeyFiles},
-			}
-			secret.Hash = secretFingerprint(secret.Name, keys)
-			c.add(secret)
-			resource.Refs = []Ref{secret.Ref}
-		}
-		content := listener
-		content.APIKeys, content.FileKeys = nil, nil
-		resource.Hash = fingerprint(content)
+		resource.Hash = fingerprint(listener)
 		c.add(resource)
 	}
 }

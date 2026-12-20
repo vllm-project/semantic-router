@@ -225,10 +225,10 @@ Model placement and replica count apply in either mode.
 ## Publish native models
 
 An existing configuration must explicitly list public native model IDs under
-`listeners[].systemone.models`. Those IDs come from each deployment's
+`listeners[].apis.systemone.models`. Those IDs come from each deployment's
 `public_name`, or its Hub artifact ID when no public name is set. A local model
-path needs an explicit `public_name`. Listener API keys apply to native requests.
-The Chat `listeners[].models` allowlist is a separate setting.
+path needs an explicit `public_name`. Protected System One aliases require an entrypoint key.
+The Chat `listeners[].apis.chat_completions.models` allowlist is a separate setting.
 
 Starting another mode or choosing another model preserves existing grants.
 Update the allowlist deliberately when publishing a new model. Check

@@ -85,9 +85,15 @@ func TestOpenAIModelsEndpoint(t *testing.T) {
 func TestRouterAPIModelDiscoveryUsesTheServingClientPolicy(t *testing.T) {
 	t.Setenv("MODELS_CLIENT_KEY", "old-key")
 	t.Setenv("MODELS_CLIENT_KEY_NEXT", "new-key")
+	t.Setenv("MODELS_MANAGEMENT_TOKEN", "operator-token")
+	server := testManagementAPIServer(t, config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
+		Mode: config.ManagementAuthModeBearer, Roles: config.DefaultManagementAPIRoles(),
+		Tokens: []config.ManagementAPITokenRef{{Env: "MODELS_MANAGEMENT_TOKEN", Role: "viewer"}},
+	}})
 	snapshot := func(env string, protectedOnly bool) *configsnapshot.Snapshot {
 		t.Helper()
 		cfg := openAIModelsEntrypointTestConfig()
+		cfg.ManagementAPI = server.config.ManagementAPI
 		cfg.Entrypoints[0].ClientAuth = &config.EntrypointClientAuth{
 			Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{env},
 		}
@@ -103,7 +109,9 @@ func TestRouterAPIModelDiscoveryUsesTheServingClientPolicy(t *testing.T) {
 	initial := snapshot("MODELS_CLIENT_KEY", false)
 	rotated := snapshot("MODELS_CLIENT_KEY_NEXT", false)
 	registry := routerruntime.NewRegistry(nil)
-	server := &ClassificationAPIServer{config: initial.Config(), runtimeRegistry: registry}
+	server.config = initial.Config()
+	server.runtimeRegistry = registry
+	mux := server.setupRoutes()
 	list := func(key string, want ...string) {
 		t.Helper()
 		response := httptest.NewRecorder()
@@ -111,7 +119,7 @@ func TestRouterAPIModelDiscoveryUsesTheServingClientPolicy(t *testing.T) {
 		if key != "" {
 			request.Header.Set("Authorization", "Bearer "+key)
 		}
-		server.handleOpenAIModels(response, request)
+		mux.ServeHTTP(response, request)
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 		var payload OpenAIModelList
@@ -129,6 +137,7 @@ func TestRouterAPIModelDiscoveryUsesTheServingClientPolicy(t *testing.T) {
 		})
 	}
 	publish(initial)
+	list("operator-token", public)
 	list("", public)
 	list("old-key", public, protected)
 	list("wrong-key", public)
@@ -144,48 +153,6 @@ func TestRouterAPIModelDiscoveryUsesTheServingClientPolicy(t *testing.T) {
 	list("")
 	list("wrong-key")
 	list("new-key", protected)
-}
-
-func TestRouterAPIModelDiscoveryRequiresManagementPermission(t *testing.T) {
-	t.Setenv("MODELS_MANAGEMENT_TOKEN", "operator-token")
-	t.Setenv("MODELS_DOCS_TOKEN", "docs-token")
-	roles := config.DefaultManagementAPIRoles()
-	roles["docs-reader"] = []string{string(PermDocsRead)}
-	server := testManagementAPIServer(t, config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
-		Mode:  config.ManagementAuthModeBearer,
-		Roles: roles,
-		Tokens: []config.ManagementAPITokenRef{
-			{Env: "MODELS_MANAGEMENT_TOKEN", Role: "viewer"},
-			{Env: "MODELS_DOCS_TOKEN", Role: "docs-reader"},
-		},
-	}})
-	mux := server.setupRoutes()
-
-	for _, tc := range []struct {
-		name      string
-		token     string
-		status    int
-		errorCode string
-	}{
-		{name: "anonymous", status: http.StatusUnauthorized, errorCode: "UNAUTHORIZED"},
-		{name: "missing config.read", token: "docs-token", status: http.StatusForbidden, errorCode: "FORBIDDEN"},
-		{name: "viewer", token: "operator-token", status: http.StatusOK},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-			if tc.token != "" {
-				request.Header.Set("Authorization", "Bearer "+tc.token)
-			}
-			response := httptest.NewRecorder()
-			mux.ServeHTTP(response, request)
-			require.Equal(t, tc.status, response.Code, response.Body.String())
-			if tc.errorCode != "" {
-				assertManagementErrorCode(t, response, tc.errorCode)
-				return
-			}
-			require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
-		})
-	}
 }
 
 func openAIModelsTestConfigForCase(cfg *config.RouterConfig, includeConfiguredModels bool) *config.RouterConfig {

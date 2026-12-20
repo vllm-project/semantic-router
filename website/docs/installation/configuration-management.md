@@ -46,7 +46,7 @@ The Router rebuilds only what a change reaches:
 - In standalone mode the Router binds its listeners at startup. Adding or
   removing a listener, or changing a listener's `address`, `port`, `timeout` or
   `tls`, is rejected with `restart_required`; restart the Router to apply it.
-  A listener's `api_keys`, `apis` and `identity` change without a restart.
+  A listener's `apis` and `identity` change without a restart.
 
 ## Change a local stack
 
@@ -60,7 +60,7 @@ vllm-sr config apply --config config.yaml   # activate it
 ```
 
 `apply` sends the file as it is and never rewrites it. The Router moves any
-literal provider key, and in standalone mode any literal listener key, out of
+literal provider key out of
 the document before it writes it and its history, and stores a reference to
 each key instead (see
 [Keys saved from the Dashboard or the management API](security-hardening#keys-saved-from-the-dashboard-or-the-management-api)).

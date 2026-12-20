@@ -2114,13 +2114,13 @@ def test_a_codex_plugin_that_does_not_install_is_not_reported_as_set_up(
     assert ["codex", "plugin", "add", "vsr@vllm-sr"] not in codex.ran
 
 
-def test_a_keyed_listener_names_its_key_variable_to_the_codex_plugin(
+def test_a_protected_entrypoint_names_its_key_variable_to_the_codex_plugin(
     tmp_path, monkeypatch
 ):
     _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
     monkeypatch.setenv("VLLM_SR_API_KEY", "listener-key")
     (tmp_path / "config.yaml").write_text(
-        "listeners:\n  - port: 8899\n    api_keys: [listener-key]\n"
+        "listeners:\n  - port: 8899\n"
         "    apis:\n      systemone:\n        models: [vela3-lite]\n"
     )
     result = CliRunner().invoke(
@@ -2164,7 +2164,7 @@ def test_the_codex_plugin_reads_turns_from_the_management_api_the_stack_publishe
 
 
 @pytest.mark.parametrize("harness", ["claude-code", "codex"])
-def test_a_keyed_listener_without_its_key_is_refused_before_writing(
+def test_a_protected_entrypoint_without_its_key_is_refused_before_writing(
     tmp_path, monkeypatch, harness
 ):
     home = tmp_path / "home"
@@ -2175,7 +2175,7 @@ def test_a_keyed_listener_without_its_key_is_refused_before_writing(
     config = tmp_path / "router.yaml"
     config.write_text(
         "version: v0.5\nlisteners:\n"
-        "  - {name: http, address: 127.0.0.1, port: 8899, api_keys: [listener-key]}\n"
+        "  - {name: http, address: 127.0.0.1, port: 8899}\nentrypoints:\n  - model_names: [vllm-sr/auto]\n    recipe: default\n    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}\n"
     )
     args = ["connect", harness, "--config", str(config), "--no-vsr", "--yes"]
     result = CliRunner().invoke(main, args)
@@ -4319,14 +4319,16 @@ def test_pi_takes_chatgpt_for_codex_before_chatgpt_for_the_api(tmp_path):
     assert hp.login(tmp_path, "anthropic") is None
 
 
-def test_pi_refuses_a_key_of_its_own_and_a_keyed_listener_without_one(
+def test_pi_refuses_a_key_of_its_own_and_a_protected_entrypoint_without_one(
     tmp_path, gateway, pi_home, monkeypatch
 ):
     url, seen, _ = gateway
     _homes(tmp_path, monkeypatch)
     monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
     config = tmp_path / "pi.yaml"
-    config.write_text("listeners:\n  - {port: 8899, api_keys: [listener-key]}\n")
+    config.write_text(
+        "listeners:\n  - {port: 8899}\nentrypoints:\n  - model_names: [vllm-sr/auto]\n    recipe: default\n    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}\n"
+    )
     result = CliRunner().invoke(main, ["connect", "pi", "--config", str(config)])
     assert result.exit_code == 1
     assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
@@ -5090,10 +5092,10 @@ def test_codex_memories_ask_the_gateway_for_their_models(
 @pytest.mark.parametrize(
     "error, client_key",
     [
-        # the listener, on a key it does not hold
+        # a protected entrypoint with a missing or invalid key
         (
             {
-                "message": "Unauthorized: missing or invalid API key",
+                "message": "Authentication failed. The model takes an API key, which the request must present as Authorization: Bearer <key>.",
                 "type": "authentication_error",
                 "code": "invalid_api_key",
             },

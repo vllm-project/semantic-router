@@ -67,8 +67,8 @@ ENTRYPOINT {
 		strings.Contains(string(fragment), secret) || strings.Contains(string(values), secret) {
 		t.Fatal("routing YAML and Helm values must preserve only the key references")
 	}
-	if err := config.ValidateRawFields(fragment); err == nil || !strings.Contains(err.Error(), "entrypoint client authentication is not available yet") {
-		t.Fatalf("the Router's publication gate must still reject the fragment, got %v", err)
+	if _, err := config.ParseRoutingYAMLBytes(fragment); err != nil {
+		t.Fatal(err)
 	}
 }
 

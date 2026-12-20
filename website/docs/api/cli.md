@@ -1020,7 +1020,7 @@ Route Claude Code's model calls through the gateway.
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
 | `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
-| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--api-key-env TEXT` | The variable that holds the entrypoint's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
 | `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
@@ -1031,11 +1031,11 @@ Route Claude Code's model calls through the gateway.
 | `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
 | `--worktree DIRECTORY\|new[:NAME]` | With --launch, start the harness in this existing git worktree, or with new (new:NAME) in a new one: branch vllm-sr/NAME and the worktree &lt;checkout&gt;-NAME beside this checkout, from its HEAD. Nothing is switched or removed. |
 | `--home DIRECTORY` | With --launch, run the harness with this home ($CLAUDE_CONFIG_DIR or $CODEX_HOME) in place of yours, for another login. Nothing is copied into it. |
-| `--key-command CMD` | A shell command that prints the listener's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
+| `--key-command CMD` | A shell command that prints the entrypoint's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
 | `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
 | `--scope CHOICE` | user: ~/.claude/settings.json ($CLAUDE_CONFIG_DIR). project: .claude/settings.local.json here.  [default: user] Choices: user, project. |
 | `--status-line` | Also show in Claude Code's status line which models answered, the last first. Default: false. |
-| `--delegate CHOICE` | Also let Claude Code hand a task to Codex, which works on its own default config and login: installs OpenAI's Codex plugin and keeps Claude Code's variables out of the commands Codex runs. Needs --key-command for a keyed listener, so the gateway key never sits in Claude Code's env. Choices: codex. |
+| `--delegate CHOICE` | Also let Claude Code hand a task to Codex, which works on its own default config and login: installs OpenAI's Codex plugin and keeps Claude Code's variables out of the commands Codex runs. Needs --key-command for a protected entrypoint, so the gateway key never sits in Claude Code's env. Choices: codex. |
 | `--delegate-source TEXT` | Where the Codex plugin installs from with --delegate codex: a marketplace's owner/repo, Git URL, or a local checkout.  [default: openai/codex-plugin-cc] |
 | `--help` | Show this message and exit. Default: false. |
 
@@ -1055,7 +1055,7 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
 | `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
-| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--api-key-env TEXT` | The variable that holds the entrypoint's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
 | `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
@@ -1066,7 +1066,7 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
 | `--worktree DIRECTORY\|new[:NAME]` | With --launch, start the harness in this existing git worktree, or with new (new:NAME) in a new one: branch vllm-sr/NAME and the worktree &lt;checkout&gt;-NAME beside this checkout, from its HEAD. Nothing is switched or removed. |
 | `--home DIRECTORY` | With --launch, run the harness with this home ($CLAUDE_CONFIG_DIR or $CODEX_HOME) in place of yours, for another login. Nothing is copied into it. |
-| `--key-command CMD` | A shell command that prints the listener's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
+| `--key-command CMD` | A shell command that prints the entrypoint's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
 | `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
 | `--profile TEXT` | The Codex profile to write.  [default: vllm-sr] |
 | `--app` | Write the gateway as the default of Codex's shared config.toml in place of a profile, since the Codex app reads that file and no profile. This changes the default for the Codex CLI too; --undo takes it back. Default: false. |
@@ -1088,13 +1088,13 @@ Route Pi's model calls through the gateway, as a provider in its models.json.
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
 | `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
-| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--api-key-env TEXT` | The variable that holds the entrypoint's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
 | `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
 | `--yes` | Write without asking. Default: false. |
 | `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
-| `--key-command CMD` | A shell command that prints the listener's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
+| `--key-command CMD` | A shell command that prints the entrypoint's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr connect sessions` {#vllm-sr-connect-sessions}
@@ -1497,7 +1497,7 @@ vllm-sr request chat --api-key-env VSR_GATEWAY_KEY "hello"
 | `--system TEXT` | Optional system message prepended to the conversation. |
 | `--config TEXT` | Config file used to resolve listener host port (Docker default only).  [default: config.yaml] |
 | `--base-url TEXT` | Explicit routed listener origin or OpenAI /v1 base URL for a remote or port-forwarded stack. |
-| `--api-key-env NAME` | Environment variable containing the routed listener's bearer API key. |
+| `--api-key-env NAME` | Environment variable containing the selected entrypoint's Bearer key. |
 | `--json` | Print the raw JSON response instead of assistant text. Default: false. |
 | `--timeout FLOAT` | HTTP timeout in seconds for the completion request.  [default: 120.0] |
 | `--temperature FLOAT` | Optional sampling temperature passed through to the API. |

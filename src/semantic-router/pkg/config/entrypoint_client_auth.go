@@ -18,14 +18,9 @@ const ClientAuthBearerAPIKey ClientAuthType = "bearer_api_key" //nolint:gosec //
 // entrypoint. It names the environment variables that hold the accepted keys;
 // the keys never appear in configuration. Several variables let a key rotate.
 type EntrypointClientAuth struct {
-	Type       ClientAuthType `yaml:"type" json:"type" jsonschema:"enum=bearer_api_key"`
-	APIKeyEnvs []string       `yaml:"api_key_envs" json:"api_key_envs"`
+	Type       ClientAuthType `yaml:"type" json:"type" jsonschema:"required,enum=bearer_api_key"`
+	APIKeyEnvs []string       `yaml:"api_key_envs" json:"api_key_envs" jsonschema:"required,minItems=1,uniqueItems=true"`
 }
-
-// clientAuthAvailable admits entrypoints[].client_auth. It stays off until
-// every request path enforces the policy, so that no configuration declares a
-// key the Router would not check.
-var clientAuthAvailable = false
 
 var environmentVariableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -77,8 +72,7 @@ func (a *EntrypointClientAuth) Validate(path string) error {
 // checkRawClientAuth runs before environment expansion, on every client_auth
 // key whatever its value. A policy names variables the Router reads itself, so
 // a $ reference anywhere in it would expand to a key that a later error could
-// quote. Until the Router enforces policies, the key is rejected outright,
-// null included.
+// quote. Reject null too: only omission makes an entrypoint public.
 func checkRawClientAuth(raw map[string]interface{}) error {
 	entrypoints, _ := raw["entrypoints"].([]interface{})
 	for index, item := range entrypoints {
@@ -90,8 +84,8 @@ func checkRawClientAuth(raw map[string]interface{}) error {
 		if holdsEnvReference(auth) {
 			return fmt.Errorf("%s must not contain $ references: name the variables in api_key_envs and the Router reads them itself", path)
 		}
-		if !clientAuthAvailable {
-			return fmt.Errorf("%s: entrypoint client authentication is not available yet; remove client_auth", path)
+		if auth == nil {
+			return fmt.Errorf("%s: expected a bearer_api_key policy, omit client_auth for public access", path)
 		}
 	}
 	return nil

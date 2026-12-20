@@ -63,7 +63,7 @@ log = get_logger(__name__)
 @click.option(
     "--api-key-env",
     metavar="NAME",
-    help="Environment variable containing the routed listener's bearer API key.",
+    help="Environment variable containing the selected entrypoint's Bearer key.",
 )
 @click.option(
     "--json",
@@ -125,7 +125,7 @@ def chat(
         api_key = os.getenv(api_key_env, "").strip()
         if not api_key:
             raise click.BadParameter(
-                f"Environment variable {api_key_env!r} must contain a listener API key.",
+                f"Environment variable {api_key_env!r} must contain an entrypoint API key.",
                 param_hint="--api-key-env",
             )
         if "\n" in api_key or "\r" in api_key:

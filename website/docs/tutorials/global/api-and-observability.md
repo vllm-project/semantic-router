@@ -160,8 +160,8 @@ global:
   does: an empty or `*` `user` or `group` matches everyone. The user is the
   `authz.identity.user_id_header` value, which a listener keeps only when it
   trusts identity headers. Requests without one share one budget per rule.
-  `window` is `hour`, `day`, `week` (from Monday) or `month`, in UTC. Listener
-  `api_keys` name no user, so a budget per key needs the authenticator in front
+  `window` is `hour`, `day`, `week` (from Monday) or `month`, in UTC. Entrypoint
+  keys name no user, so a budget per key needs the authenticator in front
   to send the key's identity as the user.
 - **Before a call is sent**, the Router reserves its estimated cost against
   every budget the request belongs to: the input it counts, at the model's

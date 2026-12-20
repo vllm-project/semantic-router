@@ -56,7 +56,7 @@ from .context_bands import (
     validate_context_band,
 )
 from .durations import parse_duration
-from .runtime_env_names import valid_entrypoint_key_env_name
+from .runtime_env_names import reject_listener_keys, valid_entrypoint_key_env_name
 
 RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
@@ -298,24 +298,12 @@ REMOVED_LISTENER_FIELDS = {
 class Listener(BaseModel):
     """Network listener configuration."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     name: str
     address: str = "0.0.0.0"
     port: int
     timeout: Optional[str] = "300s"
-    api_keys: Optional[List[str]] = Field(
-        default=None,
-        description="Client keys required to call this listener. "
-        "If set, requests must send one of these values as "
-        "'Authorization: Bearer <key>' or, for Azure OpenAI clients, "
-        "'api-key: <key>'; other requests are rejected with HTTP 401. "
-        "A '${NAME}' entry reads the key from that environment variable.",
-    )
-    api_key_files: Optional[List[str]] = Field(
-        default=None,
-        description="Absolute paths of owner-only files that each hold one more "
-        "client key; the Router reads them at every load. Standalone mode reads "
-        "them; --gateway extproc rejects them.",
-    )
     apis: Optional[Dict[str, ListenerAPI]] = Field(
         default=None,
         description="The APIs this listener serves, by API name: "
@@ -340,19 +328,13 @@ class Listener(BaseModel):
     @classmethod
     def reject_removed_fields(cls, data):
         if isinstance(data, dict):
+            reject_listener_keys(data)
             for field, becomes in REMOVED_LISTENER_FIELDS.items():
                 if field in data:
                     raise ValueError(
                         f"{field} is removed; run `vllm-sr config migrate` ({becomes})"
                     )
         return data
-
-    @field_validator("api_key_files")
-    @classmethod
-    def absolute_key_files(cls, paths: Optional[List[str]]) -> Optional[List[str]]:
-        if any(not os.path.isabs(path) for path in paths or []):
-            raise ValueError("api_key_files must name absolute paths")
-        return paths
 
     @field_validator("apis")
     @classmethod
@@ -2326,8 +2308,7 @@ def _forwardable_request_headers(names: list[str]) -> list[str]:
             )
         if lower in FORWARD_CREDENTIAL_HEADERS:
             raise ValueError(
-                "forward_request_headers cannot include credential header "
-                f"{stripped!r}"
+                f"forward_request_headers cannot include credential header {stripped!r}"
             )
         if lower in FORWARD_FRAMING_HEADERS or lower.startswith("proxy-"):
             raise ValueError(
@@ -3324,6 +3305,13 @@ class Entrypoint(BaseModel):
     # Replaces global.router.allow_lossy_translation for this entrypoint; an
     # empty list accepts no loss. The Router validates the entries.
     allow_lossy_translation: Optional[List[str]] = None
+
+    @field_validator("client_auth", mode="before")
+    @classmethod
+    def reject_null_client_auth(cls, value):
+        if value is None:
+            raise ValueError("omit client_auth for public access")
+        return value
 
     @field_validator("model_names", mode="before")
     @classmethod

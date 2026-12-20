@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configuration changes made from the CLI on a standalone local stack.
+"""Configuration changes made from the CLI on a local stack.
 
 `vllm-sr config apply` sends what `vllm-sr serve` would run, so after an
 apply the next serve keeps the CLI's access to the management API (#4698). A
@@ -14,6 +14,7 @@ import json
 import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 from cli.commands.runtime_paths import _runtime_config_filename, pending_restart_path
@@ -63,33 +64,60 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
             endpoint=f"http://{mock_container}:{PROVIDER_MOCKER_PORT}/v1",
         )
 
-    def test_request_chat_authenticates_to_a_protected_listener(self):
+    def test_request_chat_authenticates_per_entrypoint(self):
+        self._check_entrypoint_auth()
+
+    def test_extproc_request_chat_authenticates_per_entrypoint(self):
+        self.SERVE_GATEWAY = "extproc"
+        self._check_entrypoint_auth()
+
+    def _check_entrypoint_auth(self):
         mock_container = f"{self.runtime_stack.stack_name}-chat-auth-upstream"
-        fixture_key = "cli-test-listener-key"
-        key_env = "VSR_CLI_TEST_GATEWAY_KEY"
         self._write_config(mock_container)
-        self._edit_config(
-            lambda document: document["listeners"][0].update(api_keys=[fixture_key])
-        )
-
+        keys = {
+            "FIRST_CLIENT_KEY": "first-client-fixture",
+            "SECOND_CLIENT_KEY": "second-client-fixture",
+        }
+        entries = [{"model_names": ["public"], "recipe": "default", "default": True}]
+        for alias, name in zip(("first", "second"), keys, strict=True):
+            entries.append(
+                {
+                    "model_names": [alias],
+                    "recipe": "default",
+                    "client_auth": {"type": "bearer_api_key", "api_key_envs": [name]},
+                }
+            )
+        self._edit_config(lambda doc: doc.update(entrypoints=entries))
         try:
-            self._serve("--minimal")
+            with patch.dict(os.environ, keys):
+                startup = self._serve("--minimal")
+            for value in keys.values():
+                self.assertNotIn(value, startup)
+                self.assertNotIn(value, Path(self._config_path()).read_text())
             with self._running_mock_upstream(mock_container):
-                self._send_mock_chat_completion(
-                    mock_container,
-                    request_headers={"Authorization": f"Bearer {fixture_key}"},
-                )
-                args = ["request", "chat", "--model", "test-model", "hello"]
-                env = {key_env: fixture_key}
-                code, stdout, stderr = self.run_cli(args, env=env)
-                self.assertEqual(code, 1, f"{stdout}\n{stderr}")
-                self.assertIn("HTTP 401", stderr)
-
-                code, stdout, stderr = self.run_cli(
-                    [*args, "--api-key-env", key_env], env=env
-                )
-                self.assertEqual(code, 0, f"{stdout}\n{stderr}")
-                self.assertEqual(stdout.strip(), "ok")
+                self._send_mock_chat_completion(mock_container, model="public")
+                for alias, key_name, success in (
+                    ("public", None, True),
+                    ("first", None, False),
+                    ("second", None, False),
+                    ("first", "SECOND_CLIENT_KEY", False),
+                    ("second", "FIRST_CLIENT_KEY", False),
+                    ("first", "FIRST_CLIENT_KEY", True),
+                    ("second", "SECOND_CLIENT_KEY", True),
+                ):
+                    with self.subTest(alias=alias, key=key_name):
+                        args = ["request", "chat", "--model", alias, "hello"]
+                        if key_name:
+                            args.extend(["--api-key-env", key_name])
+                        code, stdout, stderr = self.run_cli(args, env=keys)
+                        for value in keys.values():
+                            self.assertNotIn(value, stdout + stderr)
+                        if success:
+                            self.assertEqual(code, 0, stderr)
+                            self.assertEqual(stdout.strip(), "ok")
+                        else:
+                            self.assertEqual(code, 1)
+                            self.assertIn("HTTP 401", stderr)
         finally:
             self.run_cli(["stop"], timeout=120)
 

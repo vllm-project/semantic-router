@@ -248,7 +248,7 @@ entrypoints:
 vllm-sr serve --config config.yaml
 ```
 
-然后向它的原生端点发送请求。问题名称和标准会原样到达每个被尝试的模型。如果启用了身份验证，请使用 listener 的 API key。
+然后向它的原生端点发送请求。问题名称和标准会原样到达每个被尝试的模型。访问受保护的别名时，请使用对应的入口密钥。
 
 ```bash
 curl -sS http://localhost:8801/v1/systemone \

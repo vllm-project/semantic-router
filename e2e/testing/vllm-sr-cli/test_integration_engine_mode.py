@@ -138,7 +138,6 @@ def engine_config():
                 "name": "main",
                 "address": "0.0.0.0",
                 "port": 8899,
-                "api_keys": [API_KEY],
                 "apis": {
                     "openai": {"models": ["vllm-sr/auto"]},
                     "systemone": {
@@ -299,8 +298,9 @@ class TestEngineMode(EngineStack):
         return body, response
 
     def test_native_inference_survives_startup_mode_changes(self):
-        status, _ = call(self.base, "/v1/systemone/models")
-        self.assertEqual(status, 401)
+        status, public = call(self.base, "/v1/systemone/models")
+        self.assertEqual(status, 200, public)
+        self.assertEqual([model["id"] for model in public["data"]], [PUBLIC_MODEL])
         status, models = self.public("/v1/systemone/models")
         self.assertEqual(status, 200, models)
         self.assertEqual([model["id"] for model in models["data"]], [PUBLIC_MODEL])
@@ -320,8 +320,9 @@ class TestEngineMode(EngineStack):
             )
             self.assertEqual(status, 200, state)
             self.assertEqual(state["observed_mode"], mode, state)
-            status, _ = call(self.base, "/v1/systemone/models")
-            self.assertEqual(status, 401)
+            status, public = call(self.base, "/v1/systemone/models")
+            self.assertEqual(status, 200, public)
+            self.assertEqual([model["id"] for model in public["data"]], [PUBLIC_MODEL])
             self.native()
 
 
