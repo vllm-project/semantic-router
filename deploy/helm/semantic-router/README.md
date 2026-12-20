@@ -181,6 +181,7 @@ the locked chart dependencies.
 | dependencies.semanticCache.milvus.auth.password | string | `""` |  |
 | dependencies.semanticCache.milvus.auth.username | string | `""` |  |
 | dependencies.semanticCache.milvus.collection.description | string | `"Semantic cache for LLM request-response pairs"` |  |
+| dependencies.semanticCache.milvus.collection.dimension | int | `0` | Embedding width of the bundled Milvus cache collection. 0 takes the semantic embedding model's own width; exact-only caching has no embedding provider, so 0 renders 384 there. |
 | dependencies.semanticCache.milvus.collection.index.params.efConstruction | int | `64` |  |
 | dependencies.semanticCache.milvus.collection.index.params.m | int | `16` |  |
 | dependencies.semanticCache.milvus.collection.index.type | string | `"HNSW"` |  |
@@ -202,6 +203,7 @@ the locked chart dependencies.
 | dependencies.semanticCache.redis.development.dropIndexOnStartup | bool | `false` |  |
 | dependencies.semanticCache.redis.enabled | bool | `false` |  |
 | dependencies.semanticCache.redis.host | string | `""` |  |
+| dependencies.semanticCache.redis.index.dimension | int | `0` | Embedding width of the bundled Redis cache index. 0 takes the semantic embedding model's own width; exact-only caching has no embedding provider, so 0 renders 384 there. |
 | dependencies.semanticCache.redis.index.indexType | string | `"HNSW"` |  |
 | dependencies.semanticCache.redis.index.metricType | string | `"COSINE"` |  |
 | dependencies.semanticCache.redis.index.name | string | `"semantic_cache_idx"` |  |
