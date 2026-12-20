@@ -239,6 +239,9 @@ def gateway():
                 self.wfile.write(json.dumps(reply or {"error": "not_found"}).encode())
                 return
             for event in reply or [{"type": "error"}]:
+                if isinstance(event, str):  # an event framed by the test itself
+                    self.wfile.write(event.encode())
+                    continue
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -826,6 +829,39 @@ def test_probe_reads_chat_completions_for_pi(gateway):
     chat["result"] = [length]
     loop = rc.probe_gateway(url, "pi", "m", "t")[1]
     assert not loop.ok and f"{rc.PROBE_TOKENS}-token output limit" in loop.detail
+
+
+def _split_event(event: dict, newline: str) -> str:
+    """One server-sent event whose data spans two lines, split after the first comma."""
+    head, tail = json.dumps(event, separators=(",", ":")).split(",", 1)
+    return f"data: {head},{newline}data: {tail}{newline}{newline}"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("stage", ["tool", "result"])
+def test_probe_reads_an_event_split_across_data_lines(gateway, stage, newline):
+    url, seen, replies = gateway
+    responses = replies["/v1/responses"]
+    responses[stage] = [_split_event(responses[stage][0], newline)]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
+    # the plain reply, the tool call and the answer to its result
+    assert len(seen) == 3
+
+
+def test_probe_keeps_separate_events_apart_and_skips_comments(gateway):
+    url, _, replies = gateway
+    started = {"type": "response.created", "response": {"object": "response"}}
+    replies["/v1/responses"]["tool"] = [
+        ": keep-alive\n\n",
+        f"event: response.created\ndata: {json.dumps(started)}\n\n",
+        _split_event(RESPONSES_EVENTS[0], "\n"),
+        "data: [DONE]\n\n",
+    ]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
 
 
 def test_probe_answers_every_tool_call_and_says_when_none_came(gateway):
