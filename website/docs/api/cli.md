@@ -1392,7 +1392,7 @@ this vllm-sr.
 | `-o, --output TEXT` | Where to write the configuration; - writes it to standard output.  [default: config.yaml] |
 | `--style TEXT` | The recommendation style (a model pack) whose models it binds, in place of the link's. |
 | `--decision-model TEXT` | The decision model, by slug or model id, in place of the link's. |
-| `--platform CHOICE` | Where the decision model runs, in place of the link's hardware (default: cpu). Choices: cpu, cuda, rocm. |
+| `--platform CHOICE` | Where the decision model runs, in place of the link's hardware (default: the device the Router finds). Choices: cpu, cuda, rocm. |
 | `--force` | Replace an existing output file. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 

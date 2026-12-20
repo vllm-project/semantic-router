@@ -69,7 +69,6 @@ def test_a_login_changes_what_the_harness_sends():
             _harness(lossy=[{"fields": ["a"], "why": "w", "backends": ["grpc"]}]),
             "unknown backends",
         ),
-        (_harness(unserved_models="drop"), "can only be route"),
         (_harness(logins={"anthropic": {"headers": {}}}), "takes only protocol"),
     ],
 )

@@ -612,9 +612,24 @@ def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
     codex = _router(["reasoning.signature"], session, plugins=max_tokens)
     assert rc.check_router_config(codex, "codex") == []
     assert rc.check_router_config(_router(["reasoning.signature"], session), "pi") == []
+    # protection per conversation, as the recipes run it, holds each session's too
+    conversation = {
+        **session,
+        "protection": {
+            "enabled": True,
+            "scope": "conversation",
+            "identity": {"synthesize": "conversation_start"},
+        },
+    }
+    assert (
+        rc.check_router_config(
+            _router(["tools.defer_loading"], conversation), "claude-code"
+        )
+        == []
+    )
     # without protection, the advice turns it on and names no identity headers
     (finding,) = rc.check_router_config(_router(["tools.defer_loading"]), "claude-code")
-    assert "scope: session" in finding.snippet and "identity" not in finding.snippet
+    assert "scope: conversation" in finding.snippet and "headers" not in finding.snippet
     # identity headers that name others replace the defaults, so the advice names
     # the harness's own
     other = _router(["tools.defer_loading"], _learning({"agent": "x-agent-id"}))

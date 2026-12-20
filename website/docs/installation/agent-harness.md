@@ -165,7 +165,7 @@ picks what runs, never an endpoint or a key:
 | Key | What it picks | Default |
 | --- | --- | --- |
 | `style` | The recommendation style, a model pack: `frontier-api`, `open-weights` or `hybrid-ai`. Its models are preselected, and any can be replaced. | The recipe's own |
-| `decision_model` | The decision model, by slug (`d3-turbo`) or model ID (`vllm-sr/d3-turbo`). | The recipe's own |
+| `decision_model` | The decision model, by slug (`d3-mini`) or model ID (`vllm-sr/d3-mini`). One the recipe's probes have not validated is used, with a note. | The recipe's own for the hardware: its GPU default on a GPU, else its CPU default |
 | `hardware` | Where the decision model runs: a hardware ID such as `mi300x` or `h100`, or `cpu`. | What `vllm-sr serve` detects |
 | `v` | The recipe's version the link was made for. | |
 
@@ -188,7 +188,9 @@ credentials from the variables it names, such as `ANTHROPIC_API_KEY`; no key
 is written. The command validates the file before writing it, and replaces an
 existing file only with `--force`; `--output -` prints it. `--style`,
 `--decision-model` and `--platform` (`cpu`, `rocm` or `cuda`) win over the
-link's choices.
+link's choices. Without hardware or `--platform`, the file leaves the decision
+model's device to the Router where it runs. The recipes' own composer writes
+it, as it writes the files the site offers.
 
 ### Connect with `vllm-sr connect`
 

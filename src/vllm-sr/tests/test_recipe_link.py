@@ -23,6 +23,7 @@ LINK = "https://recipes.vllm-sr.ai/r/software-engineering"
 COMPOSE = textwrap.dedent(
     """\
     from dataclasses import dataclass
+    from pathlib import Path
 
     import yaml
 
@@ -30,6 +31,17 @@ COMPOSE = textwrap.dedent(
     @dataclass
     class Choice:
         style: str
+
+
+    class Tree:
+        def default_decision_model(self, recipe, platform=None):
+            path = Path(__file__).parents[1] / "routing" / recipe / "recipe.yaml"
+            default = yaml.safe_load(path.read_text())["decision_model"]["default"]
+            return default["gpu" if platform in ("amd", "nvidia") else "cpu"]
+
+
+    def default():
+        return Tree()
 
 
     def render(config):
@@ -87,12 +99,15 @@ def catalog(tmp_path, monkeypatch):
                 "id": recipe,
                 "version": version,
                 "packs": {"default": "frontier-api", "supported": ["frontier-api"]},
-                "decision_model": {"default": "vllm-sr/d3-turbo"},
+                "decision_model": {
+                    "default": {"cpu": "vllm-sr/d3-lite", "gpu": "vllm-sr/d3-turbo"},
+                    "validated": ["vllm-sr/d3-lite", "vllm-sr/d3-turbo"],
+                },
             },
         )
     for pack in ("frontier-api", "open-weights"):
         _write(root / "packs" / f"{pack}.yaml", {"id": pack})
-    for slug in ("d3-turbo", "d3-lite"):
+    for slug in ("d3-turbo", "d3-lite", "d3-max"):
         _write(
             root / "decision-models" / "decision-3" / f"{slug}.yaml",
             {"meta": {"slug": slug}, "model": {"model_id": f"vllm-sr/{slug}"}},
@@ -177,15 +192,30 @@ def test_resolve_fills_in_the_recipes_defaults(catalog):
     assert resolved.version == "1.2.0"
     assert (resolved.style, resolved.decision_model) == (
         "frontier-api",
-        "vllm-sr/d3-turbo",
+        "vllm-sr/d3-lite",
     )
-    # no platform given: composed for CPU, and serve resolves its own
+    # no platform given: the CPU default, its device left to the Router, and
+    # serve resolves its own platform
     assert resolved.platform is None
-    assert _choices(resolved) == "frontier-api vllm-sr/d3-turbo cpu"
+    assert _choices(resolved) == "frontier-api vllm-sr/d3-lite None"
     assert resolved.id == (
-        "software-engineering?style=frontier-api&decision_model=d3-turbo&v=1.2.0"
+        "software-engineering?style=frontier-api&decision_model=d3-lite&v=1.2.0"
     )
     assert resolved.key_names() == ["OPENAI_API_KEY"]
+    assert resolved.notes == []
+
+
+def test_a_gpu_gets_the_recipes_gpu_default(catalog):
+    resolved = rl.resolve(f"{LINK}?hardware=h100")
+    assert resolved.platform == "cuda"
+    assert _choices(resolved) == "frontier-api vllm-sr/d3-turbo nvidia"
+
+
+def test_a_decision_model_the_recipe_has_not_validated_is_used_and_said(catalog):
+    resolved = rl.resolve(f"{LINK}?decision_model=d3-max")
+    assert resolved.decision_model == "vllm-sr/d3-max"
+    (note,) = resolved.notes
+    assert "vllm-sr/d3-max is not a decision model software-engineering's" in note
 
 
 def test_the_links_choices_and_then_the_commands_own_win(catalog):

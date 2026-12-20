@@ -273,8 +273,16 @@ class RecipeCatalog:
             raise
         return module
 
+    def default_decision_model(self, recipe: str, platform: str | None) -> str:
+        """The recipe's own decision model for a platform (cpu, amd or nvidia; None
+        is cpu's), as the composer picks it."""
+        try:
+            return self.composer.default().default_decision_model(recipe, platform)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RecipeError(f"{recipe} names no default decision model") from exc
+
     def compose(
-        self, recipe: str, style: str, decision_model: str, platform: str
+        self, recipe: str, style: str, decision_model: str, platform: str | None
     ) -> dict[str, Any]:
         """The recipe's configuration, as the recipes' own composer writes it."""
         try:
@@ -322,9 +330,10 @@ def resolve(
 
     The arguments win over the selection: platform is serve's (cpu, rocm or
     cuda), as `--platform` gives it, and decision_model and style are what a
-    command's own options name. Without a platform from either, the
-    configuration is composed for CPU, and Resolved.platform stays None so that
-    serve resolves its own."""
+    command's own options name. Without a platform from either, the composer
+    leaves the decision model's device to the Router, the decision model is the
+    recipe's CPU default, and Resolved.platform stays None so that serve
+    resolves its own."""
     if isinstance(selection, str):
         selection = parse(selection)
     catalog = catalog or RecipeCatalog.find()
@@ -349,12 +358,6 @@ def resolve(
     chosen_style = style or selection.style or packs.get("default")
     if chosen_style not in catalog.styles:
         raise _newer(selection, f"style {chosen_style}", catalog.styles)
-    wanted = decision_model or selection.decision_model
-    wanted = wanted or (header.get("decision_model") or {}).get("default")
-    model_id = catalog.decision_models.get(str(wanted))
-    if model_id is None:
-        slugs = sorted(k for k in catalog.decision_models if "/" not in k)
-        raise _newer(selection, f"decision model {wanted}", slugs)
     own = None
     if platform:
         own = TAXONOMY_PLATFORMS.get(platform)
@@ -368,6 +371,18 @@ def resolve(
             raise _newer(
                 selection, f"hardware {selection.hardware}", sorted(catalog.hardware)
             )
+    wanted = decision_model or selection.decision_model
+    wanted = wanted or catalog.default_decision_model(selection.recipe, own)
+    model_id = catalog.decision_models.get(str(wanted))
+    if model_id is None:
+        slugs = sorted(k for k in catalog.decision_models if "/" not in k)
+        raise _newer(selection, f"decision model {wanted}", slugs)
+    validated = (header.get("decision_model") or {}).get("validated") or []
+    if validated and model_id not in validated:
+        notes.append(
+            f"{model_id} is not a decision model {selection.recipe}'s probes have"
+            f" validated ({', '.join(validated)}); it is used as chosen."
+        )
     resolved_selection = replace(
         selection,
         style=chosen_style,
@@ -375,7 +390,7 @@ def resolve(
         version=have,
     )
     config = (
-        catalog.compose(selection.recipe, chosen_style, model_id, own or "cpu")
+        catalog.compose(selection.recipe, chosen_style, model_id, own)
         if compose
         else {}
     )

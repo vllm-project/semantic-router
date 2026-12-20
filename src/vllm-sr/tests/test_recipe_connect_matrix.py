@@ -53,7 +53,7 @@ def test_the_matrix_reports_each_cell(tmp_path, monkeypatch):
     gives a finding to each harness that keeps a session's model."""
     root = tmp_path / "recipes"
     header = {"id": "r", "version": "1.0.0", "packs": {"default": "p"}}
-    header["decision_model"] = {"default": "vllm-sr/d"}
+    header["decision_model"] = {"default": {"cpu": "vllm-sr/d", "gpu": "vllm-sr/d"}}
     for path, document in {
         "routing/r/recipe.yaml": header,
         "packs/p.yaml": {"id": "p"},
@@ -78,6 +78,7 @@ def test_the_matrix_reports_each_cell(tmp_path, monkeypatch):
     }
     catalog = rl.RecipeCatalog(root)
     monkeypatch.setattr(catalog, "compose", lambda *_: config)
+    monkeypatch.setattr(catalog, "default_decision_model", lambda *_: "vllm-sr/d")
     found = MATRIX["cells"](catalog, ["claude-code", "codex"])
     assert [(c["recipe"], c["style"], c["harness"]) for c in found] == [
         ("r", "p", "claude-code"),

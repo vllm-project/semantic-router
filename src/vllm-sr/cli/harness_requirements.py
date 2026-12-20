@@ -34,7 +34,6 @@ ROUTER_KEYS = (
     "lossy",
     "defaults",
     "services",
-    "unserved_models",
     "tools",
     "limits",
 )
@@ -85,7 +84,6 @@ class Harness:
     lossy: tuple[Lossy, ...] = ()
     defaults: tuple[Default, ...] = ()
     services: tuple[Service, ...] = ()
-    unserved_models: str | None = None
     tools: tuple[Tool, ...] = ()
     max_output_tokens: int | None = None
     # the harness's name in a sentence, by default its title
@@ -206,9 +204,6 @@ def build(document: dict[str, Any]) -> Harness:
             )
         )
     limits = router.get("limits") or {}
-    unserved = router.get("unserved_models")
-    if unserved not in (None, "route"):
-        raise ValueError(f"harness {harness}: router.unserved_models can only be route")
     return Harness(
         id=harness,
         title=str(document.get("title") or harness),
@@ -222,7 +217,6 @@ def build(document: dict[str, Any]) -> Harness:
             Service(name=str(s["name"]), why=str(s["why"]))
             for s in router.get("services") or []
         ),
-        unserved_models=unserved,
         tools=tuple(
             Tool(name=str(t["name"]), needs=str(t["needs"]))
             for t in router.get("tools") or []

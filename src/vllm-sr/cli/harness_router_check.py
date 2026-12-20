@@ -94,6 +94,7 @@ def _get(doc: Any, *keys: str) -> Any:
 
 
 PROTECTION_NEED = "session protection, so each session and subagent keeps its model"
+PROTECTION_SCOPES = ("conversation", "session")
 ADAPTATION_NEED = (
     "learning.adaptation set either way: left out, it is on and samples a decision's"
     " models on a session's first calls, so the main agent can start on another of"
@@ -136,14 +137,15 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     if (
         learning.get("enabled") is True
         and protection.get("enabled") is True
-        and protection.get("scope") == "session"
+        and protection.get("scope") in PROTECTION_SCOPES
         and reads
     ):
         return _adaptation_finding(learning)
     snippet = (
         "global:\n  router:\n    learning:\n      enabled: true\n"
         "      adaptation:\n        enabled: false\n      protection:\n"
-        "        enabled: true\n        scope: session"
+        "        enabled: true\n        scope: conversation\n        identity:\n"
+        "          synthesize: conversation_start"
     )
     if reads:
         return RouterFinding(PROTECTION_NEED, snippet)
@@ -158,10 +160,7 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     lines = "\n".join(
         f"            {k}: {v}" for k, v in headers.items() if v != hr.BUILTIN
     )
-    return RouterFinding(
-        IDENTITY_NEED,
-        snippet + "\n        identity:\n          headers:\n" + lines,
-    )
+    return RouterFinding(IDENTITY_NEED, snippet + "\n          headers:\n" + lines)
 
 
 def _adaptation_finding(learning: dict) -> RouterFinding | None:
@@ -300,30 +299,8 @@ def _service_finding(doc: dict, service: hr.Service) -> RouterFinding | None:
     )
 
 
-def _unserved_finding(
-    doc: dict, harness: hr.Harness, model: str | None
-) -> RouterFinding | None:
-    """A gateway listener that routes the model names it does not serve, for a
-    harness that sends its own model names beside the entrypoint's."""
-    listener = next(
-        (one for one in doc.get("listeners") or [] if isinstance(one, dict)), {}
-    )
-    unserved = _get(listener, "apis", "chat_completions", "unserved_models") or {}
-    if unserved.get("policy") == "route" and unserved.get("route_to"):
-        return None
-    target = model or "vllm-sr/auto"
-    name = listener.get("name") or "<the gateway listener>"
-    return RouterFinding(
-        f"unserved_models routed to {target} on the gateway listener's Chat"
-        f" Completions API: {harness.title} sends its own model names beside"
-        f" {target}, which the Router otherwise answers with model_not_found",
-        f"listeners:\n  - name: {name}\n    apis:\n      chat_completions:\n"
-        f"        unserved_models: {{policy: route, route_to: {target}}}",
-    )
-
-
 def _harness_findings(
-    doc: dict, router: dict, reach, decisions, harness: hr.Harness, model
+    doc: dict, router: dict, reach, decisions, harness: hr.Harness
 ) -> list[RouterFinding | None]:
     findings: list[RouterFinding | None] = [
         _lossy_finding(doc, router, reach, decisions, lossy) for lossy in harness.lossy
@@ -331,8 +308,6 @@ def _harness_findings(
     for default in harness.defaults:
         findings += _default_findings(doc, reach, decisions, default)
     findings += [_service_finding(doc, service) for service in harness.services]
-    if harness.unserved_models == "route":
-        findings.append(_unserved_finding(doc, harness, model))
     if harness.identity:
         findings.append(_protection_finding(router, harness.identity))
     return findings
@@ -798,7 +773,7 @@ def check_router_config(
     decisions = _reachable_decisions(doc, model)
     # a harness that sends its own login to a gateway taking it may talk differently
     needs = hr.get(harness).on_login(_caller_of(doc, reach))
-    found = _harness_findings(doc, router, reach, decisions, needs, model)
+    found = _harness_findings(doc, router, reach, decisions, needs)
     found += _fallback_findings(doc, decisions)
     found += _total_timeout_findings(doc, reach, model, decisions)
     # an entrypoint that reaches one model has no model to keep

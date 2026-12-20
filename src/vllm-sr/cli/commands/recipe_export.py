@@ -53,7 +53,7 @@ def _said(names: list[str]) -> str:
     type=click.Choice(sorted(rl.TAXONOMY_PLATFORMS)),
     default=None,
     help="Where the decision model runs, in place of the link's hardware"
-    " (default: cpu).",
+    " (default: the device the Router finds).",
 )
 @click.option("--force", is_flag=True, help="Replace an existing output file.")
 def export(recipe_ref, output, style, decision_model, platform, force):
@@ -98,9 +98,14 @@ def export(recipe_ref, output, style, decision_model, platform, force):
     def say(line: str) -> None:
         click.echo(line, err=True)
 
+    device = (
+        f"on {resolved.platform}"
+        if resolved.platform
+        else "on the device the Router finds"
+    )
     say(
         f"{resolved.recipe} {resolved.version}: style {resolved.style}, decision model"
-        f" {resolved.decision_model} on {resolved.platform or 'cpu'}."
+        f" {resolved.decision_model} {device}."
     )
     for note in resolved.notes:
         say(note)
