@@ -33,7 +33,7 @@ func (AnthropicMessagesCodec) NewDecoder(context llmprotocol.StreamContext, poli
 }
 
 func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
-	return &anthropicStreamEncoder{
+	return newSearchTranslatingEncoder(&anthropicStreamEncoder{
 		streamState:   streamState{context: context, policy: policy},
 		blocks:        make(map[streamContentKey]llmprotocol.ContentKind),
 		blockIndexes:  make(map[streamContentKey]int),
@@ -42,7 +42,7 @@ func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, poli
 		blockSigned:   make(map[streamContentKey]bool),
 		blockRedacted: make(map[streamContentKey]bool),
 		itemBlockKeys: make(map[int][]streamContentKey),
-	}
+	}, llmprotocol.AnthropicMessagesV1)
 }
 
 type anthropicEventWire struct {
@@ -69,6 +69,8 @@ type anthropicMessageDeltaUsageWire struct {
 	OutputTokensDetails      anthropicOutputUsageDetailsWire  `json:"output_tokens_details"`
 	ServerToolUse            anthropicServerToolUsageWire     `json:"server_tool_use"`
 	Iterations               []json.RawMessage                `json:"iterations,omitempty"`
+	// A gateway that bills per call reports its charge once the call is done.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type anthropicDeltaWire struct {
@@ -461,6 +463,7 @@ func decodeAnthropicMessageStartUsage(wire anthropicUsageWire, policy llmprotoco
 		InputCacheWrite5m: cacheWrite5m,
 		InputCacheWrite1h: cacheWrite1h,
 		InputTotal:        authoritative(wire.InputTokens + wire.CacheReadInputTokens + cacheWrite),
+		BilledCost:        llmprotocol.ProviderBilledCost(wire.TotalCost),
 	}
 	// message_start's output count is provisional. A reasoning/other split
 	// taken from it can shrink once message_delta reports the thinking count,
@@ -511,6 +514,7 @@ func decodeAnthropicMessageDeltaUsage(wire anthropicMessageDeltaUsageWire) llmpr
 	usage.OutputReasoning = authoritative(reasoning)
 	usage.OutputOther = authoritative(other)
 	usage.OutputTotal = authoritative(wire.OutputTokens)
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage
 }
 
@@ -528,6 +532,7 @@ func encodeAnthropicMessageDeltaUsage(usage llmprotocol.Usage) *anthropicMessage
 		CacheCreation:            creation,
 		OutputTokensDetails:      full.OutputTokensDetails,
 		ServerToolUse:            full.ServerToolUse,
+		TotalCost:                full.TotalCost,
 	}
 }
 

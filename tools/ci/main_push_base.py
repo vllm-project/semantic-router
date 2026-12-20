@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Choose a main push's comparison base when newer pushes cancel older runs.
+"""Choose a main push's comparison base when newer pushes replace waiting runs.
 
-A newer push to main cancels older push runs that are still qualifying, so a
-cancelled commit's changes would go unchecked if each run compared only with
+A newer push to main replaces older push runs that still wait to qualify, so a
+replaced commit's changes would go unchecked if each run compared only with
 its pushed `before`. A run compares with the newest earlier main commit whose
 CI Gate finished, passed or failed: the pushed `before` when nothing was
 cancelled, else the last commit whose checks completed.

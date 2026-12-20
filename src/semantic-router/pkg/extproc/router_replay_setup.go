@@ -280,11 +280,12 @@ func createSharedReplayStore(
 // rewritten.
 const replayFileMaxRecords = 1000
 
-// preparedReplayFileStore keeps the generation's limit separate from the
-// underlying file store shared with the serving Router.
+// preparedReplayFileStore keeps the generation's limit and TTL separate from
+// the underlying file store shared with the serving Router.
 type preparedReplayFileStore struct {
 	*store.FileStore
 	maxRecords int
+	ttlSeconds int
 }
 
 func (r *OpenAIRouter) commitReplayFileRetention() {
@@ -292,7 +293,7 @@ func (r *OpenAIRouter) commitReplayFileRetention() {
 		return
 	}
 	if file, ok := r.ReplayRecorder.Reader().(*preparedReplayFileStore); ok {
-		file.CommitRetention(file.maxRecords)
+		file.CommitRetention(file.maxRecords, file.ttlSeconds)
 	}
 }
 
@@ -309,7 +310,7 @@ func createReplayFileStore(cfg *config.RouterConfig, pluginCfg *config.RouterRep
 		if storage, err = store.PrepareFileStore(path, replayFileMaxRecords, cfg.RouterReplay.TTLSeconds); err == nil {
 			logging.Infof("Router replay keeps records in %s (max_records=%d, ttl=%ds)",
 				path, maxRecords, cfg.RouterReplay.TTLSeconds)
-			return &preparedReplayFileStore{FileStore: storage, maxRecords: maxRecords}
+			return &preparedReplayFileStore{FileStore: storage, maxRecords: maxRecords, ttlSeconds: cfg.RouterReplay.TTLSeconds}
 		}
 	}
 	logging.Warnf("Router replay cannot keep records in %s (%v); they stay in memory and are lost on restart. "+

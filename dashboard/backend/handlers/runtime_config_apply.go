@@ -50,8 +50,9 @@ func (e *runtimeConfigApplyError) Unwrap() error {
 }
 
 // pendingApply is a saved config the runtime has not applied: restart_required
-// waits for `vllm-sr serve`, and unconfirmed got no verdict from the Router in
-// time. The zero value is an applied config.
+// waits for `vllm-sr serve`, unconfirmed got no verdict from the Router in
+// time, and pending waits for the kubelet to sync a live-reload ConfigMap
+// mount. The zero value is an applied config.
 type pendingApply struct {
 	status  string
 	message string
@@ -72,6 +73,9 @@ func applyWrittenConfig(configPath string, configDir string, previousData []byte
 			return pendingApply{}, recordErr
 		}
 		return pendingApply{status: "restart_required", message: message}, nil
+	}
+	if errors.Is(err, errConfigLiveReloadSyncPending) {
+		return pendingApply{status: "pending", message: configLiveReloadPendingMessage}, nil
 	}
 	if errors.Is(err, errRouterVerdictUnconfirmed) {
 		// The Router may still take or refuse it, and putting the previous
@@ -161,11 +165,29 @@ var atomicRename = os.Rename
 
 const configMapWriteTimeout = 10 * time.Second
 
-var errConfigRolloutRequired = errors.New("the saved ConfigMap differs from this pod's mounted config; roll out the deployment before another mutation")
+var (
+	errConfigRolloutRequired       = errors.New("the saved ConfigMap differs from this pod's mounted config; roll out the deployment before another mutation")
+	errConfigSyncPending           = errors.New("the saved ConfigMap differs from this pod's mounted config; wait for the kubelet sync to deliver it before another mutation")
+	errConfigLiveReloadSyncPending = errors.New("the saved ConfigMap reaches the running Router after the kubelet sync")
+)
 
+const configLiveReloadPendingMessage = "Configuration saved to the Kubernetes ConfigMap. The running Router picks it up after the kubelet sync, which usually takes about a minute; poll /api/v1/config/hash until activation_status is active before saving again."
+
+// configLiveReload reports whether the chart mounts the ConfigMap as a
+// directory the kubelet refreshes in place, so a save activates without a
+// rollout.
+func configLiveReload() bool {
+	return configwriter.ConfigLiveReloadEnabled()
+}
+
+// configActivationDeferred reports a save that only a rollout activates: the
+// ConfigMap subPath mount a running pod never refreshes. A live-reload
+// directory mount refreshes, so its saves report pending instead.
 func configActivationDeferred() bool {
-	_, ok := configwriter.ConfigMapTargetFromEnv()
-	return ok
+	if _, ok := configwriter.ConfigMapTargetFromEnv(); !ok {
+		return false
+	}
+	return !configLiveReload()
 }
 
 func writeDeferredConfigResponse(w http.ResponseWriter, warnings []routerconfig.ConfigWarning) {
@@ -173,7 +195,7 @@ func writeDeferredConfigResponse(w http.ResponseWriter, warnings []routerconfig.
 	w.WriteHeader(http.StatusAccepted)
 	response := map[string]any{
 		"status":  "persisted",
-		"message": "Configuration saved to the Kubernetes ConfigMap. Roll out the Router and Envoy deployments to activate it.",
+		"message": "Configuration saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
 	}
 	if len(warnings) > 0 {
 		response["warnings"] = warnings
@@ -183,7 +205,7 @@ func writeDeferredConfigResponse(w http.ResponseWriter, warnings []routerconfig.
 
 func writeConfigPersistenceError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errConfigRolloutRequired):
+	case errors.Is(err, errConfigRolloutRequired) || errors.Is(err, errConfigSyncPending):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, configwriter.ErrConfigMapChanged):
 		http.Error(w, "the ConfigMap changed during this request; reload the configuration and retry", http.StatusConflict)
@@ -262,39 +284,7 @@ func writeConfigAtomically(configPath string, yamlData []byte) error {
 		return writer.WriteIfUnchanged(ctx, target, mounted, yamlData)
 	}
 
-	tmpConfigFile := configPath + ".tmp"
-	tmpFile, err := os.OpenFile(tmpConfigFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	err = routerconfig.KeepReplacedFileMode(tmpFile, configPath)
-	if err == nil {
-		_, err = tmpFile.Write(yamlData)
-	}
-	if err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := atomicRename(tmpConfigFile, configPath); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	// Best-effort: fsync the directory too so the rename is durable, not just the bytes.
-	if dir, derr := os.Open(filepath.Dir(configPath)); derr == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	return routerconfig.WriteFileAtomically(configPath, yamlData, atomicRename)
 }
 
 // checkConfigMapMutationFresh must run before creating a backup or DSL archive
@@ -324,6 +314,9 @@ func checkConfigMapMutationFresh(configPath string) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	if !bytes.Equal(mounted, persisted) {
+		if configLiveReload() {
+			return nil, errConfigSyncPending
+		}
 		return nil, errConfigRolloutRequired
 	}
 	return mounted, nil
@@ -337,7 +330,9 @@ func restorePreviousRuntimeConfig(configPath string, configDir string, previousD
 		return err
 	}
 	err := propagateConfig(configPath, configDir)
-	if _, restart := asRestartNeeded(err); restart || errors.Is(err, errRouterVerdictUnconfirmed) {
+	if _, restart := asRestartNeeded(err); restart ||
+		errors.Is(err, errRouterVerdictUnconfirmed) ||
+		errors.Is(err, errConfigLiveReloadSyncPending) {
 		// The previous config is back on disk for the running containers.
 		return nil
 	}
@@ -346,6 +341,12 @@ func restorePreviousRuntimeConfig(configPath string, configDir string, previousD
 
 func propagateConfigToRuntime(configPath string, configDir string) error {
 	if _, ok := configwriter.ConfigMapTargetFromEnv(); ok {
+		if configLiveReload() {
+			// The directory mount refreshes in place, but only after the
+			// kubelet sync, which is longer than this request. The save
+			// reports pending; the client polls the Router's config hash.
+			return errConfigLiveReloadSyncPending
+		}
 		// The ConfigMap subPath mount cannot update this process. The Router and
 		// Envoy pick up the saved config only after a deployment rollout.
 		return nil

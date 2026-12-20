@@ -5,6 +5,7 @@ func hasEnvelopeRoutingFacts(history signalConversationHistory) bool {
 		history.inputModality.ImageContentCount > 0 ||
 		history.inputModality.AudioContentCount > 0 ||
 		history.inputModality.VideoContentCount > 0 ||
+		history.inputModality.FileContentCount > 0 ||
 		history.hasDeveloperMessage ||
 		hasEnvelopeMessageFacts(history) ||
 		hasEnvelopeToolFacts(history) ||

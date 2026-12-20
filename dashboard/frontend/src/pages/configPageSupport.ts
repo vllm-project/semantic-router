@@ -3,7 +3,7 @@ import type { CanonicalGlobalConfig, ModelPricing } from './configPageGlobalType
 export type * from './configPageGlobalTypes'
 import type { Endpoint } from '../components/EndpointsEditor'
 import bundledCatalog from '../modelCatalogMetadata'
-import type { Listener, SafetySignal, SystemOneSignal } from '../types/config'
+import type { EntrypointClientAuth, Listener, SafetySignal, SystemOneSignal } from '../types/config'
 import type { BuiltInModelCatalog, CatalogBenchmark, CatalogIndex } from '../types/modelCatalog'
 
 export type ListenerConfig = Listener
@@ -117,6 +117,8 @@ export interface BackendRefEntry {
   auth?: BackendRefAuth
   headers?: Record<string, string>
   tls?: BackendRefTLS
+  /** How this backend takes the reasoning effort when its provider's own way does not fit. */
+  reasoning_transport?: string
 }
 
 export interface ModelReasoningConfig {
@@ -146,6 +148,7 @@ export interface EvaluationRecordConfig {
 export interface ProviderModelConfig {
   name: string
   catalog?: string
+  deployment?: string
   reasoning?: ModelReasoningConfig
   provider_model_id?: string
   api_format?: string
@@ -226,6 +229,8 @@ export interface DecisionModelRef {
   reasoning_effort?: string
   lora_name?: string
   weight?: number
+  /** The model's place on the decision's ladder, which retention.move moves along. */
+  rung?: number
 }
 
 export interface DecisionPluginConfig {
@@ -297,12 +302,15 @@ export interface RoutingConfig {
 }
 
 export interface EntrypointConfig {
+  client_auth?: EntrypointClientAuth
   /** Another entrypoint model used for agent approval reviews. */
   review_model?: string
   /** Another entrypoint model used for agent memory extraction and consolidation. */
   memory_model?: string
   /** Replaces global.router.allow_lossy_translation for this entrypoint; [] accepts no loss. */
   allow_lossy_translation?: string[]
+  /** Replaces providers.defaults.reasoning_effort_policy for this entrypoint. */
+  reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
   model_names: string[]
   recipe: string
   api?: 'chat' | 'systemone'
@@ -433,7 +441,7 @@ export interface AgentSignal {
   name: string
   description?: string
   role?: 'main' | 'subagent'
-  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw'
+  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw' | 'antigravity'
   types?: string[]
   request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
 }
@@ -441,7 +449,7 @@ export interface AgentSignal {
 export interface InputModalitySignal {
   name: string
   description?: string
-  modality: 'text' | 'image' | 'audio' | 'video'
+  modality: 'text' | 'image' | 'audio' | 'video' | 'file'
 }
 
 export interface ProjectionPartition {
@@ -539,6 +547,8 @@ export interface UserFeedbackSignal {
   description: string
   labels?: string[]
   predicate?: NumericPredicate
+  /** The last history_turns earlier instructions beside the answer the turn replies to, and how the state goes. */
+  input?: { history_turns?: number; render?: 'parts' | 'text'; max_state_bytes?: number }
   deployment?: string
   timeout_ms?: number
 }
@@ -548,8 +558,13 @@ export interface TurnRelationSignal {
   description?: string
   /** continue, reask, shift or return; a rule without labels matches nothing itself. */
   labels?: string[]
-  /** How many turns before the current one the rule reads (default 4). */
-  input?: { previous_turns?: number }
+  /** How many turns before the current one the rule reads (default 4), or the last history_turns instructions instead, and how the state goes. */
+  input?: {
+    previous_turns?: number
+    history_turns?: number
+    render?: 'parts' | 'text'
+    max_state_bytes?: number
+  }
   deployment?: string
   timeout_ms?: number
 }

@@ -62,6 +62,17 @@ interface TestQueryResponse {
   fallbackReason?: string // Reason for fallback
 }
 
+export const ROUTE_PREVIEW_FORBIDDEN = 'Your account can’t run this.'
+const ROUTE_PREVIEW_RATE_LIMITED = 'Too many route previews. Wait a minute, then try again.'
+
+/** The Dashboard refused a preview before it reached the Router. */
+export class RoutePreviewRefused extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RoutePreviewRefused'
+  }
+}
+
 /** Call the live router; failed previews remain failed previews. */
 export async function testQueryDryRun(
   query: string,
@@ -94,7 +105,19 @@ async function requestTestQuery(
   try {
     data = await response.json()
   } catch {
+    if (response.status === 403) throw new RoutePreviewRefused(ROUTE_PREVIEW_FORBIDDEN)
     throw new Error(`Router preview failed (HTTP ${response.status})`)
+  }
+  const refusal = data as unknown as { error?: unknown; message?: unknown } | null
+  if (response.status === 429 && refusal?.error === 'preview_rate_limited') {
+    throw new RoutePreviewRefused(
+      typeof refusal.message === 'string' && refusal.message
+        ? refusal.message
+        : ROUTE_PREVIEW_RATE_LIMITED,
+    )
+  }
+  if (response.status === 403 && (!data || typeof data.query !== 'string')) {
+    throw new RoutePreviewRefused(ROUTE_PREVIEW_FORBIDDEN)
   }
   if (!data || typeof data.query !== 'string') {
     throw new Error(`Router preview failed (HTTP ${response.status})`)

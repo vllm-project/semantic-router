@@ -2,6 +2,7 @@
 
     python3 tools/gpu_bench.py --package DIR --prompts PROMPTS.jsonl --output OUT.json [--count 400]
         [--device rocm:0] [--base-path DIR] [--concurrency 1,4,16,64] [--throughput-count 512]
+        [--served-limits] [--no-length-cut] [--answers OUT.jsonl] [--compare ANSWERS.jsonl]
 
 latency     the first --count prompts as single requests, each alone in its released forwards, --warmup-passes
             untimed passes (graphs are captured on a shape's second use) then one timed pass: p50 / p95 / mean,
@@ -12,12 +13,18 @@ throughput  the first --throughput-count prompts in waves of C concurrent reques
             request alone in its released forwards and with the default engine arguments (rows of concurrent
             requests merged), two untimed passes then a timed one: requests/s, the mean wave latency and the
             timed pass's graph captures / replays / eager forwards per C
+--served-limits plans the merged waves with the limits the server resolves for the device (its memory class,
+then the startup calibration) instead of the engine argument defaults; --no-length-cut plans them without the
+model's length cut (``LoadedModel.length_cut_tokens``). --answers writes each merged wave's answers per C and
+prompt; --compare counts, per C, the prompts whose answer category differs from an earlier --answers file and
+the largest absolute difference of any probability, confidence, Noul or Score value.
 Every request is timed with the device synchronized around it.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import math
 import statistics
@@ -29,8 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import many_questions
-from gpu_parity import load, system_one
+from gpu_parity import category, load, numbers, system_one
 from vllm_srun.config import EngineArgs
+from vllm_srun.scheduler import calibration
 from vllm_srun.scheduler.batching import Batcher, SharedContext
 from vllm_srun.scheduler.scheduler import Scheduler, SchedulerLimits
 
@@ -66,7 +74,14 @@ def main() -> int:
     parser.add_argument("--base-path")
     parser.add_argument("--no-graphs", action="store_true")
     parser.add_argument("--no-fused", action="store_true")
+    parser.add_argument("--served-limits", action="store_true")
+    parser.add_argument("--no-length-cut", action="store_true")
+    parser.add_argument("--answers", type=Path)
+    parser.add_argument("--compare", type=Path)
     args = parser.parse_args()
+    for path in (args.output, args.answers):
+        if path is not None and path.exists():
+            parser.error(f"{path} exists")
     import torch
 
     model = load(args)
@@ -137,11 +152,47 @@ def main() -> int:
             flush=True,
         )
 
+    if args.no_length_cut:
+        model.length_cut_tokens = None
+    engine_args = EngineArgs()
+    if args.served_limits:
+        engine = model.engine_model
+        engine_args, source = calibration.resolve(engine_args, engine.device_info)
+        chosen = None
+        if calibration.device_class(engine.device_info) is not None:
+            chosen = calibration.calibrate(
+                model,
+                lambda work: work(),
+                engine_args.max_num_batched_tokens,
+                calibration.gpu_memory(engine.device),
+            )
+        if chosen is not None:
+            engine_args = dataclasses.replace(
+                engine_args, max_num_batched_tokens=chosen.max_num_batched_tokens
+            )
+            source = f"{source}, calibrated"
+        result["engine_args"] = {
+            "max_num_seqs": engine_args.max_num_seqs,
+            "max_num_batched_tokens": engine_args.max_num_batched_tokens,
+            "source": source,
+        }
+    result["length_cut_tokens"] = model.length_cut_tokens
+    print(
+        json.dumps(
+            {
+                "engine_args": result.get("engine_args"),
+                "length_cut_tokens": model.length_cut_tokens,
+            }
+        ),
+        flush=True,
+    )
+
     load_prompts = prompts[: args.throughput_count]
     plans = [model.plan(p["state"], p["questions"]) for p in load_prompts]
+    answers: dict[tuple[int, str], dict] = {}
     result["throughput"] = {}
     for name in ("alone", "merged"):
-        batcher = Batcher(EngineArgs())
+        batcher = Batcher(engine_args)
         batcher.bind(model)
         scheduler = Scheduler(
             model, batcher, SchedulerLimits(max_queue=4096, batch_window_ms=2.0)
@@ -153,6 +204,7 @@ def main() -> int:
             for _ in range(3):
                 before = dict(graphs.receipt()) if graphs is not None else {}
                 latencies = []
+                waves = []
                 torch.cuda.synchronize()
                 started = time.perf_counter()
                 for s in range(0, len(plans), concurrency):
@@ -164,11 +216,19 @@ def main() -> int:
                         )
                         for p in wave
                     ]
-                    for future in futures:
-                        future.result()
+                    results = [future.result() for future in futures]
                     latencies.append(1000 * (time.perf_counter() - t))
+                    if name == "merged":
+                        waves.append((s, results))
                 torch.cuda.synchronize()
                 seconds = time.perf_counter() - started
+            for s, results in waves:
+                for offset, rows in enumerate(results):
+                    plan = plans[s + offset]
+                    answers[(concurrency, load_prompts[s + offset]["id"])] = {
+                        item.question_id: model.answer(item, row)
+                        for item, row in zip(plan.items, rows, strict=True)
+                    }
             per[str(concurrency)] = {
                 "requests_per_s": len(plans) / seconds,
                 "wave_ms_mean": statistics.mean(latencies),
@@ -191,6 +251,39 @@ def main() -> int:
             )
         scheduler.stop()
         result["throughput"][name] = per
+    if args.answers is not None:
+        with args.answers.open("x", encoding="utf-8") as sink:
+            for (concurrency, prompt_id), answer in answers.items():
+                row = {"concurrency": concurrency, "id": prompt_id, "answers": answer}
+                sink.write(json.dumps(row) + "\n")
+    if args.compare is not None:
+        earlier = {}
+        with args.compare.open(encoding="utf-8") as stream:
+            for line in stream:
+                row = json.loads(line)
+                earlier[(row["concurrency"], row["id"])] = row["answers"]
+        result["compare"] = {}
+        for concurrency in sorted({c for c, _ in answers}):
+            changed, largest, compared = 0, 0.0, 0
+            for (c, prompt_id), answer in answers.items():
+                before = earlier.get((c, prompt_id))
+                if c != concurrency or before is None:
+                    continue
+                compared += 1
+                changed += any(
+                    category(answer.get(q)) != category(before.get(q))
+                    for q in set(answer) | set(before)
+                )
+                for q in set(answer) & set(before):
+                    now, then = numbers(answer[q]), numbers(before[q])
+                    for key in set(now) & set(then):
+                        largest = max(largest, abs(now[key] - then[key]))
+            result["compare"][str(concurrency)] = {
+                "prompts": compared,
+                "category_changes": changed,
+                "max_abs_diff": largest,
+            }
+        print(json.dumps({"compare": result["compare"]}), flush=True)
     result["fast_path"] = (
         model.engine_model.receipt() if hasattr(model.engine_model, "receipt") else None
     )

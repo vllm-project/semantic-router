@@ -107,6 +107,24 @@ debug headers reads it in `x-vsr-trace`. No signal reads that name. A System One
 model named on an LLM API keeps its `400 model_api_mismatch`, and
 `GET /v1/models` still lists only the API's models.
 
+### Images on hosted System Two
+
+Hosted System Two (`vllm-sr/auto` at `https://app.vllm-sr.ai`) accepts at most
+8 images in one prompt. The backend rejects a larger prompt with:
+
+```text
+At most 8 image(s) may be provided in one prompt
+```
+
+Images already in the conversation count. A coding agent keeps every image it
+has viewed in later turns, so the limit is also a limit on the session, not
+only on the newest message. A self-hosted Router does not add this cap; it
+comes from the hosted backend's multimodal prompt limit.
+
+Send fewer images, or combine several frames into one contact sheet before the
+agent views them. See
+[A prompt has too many images](../troubleshooting/common-errors#a-prompt-has-too-many-images).
+
 ## Claude Code and Codex CLI
 
 Claude Code on a Claude subscription runs Anthropic's models, and the
@@ -656,10 +674,19 @@ global:
     allow_lossy_translation: [tools.defer_loading]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
 ```
+
+Session protection keeps each session and each subagent on the model it was
+given. `learning.enabled` also turns on adaptation unless the configuration
+sets it, and adaptation samples a decision's models on a session's first calls,
+so a main agent can start on another of its models. Set
+`adaptation.enabled: false` to keep the decision's own choice, or `true` to keep
+sampling; `vllm-sr connect` asks for one or the other.
 
 Claude Code's tool search marks tools for loading on demand. Without
 `tools.defer_loading` the Router refuses the first calls of every session, and
@@ -670,19 +697,23 @@ describes. An `anthropic` backend receives those as sent.
 
 Claude Code's WebSearch runs as a request of its own that declares
 Anthropic's server tool `web_search_20250305`. The Router carries it to a model
-whose backend is `anthropic` or `anthropic-compatible`, so the decision that
-request matches must name one; see
-[Anthropic server tools](protocol-compatibility#anthropic-server-tools). A
-decision that sends it to another backend, such as an `openai` or a `vllm`
-one, gets a 400 before any call, and Claude Code 2.1.325 reports it as the
-search's error:
+whose backend is `anthropic` or `anthropic-compatible`, or, as OpenAI's hosted
+web search, to a Responses model that runs it: one of the `openai` provider,
+or whose `capabilities` list `server_tools`. Of the decision that request
+matches, the first such model in order answers, past any that cannot search;
+see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
+A decision with no such model sends it to the first of its
+`hosted_tool_executors` that has one, and Claude Code gets that model's
+search. With no such executor either, it gets no model call: even with
+`tools.web_search` accepted, since the search is the call's only tool, the
+Router answers it with the search's failure in Anthropic's own shape, and
+Claude Code 2.1.341 tells its model `Web search error: unavailable` and
+carries on.
 
-```text
-API Error: 400 Anthropic tool "web_search" (web_search_20250305) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1
-```
-
-When no model the entrypoint reaches has such a backend, every search would
-fail that way, so `vllm-sr connect claude-code` adds `WebSearch` to
+When no model the entrypoint reaches has such a backend, as a candidate or
+a hosted tool executor, every search would fail that way, so
+`vllm-sr connect claude-code` adds `WebSearch` to
 `permissions.deny` in the settings, after the rules already there, and says
 so. `--dry-run` shows the rule, and `--undo` puts the deny rules back as they
 were. Once the entrypoint reaches a model that runs it, connect run again
@@ -757,6 +788,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -882,8 +915,16 @@ wire_api = "responses"
 requires_openai_auth = true
 ```
 
-Keep `web_search = "disabled"` in the profile: the Router takes function tools
-only. `vllm-sr connect codex --config <your config>` writes this profile for
+Keep `web_search = "disabled"` in the profile unless the models Codex reaches
+run web search: a Responses backend of the `openai` provider, a model whose
+`capabilities` list `server_tools`, or a Messages backend of the `anthropic`
+or `anthropic-compatible` provider, which receives it as Anthropic's web
+search. Codex's web search then works through the Router. A backend that runs
+neither refuses the tool, unless the Router configuration lists
+`tools.web_search` in `allow_lossy_translation`, which sends each call there
+without it (see
+[OpenAI hosted web search](protocol-compatibility#openai-hosted-web-search)
+and [Web search across vendors](protocol-compatibility#web-search-across-vendors)). `vllm-sr connect codex --config <your config>` writes this profile for
 such a configuration, with `requires_openai_auth` and without a key variable,
 and does not probe the gateway, which answers only on Codex's own login. Each
 `connect` command stops before writing anything when the caller backends of the
@@ -966,6 +1007,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1066,6 +1109,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1213,6 +1258,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1704,6 +1751,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1782,6 +1831,46 @@ OpenAI-compatible provider:
 The Router settings are those of [Pi](#router-settings-for-pi). These settings
 were checked with OpenCode 1.18.10.
 
+## Antigravity
+
+[Antigravity](https://antigravity.google) is Google's agent: the `agy` CLI,
+the Antigravity app and its IDE extensions. Its enterprise gateway mode sends
+every model call to a gateway you name instead of Google, with no Google
+sign-in, and its OpenAI wire speaks Chat Completions. Set these in the shell
+that starts `agy`:
+
+```bash
+export AGY_LLM_GATEWAY_URL=http://localhost:8899
+export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"
+export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai
+export AGY_LLM_GATEWAY_TIER_PRO=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH_LITE=vllm-sr/auto
+agy --model vllm-sr/auto
+```
+
+- `AGY_LLM_GATEWAY_URL` has no `/v1`: agy adds `/v1/chat/completions` itself.
+  It sends the key as a bearer token; when the listener has no `api_keys`,
+  any value works, but the variable must be set.
+- Leave `AGY_LLM_GATEWAY_MODELS` unset. agy then lists the gateway's models
+  from `/v1/models` and asks each for up to 65,535 output tokens; a model named
+  only in that variable gets 4,096, which cuts long file writes.
+- A subagent may ask for agy's `pro`, `flash` or `flash_lite` tier. Without the
+  three tier variables it goes to the first model `/v1/models` lists, so point
+  them at the entrypoint the session uses.
+- agy sends no session header. It names the conversation each call belongs to
+  in its system prompt, and a subagent, which runs in a conversation of its
+  own, also names the conversation that invoked it. With
+  `identity.headers` unset, protection, Replay and routing memory key every
+  call on the main agent's conversation, and a subagent's call as an agent of
+  it, as they do OpenCode's subagents.
+- The [`agent`](../tutorials/signal/heuristic/agent) signal matches it as
+  `harness: antigravity`, its subagents as `role: subagent`, its `/compact`
+  summaries as the `compaction` request class, and the call its TUI makes to
+  title a new conversation, which names no conversation, as `auxiliary`.
+
+Its default wire, `genai`, and the JetBrains and Zed extensions, which speak
+only that wire, need Gemini's `generateContent` API, which the gateway does not
+serve. These settings were checked with agy 1.5.31.
+
 ## VS Code
 
 The [VS Code extension](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode)
@@ -1796,6 +1885,106 @@ describes. Set `vllm-sr.gatewayUrl` to the inference address, run **vLLM
 Semantic Router: Set Gateway API Key** when the listener has `api_keys`, and
 set `vllm-sr.maxInputTokens` as the next section describes. Each VS Code window
 sends one `x-session-id`, and no `x-conversation-id`.
+
+## Copilot CLI
+
+Copilot CLI reaches the gateway as a bring-your-own-key provider. It sends
+Chat Completions requests and needs a model that supports tool calling and
+streaming. Its automatic model selection does not apply to a provider you add,
+so name the model with `--model`.
+
+Add the provider to `providers.json` in the Copilot home (`$COPILOT_HOME`, by
+default `~/.copilot`). Copilot CLI does not add `/v1` to `baseUrl`, and it
+reads `apiKey` as literal text, not as the name of a variable. Write the key
+itself and keep the file private, or leave `apiKey` out when the listener has
+no `api_keys`:
+
+```json
+{
+  "providers": [
+    {
+      "name": "vllm-sr",
+      "type": "openai",
+      "baseUrl": "http://localhost:8899/v1",
+      "apiKey": "<the listener's API key>"
+    }
+  ],
+  "models": [
+    { "id": "auto", "provider": "vllm-sr", "wireModel": "vllm-sr/auto" }
+  ]
+}
+```
+
+Restart Copilot CLI, then run `copilot --model vllm-sr/auto`. `--model` takes
+the provider name and the entry's `id`, so `id` is `auto` and `wireModel` is the
+public model ID that goes to the gateway.
+
+To keep the key out of the file, set the provider in the environment for one
+run; Copilot CLI then reads the key from your shell:
+
+```bash
+COPILOT_PROVIDER_BASE_URL=http://localhost:8899/v1 \
+COPILOT_PROVIDER_API_KEY="$VLLM_SR_API_KEY" \
+COPILOT_MODEL=vllm-sr/auto \
+copilot
+```
+
+For a model it does not know, Copilot CLI assumes 128,000 prompt tokens. Set
+`maxPromptTokens` and `maxOutputTokens` on the entry to the smallest limits
+across the recipe's models, as
+[Set budgets before running a task](#set-budgets-before-running-a-task)
+explains. There is no `vllm-sr connect` target for Copilot CLI yet.
+
+### The vSR plugin
+
+The [vSR plugin for Copilot CLI](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/copilot-cli)
+puts the decision model beside Copilot CLI's shell tool: guard holds a command
+that looks destructive, redact hides personal data in a command's output before
+Copilot reads it, and shield tells Copilot to treat an output that tries to give
+it orders as data. It does not change which model Copilot CLI uses, and
+`vllm-sr connect` does not set it up, so install it and point it at a decision
+model by hand. It needs Copilot CLI 1.0.114 or later and Python 3:
+
+```bash
+copilot plugin marketplace add vllm-project/semantic-router
+copilot plugin install vsr-copilot@vllm-sr
+```
+
+The marketplace also lists the Claude Code plugin as `vsr`. Copilot CLI installs
+that one as two skills and runs none of its hooks, so guard, redact and shield
+come from `vsr-copilot`.
+
+The plugin reads `vsr.json` in the Copilot home. Publish a System One model on
+the listener as [With the vSR plugin](#with-the-vsr-plugin) describes, then give
+the plugin its address:
+
+```json
+{
+  "runtimeUrl": "http://localhost:8899/v1/decisions",
+  "runtimeModel": "vela3-lite",
+  "runtimeTokenEnv": "VLLM_SR_API_KEY",
+  "timeoutSeconds": 12
+}
+```
+
+`runtimeTokenEnv` names the variable that holds the listener's API key; leave
+it out when the listener has no `api_keys`. The listener's `apis.systemone.vsr`
+settings and rules reach this plugin too, and the plugin's
+[README](https://github.com/vllm-project/semantic-router/blob/main/src/agent-harness/copilot-cli/README.md)
+lists every setting.
+
+- **Time to answer.** `timeoutSeconds` is how long the plugin waits for the
+  decision model before it lets a call through unchecked, 3 seconds by default.
+  A decision call takes about 4 seconds on a laptop CPU, so raise it, and keep
+  it under the 15 seconds the plugin gives its guard hook.
+- **Shell output only.** The plugin reads Copilot's shell tool, and the first
+  16,000 characters of an output. Copilot's own file viewer, `view`, reached the
+  model with personal data unhidden in the measured run, so a file read that
+  way is not covered.
+
+These settings were checked with Copilot CLI 1.0.114: the provider against a
+mocked Chat Completions server, the plugin against a `vllm-srun` decision
+model. The listener path was checked only against a mocked listener.
 
 ## Set budgets before running a task
 
@@ -2020,6 +2209,7 @@ line for each request it refused. The messages are those of Claude Code
 | Codex in a trusted project asks for another model: its `model:` line names it, and the gateway answers that the model does not exist (`404` `model_not_found`). | Run `vllm-sr connect codex` in that directory. It warns that `.codex/config.toml sets model, which Codex asks for instead of vllm-sr/auto once it trusts this project`. | Remove `model` from the project's `.codex/config.toml`, or start with `--launch`. |
 | Pi answers `401` although `VLLM_SR_API_KEY` holds the right key. | `vllm-sr connect status` says `Pi holds a key of its own for vllm-sr in auth.json, which it sends in place of the one models.json names`. | Remove the `vllm-sr` entry from Pi's `auth.json`. |
 | The request is larger than the context window. Claude Code: `Prompt is too long`. Codex: `This model's maximum context length is`, in an error with code `context_length_exceeded`. VS Code: `The gateway answered 400: This model's maximum context length is`. `pi -p` prints nothing and exits with status 0, and `pi --mode json` shows the error in `errorMessage`. | When the Router refuses it on its own count, it logs `context_window_exceeded` with the window and the count. `vllm-sr connect status` shows the `context window` the harness was given. | Give the harness the smallest window of the models the entrypoint reaches: run connect again after those models change, or pass `--context-window`. In VS Code, set `vllm-sr.maxInputTokens` ([Set budgets](#set-budgets-before-running-a-task)). |
+| The reply is a policy's message: the one a decision's `fast_response` sets, or one that starts `Response blocked`. | In Insights, or `GET /api/v1/observability/replays` on the management API, the request's record is `failed` with `terminal_reason: request_rejected`, under the decision that refused it. The response carries `x-vsr-response-path: blocked`. | A decision with a [blocking `fast_response`](../tutorials/plugin/fast-response#block-a-request) refused the prompt, or a [`response_guard`](../tutorials/plugin/response-guard) refused the answer. The harness took the message as the reply, so the next prompt is a turn of its own and is routed on its own, unless the decision's rules also read earlier turns. The blocked prompt stays in the conversation and reaches the model as history with later prompts; to keep its content from the model, use [masking](../tutorials/plugin/masking) ([Later Requests Carry the Blocked Prompt](../tutorials/plugin/fast-response#later-requests-carry-the-blocked-prompt)). Change the rules if they refuse what they should not. |
 | `vllm-sr connect codex --check` shows `not observed` on its `Approval review` line. | The Router logs a `routing_decision` line with `"original_model":"vllm-sr/review"` for a review that reached it. If `GET /api/v1/observability/replays?model=vllm-sr/review` on the management API then lists nothing, replay is off for the review recipe. Without that log line, the model ran the command without asking for approval. | Remove `enabled: false` from the `router_replay` plugin of the review recipe to record reviews. A model that runs the command without asking does not fail the check. |
 | Approve for me reviews go to the session model after you set a `review_model`. | `vllm-sr connect status` shows `the session model` as the review model. | Run connect again after you set or change `review_model` ([Approve for me reviews](#approve-for-me-reviews)). |
 | The Dashboard's **Requests** page shows no requests, although the harness gets answers. | `GET /api/v1/observability/replays` on the management API answers 404 with `router replay is disabled or unavailable`. | Replay is on by default. Remove `enabled: false` from the `router_replay` plugin in `global.plugins`, or set it to `true`, and restart the Router. |

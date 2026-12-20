@@ -85,6 +85,11 @@ def _get(doc: Any, *keys: str) -> Any:
 
 
 PROTECTION_NEED = "session protection, so each session and subagent keeps its model"
+ADAPTATION_NEED = (
+    "learning.adaptation set either way: left out, it is on and samples a decision's"
+    " models on a session's first calls, so the main agent can start on another of"
+    " its models; false keeps the decision's own choice"
+)
 IDENTITY_NEED = (
     "session protection on this harness's identity headers, which the configuration"
     " names otherwise, so each session and subagent keeps its model"
@@ -116,9 +121,10 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
         and protection.get("scope") == "session"
         and reads
     ):
-        return None
+        return _adaptation_finding(learning)
     snippet = (
-        "global:\n  router:\n    learning:\n      enabled: true\n      protection:\n"
+        "global:\n  router:\n    learning:\n      enabled: true\n"
+        "      adaptation:\n        enabled: false\n      protection:\n"
         "        enabled: true\n        scope: session"
     )
     if reads:
@@ -127,6 +133,18 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     return RouterFinding(
         IDENTITY_NEED,
         snippet + "\n        identity:\n          headers:\n" + lines,
+    )
+
+
+def _adaptation_finding(learning: dict) -> RouterFinding | None:
+    """Learning turns adaptation on unless the configuration says otherwise, and
+    adaptation samples a decision's models on a session's first calls, so the
+    main agent can start on another of its models."""
+    if "enabled" in (learning.get("adaptation") or {}):
+        return None
+    return RouterFinding(
+        ADAPTATION_NEED,
+        "global:\n  router:\n    learning:\n      adaptation:\n        enabled: false",
     )
 
 
@@ -405,20 +423,54 @@ def _decision_models(decision: dict) -> list[str]:
 # The providers whose Messages backends the Router sends Anthropic server tools,
 # such as the web_search_20250305 Claude Code's WebSearch declares.
 SERVER_TOOL_PROVIDERS = ("anthropic", "anthropic-compatible")
+# The provider whose Responses backends run OpenAI's hosted web search, which
+# the Router sends WebSearch as; a model of another provider runs it when its
+# capabilities list server_tools.
+HOSTED_TOOL_PROVIDER = "openai"
+
+
+def entrypoint_executors(doc: dict, model: str) -> list[str]:
+    """The hosted tool executors a request for model can reach: each decision's
+    hosted_tool_executors, else its recipe's, else global.router's. One answers
+    a call made for a hosted tool, such as WebSearch, that no candidate of its
+    decision runs."""
+    recipe = _entrypoint_recipe(doc, model) or {}
+    inherited = recipe.get("hosted_tool_executors")
+    if inherited is None:
+        inherited = _get(doc, "global", "router", "hosted_tool_executors") or []
+    names = []
+    for decision in recipe.get("decisions") or []:
+        if isinstance(decision, dict):
+            own = decision.get("hosted_tool_executors")
+            names.extend(inherited if own is None else own)
+    return list(dict.fromkeys(n for n in names if isinstance(n, str)))
 
 
 def web_search_served(doc: dict | None, entrypoint: str) -> bool | None:
-    """Whether a model a request for entrypoint can reach has a Messages backend
-    that runs Anthropic's server tools; without one the Router refuses every
-    WebSearch. None when the configuration is unknown or maps entrypoint
-    nowhere."""
+    """Whether a model a request for entrypoint can reach runs web search, as a
+    candidate or a hosted tool executor: a Messages backend that runs
+    Anthropic's server tools, or a Responses backend that runs OpenAI's hosted
+    web search, which receives WebSearch as OpenAI's tool. Without one the
+    Router answers every WebSearch as unavailable. None when the configuration
+    is unknown or maps entrypoint nowhere."""
     reachable = entrypoint_models(doc, entrypoint) if doc else None
     if not reachable:
         return None
+    reachable = [*reachable, *entrypoint_executors(doc, entrypoint)]
     formats = _model_formats(doc)
+
+    def searches(model: dict, ref: dict) -> bool:
+        provider = str(ref.get("provider") or "").lower()
+        api_format = formats.get(model["name"])
+        if api_format in ("messages", "") and provider in SERVER_TOOL_PROVIDERS:
+            return True
+        return api_format == "responses" and (
+            provider == HOSTED_TOOL_PROVIDER
+            or "server_tools" in (model.get("capabilities") or [])
+        )
+
     return any(
-        formats.get(model["name"]) in ("messages", "")
-        and str(ref.get("provider") or "").lower() in SERVER_TOOL_PROVIDERS
+        searches(model, ref)
         for model in _get(doc, "providers", "models") or []
         if isinstance(model, dict) and model.get("name") in reachable
         for ref in model.get("backend_refs") or []

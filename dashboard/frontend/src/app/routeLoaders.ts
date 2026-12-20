@@ -11,11 +11,13 @@ export const loadPlaygroundPage = () => import('../pages/PlaygroundPage')
 export const loadConfigPage = () => import('../pages/ConfigPage')
 export const loadTopologyPage = () => import('../pages/TopologyPage')
 export const loadEditorPage = () => import('../pages/BuilderPage')
+export const loadSelfEvolutionPage = () => import('../pages/SelfEvolutionPage')
 export const loadDecisionModelsWorkspace = () => import('../pages/DecisionModelsWorkspace')
 export const loadModelHubPage = () => import('../pages/ModelHubPage')
 export const loadInsightsPage = () => import('../pages/InsightsPage')
 export const loadInsightsRecordPage = () => import('../pages/InsightsRecordPage')
 export const loadAgentRunPage = () => import('../pages/InsightsRunPage')
+export const loadRoutingMemoryPage = () => import('../pages/RoutingMemoryPage')
 export const loadEvaluationPage = () => import('../pages/EvaluationPage')
 export const loadStatusPage = () => import('../pages/StatusPage')
 export const loadLogsPage = () => import('../pages/LogsPage')
@@ -48,6 +50,10 @@ const routeLoaders: Array<{ matches: (pathname: string) => boolean; load: RouteL
   { matches: (pathname) => pathname.startsWith('/routing/topology'), load: loadTopologyPage },
   { matches: (pathname) => pathname.startsWith('/routing/editor'), load: loadEditorPage },
   {
+    matches: (pathname) => pathname.startsWith('/routing/self-evolution'),
+    load: loadSelfEvolutionPage,
+  },
+  {
     matches: (pathname) => pathname.startsWith('/models/decision'),
     load: loadDecisionModelsWorkspace,
   },
@@ -58,6 +64,10 @@ const routeLoaders: Array<{ matches: (pathname: string) => boolean; load: RouteL
   },
   { matches: (pathname) => pathname.startsWith('/observe/requests'), load: loadInsightsPage },
   { matches: (pathname) => pathname.startsWith('/observe/runs'), load: loadAgentRunPage },
+  {
+    matches: (pathname) => pathname.startsWith('/observe/routing-memory'),
+    load: loadRoutingMemoryPage,
+  },
   { matches: (pathname) => pathname.startsWith('/observe/evaluations'), load: loadEvaluationPage },
   { matches: (pathname) => pathname.startsWith('/observe/status'), load: loadStatusPage },
   { matches: (pathname) => pathname.startsWith('/observe/logs'), load: loadLogsPage },

@@ -6,7 +6,7 @@ import threading
 
 import requests
 from cli.commands.benchmark import benchmark
-from cli.sr_bench.contracts import digest, plan
+from cli.sr_bench.contracts import SESSION_AWARE, digest, plan
 from cli.sr_bench.service import PREFIX, Server
 from cli.sr_bench.store import Store
 from click.testing import CliRunner
@@ -151,3 +151,49 @@ def test_collection_omits_questions_and_verbose_payloads_but_preserves_detail(
     finally:
         service.shutdown()
         service.server_close()
+
+
+def test_collection_summary_keeps_preview_context_for_rerun(tmp_path):
+    # Dashboard Re-run is seeded from the collection summary, so the frozen
+    # routing-preview identities and seed must survive the projection.
+    store = Store(tmp_path / "store")
+    frozen = plan(
+        {
+            "version": "sr-bench-1.0",
+            "name": "Session dry run",
+            "mode": "preview",
+            "seed": 42,
+            "targets": [
+                {
+                    "id": "balance",
+                    "kind": "mom",
+                    "model": "MoM",
+                    "base_url": "http://127.0.0.1:1/v1",
+                    "preview_url": "http://127.0.0.1:1/api/v1/routing/preview",
+                    "session_mode": SESSION_AWARE,
+                }
+            ],
+            "cases": [
+                {
+                    "id": "one",
+                    "benchmark": "mmlu-pro",
+                    "messages": [{"role": "user", "content": "A"}],
+                    "answer": "A",
+                }
+            ],
+            "preview_context": {
+                "session_id": "session-alpha",
+                "conversation_id": "conversation-beta",
+                "sampling_seed": 73,
+            },
+        }
+    )
+    run, _ = store.create(frozen)
+    [summary] = store.list(summary=True)
+    assert summary["id"] == run["id"]
+    assert summary["manifest"]["preview_context"] == {
+        "session_id": "session-alpha",
+        "conversation_id": "conversation-beta",
+        "sampling_seed": 73,
+    }
+    assert summary["manifest"]["seed"] == 42

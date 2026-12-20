@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -160,6 +161,9 @@ func (r *OpenAIRouter) rejectDispatchCapabilityMismatch(
 	}
 	err = r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected))
 	if err == nil {
+		err = r.modelToolLimitMismatch(backendModel, len(projected.Tools))
+	}
+	if err == nil {
 		// Runs after request plugins, so a request_params cap on n still applies.
 		err = protocolcodec.RequireStreamableCandidates(dispatch.targetFormat, projected)
 		// A Looper run whose every hop this refuses answers the client with it.
@@ -312,6 +316,16 @@ func (r *OpenAIRouter) applyDispatchDecision(
 }
 
 func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
+	if r.passesReasoningThrough(ctx) {
+		return false
+	}
+	if r.keepsClientEffort(ctx) {
+		keepClientReasoning(ctx)
+		if r.keepsClientThinkingOff(ctx) && dispatch.targetFormat == llmprotocol.AnthropicMessagesV1 {
+			return keepThinkingOff(request)
+		}
+		return r.keepClientEffort(request, dispatch.effectiveBackendModel())
+	}
 	return dispatch.targetFormat != llmprotocol.OpenAIChatV1 && r.applySemanticReasoningMode(
 		request, dispatch.effectiveBackendModel(), dispatch.targetFormat, dispatch.useReasoning,
 		ctx.decisionForBackend(dispatch.logicalModel),
@@ -346,6 +360,8 @@ func wireFormatForModel(apiFormat string) (llmprotocol.WireFormat, error) {
 		return llmprotocol.OpenAIResponsesV1, nil
 	case config.APIFormatImages, "openai.images", string(llmprotocol.OpenAIImagesV1):
 		return llmprotocol.OpenAIImagesV1, nil
+	case config.APIFormatImageEdits, "openai.image_edits", string(llmprotocol.OpenAIImageEditsV1):
+		return llmprotocol.OpenAIImageEditsV1, nil
 	case config.APIFormatSpeech, "openai.speech", string(llmprotocol.OpenAISpeechV1):
 		return llmprotocol.OpenAISpeechV1, nil
 	default:
@@ -378,6 +394,11 @@ func (r *OpenAIRouter) buildProviderDispatchResponse(
 	}
 	appendRoutingHeaders(&state.setHeaders, dispatch.effectiveBackendModel())
 	setProviderRequestPath(&state.setHeaders, dispatch.profile, dispatch.targetFormat)
+	if dispatch.targetFormat == llmprotocol.OpenAIImageEditsV1 {
+		state.setHeaders = append(state.setHeaders, overwriteRequestHeader(
+			"content-type", "multipart/form-data; boundary="+protocolcodec.ImageEditsMultipartBoundary,
+		))
+	}
 	r.applyDecisionHeaderMutations(state, ctx)
 	// Removals apply before every set, so an operator deletion wins only once
 	// the negotiated value yields to it.
@@ -485,6 +506,10 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = dispatch.reasoningMode, dispatch.reasoningEffort
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
+	}
+	if thread := ctx.responseThread; thread != nil {
+		// Default routes can dispatch a model without a selector decision.
+		thread.dispatch(ctx.ResponseObjectState.GeneratedResponseID, dispatch.effectiveBackendModel(), time.Now())
 	}
 	if ctx.FallbackRequest != nil {
 		if orch := r.fallbackOrchestratorForContext(ctx); orch != nil {

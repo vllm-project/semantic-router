@@ -302,6 +302,26 @@ def test_full_input_questions_report_complete_coverage(model) -> None:
     assert response["answers"]["pii"]["input_coverage"] == "complete"
 
 
+def test_strict_questions_of_a_row_that_does_not_fit_are_proved_alone(model) -> None:
+    strict = {
+        key: {**MIXED[key], "require_full_input": True} for key in ("attack", "cats")
+    }
+    state = {"user": "What dose?", "context": "dose"}
+    plan = model.plan(state, strict)
+    assert plan.one_pass is not None
+    # One token more than fits beside both schemas still fits beside either.
+    spare = WINDOW - plan.input_tokens
+    state["context"] += " dose" * (spare + 1)
+    plan = model.plan(state, strict)
+    assert plan.one_pass is None and plan.errors == {}
+    rows = plan.fallback.rows
+    assert rows["attack"] is not rows["cats"]
+    assert [len(rows[key].row.questions) for key in strict] == [1, 1]
+    response = ask(model, state, strict)
+    assert response["answers"]["attack"]["input_coverage"] == "complete"
+    assert response["sets"]["cats"]["input_coverage"] == "complete"
+
+
 def test_a_blank_state_is_refused_and_a_deadline_answers_every_question(model) -> None:
     with pytest.raises(ValueError, match="empty or whitespace"):
         model.plan("   ", {"q": MIXED["urgent"]})

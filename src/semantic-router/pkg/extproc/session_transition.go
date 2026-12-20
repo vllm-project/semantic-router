@@ -35,6 +35,14 @@ func populateSessionTransitionFields(ctx *RequestContext) {
 			ctx.SessionProvenance = SessionProvenanceResponseAPI
 		}
 		ctx.PreviousResponseID = state.PreviousResponseID
+		if state.CarriesWholeConversation() && ctx.SemanticRequest != nil {
+			// Its turns are counted from the request, as a Chat request's are.
+			ctx.conversationStart()
+			ctx.TurnIndex = sessiontelemetry.ChatTurnNumber(sessionTransitionMessages(ctx.SemanticRequest.Messages)) - 1
+			ctx.HistoryTokenCount = historyTokensFromConversation(originalConversation(ctx))
+			populateLastSessionObservation(ctx)
+			return
+		}
 		history := state.ConversationHistory
 		ctx.TurnIndex = len(history)
 		for i := len(history) - 1; i >= 0; i-- {
@@ -54,6 +62,7 @@ func populateSessionTransitionFields(ctx *RequestContext) {
 	}
 	// Protection may key on it later, after routing has edited the request.
 	ctx.conversationStart()
+	pinHarnessSession(ctx)
 
 	if ctx.SessionID == "" {
 		if sid := deriveSessionIDFromAnthropicSignals(ctx); sid != "" {
@@ -95,10 +104,22 @@ func populatePinnedSessionFromHeaders(ctx *RequestContext) {
 		ctx.SessionID = sid
 		ctx.SessionProvenance, ctx.SessionIDHeader = SessionProvenanceHeader, header
 	}
+	pinHarnessSession(ctx)
 	if ctx.SessionID == "" {
 		return
 	}
 	populateLastSessionObservation(ctx)
+}
+
+// pinHarnessSession takes the session a harness declares in the request body,
+// Antigravity's conversation, when no header pinned one.
+func pinHarnessSession(ctx *RequestContext) {
+	if ctx.SessionID != "" && ctx.SessionProvenance != SessionProvenanceHarness {
+		return
+	}
+	if session := antigravitySession(ctx); session != "" {
+		ctx.SessionID, ctx.SessionProvenance, ctx.SessionIDHeader = session, SessionProvenanceHarness, ""
+	}
 }
 
 // pinnedSessionID is the session id a request pins and the header that
@@ -188,9 +209,10 @@ func populateSemanticSessionIDIfNeeded(ctx *RequestContext) {
 // conversationStart is the request's conversation-start fingerprint
 // (deriveConversationStartID), taken once from the request as the client sent
 // it, so that later Router edits to the request cannot move it. A Responses
-// request has none: its retained lineage already ties its turns together.
+// request has none unless it carries its whole conversation: otherwise its
+// retained lineage ties its turns together.
 func (ctx *RequestContext) conversationStart() string {
-	if ctx == nil || ctx.ResponseObjectState != nil {
+	if ctx == nil || (ctx.ResponseObjectState != nil && !ctx.ResponseObjectState.CarriesWholeConversation()) {
 		return ""
 	}
 	if !ctx.conversationStartTaken && ctx.SemanticRequest != nil {

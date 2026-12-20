@@ -2,6 +2,7 @@ import type { CanonicalModelDeployment } from './configPageSupport'
 import type { RouterConfig } from './dashboardPageTypes'
 import {
   decisionDeploymentProgress,
+  decisionExternalProgress,
   decisionRuntimeModelName,
   type DecisionDeploymentProgress,
   type DecisionModelActivation,
@@ -23,6 +24,11 @@ import {
   type DecisionRuntimeConsumer,
 } from './decisionRuntimeDeployment'
 import type { DecisionTaskBinding, DecisionTasks } from './useDecisionTasks'
+import {
+  externalDecisionHealth,
+  type DecisionObservations,
+  type ExternalDecisionHealth,
+} from './useDecisionObservations'
 
 export interface DecisionDeploymentRow {
   name: string
@@ -43,6 +49,20 @@ export interface DecisionDeploymentRow {
   replicas: { ready: number | null; desired: number }
   /** What it answers, when the catalog, the Router or its declaration says; null is unknown. */
   questionTypes: readonly string[] | null
+  /** An external decision API: where it answers and what its recent calls show. */
+  external?: { endpoint?: string; health: ExternalDecisionHealth | null }
+}
+
+/** Task bindings by task name, most bound first: one name binds in many recipes. */
+export function groupTaskBindings(
+  bindings: DecisionTaskBinding[],
+): Array<{ name: string; count: number }> {
+  const counts = new Map<string, number>()
+  for (const binding of bindings)
+    counts.set(binding.consumer, (counts.get(binding.consumer) ?? 0) + 1)
+  return [...counts]
+    .map(([name, count]) => ({ name, count }))
+    .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name))
 }
 
 function placementSummary(declaration: CanonicalModelDeployment | undefined): string {
@@ -64,6 +84,7 @@ export function decisionDeploymentRows({
   inventory,
   activation,
   tasks,
+  observations,
 }: {
   config: RouterConfig | null
   /** The effective model catalog, which pre-declares deployments the authored one omits. */
@@ -71,6 +92,8 @@ export function decisionDeploymentRows({
   inventory: ModelRuntimeInventory | null
   activation: DecisionModelActivation | null
   tasks: DecisionTasks | null
+  /** Recent decision calls, which state an external decision API's health. */
+  observations?: DecisionObservations | null
 }): DecisionDeploymentRow[] {
   const authored = decisionRuntimeDeclarations(config)
   const consumers = decisionRuntimeConsumers(config)
@@ -93,17 +116,19 @@ export function decisionDeploymentRows({
       const effective = declaration ?? effectiveDeployments?.[name]
       const remote = effective?.provider === 'systemone'
       const routerView = tasks?.deployments.find((item) => item.deployment === name)
-      const observed =
-        inventory?.deployments.find((item) => item.name === name) ??
-        (remote && routerView
-          ? {
-              name,
-              managed: false,
-              served_name: effective?.model ?? routerView.model,
-              ready: routerView.ready,
-              state: routerView.ready ? 'ready' : 'not ready',
-            }
-          : undefined)
+      // The model runtime never runs an external decision API, so it reports
+      // no replicas, device or engine for one.
+      const observed = remote
+        ? undefined
+        : inventory?.deployments.find((item) => item.name === name)
+      const servedModel = (effective as { model?: unknown } | undefined)?.model
+      const health = remote
+        ? externalDecisionHealth(
+            observations,
+            name,
+            typeof servedModel === 'string' ? servedModel : undefined,
+          )
+        : null
       const isDefault = name === defaultName
       const artifact = effective?.artifact ?? observed?.repo
       const model =
@@ -137,17 +162,21 @@ export function decisionDeploymentRows({
           artifact?.split('/').slice(-1)[0] ??
           name,
         artifact: artifact ?? model?.artifact,
-        device: observed?.device || placementSummary(effective) || (effective ? 'auto' : ''),
+        device: remote
+          ? 'External API'
+          : observed?.device || placementSummary(effective) || (effective ? 'auto' : ''),
         isDefault,
         consumers: own,
         inherited,
         taskBindings,
-        progress: decisionDeploymentProgress({
-          declared: Boolean(effective) || isDefault,
-          bound,
-          activation,
-          observed,
-        }),
+        progress: remote
+          ? decisionExternalProgress({ declared: true, bound, activation, health })
+          : decisionDeploymentProgress({
+              declared: Boolean(effective) || isDefault,
+              bound,
+              activation,
+              observed,
+            }),
         replicas: observed?.desired_replicas
           ? { ready: observed.ready_replicas ?? 0, desired: observed.desired_replicas }
           : observed
@@ -158,6 +187,7 @@ export function decisionDeploymentRows({
           routerView?.native_question_types ??
           effective?.capabilities?.question_types ??
           null,
+        ...(remote ? { external: { endpoint: effective?.endpoint, health } } : {}),
       }
     })
     .sort(

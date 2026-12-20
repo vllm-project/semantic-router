@@ -30,12 +30,16 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 			return err
 		}
 	}
+	// A client that does not put media in function_call_output sends a tool
+	// result's images in a user item after it.
+	llmprotocol.MarkToolResultMedia(request.Messages)
 	return nil
 }
 
 var responsesItemUnionFields = []string{
-	"arguments", "async", "call_id", "caller", "content", "encrypted_content", "id", "input", "name", "namespace",
-	"output", "phase", "result", "role", "status", "summary", "type",
+	"action", "arguments", "async", "background", "call_id", "caller", "content", "encrypted_content", "id", "input", "name",
+	"namespace", "output", "output_format", "phase", "quality", "result", "revised_prompt", "role", "size", "status", "summary",
+	"type",
 }
 
 func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, providerOutput bool) (responsesItemWire, error) {
@@ -71,19 +75,34 @@ func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, pr
 	if err := validateResponsesItemVariant(body, itemType, providerOutput); err != nil {
 		return responsesItemWire{}, err
 	}
+	if isResponsesHostedToolItem(itemType) {
+		item.raw = append(json.RawMessage(nil), bytes.TrimSpace(body)...)
+	}
 	return item, nil
 }
 
 func isSupportedResponsesItemType(itemType string, providerOutput bool) bool {
 	if providerOutput {
-		return itemType == "message" || itemType == "function_call" || itemType == "custom_tool_call" || itemType == "reasoning" || itemType == "image_generation_call"
+		return itemType == "message" || itemType == "function_call" || itemType == "custom_tool_call" || itemType == "reasoning" ||
+			itemType == "image_generation_call" || isResponsesHostedToolItem(itemType)
 	}
 	switch itemType {
 	case "message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "reasoning", "item_reference", "image_generation_call":
 		return true
 	default:
-		return false
+		return isResponsesHostedToolItem(itemType)
 	}
+}
+
+// isResponsesHostedToolItem names the item a hosted tool the Router carries
+// leaves in a reply, which it keeps as written.
+func isResponsesHostedToolItem(itemType string) bool {
+	return itemType == "web_search_call"
+}
+
+// responsesHostedToolContent is a hosted tool's item as protocol-neutral content.
+func responsesHostedToolContent(item responsesItemWire) llmprotocol.Content {
+	return llmprotocol.Content{Kind: llmprotocol.ContentServerTool, Raw: item.raw, RawFormat: llmprotocol.OpenAIResponsesV1}
 }
 
 func validateResponsesItemVariant(body json.RawMessage, itemType string, providerOutput bool) error {
@@ -148,7 +167,11 @@ func responsesItemAllowedFields(itemType string) []string {
 	case "item_reference":
 		return []string{"id", "type"}
 	case "image_generation_call":
-		return []string{"id", "result", "status", "type"}
+		// OpenAI's item names the operation it ran, generate or edit, and the
+		// settings it chose.
+		return []string{"action", "background", "id", "output_format", "quality", "result", "revised_prompt", "size", "status", "type"}
+	case "web_search_call":
+		return []string{"action", "id", "status", "type"}
 	default:
 		return nil
 	}
@@ -231,6 +254,11 @@ func decodeResponsesInputItemKind(
 				Kind:           llmprotocol.ContentGeneratedImage,
 				GeneratedImage: decodeResponsesGeneratedImage(item),
 			}},
+		})
+		return nil
+	case "web_search_call":
+		request.Messages = append(request.Messages, llmprotocol.Message{
+			ID: item.ID, Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{responsesHostedToolContent(item)},
 		})
 		return nil
 	case "item_reference":
