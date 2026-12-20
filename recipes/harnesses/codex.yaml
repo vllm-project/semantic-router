@@ -1,0 +1,54 @@
+# How Codex CLI connects to a Router. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: codex
+router_id: codex
+title: Codex CLI
+# its name in connect's sentences, which cover the Codex app too
+name: Codex
+vendor: OpenAI
+homepage: https://github.com/openai/codex
+protocol: responses
+identity: The session in session-id; a thread's calls name it in thread-id, and a subagent's thread differs.
+connect:
+  command: vllm-sr connect codex --check
+  undo: vllm-sr connect codex --undo
+  launch: vllm-sr connect codex --launch
+  then: codex --profile vllm-sr
+docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+verified_with: [Codex CLI 0.166.0]
+# What Codex needs from the Router: connect's configuration check reads it, and
+# the recipes' composer satisfies it.
+router:
+  logins:
+    openai: {}
+  identity:
+    session: session-id
+    agent: thread-id
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  defaults:
+    - name: default_max_tokens
+      value: 32000
+      backends: [messages]
+      why: Codex sends none, and an anthropic backend then gets 4096
+  services:
+    - name: response_api
+      why: which Codex's endpoint needs (it is on by default)
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect: {status: open}
+    self-check: {status: open}
+    limits: {status: open}
+    identity: {status: open}
+    session: {status: open}
+    subagents: {status: open}
+    housekeeping: {status: open}
+    harness-turns: {status: open}
+    compaction: {status: open}
+    api: {status: open}
+    recipes: {status: open}
+    recording: {status: open}

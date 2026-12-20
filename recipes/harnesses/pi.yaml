@@ -1,0 +1,48 @@
+# How the Pi coding agent connects to a Router. The Router reads Pi's session from the provider connect writes, but
+# has no agent-signal id for it. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: pi
+router_id: null
+title: Pi
+vendor: Earendil
+homepage: https://github.com/earendil-works/pi
+protocol: chat
+identity: The session in x-session-id, which the provider connect writes has Pi send; no agent id.
+connect:
+  command: vllm-sr connect pi --check
+  undo: vllm-sr connect pi --undo
+  then: pi --provider vllm-sr --model vllm-sr/auto
+docs: https://vllm-sr.ai/docs/installation/agent-harness#pi
+verified_with: [Pi 1.5.2]
+# What Pi needs from the Router: connect's configuration check reads it, and the
+# recipes' composer satisfies it.
+router:
+  logins:
+    # On its own Claude login Pi speaks Messages, which keeps thinking
+    # signatures, and sends no session header.
+    anthropic: {protocol: messages, identity: {}, lossy: []}
+    openai: {}
+  identity:
+    session: x-session-id
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect: {status: open}
+    self-check: {status: open}
+    limits: {status: open}
+    identity: {status: open}
+    session: {status: open}
+    subagents: {status: open}
+    housekeeping: {status: open}
+    harness-turns: {status: open}
+    compaction: {status: open}
+    api: {status: open}
+    recipes: {status: open}
+    recording: {status: open}

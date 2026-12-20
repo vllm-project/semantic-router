@@ -1,0 +1,181 @@
+# The Agent turn reading judgment set: a System One request for Engine mode (POST /v1/systemone). The site lists the
+# models whose question types and modalities cover `requires`. See recipes/SCHEMA.md.
+schema: vllm-sr/judgment-set/v1
+id: agent-turn-reading
+title: Agent turn reading
+summary: 'What an agent''s user instruction asks for: its role, complexity, relation to the session, feedback on the last
+  answer, pace and task type, in one call.'
+description: The questions vLLM-SR's routing recipes ask of every user instruction, as one System One request. Another router
+  or proxy can ask them to route an agent session by the same readings.
+requires:
+  question_types:
+  - choice
+  modalities:
+  - text
+  spans: false
+request:
+  state:
+    request: 'That''s wrong: when the timeout fires, the worker leaks its connection. Fix it.'
+    history: 'Previous instruction: Plan how to add a per-request timeout to our job runner: the API, the error path and the
+      tests.
+
+      Previous answer: Add a timeout field to the request, cancel the worker''s context when it fires, return a 504, and test
+      both paths.'
+  roles:
+    request: user
+    history: context
+  questions:
+    role:
+      type: choice
+      instructions: What does the current instruction ask the assistant to do? Read the previous instruction and answer, when
+        there are any, only to understand the current instruction.
+      criteria:
+        plan: 'Think through how something should be done, before or instead of doing it: discuss, compare or decide approaches,
+          designs, architectures and trade-offs; plan a strategy, a migration, an experiment, a rollout, a schedule or a checklist;
+          or work out the root cause of a hard problem before changing anything. It need not ask for a written plan.'
+        work: 'Do the work now: write, change, fix, refactor, run or test code, scripts, configs, documents, emails or translations,
+          including what an agreed plan or design describes; or go on with work already under way.'
+        judge: 'Review, verify or evaluate something that already exists: a code review, a design or a document to check,
+          a proof, results or a contract; or choose between finished options, such as products or offers, and say why.'
+        ask: 'Ask a quick question, look something up or have something explained: a definition, a fact, a command, a flag,
+          a location, a number or a short explanation.'
+    complexity:
+      type: choice
+      instructions: How difficult is this request to answer well?
+      criteria:
+        easy: straightforward retrieval, rewriting or formatting
+        medium: several steps of reasoning or a moderate amount of code or analysis
+        hard: advanced multi-step reasoning or specialized expertise
+    relation:
+      type: choice
+      instructions: How does the current instruction relate to the task the previous instruction asked for? It continues that
+        task (continues), starts a new subtask toward the same goal (related), goes back to a task from before the previous
+        instruction (returns), or starts an unrelated task or a question on another topic (new). Approval or criticism of
+        the previous answer does not change the task. With no previous instruction, the answer is new. Read the previous instruction
+        and answer only to understand the current instruction.
+      criteria:
+        continues: 'the same task goes on: its next step, part or section, its tests, its docs, a fix or change to what the
+          assistant just did, or a reply to the assistant''s question; for example "Good. Continue with the tests", "Now the
+          docs for it", "Next section", "Use a map instead", "Still fails, fix it" and "yes, go ahead" continue the task'
+        related: a new piece of work toward the same goal, on the same code, document or topic, that is not a step of the
+          previous task; for example, after "Add a TTL cache module", "Now add metrics to the server that uses it" is related
+        returns: 'back to a task from before the previous instruction, one the conversation already worked on; for example
+          "Back to the cache module: add eviction" or "Going back to the parser bug from earlier"'
+        new: 'an unrelated task, or a question on another topic, even a short one; for example "Unrelated quick question:
+          what does HTTP 429 mean? One sentence." is new; a session''s first instruction is new'
+    feedback:
+      type: choice
+      instructions: What does the current instruction say about the assistant's previous answer? It says the answer is wrong
+        (negative-explicit), shows that the answer fell short without saying so (negative-implicit), approves it (positive),
+        or says nothing about it (neutral). Judge the previous answer only, not the task; words such as "fails", "bug" or
+        "broken" that describe the work to do say nothing about the answer. With no previous answer, the answer is neutral.
+        Read the previous instruction and answer only to understand the current instruction.
+      criteria:
+        negative-explicit: says the previous answer is wrong, broken or not what was asked, such as "that is wrong", "this
+          doesn't work", "not what I asked", "you broke the build" or "try again"
+        negative-implicit: 'shows that the previous answer fell short without saying it is wrong: asks the same thing again,
+          even with nothing new, such as "go through that once more", "one more time", "again, please", "take another look"
+          or "再来一次"; corrects a detail of it, asks to revert or undo it, or reports that it "still fails" or gives the same
+          error; for example "No, I meant the other file" and "Still fails with the same error" are negative-implicit'
+        neutral: 'says nothing about the previous answer: a new task, a next step, a question, or a limit on length or format;
+          for example "Fix anything that fails and make sure it prints PASS", "Now add the docs", "Make it shorter" and "Do
+          the same for the other file" are neutral'
+        positive: approves the previous answer, such as "great", "perfect", "thanks, that works" or "Good. Continue with the
+          tests"
+    pace:
+      type: choice
+      instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful
+        reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count,
+        a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when
+        there are any, only to understand the current instruction.
+      criteria:
+        faster: an explicit ask for speed or less depth, such as "quicker", "faster", "hurry", "just the answer" or "skip
+          the explanation"; a limit on the length or format of the answer is not faster, and a quick or short question on
+          another topic is a new task, not faster
+        normal: 'no ask for speed or depth: a new task, a continuation, a clarification, feedback on the answer, or a limit
+          on the length or format of the answer, such as "at most 120 words", "shorter", "Slack version" or "bullet points";
+          for example "Good. Now give me the Slack version: at most 120 words, keeping every fact" and "Make it shorter, as
+          bullet points" are normal, and so is a quick side question on another topic, such as "Unrelated quick question while
+          I have you: ...? One sentence."'
+        deeper: an explicit ask for more careful or thorough reasoning on the same task, such as "think harder", "take your
+          time", "be more careful" or "double-check your reasoning"; asking for a longer or more detailed answer is not deeper
+    task_type:
+      type: choice
+      instructions: What kind of work does the current instruction ask the assistant to do? Code means writing, changing,
+        fixing, reviewing, testing, running or explaining code, a script, a query, a configuration or a command. A question
+        answered from facts or reasoning is knowledge, even about programming, when it needs no code written, changed or read.
+        Composing or editing prose is writing. A continuation, such as "go on" or "yes, do that", has the type of the work
+        it continues. Read the previous instruction and answer, when there are any, only to understand the current instruction.
+      criteria:
+        code: 'work on code: writing, changing, fixing, reviewing, testing, running or explaining code, a script, a SQL query,
+          a regular expression, a configuration file or a shell command, such as "implement a function that ...", "fix this
+          failing test", "why does this stack trace happen?", "add a unit test", "refactor this module" or "write a bash one-liner";
+          a question about a programming concept that needs no code, such as "what is a mutex?", is knowledge'
+        knowledge: 'a question answered from facts or reasoning, with nothing to write but the answer: a definition, an explanation,
+          a comparison, a calculation, or a question of science, mathematics, history, law or medicine, such as "explain how
+          TCP congestion control works", "what is the difference between a process and a thread?", "which of these options
+          is correct?" or "solve for x"; asking for code to be written, fixed or explained is code, and asking for a text
+          to be written is writing'
+        writing: 'composing or editing prose for a reader: an email, a letter, an essay, a story, a post, documentation, a
+          summary, a rewrite or a translation, such as "draft a reply to this email", "summarize this report", "make this
+          paragraph more formal", "write the README" or "translate this into French"; comments and docstrings inside code
+          are code'
+        other: 'none of the above: a greeting, thanks, small talk, a question about the assistant itself, or a request that
+          is not code, knowledge or writing, such as planning a schedule or playing a role'
+sample:
+  model: vllm-sr/d3-mini
+  platform: cpu
+  recorded: '2026-12-20'
+  answers:
+    role:
+      type: choice
+      choice: work
+      probabilities:
+        plan: 0.059
+        work: 0.851
+        judge: 0.089
+        ask: 0.002
+      confidence: 0.801
+    complexity:
+      type: choice
+      choice: medium
+      probabilities:
+        easy: 0.08
+        medium: 0.558
+        hard: 0.361
+      confidence: 0.337
+    relation:
+      type: choice
+      choice: continues
+      probabilities:
+        continues: 0.739
+        related: 0.187
+        returns: 0.067
+        new: 0.007
+      confidence: 0.652
+    feedback:
+      type: choice
+      choice: negative-explicit
+      probabilities:
+        negative-explicit: 0.709
+        negative-implicit: 0.202
+        neutral: 0.08
+        positive: 0.009
+      confidence: 0.611
+    pace:
+      type: choice
+      choice: normal
+      probabilities:
+        faster: 0.016
+        normal: 0.736
+        deeper: 0.248
+      confidence: 0.603
+    task_type:
+      type: choice
+      choice: code
+      probabilities:
+        code: 0.97
+        knowledge: 0.017
+        writing: 0.01
+        other: 0.003
+      confidence: 0.96

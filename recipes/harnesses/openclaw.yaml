@@ -1,0 +1,44 @@
+# How OpenClaw connects to a Router: a vllm-sr provider in its openclaw.json, on Chat Completions, which its gateway
+# loads when it restarts. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: openclaw
+router_id: openclaw
+title: OpenClaw
+vendor: OpenClaw Foundation
+homepage: https://openclaw.ai
+protocol: chat
+identity: >-
+  No session header: its system prompt opens with an <!-- openclaw: comment,
+  and its session rides in prompt_cache_key, which the provider connect writes
+  turns on, and which Router Replay groups a run by.
+connect:
+  command: vllm-sr connect openclaw --check
+  undo: vllm-sr connect openclaw --undo
+  then: openclaw gateway restart
+docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+verified_with: [OpenClaw 2026.12.16]
+# What OpenClaw needs from the Router: connect's configuration check reads it,
+# and the recipes' composer satisfies it.
+router:
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect: {status: open}
+    self-check: {status: open}
+    limits: {status: open}
+    identity: {status: open}
+    session: {status: open}
+    subagents: {status: open}
+    housekeeping: {status: open}
+    harness-turns: {status: open}
+    compaction: {status: open}
+    api: {status: open}
+    recipes: {status: open}
+    recording: {status: open}

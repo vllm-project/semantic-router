@@ -1,0 +1,49 @@
+# How Antigravity connects to a Router: its gateway mode in ~/.gemini/config/config.json, on Chat Completions, with
+# no Google sign-in. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: antigravity
+router_id: antigravity
+title: Antigravity
+vendor: Google
+homepage: https://antigravity.google
+protocol: chat
+identity: >-
+  No session header: its system prompt names the conversation, and a
+  subagent's names the conversation that invoked it. Known by its User-Agent,
+  antigravity/<version>.
+connect:
+  command: vllm-sr connect antigravity --check
+  undo: vllm-sr connect antigravity --undo
+  launch: vllm-sr connect antigravity --launch
+  then: agy
+docs: https://vllm-sr.ai/docs/installation/agent-harness#antigravity
+verified_with: [agy 1.6.1]
+# What Antigravity (agy) needs from the Router: connect's configuration check
+# reads it, and the recipes' composer satisfies it.
+router:
+  identity:
+    # the Router reads both from its system prompt
+    session: builtin
+    agent: builtin
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect: {status: open}
+    self-check: {status: open}
+    limits: {status: open}
+    identity: {status: open}
+    session: {status: open}
+    subagents: {status: open}
+    housekeeping: {status: open}
+    harness-turns: {status: open}
+    compaction: {status: open}
+    api: {status: open}
+    recipes: {status: open}
+    recording: {status: open}

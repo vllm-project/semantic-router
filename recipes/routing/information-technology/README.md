@@ -1,0 +1,98 @@
+# IT Model Card
+
+## Overview
+
+Infrastructure and service desk: rollouts and root causes on a strong model, scripts and tickets kept cheap.
+
+Rollouts and root causes are worked out on a strong model; scripts, parsers and ticket answers start on the fast level, with a general model one step up. The ladder tops out on a strong model of another vendor. A failed answer moves one step up, effort first.
+
+## Model details
+
+- **Entrypoint:** `vllm-sr/information-technology`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
+- **Version:** 1.0.0.
+- **Levels:** free, fast, general, strong, max; a recommendation style suggests models for each (Frontier API by default).
+- **Decision model:** one System One call reads each user instruction (role, complexity, relation to the session, feedback on the last answer, pace); `vllm-sr/d3-mini` by default on a CPU and `vllm-sr/d3-flash` on a GPU.
+- **License:** Apache-2.0.
+
+## Intended use
+
+Infrastructure, service desk, security and enterprise applications. One configuration serves every agent harness the Router reads, such as Claude Code, Codex, OpenCode, OpenClaw and Antigravity, and chat clients too.
+
+## Routing behavior
+
+The first matching route wins. Only a user's instruction gets a decision: a tool loop keeps the instruction's model, and a subagent is decided on its own task.
+
+| Route | When | Where it goes |
+| --- | --- | --- |
+| `titles` | a harness's side call, such as a session title, at most 12K tokens, no picture | the free level, a fast model behind it |
+| `housekeeping` | a compaction | the fast level, low effort |
+| `escalate` | the user says the last answer was wrong | one step up the ladder |
+| `faster` | the user asks for a faster answer | one step down the ladder |
+| `another-approach` | the user wants another approach | the next model on the ladder |
+| `deeper` | the user asks for more careful reasoning | one step up the ladder |
+| `keep-satisfied` | the message opens by approving the last answer or asking to go on | the same model and effort |
+| `escalate-reask` | the instruction asks the same again | one step up the ladder |
+| `keep-clarify` | anything but work, the user asks for a clarification | the same model and effort |
+| `keep` | the instruction goes on with the same task, the same kind of work as the last instruction | the same model and effort |
+| `plan-hard` | a plan, hard | the strong level, high effort |
+| `plan` | a plan | the strong level, high effort |
+| `review-hard` | a review, hard | the strong level, high effort |
+| `review` | a review | the strong level, high effort |
+| `implement-hard` | work, hard | the strong level, low effort |
+| `pictures-free` | a question, easy, at most 12K tokens, with a picture | the free level, a fast model behind it |
+| `pictures` | with a picture | the style's vision models |
+| `quick-free` | a question, easy, at most 12K tokens, no picture | the free level, a fast model behind it |
+| `quick-medium` | a question, medium or hard | the fast level |
+| `quick` | a question | the fast level, low effort |
+| `implement` | anything else | the fast level |
+
+The ladder, cheapest step first. A slot names a level's model in the style: `strong` is the strong level's first choice, `strong.1` its second model.
+
+| Step | Slot | Effort |
+| --- | --- | --- |
+| 1 | `free` | the model's own |
+| 2 | `fast` | the model's own |
+| 3 | `general` | high |
+| 4 | `strong` | low |
+| 5 | `strong` | high |
+| 6 | `max` | high |
+| 7 | `max` | xhigh |
+
+Examples:
+
+- Plan: "Plan the rollout of a new VPN client to 2,000 laptops in three waves, with a rollback."
+- Implement: "Write a PowerShell script that lists laptops whose disk encryption is off."
+- Quick: "Which port does LDAPS use?"
+
+## Requirements
+
+- Models for its levels, from any provider or endpoint. The recommendation styles name them: Frontier API (Anthropic, OpenAI and Google), Open Weights (open models served by vLLM) and Hybrid AI (local models, the cloud for hard work).
+- A Decision 3.x model to read the instructions; `decision_model.validated` in `recipe.yaml` lists those the probes pass with.
+
+## Data handling and safety
+
+The decision model runs inside the Router and reads each instruction once. Requests go to the models you bind to each level; the Hybrid AI style recommends local models for the lower levels. Routing memory keeps labels, counts and hashes of a session, never what anyone wrote, and expires when the session goes idle.
+
+## Quick start
+
+```bash
+vllm-sr serve --recipe information-technology
+```
+
+The Dashboard opens on the recipe's setup: connect your models, keep or replace the recommended ones for each level, test them and activate. Then connect your agent, for example `vllm-sr connect claude-code --check`.
+
+## Evaluation
+
+`probes.yaml` holds one probe for each route. CI composes the recipe with its default style and runs them on CPU with each validated decision model, and validates the configuration of every supported style.
+
+## Limitations
+
+- The decision model's readings choose the route; a smaller decision model reads them less reliably.
+- Moves up and down need a session the Router can identify: the harnesses above, or a client that sends `x-session-id`.
+- Quality, cost and data handling follow the models bound to each level.
+
+## References
+
+- [Connect an agent harness](https://vllm-sr.ai/docs/installation/agent-harness)
+- [Session identification](https://vllm-sr.ai/docs/api/session-identification)
+- [System One](https://vllm-sr.ai/docs/system-one/overview)

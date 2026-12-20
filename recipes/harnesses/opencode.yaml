@@ -1,0 +1,49 @@
+# How OpenCode connects to a Router: a vllm-sr provider in its opencode.json, on Chat Completions. See
+# recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: opencode
+router_id: opencode
+title: OpenCode
+vendor: Anomaly
+homepage: https://opencode.ai
+protocol: chat
+identity: >-
+  Session in x-session-id; a subagent runs in a child session and adds the
+  session that spawned it in x-parent-session-id. Known by its User-Agent,
+  opencode/<version>.
+connect:
+  command: vllm-sr connect opencode --check
+  undo: vllm-sr connect opencode --undo
+  launch: vllm-sr connect opencode --launch
+  then: opencode
+docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+verified_with: [OpenCode 2.6.6]
+# What OpenCode needs from the Router: connect's configuration check reads it,
+# and the recipes' composer satisfies it.
+router:
+  identity:
+    session: x-session-id
+    # the Router files a subagent's calls under the session that spawned it
+    agent: builtin
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect: {status: open}
+    self-check: {status: open}
+    limits: {status: open}
+    identity: {status: open}
+    session: {status: open}
+    subagents: {status: open}
+    housekeeping: {status: open}
+    harness-turns: {status: open}
+    compaction: {status: open}
+    api: {status: open}
+    recipes: {status: open}
+    recording: {status: open}

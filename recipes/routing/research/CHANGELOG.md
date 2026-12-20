@@ -1,0 +1,5 @@
+# Changelog
+
+## 1.0.0 - 2026-12-20
+
+- First release of the Research routing recipe, with its models as levels that a model pack binds; Frontier API is the default pack.

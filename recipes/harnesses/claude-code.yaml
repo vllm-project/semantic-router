@@ -1,0 +1,55 @@
+# How Claude Code connects to a Router. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: claude-code
+router_id: claude_code
+title: Claude Code
+vendor: Anthropic
+homepage: https://claude.com/product/claude-code
+protocol: messages
+identity: The session in x-claude-code-session-id; a subagent's calls add x-claude-code-agent-id.
+connect:
+  command: vllm-sr connect claude-code --check
+  undo: vllm-sr connect claude-code --undo
+  launch: vllm-sr connect claude-code --launch
+docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+verified_with: [Claude Code 2.1.322, Claude Code 2.1.317]
+# What Claude Code needs from the Router: connect's configuration check reads it,
+# and the recipes' composer satisfies it.
+router:
+  logins:
+    anthropic: {}
+  identity:
+    session: x-claude-code-session-id
+    agent: x-claude-code-agent-id
+  lossy:
+    - fields: [tools.defer_loading]
+      why: >-
+        the Router refuses the first calls of every Claude Code session and Claude
+        Code goes on without tool search; a Router too old to know this field
+        refuses the configuration when it loads
+    - fields: [tool_result.is_error, "messages[].role", content.file]
+      backends: [chat_completions, responses]
+      why: >-
+        the Router refuses Claude Code's error tool results, system turns and files
+        toward an openai backend
+  tools:
+    - name: WebSearch
+      needs: web_search
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect: {status: open}
+    self-check: {status: open}
+    limits: {status: open}
+    identity: {status: open}
+    session: {status: open}
+    subagents: {status: open}
+    housekeeping: {status: open}
+    harness-turns: {status: open}
+    compaction: {status: open}
+    api: {status: open}
+    recipes: {status: open}
+    recording: {status: open}

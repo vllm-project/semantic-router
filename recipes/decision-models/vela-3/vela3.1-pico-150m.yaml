@@ -1,0 +1,54 @@
+# The vela3.1-pico-150m decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
+# build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+meta:
+  title: vela3.1-pico-150m
+  slug: vela3.1-pico-150m
+  provider: vLLM Semantic Router
+  description: The smallest Vela 3.1 model, a 150M encoder for small CPU hosts, with the same questions and spans as vela3.1-pico-380m.
+    Opt-in; it has no calibrated thresholds yet.
+  date_added: '2026-11-02'
+  date_updated: '2026-12-20'
+  tasks:
+  - decision
+  hardware:
+    cpu: verified
+    amd: verified
+    nvidia: verified
+model:
+  model_id: vllm-sr/vela3.1-pico-150m
+  family: vela-3
+  install:
+    docker:
+      image: ghcr.io/vllm-project/semantic-router/vllm-sr
+    pip:
+      command: pip install vllm-sr
+serving:
+  cpu:
+    args:
+    - --platform
+    - cpu
+  amd:
+    args:
+    - --platform
+    - rocm
+    device: rocm:0
+    replicas: true
+    validated_on:
+    - mi300x
+    - mi325x
+  nvidia:
+    args:
+    - --platform
+    - cuda
+    device: cuda:0
+    replicas: true
+    validated_on:
+    - h200
+variants:
+  default:
+    precision: fp32
+records:
+- source: src/model-runtime/docs/records/vela31-pico-parity.md
+- source: src/model-runtime/docs/records/cuda-vela31-pico-parity.md
+- source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md
