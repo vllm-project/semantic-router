@@ -1,0 +1,122 @@
+/* Adapted from vllm-project/recipes src/app/globals.css (Apache-2.0); changed: vLLM-SR's
+   mark colors, the step and Markdown styles this site uses. */
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: "Inter Variable", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* The vLLM-SR mark's two colors (website/static/img/vllm-sr-mark.svg). */
+  --color-vsr-yellow: #fdb515;
+  --color-vsr-blue: #30a2ff;
+  --color-vsr-blue-strong: #0b7fd6;
+
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-verified: var(--verified);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+  --radius: 0.625rem;
+  --command-bg: oklch(0.965 0.005 265);
+  --command-fg: oklch(0.18 0.04 265);
+  --code-bg: oklch(0.97 0.005 265);
+  --code-fg: oklch(0.25 0.04 265);
+  --sh-flag: oklch(0.45 0.07 262);
+  --sh-string: oklch(0.47 0.09 160);
+  --sh-var: oklch(0.5 0.1 65);
+  --sh-accent: oklch(0.5 0.17 250);
+  --sh-image: oklch(0.5 0.16 300);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.129 0.042 264.695);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.129 0.042 264.695);
+  --muted: oklch(0.968 0.007 247.896);
+  --muted-foreground: oklch(0.5 0.046 257.417);
+  --border: oklch(0.929 0.013 255.508);
+  --input: oklch(0.929 0.013 255.508);
+  --ring: oklch(0.704 0.04 256.788);
+  --verified: oklch(0.55 0.15 150);
+}
+
+.dark {
+  --command-bg: oklch(0.175 0.018 258);
+  --command-fg: oklch(0.95 0.008 245);
+  --code-bg: oklch(0.245 0.016 258);
+  --code-fg: oklch(0.92 0.008 245);
+  --sh-flag: oklch(0.76 0.05 255);
+  --sh-string: oklch(0.8 0.08 160);
+  --sh-var: oklch(0.83 0.09 75);
+  --sh-accent: oklch(0.76 0.14 245);
+  --sh-image: oklch(0.78 0.11 300);
+  --background: oklch(0.129 0.042 264.695);
+  --foreground: oklch(0.984 0.003 247.858);
+  --card: oklch(0.208 0.042 265.755);
+  --card-foreground: oklch(0.984 0.003 247.858);
+  --muted: oklch(0.279 0.041 260.031);
+  --muted-foreground: oklch(0.72 0.04 256.788);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.551 0.027 264.364);
+  --verified: oklch(0.75 0.15 150);
+  color-scheme: dark;
+}
+
+html {
+  scroll-padding-top: 5rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-vsr-blue);
+  outline-offset: 2px;
+}
+
+/* Restrained shell highlighting (src/lib/shell-highlight.js). */
+.sh-flag { color: var(--sh-flag); }
+.sh-string { color: var(--sh-string); }
+.sh-var { color: var(--sh-var); }
+.sh-comment, .sh-punct { opacity: 0.55; }
+.sh-command { font-weight: 600; }
+.sh-model { color: var(--sh-accent); font-weight: 600; }
+.sh-image { color: var(--sh-image); font-weight: 600; }
+
+/* Model cards and changelog entries rendered from Markdown. */
+.md { font-size: 0.9375rem; line-height: 1.75; }
+.md :is(h1, h2, h3, h4) { scroll-margin-top: 6rem; }
+.md h1 { display: none; }
+.md h2 { font-size: 1.2rem; font-weight: 700; margin: 1.75rem 0 0.6rem; letter-spacing: -0.01em; }
+.md h3 { font-size: 1.02rem; font-weight: 600; margin: 1.25rem 0 0.4rem; }
+.md p { margin-bottom: 0.75rem; }
+.md ul, .md ol { margin-bottom: 0.75rem; padding-left: 1.4rem; }
+.md ul { list-style: disc; }
+.md ol { list-style: decimal; }
+.md li { margin-bottom: 0.2rem; }
+.md li::marker { color: var(--muted-foreground); }
+.md a { color: var(--color-vsr-blue-strong); overflow-wrap: anywhere; }
+.dark .md a { color: var(--color-vsr-blue); }
+.md a:hover { text-decoration: underline; }
+.md strong { font-weight: 600; }
+.md code { font-family: var(--font-mono); font-size: 0.85em; background: var(--code-bg); color: var(--code-fg); padding: 0.12em 0.38em; border-radius: 4px; overflow-wrap: anywhere; }
+.md pre { background: var(--command-bg); color: var(--command-fg); border-radius: var(--radius-lg); padding: 0.9rem 1.1rem; overflow-x: auto; margin-bottom: 1rem; font-size: 0.8125rem; line-height: 1.7; }
+.md pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.md blockquote { border-left: 3px solid var(--border); padding-left: 1rem; color: var(--muted-foreground); margin-bottom: 0.75rem; }
+.md .md-table { overflow-x: auto; margin-bottom: 1rem; }
+.md table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.md th { text-align: left; font-weight: 600; padding: 0.45rem 0.7rem; border-bottom: 2px solid var(--border); color: var(--muted-foreground); }
+.md td { padding: 0.45rem 0.7rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+.md hr { border: none; border-top: 1px solid var(--border); margin: 1.5rem 0; }
+.md-compact { font-size: 0.875rem; line-height: 1.65; }
+.md-compact ul { margin-bottom: 0; }

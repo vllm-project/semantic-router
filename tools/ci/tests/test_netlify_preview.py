@@ -65,6 +65,7 @@ class PreviewTests(unittest.TestCase):
         self.pages = {1: []}
         self.run_state = "in_progress"
         self.comment_pages = {1: []}
+        self.file_pages = {1: [{"filename": "website/docs/intro.md"}]}
         self.patches = []
         self.posts = []
         self.github = Mock()
@@ -86,6 +87,9 @@ class PreviewTests(unittest.TestCase):
             return self.comment_pages.get(page, [])
         if "/collaborators/" in endpoint:
             return {"permission": self.permission}
+        if "/pulls/42/files?" in endpoint:
+            page = int(parse_qs(urlparse(endpoint).query)["page"][0])
+            return self.file_pages.get(page, [])
         if endpoint.endswith("/pulls/42"):
             return self.pull
         if "/statuses?" in endpoint:
@@ -230,6 +234,36 @@ class PreviewTests(unittest.TestCase):
         entry["target_url"] = "https://example.com/unknown"
         self.pages[1] = [entry]
         self.assertEqual(self.authorize(), {"build": "false"})
+
+    def test_paths_build_only_prs_that_change_them(self):
+        self.assertEqual(
+            preview.authorize(self.github, self.event, ("recipes/",)), {"build": "false"}
+        )
+        self.assertEqual(self.posts, [])
+        self.file_pages = {
+            1: [{"filename": f"website/page-{i}.md"} for i in range(100)],
+            2: [{"filename": "recipes/site/x.js", "previous_filename": "old.js"}],
+        }
+        self.assertEqual(
+            preview.authorize(self.github, self.event, ("recipes/",))["build"], "true"
+        )
+        self.file_pages = {1: [{"filename": "a.md", "previous_filename": "recipes/b.md"}]}
+        self.assertEqual(
+            preview.authorize(self.github, self.event, ("recipes/",))["build"], "true"
+        )
+
+    def test_a_named_preview_keeps_its_own_status_and_comment(self):
+        with patch.dict(
+            os.environ,
+            {"NETLIFY_PREVIEW_NAME": "recipes-site-preview", "NETLIFY_PREVIEW_TITLE": "Recipes site preview"},
+        ):
+            self.pages[1] = [self.entry("success")]
+            self.assertEqual(self.authorize()["build"], "true")
+            self.assertEqual(self.posts[-1][1]["context"], "recipes-site-preview/PR-42")
+            preview.preview_comment(self.github, REPO, 42, SHA, "https://draft.netlify.app")
+            body = self.posts[-1][1]["body"]
+            self.assertTrue(body.startswith("<!-- recipes-site-preview -->"))
+            self.assertIn("**Recipes site preview**", body)
 
     def test_new_sha_and_other_pr_status_do_not_suppress_build(self):
         new_sha = "b" * 40

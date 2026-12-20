@@ -1,0 +1,210 @@
+// Reads recipes/ (the parent of this site, or RECIPES_ROOT) into the shape the pages render,
+// at build time only: in Next's server components and in the scripts under scripts/.
+// The layer schemas are recipes/SCHEMA.md's.
+import fs from "node:fs";
+import path from "node:path";
+import yaml from "js-yaml";
+import { parseChangelog, summaryOf } from "./markdown-meta.js";
+
+export function recipesRoot() {
+  return path.resolve(process.env.RECIPES_ROOT || path.join(process.cwd(), ".."));
+}
+
+function readYaml(file) {
+  return yaml.load(fs.readFileSync(file, "utf8")) ?? {};
+}
+
+function readText(file) {
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+}
+
+function yamlFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return yamlFiles(full);
+    return /\.ya?ml$/.test(entry.name) ? [full] : [];
+  }).sort();
+}
+
+function subdirs(dir, file) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, file)))
+    .map((d) => path.join(dir, d.name))
+    .sort();
+}
+
+const rel = (root, p) => path.relative(root, p).split(path.sep).join("/");
+
+function taxonomyOf(t) {
+  const platforms = (t.platforms || []).map((p) => ({
+    id: p.id, title: p.title || p.id, servePlatform: p.serve_platform || p.id, device: p.device || null,
+  }));
+  const hardware = Object.fromEntries(Object.entries(t.hardware || {}).map(([id, h]) => [id, {
+    id,
+    brand: h.brand || "",
+    displayName: h.display_name || id,
+    description: h.description || "",
+    gpuCount: h.gpu_count || 0,
+    vramGb: h.vram_gb || 0,
+    perGpuGb: h.gpu_count ? Math.round((h.vram_gb || 0) / h.gpu_count) : 0,
+    platform: h.platform || (id === "cpu" ? "cpu" : null),
+  }]));
+  return {
+    levels: (t.levels || []).map((l) => ({ id: l.id, title: l.title || l.label || l.id, description: l.description || "" })),
+    scenarios: (t.scenarios || []).map((s) => ({ id: s.id, title: s.title || s.label || s.id })),
+    deployments: (t.deployments || []).map((d) => ({ id: d.id, title: d.title || d.id })),
+    platforms,
+    hardware,
+    questionTypes: t.question_types || [],
+    modalities: t.modalities || [],
+  };
+}
+
+function routingRecipe(dir, root) {
+  const r = readYaml(path.join(dir, "recipe.yaml"));
+  const readme = readText(path.join(dir, "README.md"));
+  const packs = r.packs || {};
+  const dm = r.decision_model || {};
+  return {
+    id: r.id || path.basename(dir),
+    title: r.title || r.id,
+    summary: r.summary || "",
+    description: r.description || summaryOf(readme) || "",
+    scenario: r.scenario || null,
+    tags: r.tags || [],
+    version: r.version ? String(r.version) : null,
+    dateAdded: r.date_added ? String(r.date_added) : null,
+    dateUpdated: r.date_updated ? String(r.date_updated) : null,
+    entrypoint: r.entrypoint || `vllm-sr/${r.id}`,
+    levels: r.levels || [],
+    packs: { default: packs.default || packs.validated?.[0] || null, validated: packs.validated || [] },
+    decisionModel: { default: dm.default || null, validated: dm.validated || [], judgment: dm.judgment || null },
+    harnesses: r.harnesses || [],
+    ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
+    readme,
+    changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),
+    source: rel(root, dir),
+    files: ["recipe.yaml", "recipe.dsl", "probes.yaml", "README.md", "CHANGELOG.md"].filter((f) => fs.existsSync(path.join(dir, f))),
+  };
+}
+
+function pack(file, root) {
+  const p = readYaml(file);
+  const models = Object.fromEntries(Object.entries(p.models || {}).map(([id, m]) => [id, {
+    id,
+    provider: m.provider,
+    protocol: m.protocol || null,
+    hfId: m.hf_id || null,
+    port: m.port || null,
+    serve: m.serve || null,
+    local: !!m.local,
+  }]));
+  return {
+    id: p.id || path.basename(file).replace(/\.ya?ml$/, ""),
+    title: p.title || p.id,
+    summary: p.summary || "",
+    description: p.description || "",
+    deployment: p.deployment || null,
+    providers: Object.keys(p.providers || {}),
+    models,
+    levels: p.levels || {},
+    harnessVariants: Object.keys(p.harnesses || {}),
+    source: rel(root, file),
+  };
+}
+
+function decisionModel(file, root) {
+  const r = readYaml(file);
+  const meta = r.meta || {};
+  const model = r.model || {};
+  const facts = r.facts || {};
+  return {
+    id: model.model_id || `vllm-sr/${meta.slug}`,
+    slug: meta.slug || path.basename(file).replace(/\.ya?ml$/, ""),
+    family: model.family || path.basename(path.dirname(file)),
+    title: meta.title || meta.slug,
+    description: meta.description || "",
+    dateUpdated: meta.date_updated ? String(meta.date_updated) : null,
+    platforms: meta.hardware || {},
+    install: model.install || {},
+    serving: Object.fromEntries(Object.entries(r.serving || {}).map(([platform, s]) => [platform, {
+      args: s.args || [],
+      device: s.device || null,
+      validatedOn: s.validated_on || [],
+      replicasFlag: s.replicas?.flag || null,
+    }])),
+    precision: r.variants?.default?.precision || null,
+    parameters: facts.parameters || null,
+    memoryGib: facts.device_memory_gib || r.variants?.default?.vram_minimum_gb || null,
+    questionTypes: facts.question_types || [],
+    modalities: facts.modalities || [],
+    spans: !!facts.spans,
+    revision: facts.revision || null,
+    records: r.records || [],
+    source: rel(root, file),
+  };
+}
+
+function judgment(dir, root) {
+  const j = readYaml(path.join(dir, "judgment.yaml"));
+  return {
+    id: j.id || path.basename(dir),
+    title: j.title || j.id,
+    summary: j.summary || "",
+    requires: {
+      questionTypes: j.requires?.question_types || [],
+      modalities: j.requires?.modalities || [],
+      spans: !!j.requires?.spans,
+    },
+    request: j.request || {},
+    sample: j.sample || null,
+    readme: readText(path.join(dir, "README.md")),
+    source: rel(root, dir),
+  };
+}
+
+function harness(file) {
+  const h = readYaml(file);
+  return {
+    id: h.id || path.basename(file).replace(/\.ya?ml$/, ""),
+    routerId: h.router_id || null,
+    title: h.title || h.id,
+    homepage: h.homepage || null,
+    protocol: h.protocol || null,
+    connect: h.connect || null,
+    manual: h.manual || null,
+    docs: h.docs || null,
+  };
+}
+
+let cached = null;
+
+export function loadContent(root = recipesRoot()) {
+  if (cached && cached.root === root) return cached;
+  cached = {
+    root,
+    taxonomy: taxonomyOf(readYaml(path.join(root, "taxonomy.yaml"))),
+    recipes: subdirs(path.join(root, "routing"), "recipe.yaml").map((d) => routingRecipe(d, root)),
+    packs: yamlFiles(path.join(root, "packs")).map((f) => pack(f, root)),
+    decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root)),
+    judgments: subdirs(path.join(root, "judgments"), "judgment.yaml").map((d) => judgment(d, root)),
+    harnesses: yamlFiles(path.join(root, "harnesses")).map(harness),
+  };
+  return cached;
+}
+
+export function byId(list, id) {
+  return list.find((x) => x.id === id) || null;
+}
+
+// Whether a decision model answers what a judgment set asks: its question types, its
+// modalities and, when the set needs them, spans.
+export function answers(dm, judgmentSet) {
+  if (!judgmentSet) return true;
+  const req = judgmentSet.requires;
+  return req.questionTypes.every((t) => dm.questionTypes.includes(t))
+    && req.modalities.every((m) => dm.modalities.includes(m))
+    && (!req.spans || dm.spans);
+}

@@ -1,0 +1,38 @@
+# recipes.vllm-sr.ai, a Netlify site of its own with recipes/site as its base directory.
+# Production builds main through Netlify's Git integration, as the docs site does; PR previews
+# are requested with /netlify and uploaded by .github/workflows/recipes-site-preview.yml.
+# Automatic Deploy Previews and branch deploys stay off in the site's settings.
+#
+# The ignore command runs in this directory. It builds production main only, and only when a
+# commit changes recipes/ (the data, its tools and this site) or the logos the site copies;
+# the first build has no cached commit and always runs.
+[build]
+  command = "npm run build"
+  publish = "out"
+  ignore = 'if [ "$CONTEXT" != "production" ] || [ "$BRANCH" != "main" ]; then exit 0; fi; if [ -z "$CACHED_COMMIT_REF" ] || [ "$CACHED_COMMIT_REF" = "$COMMIT_REF" ]; then exit 1; fi; git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- .. ../../website/static/img'
+
+# Netlify installs requirements.txt (PyYAML, for recipes/tools/compose.py) and package.json's
+# lockfile before the command runs.
+[build.environment]
+  NODE_VERSION = "22"
+  PYTHON_VERSION = "3.12"
+  NEXT_TELEMETRY_DISABLED = "1"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "SAMEORIGIN"
+
+[[headers]]
+  for = "/_next/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Composed configs open as text in the browser; the download button names the file.
+[[headers]]
+  for = "/configs/*"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+    Cache-Control = "public, max-age=300"

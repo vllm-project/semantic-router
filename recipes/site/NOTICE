@@ -1,0 +1,12 @@
+recipes.vllm-sr.ai
+Copyright The vLLM Semantic Router Authors. Licensed under the Apache License, Version 2.0.
+
+This site adapts code and design from vLLM Recipes (https://github.com/vllm-project/recipes),
+Copyright The vLLM Authors, licensed under the Apache License, Version 2.0:
+
+- src/lib/shell-highlight.js, from src/lib/shell-highlight.js;
+- src/app/globals.css, from src/app/globals.css;
+- the pill, row, chip and copy-button styles in src/components/ui.jsx, from
+  src/components/recipes/CommandBuilder.jsx and BrowseList.jsx.
+
+Each adapted file says at its top what changed.
