@@ -36,9 +36,27 @@ router:
 # the versions tested. See recipes/SCHEMA.md.
 support:
   checks:
-    connect: {status: open}
-    self-check: {status: open}
-    limits: {status: open}
+    connect:
+      status: done
+      note: a vllm-sr provider in opencode.json (OpenCode 2's shape, or 1's), shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[opencode]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+        versions: [OpenCode 2.6.6]
+    self-check:
+      status: done
+      note: the probes; --check runs opencode run --format json through the gateway; --launch through OPENCODE_CONFIG_CONTENT, writing nothing.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_launch_runs_the_harness_through_the_gateway_and_writes_nothing[opencode]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+        versions: [OpenCode 2.6.6]
+    limits:
+      status: done
+      note: limit.context and limit.output on the model; the entrypoint is the default model, and every call OpenCode made, titles included, named it; its tools run in OpenCode.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_opencode_writes_the_shape_its_version_reads
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+        versions: [OpenCode 2.6.6]
     identity:
       status: done
       note: "Its User-Agent, opencode/<version>."

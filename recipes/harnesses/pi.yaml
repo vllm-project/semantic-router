@@ -13,7 +13,7 @@ connect:
   undo: vllm-sr connect pi --undo
   then: pi --provider vllm-sr --model vllm-sr/auto
 docs: https://vllm-sr.ai/docs/installation/agent-harness#pi
-verified_with: [Pi 1.5.2]
+verified_with: [Pi 1.10.0, Pi 1.5.2]
 # What Pi needs from the Router: connect's configuration check reads it, and the
 # recipes' composer satisfies it.
 router:
@@ -34,9 +34,27 @@ router:
 # the versions tested. See recipes/SCHEMA.md.
 support:
   checks:
-    connect: {status: open}
-    self-check: {status: open}
-    limits: {status: open}
+    connect:
+      status: done
+      note: a vllm-sr provider in models.json beside yours, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_cli_connects_pi_through_chat_completions_and_undoes
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#pi
+        versions: [Pi 1.10.0]
+    self-check:
+      status: done
+      note: the probes over Chat Completions; --check runs pi on the provider connect wrote.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_check_runs_pi_on_the_provider_connect_wrote
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#pi
+        versions: [Pi 1.10.0]
+    limits:
+      status: done
+      note: the context window and output limit of its entrypoint, and its login's own limits.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_pi_checks_the_login_and_limits_of_its_own_entrypoint
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#pi
+        versions: [Pi 1.10.0]
     identity:
       status: done
       note: "Its User-Agent, pi/<version>."

@@ -37,9 +37,27 @@ router:
 # the versions tested. See recipes/SCHEMA.md.
 support:
   checks:
-    connect: {status: open}
-    self-check: {status: open}
-    limits: {status: open}
+    connect:
+      status: done
+      note: a vllm-sr provider in a profile's cordis.patch.yml, merged into the entry dsh replaces whole, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[deepseek-harness]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#deepseek-harness
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    self-check:
+      status: done
+      note: the probes; --check runs dsh --profile headless --json in a dsh home of its own; --launch through a --patch file, writing nothing.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_launch_runs_the_harness_through_the_gateway_and_writes_nothing[deepseek-harness]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#deepseek-harness
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    limits:
+      status: done
+      note: maxTokens (dsh asks 128,000 otherwise) and contextWindow on the model; the entrypoint is agent-default-model, and every call named it; its tools run in dsh.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_dsh_provider_carries_the_limits_and_its_session_as_the_cache_key
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#deepseek-harness
+        versions: [DeepSeek Harness 0.3.0-rc.4]
     identity:
       status: done
       note: "Its User-Agent, deepseek-harness/<version>."

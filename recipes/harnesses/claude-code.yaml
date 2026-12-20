@@ -12,7 +12,7 @@ connect:
   undo: vllm-sr connect claude-code --undo
   launch: vllm-sr connect claude-code --launch
 docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
-verified_with: [Claude Code 2.1.322, Claude Code 2.1.317]
+verified_with: [Claude Code 2.1.353, Claude Code 2.1.322, Claude Code 2.1.317]
 # What Claude Code needs from the Router: connect's configuration check reads it,
 # and the recipes' composer satisfies it.
 router:
@@ -41,9 +41,27 @@ router:
 # the versions tested. See recipes/SCHEMA.md.
 support:
   checks:
-    connect: {status: open}
-    self-check: {status: open}
-    limits: {status: open}
+    connect:
+      status: done
+      note: settings.json's env keys and apiKeyHelper, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_claude_settings_keep_other_keys_and_undo_keeps_later_edits
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Claude Code 2.1.353]
+    self-check:
+      status: done
+      note: the basic reply and streamed tool loop probes; --check runs claude -p on the settings connect wrote; --launch.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_check_runs_claude_code_on_the_settings_connect_wrote
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Claude Code 2.1.353]
+    limits:
+      status: done
+      note: the context window and output limit; every model name Claude Code picks (haiku, sonnet, opus, subagents) is the entrypoint; WebSearch denied unless a backend runs it.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_claude_code_web_search_is_denied_when_no_backend_runs_it
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Claude Code 2.1.353]
     identity: {status: open}
     session: {status: open}
     subagents: {status: open}

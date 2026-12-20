@@ -36,9 +36,27 @@ router:
 # the versions tested. See recipes/SCHEMA.md.
 support:
   checks:
-    connect: {status: open}
-    self-check: {status: open}
-    limits: {status: open}
+    connect:
+      status: done
+      note: a vllm-sr provider in openclaw.json, its key as ${VLLM_SR_API_KEY}, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[openclaw]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+        versions: [OpenClaw 2026.12.16]
+    self-check:
+      status: done
+      note: the probes; --check runs openclaw agent --local in a state directory of its own. No --launch, since its agents run in its long-running gateway, which reads providers only from its configuration.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_openclaw_document_gives_each_row
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+        versions: [OpenClaw 2026.12.16]
+    limits:
+      status: done
+      note: contextWindow and maxTokens on the model; the entrypoint is agents.defaults.model.primary, and every call named it; its tools run in OpenClaw.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_openclaw_names_the_variable_and_carries_the_session_in_the_cache_key
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+        versions: [OpenClaw 2026.12.16]
     identity:
       status: done
       note: "The <!-- openclaw: comment its system prompt opens with."

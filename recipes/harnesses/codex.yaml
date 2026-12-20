@@ -15,7 +15,7 @@ connect:
   launch: vllm-sr connect codex --launch
   then: codex --profile vllm-sr
 docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
-verified_with: [Codex CLI 0.166.0]
+verified_with: [Codex CLI 0.179.0, Codex CLI 0.166.0]
 # What Codex needs from the Router: connect's configuration check reads it, and
 # the recipes' composer satisfies it.
 router:
@@ -40,9 +40,27 @@ router:
 # the versions tested. See recipes/SCHEMA.md.
 support:
   checks:
-    connect: {status: open}
-    self-check: {status: open}
-    limits: {status: open}
+    connect:
+      status: done
+      note: a vllm-sr profile and provider in config.toml, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_codex_profile_holds_the_provider_and_undo_restores_the_old_one
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Codex CLI 0.179.0]
+    self-check:
+      status: done
+      note: the probes over Responses; --check runs codex exec on the profile; --launch. Codex's tool round trip needs its bubblewrap sandbox, which the build pod's container cannot start, so there it ran with the sandbox off.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_launch_starts_the_harness_through_the_gateway_and_writes_nothing
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Codex CLI 0.179.0]
+    limits:
+      status: done
+      note: a model catalog entry with the context window for the entrypoint, the only model Codex lists.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_codex_gets_a_catalog_entry_for_the_gateway_model
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Codex CLI 0.179.0]
     identity: {status: open}
     session: {status: open}
     subagents: {status: open}
