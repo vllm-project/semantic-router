@@ -37,6 +37,9 @@ _RELEASE_VERSION = re.compile(
 )
 _STABLE_RELEASE_TAG = re.compile(r"^v(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
 _COMMIT_ID = re.compile(r"^[0-9A-Fa-f]{7,64}$")
+# Removed from the tree with the MoM recipes; their tags and published packages
+# still carry them.
+RETIRED_SNAPSHOTS = frozenset({"v0.4", "v0.5"})
 
 
 def snapshot_name_for_version(version: str) -> str:
@@ -292,13 +295,20 @@ def published_snapshots_from_git(
 def published_snapshot_errors(
     built_in_root: Path,
     published: list[tuple[str, str, dict[Path, bytes]]],
+    retired: frozenset[str] = RETIRED_SNAPSHOTS,
 ) -> list[str]:
-    """Reject byte or inventory changes to snapshots already present in a tag."""
+    """Reject byte or inventory changes to snapshots already present in a tag.
+
+    A retired snapshot may leave the tree whole, never change.
+    """
 
     errors: list[str] = []
     for tag, snapshot, expected in published:
+        release_dir = built_in_root / snapshot
+        if snapshot in retired and not release_dir.exists():
+            continue
         for message in _release_tree_errors(
-            built_in_root / snapshot,
+            release_dir,
             expected,
             source_label=f"published tag {tag}",
         ):

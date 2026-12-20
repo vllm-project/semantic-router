@@ -19,37 +19,17 @@ conformance = importlib.import_module("recipe_conformance")
 runtime = importlib.import_module("recipe_conformance_runtime")
 sources = importlib.import_module("recipe_conformance_sources")
 http = importlib.import_module("router_calibration_http")
-RECIPE_TOOLS = conformance.REPO_ROOT / "recipes" / "tools"
-if str(RECIPE_TOOLS) not in sys.path:
-    sys.path.insert(0, str(RECIPE_TOOLS))
-recipe_build = importlib.import_module("build")
-recipe_compose = importlib.import_module("compose")
-
-RECIPE = "software-engineering"
+recipe_bundles = importlib.import_module("recipe_bundle_testing")
 
 
 class RoutingRecipeConformanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Conformance reads a bundle's assets by repository path.
-        scratch = conformance.REPO_ROOT / ".agent-harness"
-        scratch.mkdir(exist_ok=True)
-        cls.temporary = tempfile.TemporaryDirectory(dir=scratch)
+        cls.temporary = recipe_bundles.scratch_directory()
         cls.addClassCleanup(cls.temporary.cleanup)
-        cls.recipes_root = Path(cls.temporary.name) / "bundles"
-        tree = recipe_compose.Recipes()
-        style = tree.recipe(RECIPE)["packs"]["default"]
-        cls.name = f"{RECIPE}-{style}"
+        cls.recipes_root = recipe_bundles.write_bundles(Path(cls.temporary.name))
+        cls.name = recipe_bundles.bundle_name()
         bundle = cls.recipes_root / cls.name
-        recipe_build.write_bundle(
-            tree,
-            RECIPE,
-            style,
-            bundle,
-            name=cls.name,
-            assets=bundle.relative_to(conformance.REPO_ROOT).as_posix(),
-            platform="cpu",
-        )
         cls.config = conformance.load_yaml_mapping(bundle / "config.yaml")
         cls.manifest, probes = conformance.load_probe_manifest(bundle / "probes.yaml")
         cls.probes = conformance.bind_default_entrypoints(cls.config, probes)
@@ -117,25 +97,23 @@ class RoutingRecipeConformanceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ready.read"):
             runtime.management_auth_bindings(config)
 
-    def test_sources_are_the_standalone_and_the_composed_routing_recipes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "built-in/v0.4").mkdir(parents=True)
-            (root / "built-in/v0.5").mkdir()
-            self.assertEqual(
-                [source.name for source in sources.discover_recipe_sources(root)],
-                ["standalone"],
-            )
-            bundled = sources.discover_recipe_sources(root, root / "bundles")
-            self.assertEqual(
-                [(source.name, source.report_subdir.as_posix()) for source in bundled],
-                [("standalone", "."), ("recipes", "recipes")],
-            )
+    def test_the_source_is_the_composed_routing_recipes(self):
+        self.assertEqual(
+            conformance.DEFAULT_RECIPE_ROOT,
+            conformance.REPO_ROOT / sources.RECIPE_BUNDLES_SUBDIR,
+        )
+        self.assertEqual(
+            [
+                (source.name, source.recipes_root, source.report_subdir.as_posix())
+                for source in sources.discover_recipe_sources(self.recipes_root)
+            ],
+            [("recipes", self.recipes_root, "recipes")],
+        )
 
-    def test_default_cpu_plan_runs_each_eligible_recipe_by_source(self):
+    def test_cpu_plan_runs_each_eligible_recipe_by_source(self):
         with tempfile.TemporaryDirectory() as directory:
             args = argparse.Namespace(
-                recipes_root=conformance.DEFAULT_RECIPE_ROOT,
+                recipes_root=self.recipes_root,
                 output_dir=Path(directory),
                 shards=None,
                 github_output=None,
@@ -168,19 +146,20 @@ class RoutingRecipeConformanceTest(unittest.TestCase):
                 if len(recipe.probe_shard_sizes) <= 1:
                     self.assertEqual(row["shard"], f"{row['source']}-{row['recipes']}")
                     self.assertEqual(row["variants"], recipe.variants)
-            self.assertNotIn("built-in-latest", {row["source"] for row in matrix})
+            self.assertEqual({row["source"] for row in matrix}, {"recipes"})
             hardware = {
                 recipe.name
-                for recipe in conformance.discover_inventory(
-                    conformance.DEFAULT_RECIPE_ROOT
-                )
+                for recipe in conformance.discover_inventory(self.recipes_root)
                 if recipe.required_devices
             }
-            self.assertNotIn(("standalone", "vela-amd"), expected)
             self.assertTrue(
                 all(not hardware & set(row["recipes"].split(",")) for row in matrix)
             )
-            receipt = json.loads((Path(directory) / "cpu-eligibility.json").read_text())
+            receipt = json.loads(
+                (
+                    Path(directory) / sources.RECIPES_REPORT_SUBDIR / "cpu-eligibility.json"
+                ).read_text()
+            )
             self.assertEqual(
                 {excluded["recipe"] for excluded in receipt["excluded"]}, hardware
             )

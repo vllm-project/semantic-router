@@ -77,7 +77,7 @@ recipe-conformance-live-cpu: ## Build once and run live CPU probes (set RECIPE_C
 		REPORT_ROOT="$(RECIPE_CONFORMANCE_REPORT_DIR)" \
 		bash e2e/testing/run_recipe_conformance.sh
 
-recipe-conformance-live-cpu-all: ## Build once and run every CPU-compatible live source (make recipes-bundles first for the recipes tree)
+recipe-conformance-live-cpu-all: ## Build once and run every CPU-compatible routing recipe (make recipes-bundles first)
 	@$(MAKE) vllm-sr-router-build vllm-sr-envoy-build
 	@set -e; sources="$$(mktemp)"; trap 'rm -f "$$sources"' EXIT; \
 	$(RECIPE_CONFORMANCE_PYTHON) tools/calibration/recipe/recipe_conformance.py sources --format pipe > "$$sources"; \

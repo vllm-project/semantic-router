@@ -109,7 +109,7 @@ jobs:
           path: models/
           key: >-
             ${{ runner.os }}-recipe-models-v1-${{
-              hashFiles('tools/make/models.mk', 'config/recipes/**/config.yaml')
+              hashFiles('tools/make/models.mk', 'recipes/**/*.yaml')
             }}
           restore-keys: |
             ${{ runner.os }}-recipe-models-v1-
@@ -125,7 +125,6 @@ jobs:
         with:
           images: '["vllm-sr"]'
       - name: Compose the recipes tree's bundles
-        if: matrix.source == 'recipes'
         run: python recipes/tools/build.py bundles
 
       - name: Run maintained recipe probes
@@ -204,6 +203,10 @@ jobs:
 
       - name: Assemble consolidated report
         run: make recipe-conformance-report
+
+      - name: Compose the recipes tree's bundles
+        # The evidence expects every planned probe, which only the bundles list.
+        run: python recipes/tools/build.py bundles
 
       - name: Record complete Preview inventory
         env:

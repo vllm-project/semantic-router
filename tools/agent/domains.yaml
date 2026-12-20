@@ -634,13 +634,13 @@ domains:
       - tools/make/recipe-conformance.mk
       - e2e/testing/run_recipe_conformance.sh
     checks: [make recipe-conformance-static]
-    verify: [make recipe-conformance-live-cpu-all]
+    verify: [make recipes-bundles recipe-conformance-live-cpu-all]
     verifications: [recipe-conformance]
 
   # The recipes tree: routing recipes, recommendation styles, decision models,
   # judgment sets and harnesses. recipes/tools composes them with the model
-  # catalog's cards, and the routing recipes' probes are a recipe conformance
-  # source (make recipes-bundles).
+  # catalog's cards, and the routing recipes' probes are what recipe
+  # conformance runs (make recipes-bundles).
   recipes:
     owner: router-core
     paths:
