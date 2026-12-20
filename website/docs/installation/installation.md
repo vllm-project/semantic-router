@@ -137,6 +137,46 @@ setup is complete.
 Agents can do the same work through the CLI and the Router management API,
 without the Dashboard.
 
+## Start from a recipe
+
+A routing recipe from [recipes.vllm-sr.ai](https://recipes.vllm-sr.ai) starts
+the stack with its decision model, platform and style already chosen. Pass its
+ID or the link the site gives:
+
+```bash
+vllm-sr serve --recipe software-engineering
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=open-weights&hardware=cpu'
+```
+
+The Router starts on the recipe at once, with the style's recommended models
+as placeholders that have no address and no key. Routing works, and requests
+are refused until the models are connected. `vllm-sr serve` prints how many
+decisions need a model and the Dashboard's address, then waits. In the
+Dashboard, after the first administrator:
+
+1. **Connections:** add each place your models come from once: a provider's
+   API, an OpenAI or Anthropic compatible gateway, or vLLM or Ollama on your
+   machines. A key is stored in this instance as a secret; the configuration
+   only refers to it.
+2. **Models:** each level of the recipe, such as Fast, General and Strong,
+   lists its positions with the style's recommendation. Keep it, or bind any
+   model a connection lists. Every bound model gets a real test call: a reply,
+   a tool call where the level needs tools, and an image where it reads images.
+3. **Try routing:** shows the decision and the steps a prompt gets, and the
+   conditions it matched. No model is called.
+4. **Activate:** needs a model that passed its test for every decision that
+   calls one; a decision that blocks a request needs none. A bound model that
+   fails its test is left out and listed, and its steps use the level's other
+   live models. The Router reloads with the configuration.
+5. **Connect your agent:** the endpoint, the model names and one
+   `vllm-sr connect` command for each agent harness.
+
+The waiting `vllm-sr serve` prints the same connect commands and exits.
+`vllm-sr serve MODEL --recipe ...` picks another decision model, and
+`--platform` another platform. For Kubernetes, write the recipe's
+configuration with `vllm-sr recipe export`, fill in its providers, and start
+it with `vllm-sr serve --target kubernetes --config`.
+
 ## Send a request
 
 ```bash

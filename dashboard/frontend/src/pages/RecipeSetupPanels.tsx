@@ -51,6 +51,7 @@ import {
   DECISION_STATE_LABELS,
   decisionTone,
   endpointURL,
+  modelKeyLabel,
   nextDecisionNeedingModel,
   recommendationLabel,
   skippedPositions,
@@ -668,7 +669,7 @@ export function RecipeSetupRoutingPanel({ view }: { view: RecipeSetupView }) {
                             <span className="text-muted-foreground">no live model yet</span>
                           ) : (
                             <span className="font-mono text-muted-foreground">
-                              {bound.models.map((key) => key.replace(/@[a-z_]+$/, '')).join(', ')}
+                              {bound.models.map(modelKeyLabel).join(', ')}
                             </span>
                           )}
                         </li>

@@ -39,6 +39,11 @@ export function formatTokens(tokens?: number): string {
   return String(tokens)
 }
 
+/** A live model's key, `connection/model@api_format`, as `connection/model`. */
+export function modelKeyLabel(key: string): string {
+  return key.replace(/@[a-z_]+$/, '')
+}
+
 export function recommendationLabel(recommendation?: SetupRecommendation): string {
   return (
     recommendation?.display_name ||

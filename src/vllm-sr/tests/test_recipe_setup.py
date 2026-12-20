@@ -3,6 +3,7 @@ describe and compose, and the serve command's handoff."""
 
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -103,11 +104,8 @@ def test_a_placeholder_keeps_the_name_and_card_facts_and_drops_the_transport():
 
 
 def test_a_recipe_resolves_offline_with_no_credential(setup, source):
-    assert (
-        setup.recipe == RECIPE
-        and setup.style
-        and setup.decision_model.startswith("vllm-sr/")
-    )
+    assert setup.recipe == RECIPE and setup.style
+    assert setup.decision_model == source.tree.default_decision_model(RECIPE, "cpu")
     assert setup.platform == "cpu" and setup.decisions > 0
     config = source.placeholders(setup)
     assert not has_bound_model(config)
@@ -399,6 +397,15 @@ def test_waiting_ends_when_the_dashboard_activates(tmp_path):
         runtime_config, dashboard_running=dashboard_running, interval=0
     )
     assert checks
+
+
+def test_activation_says_how_each_harness_connects(setup, source, capsys):
+    layout = SimpleNamespace(port_offset=0, dashboard_url="http://localhost:8700")
+    runtime_recipe.log_recipe_activated(setup, layout, 8899, source)
+    out = capsys.readouterr().out
+    assert "http://localhost:8899/v1" in out
+    harnesses = source.document(setup)["harnesses"]
+    assert harnesses and all(harness["command"] in out for harness in harnesses)
 
 
 def test_waiting_fails_when_the_dashboard_exits(tmp_path):

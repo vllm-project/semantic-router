@@ -154,10 +154,9 @@ def log_recipe_activated(
         ("Endpoint", f"http://localhost:{port}/v1"),
         ("Model", f"{names[0]} (or {names[1]})"),
     ]
-    commands = [h["check"] for h in document["harnesses"] if h.get("check")]
-    for index, command in enumerate(commands):
-        rows.append(("Connect" if index == 0 else "", command))
-    rows.append(("Others", f"settings in the Dashboard: {stack_layout.dashboard_url}"))
+    for index, harness in enumerate(document["harnesses"]):
+        rows.append(("Connect" if index == 0 else "", harness["command"]))
+    rows.append(("Dashboard", stack_layout.dashboard_url))
     fields(rows)
 
 

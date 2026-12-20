@@ -33,6 +33,7 @@ import {
   decisionTone,
   decisionsUsingGroup,
   formatTokens,
+  modelKeyLabel,
   nextDecisionNeedingModel,
   positionReason,
   positionTone,
@@ -445,7 +446,7 @@ function DecisionList({
                             <span className="text-muted-foreground">skipped: no live model</span>
                           ) : (
                             <span className="font-mono text-muted-foreground">
-                              {(resolved?.models ?? []).join(', ')}
+                              {(resolved?.models ?? []).map(modelKeyLabel).join(', ')}
                             </span>
                           )}
                           {resolved?.skipped ? (

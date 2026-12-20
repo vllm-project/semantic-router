@@ -6,6 +6,7 @@ import {
   decisionsUsingGroup,
   endpointURL,
   formatTokens,
+  modelKeyLabel,
   nextDecisionNeedingModel,
   skippedPositions,
   slotLabel,
@@ -72,6 +73,7 @@ describe('recipe setup support', () => {
     expect(formatTokens(131072)).toBe('128K')
     expect(formatTokens(200000)).toBe('200K')
     expect(formatTokens(undefined)).toBe('—')
+    expect(modelKeyLabel('lab-gateway/mock/fast@chat_completions')).toBe('lab-gateway/mock/fast')
   })
 
   it('lists the providers a style needs, the busiest first', () => {
