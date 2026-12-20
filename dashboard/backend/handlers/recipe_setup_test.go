@@ -73,7 +73,7 @@ func (f *fakeRecipeSetupRunner) Describe(_ context.Context, selection recipesetu
 			{Name: "implement", Kind: recipesetup.DecisionFresh, Steps: []recipesetup.Step{{Group: "general", Slots: []string{"general", "general.1"}, Effort: "high", Needs: agent}}},
 			{Name: "refuse", Kind: recipesetup.DecisionBlocks},
 		},
-		Harnesses: []recipesetup.Harness{{ID: "claude-code", Title: "Claude Code", Tier: "connect", Check: "vllm-sr connect claude-code --check"}},
+		Harnesses: []recipesetup.Harness{{ID: "claude-code", Title: "Claude Code", Command: "vllm-sr connect claude-code --check"}},
 	}
 	if style == "open-weights" {
 		doc.Groups[1].Positions[0].Model = "open/general"

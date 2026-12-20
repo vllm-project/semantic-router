@@ -15,10 +15,8 @@ dashboard/backend/recipesetup; this module also answers the Dashboard's
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import os
-import sys
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from functools import cached_property
@@ -161,27 +159,9 @@ class RecipeSource:
     def catalog(self) -> recipe_link.RecipeCatalog:
         return self._catalog or recipe_link.RecipeCatalog.find()
 
-    @cached_property
+    @property
     def composer(self) -> Any:
-        """recipes/tools/compose.py as a module. Registered before it runs: its
-        dataclasses look their module up in sys.modules."""
-        name = "vllm_sr_recipes_compose"
-        if name in sys.modules:
-            return sys.modules[name]
-        path = self.catalog.root / "tools" / "compose.py"
-        spec = importlib.util.spec_from_file_location(name, path)
-        if spec is None or spec.loader is None:
-            raise recipe_link.RecipeError(
-                f"this vllm-sr carries no recipe composer ({path})"
-            )
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        try:
-            spec.loader.exec_module(module)
-        except BaseException:
-            del sys.modules[name]
-            raise
-        return module
+        return self.catalog.composer
 
     @cached_property
     def tree(self) -> Any:
@@ -197,6 +177,13 @@ class RecipeSource:
     ) -> RecipeSetup:
         """A reference made concrete; raises recipe_link.RecipeError for a terminal."""
         selection = recipe_link.parse(reference)
+        decision_model = decision_model or selection.decision_model
+        if not decision_model and selection.recipe in self.catalog.recipes:
+            decision_model = self.tree.default_decision_model(
+                selection.recipe,
+                self._taxonomy_platform(platform or "")
+                or self.catalog.hardware.get(selection.hardware or ""),
+            )
         resolved = recipe_link.resolve(
             selection,
             catalog=self.catalog,
@@ -345,7 +332,7 @@ class RecipeSource:
         return config
 
     def render(self, config: dict[str, Any]) -> str:
-        return self.composer.render(config)
+        return self.catalog.render(config)
 
 
 def _group_of_pool(pool: str, level_ids: set[str]) -> str:
@@ -551,27 +538,16 @@ def _styles(tree: Any, recipe: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _harnesses(tree: Any) -> list[dict[str, Any]]:
-    """How each harness of the harness layer connects: one command where
-    `vllm-sr connect` has a target, else its manual settings."""
+    """The harness layer's `vllm-sr connect` commands, one per harness."""
     harnesses = []
     for harness_id, harness in sorted(tree.harnesses.items()):
         connect = harness.get("connect") or {}
-        manual = harness.get("manual") or {}
-        entry: dict[str, Any] = {
-            "id": harness_id,
-            "title": harness.get("title", harness_id),
-            "tier": "connect" if connect else "manual",
-        }
-        for key in ("command", "check", "undo"):
+        if not connect.get("command"):
+            continue
+        entry: dict[str, Any] = {"id": harness_id, "title": harness.get("title", harness_id)}
+        for key in ("command", "undo", "launch"):
             if connect.get(key):
                 entry[key] = connect[key]
-        if manual:
-            steps = manual.get("steps") or []
-            entry["manual"] = (
-                "\n".join(str(step) for step in steps)
-                if isinstance(steps, list)
-                else str(steps)
-            )
         if harness.get("docs"):
             entry["docs"] = harness["docs"]
         harnesses.append(entry)

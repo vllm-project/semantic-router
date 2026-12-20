@@ -820,10 +820,6 @@ export function RecipeSetupConnectPanel({
   warnings?: Array<{ message: string }>
 }) {
   const endpoint = endpointURL(info)
-  const oneCommand = info.harnesses.filter(
-    (harness) => harness.tier === 'connect' && (harness.check || harness.command),
-  )
-  const manual = info.harnesses.filter((harness) => harness.tier !== 'connect')
   return (
     <div className="flex flex-col gap-5" data-testid="recipe-setup-connect">
       <Alert tone="success" title="Your Router is live">
@@ -856,42 +852,28 @@ export function RecipeSetupConnectPanel({
           them with <code>--undo</code>.
         </p>
         <ul className="mt-2 flex flex-col gap-2">
-          {oneCommand.map((harness) => (
+          {info.harnesses.map((harness) => (
             <li
               key={harness.id}
               className="grid items-center gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]"
             >
-              <span className="text-sm font-medium">{harness.title}</span>
-              <CopyField value={harness.check || harness.command || ''} mono />
+              {harness.docs ? (
+                <a
+                  className="inline-flex items-center gap-1 text-sm font-medium hover:text-primary"
+                  href={harness.docs}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {harness.title} <ExternalLink className="size-3 text-muted-foreground" />
+                </a>
+              ) : (
+                <span className="text-sm font-medium">{harness.title}</span>
+              )}
+              <CopyField value={harness.command} mono />
             </li>
           ))}
         </ul>
       </section>
-      {manual.length ? (
-        <section>
-          <h3 className="text-sm font-medium">Manual settings</h3>
-          <ul className="mt-2 flex flex-col gap-2">
-            {manual.map((harness) => (
-              <li key={harness.id} className="rounded-lg border border-border p-3 text-sm">
-                <p className="font-medium">{harness.title}</p>
-                <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">
-                  {harness.manual ?? `Base URL ${endpoint}, model ${info.model_names[0]}.`}
-                </p>
-                {harness.docs ? (
-                  <a
-                    className="mt-1 inline-flex items-center gap-1 text-xs text-primary"
-                    href={harness.docs}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Docs <ExternalLink className="size-3" />
-                  </a>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </div>
   )
 }

@@ -65,11 +65,9 @@ export interface SetupDecision {
 export interface SetupHarness {
   id: string
   title: string
-  tier: 'connect' | 'manual' | string
-  command?: string
-  check?: string
+  command: string
   undo?: string
-  manual?: string
+  launch?: string
   docs?: string
 }
 

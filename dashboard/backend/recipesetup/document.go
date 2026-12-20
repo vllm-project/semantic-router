@@ -150,15 +150,13 @@ type Step struct {
 	Needs  Needs    `json:"needs"`
 }
 
-// Harness is how a client connects once the recipe is active.
+// Harness is how an agent harness connects once the recipe is active.
 type Harness struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
-	Tier    string `json:"tier"`
-	Command string `json:"command,omitempty"`
-	Check   string `json:"check,omitempty"`
+	Command string `json:"command"`
 	Undo    string `json:"undo,omitempty"`
-	Manual  string `json:"manual,omitempty"`
+	Launch  string `json:"launch,omitempty"`
 	Docs    string `json:"docs,omitempty"`
 }
 

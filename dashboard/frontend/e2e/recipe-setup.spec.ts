@@ -64,15 +64,10 @@ const document = {
     {
       id: 'claude-code',
       title: 'Claude Code',
-      tier: 'connect',
-      check: 'vllm-sr connect claude-code --check',
+      command: 'vllm-sr connect claude-code --check',
+      docs: 'https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli',
     },
-    {
-      id: 'cursor',
-      title: 'Cursor',
-      tier: 'manual',
-      manual: 'Settings → Models: Override OpenAI Base URL.',
-    },
+    { id: 'opencode', title: 'OpenCode', command: 'vllm-sr connect opencode --check' },
   ],
 }
 
@@ -302,7 +297,11 @@ test.describe('Recipe setup', () => {
 
     await expect(page.getByTestId('recipe-setup-connect')).toBeVisible()
     await expect(page.getByText('vllm-sr connect claude-code --check')).toBeVisible()
-    await expect(page.getByText('Override OpenAI Base URL')).toBeVisible()
+    await expect(page.getByText('vllm-sr connect opencode --check')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Claude Code' })).toHaveAttribute(
+      'href',
+      /agent-harness/,
+    )
   })
 
   test('keeps activation back until every decision has a live model', async ({ page }) => {
