@@ -74,5 +74,11 @@ support:
         test: src/vllm-sr/tests/test_connect_command.py::test_probe_checks_a_plain_reply_then_a_streamed_tool_loop
         docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
         versions: [Codex CLI 0.179.0]
-    recipes: {status: open}
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for Codex with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [Codex CLI 0.179.0]
     recording: {status: open}

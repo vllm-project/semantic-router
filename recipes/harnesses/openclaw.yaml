@@ -106,7 +106,13 @@ support:
         test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[openclaw]
         docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
         versions: [OpenClaw 2026.12.16]
-    recipes: {status: open}
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for OpenClaw with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [OpenClaw 2026.12.16]
     recording:
       status: done
       note: "A real session from the official install, replayed in CI."
