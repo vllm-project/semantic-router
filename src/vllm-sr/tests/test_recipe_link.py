@@ -18,15 +18,22 @@ instance_paths = importlib.import_module("cli.instance_paths")
 LINK = "https://recipes.vllm-sr.ai/r/software-engineering"
 
 # A composer with recipes/tools/compose.py's compose(), which writes the choices
-# it was given into the recipe's description, so a test can read them back.
+# it was given into the recipe's description, so a test can read them back, and
+# its render(), which marks what it writes.
 COMPOSE = textwrap.dedent(
     """\
     from dataclasses import dataclass
+
+    import yaml
 
 
     @dataclass
     class Choice:
         style: str
+
+
+    def render(config):
+        return "# composed\\n" + yaml.safe_dump(config, sort_keys=False)
 
 
     def compose(recipe, style=None, decision_model=None, platform=None):
@@ -79,7 +86,7 @@ def catalog(tmp_path, monkeypatch):
             {
                 "id": recipe,
                 "version": version,
-                "packs": {"default": "frontier-api", "validated": ["frontier-api"]},
+                "packs": {"default": "frontier-api", "supported": ["frontier-api"]},
                 "decision_model": {"default": "vllm-sr/d3-turbo"},
             },
         )
@@ -255,6 +262,8 @@ def test_export_writes_the_configuration_and_names_its_keys(catalog, tmp_path):
         ],
     )
     assert result.exit_code == 0, result.output
+    # the composer's own writer, so the file matches the site's byte for byte
+    assert out.read_text().startswith("# composed\n")
     config = yaml.safe_load(out.read_text())
     assert config["recipes"][0]["decisions"][0]["description"] == (
         "open-weights vllm-sr/d3-turbo nvidia"
@@ -279,6 +288,19 @@ def test_export_to_standard_output_keeps_it_yaml_only(catalog):
     assert result.exit_code == 0, result.stderr
     assert yaml.safe_load(result.stdout)["version"] == "v0.5"
     assert "Wrote" not in result.stderr
+
+
+@pytest.mark.skipif(
+    not (rl.RecipeCatalog.REPOSITORY / "tools" / "compose.py").is_file(),
+    reason="needs the repository's recipes/",
+)
+def test_export_of_a_real_recipe_has_no_yaml_anchors():
+    result = CliRunner().invoke(
+        main, ["recipe", "export", "software-engineering", "-o", "-"]
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "&id" not in result.stdout and "*id" not in result.stdout
+    assert yaml.safe_load(result.stdout)["recipes"]
 
 
 def test_export_says_an_upgrade_is_needed(catalog, tmp_path):

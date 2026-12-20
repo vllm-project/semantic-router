@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import click
-import yaml
 
 from cli import recipe_link as rl
 from cli.config_yaml import safe_load_router_config
@@ -14,10 +12,9 @@ from cli.parser import ConfigParseError, parse_user_config_data
 from cli.validator import validate_user_config
 
 
-def _validate(config: dict[str, Any]) -> list[str]:
-    """What the CLI's own checks find wrong with the configuration, typed exactly as
-    the file will load."""
-    text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
+def _validate(text: str) -> list[str]:
+    """What the CLI's own checks find wrong with the configuration, read from the
+    text the file will hold."""
     try:
         parsed = parse_user_config_data(
             safe_load_router_config(text), log_summary=False
@@ -75,18 +72,23 @@ def export(recipe_ref, output, style, decision_model, platform, force):
             f"{destination} already exists; pass --force to replace it."
         )
     try:
+        catalog = rl.RecipeCatalog.find()
         resolved = rl.resolve(
-            recipe_ref, platform=platform, decision_model=decision_model, style=style
+            recipe_ref,
+            catalog=catalog,
+            platform=platform,
+            decision_model=decision_model,
+            style=style,
         )
     except rl.RecipeError as exc:
         raise click.ClickException(str(exc)) from exc
-    errors = _validate(resolved.config)
+    text = catalog.render(resolved.config)
+    errors = _validate(text)
     if errors:
         raise click.ClickException(
             f"{resolved.id} composed a configuration this vllm-sr refuses, which is a"
             f" bug in the recipe: {'; '.join(errors)}"
         )
-    text = yaml.safe_dump(resolved.config, sort_keys=False, allow_unicode=True)
     if destination is None:
         click.echo(text, nl=False)
     else:

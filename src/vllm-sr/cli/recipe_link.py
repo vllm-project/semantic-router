@@ -287,6 +287,12 @@ class RecipeCatalog:
             raise RecipeError(f"composing {recipe} gave no configuration")
         return config
 
+    def render(self, config: dict[str, Any]) -> str:
+        """The configuration as YAML, written by the composer's own writer: no
+        anchors, as the Router and recipe conformance expect, and byte for byte
+        the site's file."""
+        return self.composer.render(config)
+
 
 def _newer(selection: Selection, what: str, have: list[str]) -> RecipeError:
     """A choice this vllm-sr lacks: from the site, a newer recipe needs a newer
