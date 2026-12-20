@@ -2075,6 +2075,31 @@ func TestParseMapLiteralQuotedKeys(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("entrypoint client_auth reads quoted keys like bare ones", func(t *testing.T) {
+		compile := func(policy string) (*config.RouterConfig, []error) {
+			return Compile(`ENTRYPOINT { model_names: ["fast"] recipe: "default" client_auth: ` + policy + ` }`)
+		}
+		bare, errs := compile(`{ type: "bearer_api_key", api_key_envs: ["FAST"] }`)
+		if len(errs) > 0 {
+			t.Fatalf("compile errors with bare keys: %v", errs)
+		}
+		quoted, errs := compile(`{ "type": "bearer_api_key", "api_key_envs": ["FAST"] }`)
+		if len(errs) > 0 {
+			t.Fatalf("compile errors with quoted keys: %v", errs)
+		}
+		if len(bare.Entrypoints) != 1 || bare.Entrypoints[0].ClientAuth == nil || !reflect.DeepEqual(quoted.Entrypoints, bare.Entrypoints) {
+			t.Errorf("quoted keys gave %+v, bare keys gave %+v", quoted.Entrypoints, bare.Entrypoints)
+		}
+		for _, policy := range []string{
+			`{ type: "bearer_api_key", "type": "bearer_api_key" }`,
+			`{ type: "bearer_api_key", "type": "bearer_api_key", api_key_envs: ["FAST"] }`,
+		} {
+			if _, errs := compile(policy); !containsError(errs, "client_auth") {
+				t.Errorf("expected a client_auth error for a key given bare and quoted in %s, got %v", policy, errs)
+			}
+		}
+	})
 }
 
 func TestParseBareIdentAsValue(t *testing.T) {
