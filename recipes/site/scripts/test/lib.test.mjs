@@ -21,7 +21,8 @@ const data = {
   },
   hardware: { cpu: { id: "cpu", platform: "cpu" }, mi300x: { id: "mi300x", platform: "amd", perGpuGb: 192 } },
   harnesses: {
-    "claude-code": { id: "claude-code", title: "Claude Code", connect: { command: "vllm-sr connect claude-code", check: "vllm-sr connect claude-code --check" } },
+    "claude-code": { id: "claude-code", title: "Claude Code", connect: { command: "vllm-sr connect claude-code --check", undo: "vllm-sr connect claude-code --undo" } },
+    pi: { id: "pi", title: "Pi", connect: { command: "vllm-sr connect pi --check", then: "pi --provider vllm-sr --model vllm-sr/auto" } },
     opencode: { id: "opencode", title: "OpenCode", manual: { steps: ["Base URL {base_url}, model {model}."] } },
   },
   levels: [{ id: "fast", title: "Fast" }, { id: "general", title: "General" }],
@@ -50,6 +51,9 @@ test("connect is one command for harnesses connect supports, settings for the ot
   const command = routerSteps(data, { ...sel, harness: "claude-code" }).docker.at(-1);
   assert.equal(command.tier, "command");
   assert.equal(command.code, "vllm-sr connect claude-code --check");
+  assert.equal(command.undo, "vllm-sr connect claude-code --undo");
+  const pi = routerSteps(data, { ...sel, harness: "pi" }).docker.at(-1);
+  assert.equal(pi.code, "vllm-sr connect pi --check\npi --provider vllm-sr --model vllm-sr/auto");
   const manual = routerSteps(data, { ...sel, harness: "opencode" }).docker.at(-1);
   assert.equal(manual.tier, "manual");
   assert.deepEqual(manual.steps, ["Base URL http://localhost:8899/v1, model vllm-sr/software-engineering."]);

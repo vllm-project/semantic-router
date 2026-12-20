@@ -92,8 +92,10 @@ export function connectStep(data, sel, { baseUrl }) {
       tier: "command",
       title: `Connect ${h.title}`,
       summary: `Once every decision has a model that answers, this points ${h.title} at the Router and checks it end to end. Until then it says what's missing.`,
-      code: h.connect.check || `${h.connect.command} --check`,
+      code: [h.connect.command, h.connect.then].filter(Boolean).join("\n"),
       undo: h.connect.undo || null,
+      launch: h.connect.launch || null,
+      verifiedWith: h.verifiedWith || [],
       docs: h.docs,
     };
   }

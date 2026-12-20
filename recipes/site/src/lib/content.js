@@ -66,6 +66,7 @@ function routingRecipe(dir, root) {
   const r = readYaml(path.join(dir, "recipe.yaml"));
   const readme = readText(path.join(dir, "README.md"));
   const packs = r.packs || {};
+  const supported = packs.supported || packs.validated || [];
   const dm = r.decision_model || {};
   return {
     id: r.id || path.basename(dir),
@@ -79,8 +80,8 @@ function routingRecipe(dir, root) {
     dateUpdated: r.date_updated ? String(r.date_updated) : null,
     entrypoint: r.entrypoint || `vllm-sr/${r.id}`,
     levels: r.levels || [],
-    packs: { default: packs.default || packs.validated?.[0] || null, validated: packs.validated || [] },
-    decisionModel: { default: dm.default || null, validated: dm.validated || [], judgment: dm.judgment || null },
+    packs: { default: packs.default || supported[0] || null, supported },
+    decisionModel: { default: dm.default || null, supported: dm.supported || dm.validated || [], judgment: dm.judgment || null },
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
     readme,
     changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),
@@ -131,7 +132,7 @@ function decisionModel(file, root) {
       args: s.args || [],
       device: s.device || null,
       validatedOn: s.validated_on || [],
-      replicasFlag: s.replicas?.flag || null,
+      replicasFlag: s.replicas ? s.replicas.flag || "-dp" : null,
     }])),
     precision: r.variants?.default?.precision || null,
     parameters: facts.parameters || null,
@@ -169,11 +170,13 @@ function harness(file) {
     id: h.id || path.basename(file).replace(/\.ya?ml$/, ""),
     routerId: h.router_id || null,
     title: h.title || h.id,
+    vendor: h.vendor || null,
     homepage: h.homepage || null,
     protocol: h.protocol || null,
     connect: h.connect || null,
     manual: h.manual || null,
     docs: h.docs || null,
+    verifiedWith: h.verified_with || [],
   };
 }
 

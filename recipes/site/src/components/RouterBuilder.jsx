@@ -192,7 +192,13 @@ function Step({ n, step, data, sel }) {
         )}
         {step.recommendations && <Recommendations rows={step.recommendations} hw={sel.hw} pack={data.packs[sel.pack]} />}
         {step.tier === "manual" && <ManualConnect step={step} />}
-        {step.undo && <p className="text-[12px] text-muted-foreground"><code className="font-mono">{step.undo}</code> restores the harness's settings exactly.</p>}
+        {(step.undo || step.launch || step.verifiedWith?.length > 0) && (
+          <ul className="text-[12px] text-muted-foreground space-y-0.5">
+            {step.launch && <li><code className="font-mono">{step.launch}</code> starts it on the Router for one session, changing none of its settings.</li>}
+            {step.undo && <li><code className="font-mono">{step.undo}</code> restores its settings exactly.</li>}
+            {step.verifiedWith?.length > 0 && <li>Tested with {step.verifiedWith.join(", ")}.</li>}
+          </ul>
+        )}
         {step.docs && (
           <a href={step.docs} className="inline-flex items-center gap-1 text-[12px] text-vsr-blue-strong dark:text-vsr-blue hover:underline">
             Harness guide <ExternalLink size={11} aria-hidden />

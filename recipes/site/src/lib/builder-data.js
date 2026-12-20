@@ -4,6 +4,16 @@ import { answers, byId } from "./content.js";
 
 const keyed = (items) => Object.fromEntries(items.filter(Boolean).map((x) => [x.id, x]));
 
+// The decision models a recipe offers: its supported list, else every model that answers the
+// recipe's judgment set.
+export function decisionModelsFor(content, recipe) {
+  if (recipe.decisionModel.supported.length) {
+    return recipe.decisionModel.supported.map((id) => content.decisionModels.find((dm) => dm.id === id || dm.slug === id)).filter(Boolean);
+  }
+  const judgmentSet = byId(content.judgments, recipe.decisionModel.judgment);
+  return content.decisionModels.filter((dm) => answers(dm, judgmentSet));
+}
+
 function dmCard(dm) {
   return {
     id: dm.id,
@@ -22,10 +32,7 @@ function dmCard(dm) {
 }
 
 export function routerData(content, recipe) {
-  const judgmentSet = byId(content.judgments, recipe.decisionModel.judgment);
-  const validated = recipe.decisionModel.validated.length
-    ? recipe.decisionModel.validated.map((id) => byId(content.decisionModels, id))
-    : content.decisionModels.filter((dm) => answers(dm, judgmentSet));
+  const validated = decisionModelsFor(content, recipe);
   return {
     recipe: {
       id: recipe.id,
@@ -33,12 +40,12 @@ export function routerData(content, recipe) {
       version: recipe.version,
       entrypoint: recipe.entrypoint,
       levels: recipe.levels,
-      packs: recipe.packs.validated.filter((id) => byId(content.packs, id)),
+      packs: recipe.packs.supported.filter((id) => byId(content.packs, id)),
       defaultPack: recipe.packs.default,
       defaultDecisionModel: recipe.decisionModel.default,
       harnesses: content.harnesses.map((h) => h.id),
     },
-    packs: keyed(recipe.packs.validated.map((id) => byId(content.packs, id))),
+    packs: keyed(recipe.packs.supported.map((id) => byId(content.packs, id))),
     decisionModels: keyed(validated.filter(Boolean).map(dmCard)),
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,
