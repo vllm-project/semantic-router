@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 
 import click
@@ -20,6 +21,12 @@ from cli.commands.runtime_config_mutation import (
     inject_algorithm_into_config as _inject_algorithm_into_config,
 )
 from cli.commands.runtime_help import SERVE_HELP
+from cli.commands.runtime_recipe import (
+    KUBERNETES_MESSAGE,
+    finish_recipe_serve,
+    prepare_recipe,
+    recipe_marker_hook,
+)
 from cli.commands.runtime_mode_config import (
     MODE_HELP,
     removed_runtime_profile,
@@ -75,8 +82,10 @@ from cli.gateway_mode import (
     log_gateway_mode,
     resolve_gateway,
 )
+from cli.container_cli import container_status
 from cli.instance_paths import engine_workspace_directory
 from cli.runtime_lifecycle import validate_startup_timeout
+from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import (
     echo,
     fields,
@@ -254,12 +263,15 @@ def _execute_serve(
     model_options: dict | None = None,
     observability: bool | None = None,
     cli_workspace: bool = False,
-) -> None:
+    on_prepared: Callable[[Path], None] | None = None,
+) -> Path | None:
     """Bootstrap workspace, resolve config, and delegate to the deployment backend.
 
     *minimal* leaves the Dashboard (and sr-bench) out; *observability*
     (default: not *minimal*) starts Jaeger, Prometheus and Grafana.
     *cli_workspace*: *config* is Engine mode's own workspace, not the user's.
+    *on_prepared* receives the local runtime config before the stack starts.
+    Returns that runtime config on the docker target.
     """
     if observability is None:
         observability = not minimal
@@ -336,6 +348,8 @@ def _execute_serve(
             )
         )
         validate_setup_mode_flags(setup_mode, minimal, readonly)
+        if on_prepared is not None and resolved_target == TARGET_DOCKER:
+            on_prepared(Path(effective_config_path))
         apply_runtime_mode_env_vars(
             env_vars,
             minimal,
@@ -377,6 +391,7 @@ def _execute_serve(
     finally:
         if runtime_lock is not None:
             runtime_lock.close()
+    return Path(effective_config_path) if resolved_target == TARGET_DOCKER else None
 
 
 @click.command(cls=GroupedServeCommand, help=SERVE_HELP + MODE_HELP)
@@ -392,6 +407,17 @@ def _execute_serve(
     default="config.yaml",
     show_default=True,
     help="Path to the Router configuration.",
+)
+@click.option(
+    "--recipe",
+    "recipe_reference",
+    default=None,
+    metavar="ID|LINK",
+    help=(
+        "Start a routing recipe by its ID or recipes.vllm-sr.ai link before its "
+        "models are connected; the Dashboard then sets them up. Takes --config's "
+        "place; MODEL picks its decision model."
+    ),
 )
 @click.option(
     "--replace-active-config",
@@ -639,6 +665,7 @@ def serve(
     model: str | None,
     engine: bool,
     config: str,
+    recipe_reference: str | None,
     replace_active_config: bool,
     image: str | None,
     router_image: str | None,
@@ -674,6 +701,15 @@ def serve(
     enable_shared_context: bool | None,
 ) -> None:
     ctx = click.get_current_context()
+    recipe = None
+    if recipe_reference is not None:
+        recipe_target = resolve_target(target)
+        reject_recipe_options(ctx, engine, recipe_target, minimal, readonly)
+        recipe, recipe_config = prepare_recipe(
+            recipe_reference, platform=platform, decision_model=model
+        )
+        config, model = str(recipe_config), None
+        platform = platform or recipe.platform or None
     model_options = validate_model_options(
         model=model,
         revision=revision,
@@ -707,7 +743,7 @@ def serve(
     quiet = engine and resolved_target == TARGET_DOCKER and not verbose
     set_quiet_logs(quiet)
     try:
-        _execute_serve(
+        runtime_config = _execute_serve(
             config,
             replace_active_config,
             image,
@@ -733,9 +769,37 @@ def serve(
             model_options=model_options,
             observability=not minimal or with_observability,
             cli_workspace=workspace,
+            on_prepared=recipe_marker_hook(recipe) if recipe else None,
         )
     finally:
         set_quiet_logs(False)
+    if recipe is not None and runtime_config is not None:
+        layout = resolve_runtime_stack()
+        finish_recipe_serve(
+            recipe,
+            runtime_config,
+            layout,
+            dashboard_running=lambda: container_status(layout.dashboard_container_name)
+            == "running",
+        )
+
+
+def reject_recipe_options(
+    ctx: click.Context, engine: bool, target: str, minimal: bool | None, readonly: bool
+) -> None:
+    """--recipe starts Router mode with its own config, set up in the Dashboard."""
+    if target == TARGET_KUBERNETES:
+        raise click.UsageError(KUBERNETES_MESSAGE)
+    if engine:
+        raise click.UsageError("--recipe starts Router mode; remove --engine")
+    if explicit(ctx, "config"):
+        raise click.UsageError(
+            "--recipe writes its own config; remove --config, or serve your file without --recipe"
+        )
+    if minimal or readonly:
+        raise click.UsageError(
+            "--recipe sets models up in the Dashboard; remove --minimal and --readonly"
+        )
 
 
 @click.command()

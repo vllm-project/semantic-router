@@ -8,6 +8,8 @@ from cli.bootstrap import DASHBOARD_SETUP_MODE_ENV, SETUP_MODE_ENV
 from cli.commands.runtime_management_credentials import (
     management_credential_env_names,
 )
+from cli.commands.runtime_recipe import log_recipe_setup
+from cli.recipe_setup import read_marker
 from cli.commands.runtime_paths import _runtime_config_filename, resolve_state_root_dir
 from cli.consts import HEALTH_CHECK_TIMEOUT
 from cli.container_cli import (
@@ -395,6 +397,10 @@ def _start_vllm_sr_locked(
         )
         if not setup_mode:
             clear_pending_activation(runtime_config_file)
+    recipe_setup = read_marker(runtime_config_file)
+    if recipe_setup is not None:
+        log_recipe_setup(recipe_setup, stack_layout)
+        return
     log_runtime_summary(
         listeners,
         stack_layout,
