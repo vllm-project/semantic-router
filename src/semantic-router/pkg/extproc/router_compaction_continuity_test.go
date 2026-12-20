@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -441,6 +442,35 @@ func TestANewInstructionFromANewStartIsDecidedAfresh(t *testing.T) {
 	require.Equal(t, 3, decider.calls())
 	require.Equal(t, "mid-b", turn.model)
 	require.False(t, turn.ctx.continuesCompaction())
+}
+
+// A compacted start continues its conversation on whichever Router it
+// reaches. Router A last served the session long before the compaction;
+// another Router served its later requests. A reads the conversation in
+// flight that the latest of them left, not its own old copy, and the session
+// keeps the escalated step.
+func TestACompactionOnAnotherRouterContinuesItsConversation(t *testing.T) {
+	router, decider := compactionRouter(t, "start", "up")
+	publishSharedMemoStore(t)
+	escalate(t, router, openCodeClient)
+	scope := compactionContinuityScope(&RequestContext{Headers: openCodeClient.headers}, openCodeClient.headers["x-vsr-session-id"])
+	now, ttl := time.Now(), router.sessionMemoTTL()
+	latest, ok := conversationInFlightOf(scope, ttl, now)
+	require.True(t, ok)
+	old := latest
+	old.At = now.Add(-compactionContinuityWindow - time.Minute).UnixMilli()
+	encoded, err := json.Marshal(old)
+	require.NoError(t, err)
+	a := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	a.putLocal(sessionMemoKey{scope: scope, id: "conversation"}, string(encoded), "", ttl, now)
+	routerCompactionContinuity = a
+
+	compacted := []map[string]any{
+		chatUser("What did we do so far?"),
+		chatAssistant("We planned the cache migration, and the plan was corrected."),
+		chatUser(openCodeContinuePrompt),
+	}
+	requireContinued(t, routeHarnessTurn(t, router, openCodeClient, compacted), decider, 2)
 }
 
 // A compacted start continues a conversation only soon after its last main

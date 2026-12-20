@@ -154,6 +154,24 @@ func (memo *sessionMemo) getLatest(key sessionMemoKey, ttl time.Duration, now ti
 	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
 }
 
+// getStored returns the entry for key as the shared state store holds it, for
+// a memo whose entry another Router may change or drop: when a store answers,
+// its entry is the memo's, and its miss forgets this Router's copy too. Only
+// without a store's answer does this Router read its own copy.
+func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
+	encoded, found, answered := sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
+	if !answered {
+		return memo.getLocal(key, ttl, now)
+	}
+	var shared sharedSessionMemo
+	if !found || json.Unmarshal(encoded, &shared) != nil {
+		memo.dropLocal(key)
+		return sessionMemoEntry{}, false
+	}
+	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
+	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+}
+
 func (memo *sessionMemo) getLocal(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
@@ -190,12 +208,17 @@ func (memo *sessionMemo) peekLocal(key sessionMemoKey, now time.Time) (sessionMe
 
 // drop forgets the entry for key, here and in the shared state store.
 func (memo *sessionMemo) drop(key sessionMemoKey) {
+	memo.dropLocal(key)
+	sessiontelemetry.DropSessionMemo(memo.name, key.shared())
+}
+
+// dropLocal forgets this Router's entry for key.
+func (memo *sessionMemo) dropLocal(key sessionMemoKey) {
 	memo.mu.Lock()
+	defer memo.mu.Unlock()
 	if element, ok := memo.entries[key]; ok {
 		memo.remove(element)
 	}
-	memo.mu.Unlock()
-	sessiontelemetry.DropSessionMemo(memo.name, key.shared())
 }
 
 func (memo *sessionMemo) remove(element *list.Element) {
