@@ -12,7 +12,7 @@ request through the gateway, and `TestRecordedHarnessSessions*` in
 | --- | --- |
 | `opencode-2.6.6-session.json` | `opencode run` and `opencode run --continue`, its 2.x `providers` entry for an OpenAI-compatible endpoint |
 | `openclaw-2026.12.16-session.json` | `openclaw agent --local --session-id`, a `models.providers` entry with `compat.supportsPromptCacheKey: true`; the subagent through `sessions_spawn` |
-| `antigravity-1.6.1-session.json` | `agy -p` and `agy -p --continue` in gateway mode (`gateway.wireProtocol: openai`); the subagent through `invoke_subagent` |
+| `antigravity-1.6.1-session.json` | `agy -p` and `agy -p --continue` in gateway mode (`gateway.wireProtocol: openai`); the subagent through `invoke_subagent`; first, the title call of an interactive `agy -i` run, which only the TUI makes |
 | `deepseek-harness-0.3.0-rc.4-session.json` | `dsh --profile headless --json` and `--session-id`, a `llm-pi-ai` provider with `compat.promptCacheKeyMode: enabled`, as `vllm-sr connect deepseek-harness` writes it |
 | `pi-1.10.0-session.json` | `pi --mode rpc` (prompts, a steer, a `!` command, a compaction), the provider `vllm-sr connect pi` writes |
 
