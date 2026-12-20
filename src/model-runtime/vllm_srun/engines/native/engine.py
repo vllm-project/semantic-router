@@ -352,7 +352,12 @@ class NativeEngineModel(EngineModel):
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
                 self.fast["fused_skipped"] = reason
-        if getattr(backbone, "state_once", False) and options.graphs:
+        graphs = options.graphs and quantized.capture_safe(backbone)
+        if options.graphs and not graphs:
+            self.fast["graphs_skipped"] = (
+                "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
+            )
+        if graphs and getattr(backbone, "state_once", False):
             # Branched forwards replay per bucket (``models/branch.py`` ``static_layout``). A bucket
             # of at most BRANCH_GRAPH_TOKENS rows is captured the first time it runs: its capture
             # costs a few short forwards, and such buckets (concurrent short requests) recur. A
@@ -381,11 +386,7 @@ class NativeEngineModel(EngineModel):
                 if self.noncausal
                 else fast.Masks()
             )
-        if options.graphs and not quantized.capture_safe(backbone):
-            self.fast["graphs_skipped"] = (
-                "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
-            )
-        elif options.graphs:
+        if graphs:
             assert self.masks is not None
             self.graphs = fast.Graphs(backbone, self.masks, gate=gate)
 
