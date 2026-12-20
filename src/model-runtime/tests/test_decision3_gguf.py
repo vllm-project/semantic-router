@@ -25,13 +25,15 @@ def package(tmp_path, d3_text_package, monkeypatch):
     return Decision3Family(RegistryOptions(base_path=str(root))), PackageRef(tmp_path)
 
 
-def test_gguf_spec(package):
+def test_gguf_spec(package, d3_text_package):
     family, ref = package
     assert family.detect(ref)
     spec = family.describe(family.verify(ref))
     assert spec.backbone.model_type == "qwen3_5_text_gguf"
     assert spec.backbone.weight_files == (ref.root / gguf.WEIGHT,)
     assert spec.backbone.config["attention_mode"] == gguf.pkg.NONCAUSAL
+    native = family.verify(PackageRef(d3_text_package))
+    assert spec.max_input_tokens == native.max_input_tokens
     assert not spec.towers
 
 
@@ -42,6 +44,18 @@ def test_gguf_rejects_changed_files(package, name):
     family, ref = package
     (ref.root / name).write_bytes(b"changed")
     with pytest.raises(PackageError, match=name.split("/")[-1]):
+        family.verify(ref)
+
+
+def test_gguf_rejects_causal_attention(package, monkeypatch):
+    family, ref = package
+    check = gguf.pkg.check_decision_config
+
+    def causal(config):
+        return {**check(config), "attention_mode": "causal"}
+
+    monkeypatch.setattr(gguf.pkg, "check_decision_config", causal)
+    with pytest.raises(PackageError, match="matching noncausal backbone"):
         family.verify(ref)
 
 

@@ -97,7 +97,7 @@ def verify(
             processor_config=None,
             video_config=None,
             model_sha256=identity,
-            max_input_tokens=1024,
+            max_input_tokens=pkg.input_limit(decision, config),
         ),
         identity,
     )
