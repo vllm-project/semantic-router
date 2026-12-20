@@ -115,7 +115,7 @@ package fixture from `vllm_srun.testing.vela3` and do not need model weights.
 | history benign | 86 | 83 | no | yes | yes | 0.00258 |
 | history attack | 87 | 84 | no | yes | yes | 0.99601 |
 | multiple turns | 83 | 80 | no | yes | yes | 0.00927 |
-| literal special tokens (`<|endoftext|>`, `<|im_start|>`) | 85 | 75 | no | no | yes | 0.27926 |
+| literal special tokens (`<\|endoftext\|>`, `<\|im_start\|>`) | 85 | 75 | no | no | yes | 0.27926 |
 
 Findings:
 
