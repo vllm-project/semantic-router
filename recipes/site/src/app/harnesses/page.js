@@ -26,7 +26,9 @@ export default function HarnessesPage() {
         <p className="text-[15px] text-muted-foreground mt-2 leading-relaxed">
           Supporting a harness is one contract of {total} checks: it connects in one command and checks itself, the Router knows its
           sessions, subagents and housekeeping calls, its API reaches any backend, and every recipe passes with it. Each check names
-          its evidence: a test, a docs section and the versions tested.
+          its evidence: a test, a docs section and the versions tested. The{" "}
+          <a href={SITE.harnessSupportDocs} className="text-vsr-blue-strong dark:text-vsr-blue underline underline-offset-2">Agent harness support</a>{" "}
+          docs define the checks and how a harness is added.
         </p>
         <dl className="grid sm:grid-cols-2 gap-3 mt-5 text-[13px]">
           {Object.entries(LEVELS).map(([id, level]) => (

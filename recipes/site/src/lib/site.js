@@ -5,6 +5,7 @@ export const SITE = {
   repo: "https://github.com/vllm-project/semantic-router",
   recipesTree: "https://github.com/vllm-project/semantic-router/tree/main/recipes",
   docs: "https://vllm-sr.ai/docs/intro",
+  harnessSupportDocs: "https://vllm-sr.ai/docs/installation/agent-harness-support",
   home: "https://vllm-sr.ai",
   vllmRecipes: "https://recipes.vllm.ai",
 };
