@@ -364,6 +364,13 @@ class DataClaimRolloutTest(unittest.TestCase):
                 self.assertEqual(self.mounted_data_claim(spec), self.DATA_CLAIM)
                 self.assertEqual(spec.get("strategy"), RECREATE)
 
+    def test_existing_exclusive_data_claim_recreates_the_pod(self) -> None:
+        values = self.data_values(EXCLUSIVE)
+        values["data"]["persistence"]["existingClaim"] = EXTERNAL_CLAIM
+        spec = render_spec(values)
+        self.assertEqual(self.mounted_data_claim(spec), EXTERNAL_CLAIM)
+        self.assertEqual(spec.get("strategy"), RECREATE)
+
     def test_other_data_storage_keeps_default_rollout(self) -> None:
         custom_mount = {
             "extraVolumes": [{"name": "other-data", "emptyDir": {}}],

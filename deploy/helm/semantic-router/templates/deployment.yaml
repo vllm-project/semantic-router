@@ -147,7 +147,7 @@ spec:
   {{- /* The data claim that data-pvc.yaml creates is mounted unless an extra mount
   replaces the data volume. As ReadWriteOncePod it cannot take the new Pod of a rolling
   update either, whatever the model claim allows. */}}
-  {{- if and .Values.data.persistence.enabled (not .Values.data.persistence.existingClaim) (not $customDataMount) (eq (toString .Values.data.persistence.accessMode) "ReadWriteOncePod") }}
+  {{- if and .Values.data.persistence.enabled (not $customDataMount) (eq (toString .Values.data.persistence.accessMode) "ReadWriteOncePod") }}
   {{- $recreate = true }}
   {{- end }}
   {{- if $recreate }}
