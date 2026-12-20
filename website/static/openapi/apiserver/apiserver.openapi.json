@@ -22549,6 +22549,22 @@
                               "hard_lock_reason": {
                                 "type": "string"
                               },
+                              "hosted_tool_executor": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "reason"
+                                ]
+                              },
                               "looper": {
                                 "nullable": true,
                                 "type": "object",
@@ -23536,6 +23552,54 @@
                                     ]
                                   }
                                 }
+                              },
+                              "upstream_error": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "bytes": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "content_type": {
+                                    "type": "string"
+                                  },
+                                  "decoded": {
+                                    "type": "boolean"
+                                  },
+                                  "keys": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "param": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  },
+                                  "wire_format": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "bytes",
+                                  "decoded"
+                                ]
                               }
                             }
                           },
@@ -23835,6 +23899,9 @@
                           },
                           "turn_index": {
                             "type": "integer"
+                          },
+                          "turn_kind": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -30881,6 +30948,22 @@
                         "hard_lock_reason": {
                           "type": "string"
                         },
+                        "hosted_tool_executor": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "reason"
+                          ]
+                        },
                         "looper": {
                           "nullable": true,
                           "type": "object",
@@ -31868,6 +31951,54 @@
                               ]
                             }
                           }
+                        },
+                        "upstream_error": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "bytes": {
+                              "type": "integer"
+                            },
+                            "code": {
+                              "type": "string"
+                            },
+                            "content_type": {
+                              "type": "string"
+                            },
+                            "decoded": {
+                              "type": "boolean"
+                            },
+                            "keys": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "param": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "integer"
+                            },
+                            "type": {
+                              "type": "string"
+                            },
+                            "wire_format": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "bytes",
+                            "decoded"
+                          ]
                         }
                       }
                     },
@@ -32167,6 +32298,9 @@
                     },
                     "turn_index": {
                       "type": "integer"
+                    },
+                    "turn_kind": {
+                      "type": "string"
                     }
                   },
                   "required": [

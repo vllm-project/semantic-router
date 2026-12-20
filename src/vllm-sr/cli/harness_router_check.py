@@ -429,15 +429,34 @@ SERVER_TOOL_PROVIDERS = ("anthropic", "anthropic-compatible")
 HOSTED_TOOL_PROVIDER = "openai"
 
 
+def entrypoint_executors(doc: dict, model: str) -> list[str]:
+    """The hosted tool executors a request for model can reach: each decision's
+    hosted_tool_executors, else its recipe's, else global.router's. One answers
+    a call made for a hosted tool, such as WebSearch, that no candidate of its
+    decision runs."""
+    recipe = _entrypoint_recipe(doc, model) or {}
+    inherited = recipe.get("hosted_tool_executors")
+    if inherited is None:
+        inherited = _get(doc, "global", "router", "hosted_tool_executors") or []
+    names = []
+    for decision in recipe.get("decisions") or []:
+        if isinstance(decision, dict):
+            own = decision.get("hosted_tool_executors")
+            names.extend(inherited if own is None else own)
+    return list(dict.fromkeys(n for n in names if isinstance(n, str)))
+
+
 def web_search_served(doc: dict | None, entrypoint: str) -> bool | None:
-    """Whether a model a request for entrypoint can reach runs web search: a
-    Messages backend that runs Anthropic's server tools, or a Responses backend
-    that runs OpenAI's hosted web search, which receives WebSearch as OpenAI's
-    tool. Without one the Router refuses every WebSearch. None when the
-    configuration is unknown or maps entrypoint nowhere."""
+    """Whether a model a request for entrypoint can reach runs web search, as a
+    candidate or a hosted tool executor: a Messages backend that runs
+    Anthropic's server tools, or a Responses backend that runs OpenAI's hosted
+    web search, which receives WebSearch as OpenAI's tool. Without one the
+    Router answers every WebSearch as unavailable. None when the configuration
+    is unknown or maps entrypoint nowhere."""
     reachable = entrypoint_models(doc, entrypoint) if doc else None
     if not reachable:
         return None
+    reachable = [*reachable, *entrypoint_executors(doc, entrypoint)]
     formats = _model_formats(doc)
 
     def searches(model: dict, ref: dict) -> bool:

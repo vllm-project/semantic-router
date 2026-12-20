@@ -25,6 +25,26 @@ const (
 	openClawUserAgentPrefix   = "openai/js "
 )
 
+// OpenClaw sends a turn's runtime context, such as its exec sessions and
+// subagents, as user messages of its own: after the instruction it sends the
+// turn with, and after a tool result. Each opens with one of these, and no
+// one wrote it.
+var openClawRuntimeContextOpenings = []string{
+	"OpenClaw runtime context", "OpenClaw runtime event",
+	"<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>", "[[OPENCLAW_INTERNAL_CONTEXT_BEGIN]]",
+}
+
+// openClawRuntimeContext reports whether a user message's text is OpenClaw's
+// runtime context.
+func openClawRuntimeContext(text string) bool {
+	for _, opening := range openClawRuntimeContextOpenings {
+		if strings.HasPrefix(text, opening) {
+			return true
+		}
+	}
+	return false
+}
+
 func isCursor(ctx *RequestContext) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), cursorUserAgentPrefix)
 }
