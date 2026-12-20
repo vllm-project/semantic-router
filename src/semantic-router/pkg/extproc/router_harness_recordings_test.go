@@ -1,0 +1,162 @@
+package extproc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+)
+
+// The sessions in harnessRecordingsDir were recorded from official installs of
+// OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi, with every request
+// labelled with what the Router must read from it. These tests replay them in
+// process; the e2e case agent-harness-recordings replays them through Envoy.
+const harnessRecordingsDir = "../../../../e2e/testcases/testdata/agent_clients/sessions"
+
+// harnessRecording is one recorded session.
+type harnessRecording struct {
+	Client   string                `json:"client"`
+	Version  string                `json:"version"`
+	Path     string                `json:"path"`
+	Requests []recordedHarnessCall `json:"requests"`
+}
+
+// recordedHarnessCall is a request as the harness sent it and what the Router
+// must read from it: its harness, role and class, its newest turn's kind,
+// labels shared by the requests that share a session or an agent, and whether
+// protection holds it (tool_loop, harness_turn or compaction).
+type recordedHarnessCall struct {
+	Headers map[string]string `json:"headers"`
+	Body    json.RawMessage   `json:"body"`
+	Expect  struct {
+		Harness      string `json:"harness"`
+		Role         string `json:"role"`
+		RequestClass string `json:"request_class"`
+		TurnKind     string `json:"turn_kind"`
+		Session      string `json:"session"`
+		Agent        string `json:"agent"`
+		Hold         string `json:"hold"`
+	} `json:"expect"`
+}
+
+func loadHarnessRecordings(t *testing.T) []harnessRecording {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(harnessRecordingsDir, "*.json"))
+	require.NoError(t, err)
+	require.NotEmpty(t, paths, "no recorded harness sessions")
+	recordings := make([]harnessRecording, 0, len(paths))
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		var recording harnessRecording
+		require.NoError(t, decoder.Decode(&recording), path)
+		require.Equal(t, "/v1/chat/completions", recording.Path, path)
+		recordings = append(recordings, recording)
+	}
+	return recordings
+}
+
+func (call recordedHarnessCall) context(t *testing.T) *RequestContext {
+	t.Helper()
+	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, call.Body)
+	require.NoError(t, err)
+	values := make(map[string]string, len(call.Headers))
+	for name, value := range call.Headers {
+		values[strings.ToLower(name)] = value
+	}
+	return &RequestContext{TraceContext: context.Background(), Headers: values, SemanticRequest: &request}
+}
+
+// requireSameIdentity checks that requests with one label share one id, that
+// different labels never share one, and that a request without a label has
+// none.
+func requireSameIdentity(t *testing.T, seen map[string]string, label, id, at string) {
+	t.Helper()
+	if label == "" {
+		require.Empty(t, id, at)
+		return
+	}
+	require.NotEmpty(t, id, at)
+	if known, ok := seen[label]; ok {
+		require.Equal(t, known, id, at)
+		return
+	}
+	for other, otherID := range seen {
+		require.NotEqual(t, otherID, id, "%s: %s has %s's id", at, label, other)
+	}
+	seen[label] = id
+}
+
+// Every recorded request is named by its harness, with its role, its class
+// and its newest turn's kind, and keyed on the session and agent its harness
+// names.
+func TestRecordedHarnessSessionsAreRecognized(t *testing.T) {
+	for _, recording := range loadHarnessRecordings(t) {
+		t.Run(recording.Client+"-"+recording.Version, func(t *testing.T) {
+			sessions, agents := map[string]string{}, map[string]string{}
+			for index, call := range recording.Requests {
+				at, want, ctx := fmt.Sprintf("request %d", index), call.Expect, call.context(t)
+				require.Equal(t, want.Harness, requestHarness(ctx), at)
+				facts := agentFacts(ctx, config.RouterLearningProtectionConfig{})
+				require.Equal(t, want.Role, facts.Role, at)
+				require.Equal(t, want.RequestClass, facts.RequestClass, at)
+				if want.TurnKind != "" {
+					require.Equal(t, want.TurnKind, ctx.turnKind(), at)
+				}
+				session, _ := protectionSessionID(ctx, config.RouterLearningProtectionConfig{})
+				requireSameIdentity(t, sessions, want.Session, session, at+" session")
+				agent, _ := protectionAgentID(ctx, config.RouterLearningProtectionConfig{})
+				requireSameIdentity(t, agents, want.Agent, agent, at+" agent")
+			}
+		})
+	}
+}
+
+// harnessHoldReasons are the protection reasons of the holds a recording
+// labels.
+var harnessHoldReasons = map[string]string{
+	"tool_loop":    toolTurnHoldReason,
+	"harness_turn": harnessTurnHoldReason,
+	"compaction":   compactionContinuationReason,
+}
+
+// Routed in order under scope conversation with tool turns held, as AutoMix
+// runs protection, a recorded session holds its tool turns, the turns its
+// harness wrote and the first request after a compaction on its
+// instruction's step, and decides every other request.
+func TestRecordedHarnessSessionsHoldTheirSteps(t *testing.T) {
+	for _, recording := range loadHarnessRecordings(t) {
+		t.Run(recording.Client+"-"+recording.Version, func(t *testing.T) {
+			starts := slices.Repeat([]string{"start"}, 4*len(recording.Requests))
+			router, _ := compactionRouter(t, starts...)
+			for index, call := range recording.Requests {
+				ctx := call.context(t)
+				_, _, _, _, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(ctx.SemanticRequest), ctx)
+				require.NoError(t, err)
+				require.NoError(t, commitAgenticSessionDecision(ctx))
+				policy, _ := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+				at := fmt.Sprintf("request %d (reason %q)", index, policy.Reason)
+				if want, held := harnessHoldReasons[call.Expect.Hold]; held {
+					require.Equal(t, want, policy.Reason, at)
+					continue
+				}
+				for _, reason := range harnessHoldReasons {
+					require.NotEqual(t, reason, policy.Reason, at)
+				}
+			}
+		})
+	}
+}

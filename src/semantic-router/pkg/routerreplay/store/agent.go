@@ -9,6 +9,7 @@ const (
 	HarnessCursor          = "cursor"
 	HarnessOpenClaw        = "openclaw"
 	HarnessAntigravity     = "antigravity"
+	HarnessPi              = "pi"
 )
 
 // HarnessAPIClient stands for the records no harness sent, plain API
