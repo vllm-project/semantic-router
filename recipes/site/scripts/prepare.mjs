@@ -25,12 +25,16 @@ if (fs.existsSync(path.join(tools, "build.py"))) {
 fs.rmSync(MATRIX_FILE, { force: true });
 if (fs.existsSync(path.join(tools, "connect_matrix.py"))) {
   const run = spawnSync(python, [path.join(tools, "connect_matrix.py"), "--json"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  let cells = null;
   try {
-    const cells = JSON.parse(run.stdout);
+    cells = JSON.parse(run.stdout).cells;
+  } catch {}
+  if (Array.isArray(cells)) {
     fs.writeFileSync(MATRIX_FILE, JSON.stringify(cells));
     console.log(`connect matrix: ${cells.filter((c) => !c.findings.length).length} of ${cells.length} cells clean`);
-  } catch {
-    console.warn(`connect matrix not run (${(run.stderr || run.error?.message || "no output").trim().split("\n").at(-1)}); no harness is shown as verified`);
+  } else {
+    const why = (run.stderr || run.error?.message || "").trim().split("\n").at(-1) || "no cells in its output";
+    console.warn(`connect matrix not used (${why}); no harness is shown as verified`);
   }
 }
 
