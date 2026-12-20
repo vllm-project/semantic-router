@@ -11,11 +11,16 @@ export function recipesRoot() {
   return path.resolve(process.env.RECIPES_ROOT || path.join(process.cwd(), ".."));
 }
 
-// The decision models' runtime facts by slug, written by scripts/prepare.mjs.
-export const FACTS_FILE = path.resolve(process.env.RECIPES_FACTS || path.join(process.cwd(), "src/generated/facts.json"));
+// What recipes/tools/build.py index derives, written by scripts/prepare.mjs: the decision models'
+// runtime facts and each harness's level under the support contract.
+export const INDEX_FILE = path.resolve(process.env.RECIPES_INDEX || path.join(process.cwd(), "src/generated/index.json"));
 
-function generatedFacts() {
-  return fs.existsSync(FACTS_FILE) ? JSON.parse(fs.readFileSync(FACTS_FILE, "utf8")) : {};
+function generatedIndex() {
+  const index = fs.existsSync(INDEX_FILE) ? JSON.parse(fs.readFileSync(INDEX_FILE, "utf8")) : {};
+  return {
+    facts: Object.fromEntries((index.decision_models || []).map((dm) => [dm.meta?.slug, dm.facts])),
+    levels: Object.fromEntries((index.harnesses || []).map((h) => [h.id, h.level])),
+  };
 }
 
 // connect's Router check per recipe, style and harness (recipes/tools/connect_matrix.py --json).
@@ -202,10 +207,11 @@ function judgment(dir, root) {
   };
 }
 
-function harness(file, root, contract) {
+function harness(file, root, contract, levels) {
   const h = readYaml(file);
+  const id = h.id || path.basename(file).replace(/\.ya?ml$/, "");
   return {
-    id: h.id || path.basename(file).replace(/\.ya?ml$/, ""),
+    id,
     routerId: h.router_id || null,
     title: h.title || h.id,
     vendor: h.vendor || null,
@@ -216,15 +222,15 @@ function harness(file, root, contract) {
     manual: h.manual || null,
     docs: h.docs || null,
     verifiedWith: h.verified_with || [],
-    support: supportOf(h.support, contract),
+    support: supportOf(h.support, contract, levels[id]),
     source: rel(root, file),
   };
 }
 
 // The harnesses at Preview or above, in the taxonomy's order.
-function listedHarnesses(root, taxonomy) {
+function listedHarnesses(root, taxonomy, levels) {
   return yamlFiles(path.join(root, "harnesses"))
-    .map((f) => harness(f, root, taxonomy.support))
+    .map((f) => harness(f, root, taxonomy.support, levels))
     .filter((h) => h.support.level)
     .sort(harnessOrder(taxonomy.routerHarnesses));
 }
@@ -233,16 +239,16 @@ let cached = null;
 
 export function loadContent(root = recipesRoot()) {
   if (cached && cached.root === root) return cached;
-  const facts = generatedFacts();
+  const generated = generatedIndex();
   const taxonomy = taxonomyOf(readYaml(path.join(root, "taxonomy.yaml")));
   cached = {
     root,
     taxonomy,
     recipes: subdirs(path.join(root, "routing"), "recipe.yaml").map((d) => routingRecipe(d, root)),
     packs: yamlFiles(path.join(root, "packs")).map((f) => pack(f, root)),
-    decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, facts)),
+    decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, generated.facts)),
     judgments: subdirs(path.join(root, "judgments"), "judgment.yaml").map((d) => judgment(d, root)),
-    harnesses: listedHarnesses(root, taxonomy),
+    harnesses: listedHarnesses(root, taxonomy, generated.levels),
     connect: connectMatrix(),
   };
   return cached;

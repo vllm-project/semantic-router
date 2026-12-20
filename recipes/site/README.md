@@ -13,9 +13,10 @@ The site for the recipes in this directory's parent, `recipes/`. It reads the la
   `vllm-sr serve <model> -e`, its readiness check and requests in curl, Python and TypeScript.
 - **Harness support** (`/harnesses/`, `/harnesses/<harness>/`): the support contract's checks for
   every harness, each with its status and evidence, from the `support:` block of
-  `harnesses/<id>.yaml` and the checks in `taxonomy.yaml`. A harness is Supported when every
-  applicable check is done and Preview once it connects and the Router identifies it; below
-  Preview it isn't listed anywhere on the site.
+  `harnesses/<id>.yaml` and the checks in `taxonomy.yaml`. Each harness's level is the one
+  `recipes/tools` derives: Supported when every applicable check is done, Preview once it
+  connects and the Router identifies it. Below Preview it isn't listed anywhere on the site, and
+  the build needs at least one listed harness.
 - **`/changelog/`**: every routing recipe's `CHANGELOG.md`, newest first.
 
 ## Build and preview
@@ -27,17 +28,17 @@ dependencies for connect's matrix):
 cd recipes/site
 python3 -m pip install -r requirements.txt
 npm ci
-npm run build        # prepare (logos, facts, matrix, default configs) + next build + link check
-npm test             # the link format, commands, support levels and Markdown parsing
+npm run build        # prepare (logos, index, matrix, default configs) + next build + link check
+npm test             # the link format, commands, support checks and Markdown parsing
 python3 -m http.server 4321 --directory out    # then open http://localhost:4321
 ```
 
 `npm run dev` serves it with live reload. `RECIPES_ROOT` points the build at another `recipes/`
 tree.
 
-`scripts/prepare.mjs` copies the official logos from `website/static/img/`, writes the decision
-models' facts (`recipes/tools/build.py facts`) and connect's matrix
-(`recipes/tools/connect_matrix.py`, when present: a harness is shown as verified only for the
+`scripts/prepare.mjs` copies the official logos from `website/static/img/`, writes
+`recipes/tools/build.py index` (the decision models' facts and each harness's support level) and
+connect's matrix (`recipes/tools/connect_matrix.py`, when present: a harness is shown as verified only for the
 recipe and style whose cell has no finding), and composes each recipe's `config.yaml` with its
 defaults into `public/configs/`, the page's download. `vllm-sr recipe export '<link>'` writes any
 other selection. Nothing it writes is committed.

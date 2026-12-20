@@ -139,17 +139,16 @@ const contract = contractOf({
   ],
 });
 
-test("a harness is Supported with every applicable check done, Preview once it connects and is identified", () => {
-  const level = (checks) => supportOf({ checks }, contract).level;
-  assert.equal(level({ connect: { status: "done" }, identity: { status: "done" }, subagents: { status: "not-applicable" } }), "supported");
-  assert.equal(level({ connect: { status: "done" }, identity: { status: "done" } }), "preview");
-  assert.equal(level({ connect: { status: "done" }, identity: { status: "open" }, subagents: { status: "done" } }), null);
+test("a harness's level is the one recipes/tools derives; anything else isn't listed", () => {
+  assert.equal(supportOf(null, contract, "supported").level, "supported");
+  assert.equal(supportOf(null, contract, "preview").level, "preview");
+  assert.equal(supportOf(null, contract, null).level, null);
+  assert.equal(supportOf(null, contract, "beta").level, null);
   assert.equal(supportOf(null, contract).level, null);
-  assert.equal(supportOf({ checks: { connect: { status: "done" } } }, contractOf({})).level, null);
 });
 
 test("an undeclared or unknown status is open; not applicable leaves the count", () => {
-  const s = supportOf({ checks: { connect: { status: "done", evidence: { test: "t.py::x" } }, identity: { status: "yes" }, subagents: { status: "not-applicable" } } }, contract);
+  const s = supportOf({ checks: { connect: { status: "done", evidence: { test: "t.py::x" } }, identity: { status: "yes" }, subagents: { status: "not-applicable" } } }, contract, "preview");
   assert.deepEqual(s.checks.map((c) => c.status), ["done", "open", "not-applicable"]);
   assert.deepEqual([s.done, s.applicable], [1, 2]);
   assert.deepEqual(s.checks[1].evidence, { test: null, docs: null, versions: [] });

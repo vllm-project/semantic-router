@@ -1,8 +1,7 @@
-// The harness support contract: the taxonomy's checks, each harness's status for each, and the
-// level that follows. Supported: every applicable check done. Preview: connect works and the
-// Router identifies the harness, with its open checks listed. Nothing below Preview is listed.
+// The harness support contract: the taxonomy's checks and each harness's status for each. The
+// level is recipes/tools' (build.py index): Supported when every check is done or not
+// applicable, Preview once connect and identity are done, and otherwise not listed.
 export const STATUSES = ["done", "open", "not-applicable"];
-export const PREVIEW_REQUIRES = ["connect", "identity"];
 
 export const LEVELS = {
   supported: { title: "Supported", summary: "Every check that applies is done." },
@@ -20,7 +19,7 @@ export function contractOf(taxonomy) {
 }
 
 // A check the harness doesn't declare is open.
-export function supportOf(declared, contract) {
+export function supportOf(declared, contract, level) {
   const given = declared?.checks || {};
   const checks = contract.checks.map((c) => {
     const s = given[c.id] || {};
@@ -34,18 +33,11 @@ export function supportOf(declared, contract) {
   });
   const applicable = checks.filter((c) => c.status !== "not-applicable");
   return {
-    level: levelOf(checks),
+    level: LEVELS[level] ? level : null,
     checks,
     done: applicable.filter((c) => c.status === "done").length,
     applicable: applicable.length,
   };
-}
-
-export function levelOf(checks) {
-  if (checks.length === 0) return null;
-  if (checks.every((c) => c.status !== "open")) return "supported";
-  const status = Object.fromEntries(checks.map((c) => [c.id, c.status]));
-  return PREVIEW_REQUIRES.every((id) => status[id] === "done") ? "preview" : null;
 }
 
 // The taxonomy's order of the harnesses the Router recognizes, then the rest by title.

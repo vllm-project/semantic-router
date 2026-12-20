@@ -1,11 +1,12 @@
-// Generated inputs of the site build: the official vLLM-SR logos from website/static/img/, the
-// decision models' facts from the runtime catalogs (recipes/tools/build.py facts), connect's
-// matrix, and each recipe's config with its defaults, which the pages offer as a download.
+// Generated inputs of the site build: the official vLLM-SR logos from website/static/img/,
+// recipes/tools/build.py index (the decision models' facts from the runtime catalogs and each
+// harness's support level), connect's matrix, and each recipe's config with its defaults, which
+// the pages offer as a download.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { FACTS_FILE, MATRIX_FILE, loadContent, recipesRoot } from "../src/lib/content.js";
+import { INDEX_FILE, MATRIX_FILE, loadContent, recipesRoot } from "../src/lib/content.js";
 import { renderConfigs } from "./render-configs.mjs";
 
 const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,11 +15,9 @@ const brand = path.join(site, "public/brand");
 
 const python = process.env.PYTHON || "python3";
 const tools = path.join(recipesRoot(), "tools");
-fs.mkdirSync(path.dirname(FACTS_FILE), { recursive: true });
-fs.rmSync(FACTS_FILE, { force: true });
-if (fs.existsSync(path.join(tools, "build.py"))) {
-  execFileSync(python, [path.join(tools, "build.py"), "facts", "--out", FACTS_FILE], { stdio: "inherit" });
-}
+fs.mkdirSync(path.dirname(INDEX_FILE), { recursive: true });
+fs.rmSync(INDEX_FILE, { force: true });
+execFileSync(python, [path.join(tools, "build.py"), "index", "--out", INDEX_FILE], { stdio: "inherit" });
 
 // connect's Router check for every recipe, style and harness: the site calls a harness verified
 // only where its cell has no finding, and claims nothing when the matrix can't run here.
