@@ -42,12 +42,33 @@ def _screen(current, historical):
     matches, distance = {}, {}
     for key, value in current.items():
         mask = value["strong_mask"]
-        for old, other in historical.items():
+        for old, other in sorted(historical.items()):
             delta = sum(a != b for a, b in zip(mask, other["strong_mask"], strict=True))
             distance[key] = min(distance.get(key, delta), delta)
             if not delta:
                 matches.setdefault(key, []).append(old)
     return matches, distance
+
+
+def _reversion(parent, candidate, historical, previous=None):
+    """Count local model changes returning to a *single* observed policy."""
+    changed = [
+        i for i, (a, b) in enumerate(zip(parent, candidate, strict=True)) if a != b
+    ]
+    best = previous
+    for key, route in historical.items():
+        restored = sum(route["strong_mask"][i] == candidate[i] for i in changed)
+        if best and (-best["restored"], best["reference"]) <= (-restored, key):
+            continue
+        best = {
+            "scope": "model",
+            "reference": key,
+            "changed": len(changed),
+            "restored": restored,
+            "novel": len(changed) - restored,
+            "ratio": restored / len(changed) if changed else 0.0,
+        }
+    return best
 
 
 def _confirm(matches, first, second):
@@ -56,7 +77,7 @@ def _confirm(matches, first, second):
     return {
         key: old
         for key, refs in matches.items()
-        for old in refs
+        for old in sorted(refs, reverse=True)
         if all(v[key]["behavior"] == v[old]["behavior"] for v in (first, second))
     }
 
@@ -92,17 +113,113 @@ def _vectors(row, packet, configs, helper):
         return routes
 
 
-def compare(ledger, events, closed, parent, packet_path, helper, eligible):
-    """Only replay suspected collisions on the second independent packet."""
-    packet = json.loads(packet_path.read_bytes())
+def _update(parent, packet, policies, candidates, helper, original, anchor, old):
+    """Only new references need screening. Confirm model matches on two packets."""
+    proof = packet["tool_policy_replay"]
+    # An old summary lacking per-candidate metrics requires a one-time rebuild.
+    if not (
+        candidates.keys() <= old.get("reversions", {}).keys()
+        and set(old.get("references", ())) <= policies.keys()
+    ):
+        old = {}
+    pending = policies.keys() - set(old.get("references", ()))
+    routes = proof["routes"]
+    missing = {k: policies[k] for k in sorted(pending - routes.keys())}
+    replayed = (
+        _vectors(parent, packet, missing, helper) if missing and candidates else {}
+    )
+    current = (
+        {k: routes[k] if k in routes else replayed[k] for k in pending}
+        if candidates
+        else {}
+    )
+    matches, distance = _screen(candidates, current)
+    confirmed = {}
+    if matches:
+        inventory = native.inventory(
+            yaml.safe_load(Path(parent["config"]).read_bytes()),
+            proof["public"],
+            proof["strong"],
+            proof["fast"],
+            parent["config_sha256"],
+            search=proof.get("tool_search"),
+        )
+        subset = {h: policies[h] for refs in matches.values() for h in refs}
+        subset.update({key: inventory[key]["recipe"] for key in matches})
+        primary = _vectors(parent, packet, subset, helper)
+        secondary = _vectors(original, anchor, subset, helper)
+        confirmed = _confirm(matches, primary, secondary)
+    # Entries for candidates that have become references drop out here.
+    reversions = {}
+    for key, candidate in candidates.items():
+        reversions[key] = _reversion(
+            routes[parent["config_sha256"]]["strong_mask"],
+            candidate["strong_mask"],
+            current,
+            old.get("reversions", {}).get(key),
+        )
+        if old:
+            distance[key] = min(
+                distance.get(key, len(packet["requests"])),
+                old["nearest_model_changes"][key],
+            )
+            if key in old["possible_matches"]:
+                matches[key] = sorted(
+                    old["possible_matches"][key] + matches.get(key, [])
+                )
+            if key in old["duplicates"]:
+                ref = old["duplicates"][key]
+                confirmed[key] = min(ref, confirmed.get(key, ref))
+    return {
+        "references": sorted(policies),
+        "nearest_model_changes": distance,
+        "reversions": reversions,
+        "possible_matches": matches,
+        "duplicates": confirmed,
+    }
+
+
+def compare(
+    ledger, events, closed, parent, packet_path, helper, eligible, *, previous=None
+):
+    """Refresh historical comparisons for one frozen parent on stage transitions."""
+    raw = packet_path.read_bytes()
+    packet_sha = digest(raw)
+    packet = json.loads(raw)
     proof = packet.get("tool_policy_replay")
-    if not events or not proof or not helper:
+    old = previous if previous and previous.get("status") == "compared" else {}
+    if old:
+        check(
+            events
+            and proof
+            and old["packets"][0] == proof["prefixes_sha256"]
+            and old.get("packet_sha256", packet_sha) == packet_sha,
+            "stage packet changed during history refresh",
+        )
+    if not events or not proof or (not helper and not old):
         return {"status": "exact_only"}
-    first = events[0]["inputs"]["packet"]
-    raw = Path(first["path"]).read_bytes()
-    check(digest(raw) == first["sha256"], "initial stage packet changed")
-    anchor = json.loads(raw)
+    # A reopened root uses the earliest distinct stage as its second witness.
+    # Keep that witness fixed when new parents are appended.
+    witness = next(
+        (e for e in events if e["inputs"]["packet"]["sha256"] != packet_sha), None
+    )
+    if not witness:
+        check(not old, "history anchor is missing")
+        return {"status": "single_packet"}
+    first = witness["inputs"]["packet"]
+    anchor_raw = Path(first["path"]).read_bytes()
+    check(digest(anchor_raw) == first["sha256"], "initial stage packet changed")
+    anchor = json.loads(anchor_raw)
     prior = anchor.get("tool_policy_replay")
+    if old:
+        check(
+            prior
+            and old["packets"][1] == prior["prefixes_sha256"]
+            and old.get("anchor_sha256", first["sha256"]) == first["sha256"],
+            "history anchor changed",
+        )
+    if not helper:
+        return old or {"status": "exact_only"}
     if not prior:
         return {"status": "missing_anchor"}
     if any(
@@ -112,7 +229,7 @@ def compare(ledger, events, closed, parent, packet_path, helper, eligible):
         )
         for p in (packet, anchor)
     ):
-        return {"status": "incomplete_windows"}
+        return old or {"status": "incomplete_windows"}
     helper = Path(helper).resolve(strict=True)
     binary = digest(helper.read_bytes())
     check(
@@ -120,16 +237,17 @@ def compare(ledger, events, closed, parent, packet_path, helper, eligible):
         "history replay binary differs from current packet",
     )
     if prior["helper_sha256"] != binary:
-        return {"status": "incompatible_replay"}
+        return old or {"status": "incompatible_replay"}
     keys = ("public", "strong", "fast")
     if any(proof[k] != prior[k] for k in keys):
-        return {"status": "incompatible_models"}
-    original, docs = references(ledger, events, closed, parent)
+        return old or {"status": "incompatible_models"}
+    ordered = [witness, *(e for e in events if e is not witness)]
+    original, docs = references(ledger, ordered, closed, parent)
     if original["cases"].keys() != parent["cases"].keys() or any(
         original["cases"][t]["controls"] != v["controls"]
         for t, v in parent["cases"].items()
     ):
-        return {"status": "incomparable_tasks"}
+        return old or {"status": "incomparable_tasks"}
     if prior["prefixes_sha256"] == proof["prefixes_sha256"]:
         return {"status": "single_packet"}
     args = [proof[k] for k in keys]
@@ -141,28 +259,12 @@ def compare(ledger, events, closed, parent, packet_path, helper, eligible):
         for k in sorted(set(eligible) & proof["routes"].keys())
         if k not in policies
     }
-    current = _vectors(parent, packet, policies, helper)
-    matches, distance = _screen(candidates, {k: current[k] for k in policies})
-    confirmed = {}
-    if matches:
-        inventory = native.inventory(
-            yaml.safe_load(Path(parent["config"]).read_bytes()),
-            *args,
-            parent["config_sha256"],
-            search=proof.get("tool_search")
-        )
-        subset = {h: policies[h] for refs in matches.values() for h in refs}
-        subset.update({key: inventory[key]["recipe"] for key in matches})
-        primary = _vectors(parent, packet, subset, helper)
-        secondary = _vectors(original, anchor, subset, helper)
-        confirmed = _confirm(matches, primary, secondary)
     return {
         "status": "compared",
         "helper_sha256": binary,
+        "packet_sha256": packet_sha,
+        "anchor_sha256": first["sha256"],
         "packets": [proof["prefixes_sha256"], prior["prefixes_sha256"]],
-        "references": sorted(policies),
         "requests": len(packet["requests"]),
-        "nearest_model_changes": distance,
-        "possible_matches": matches,
-        "duplicates": confirmed,
+        **_update(parent, packet, policies, candidates, helper, original, anchor, old),
     }

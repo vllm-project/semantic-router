@@ -110,6 +110,62 @@ def intervention(name, group, added, *, new=1, peak=1, tokens=100, price=None):
 
 
 class DeliveryEvidenceTest(unittest.TestCase):
+    def test_reversion_breaks_coverage_ties_before_cost_without_pruning(self):
+        cheap = dict(intervention("cheap", "group", 1), config_sha256="a")
+        novel = dict(intervention("novel", "group", 3), config_sha256="b")
+        view = replay_tree([cheap, novel])
+        changes = {
+            "a": {"scope": "model", "changed": 1, "ratio": 1},
+            "b": {"scope": "model", "changed": 3, "ratio": 0},
+        }
+
+        def ranked():
+            return allocator.select(view, state(), mode("EXPLORE"), reversions=changes)[
+                "candidates"
+            ]
+
+        previous = allocator.select(view, state(), mode("EXPLORE"))
+        self.assertEqual(previous["selected"]["class_id"], "cheap")
+        result = ranked()
+        self.assertEqual([c["class_id"] for c in result], ["novel", "cheap"])
+        self.assertEqual(result[1]["reversion"], changes["a"])
+        self.assertEqual(result[1]["score"], previous["selected"]["score"])
+        self.assertFalse(result[1]["exploration_tie"]["group_representative"])
+        # A different priority does not need restoration evidence to compete.
+        for field in ("new_first_tasks", "new_tasks", "new_failed_tasks"):
+            cheap["exploration_coverage"][field] += 1
+            self.assertEqual(ranked()[0]["class_id"], "cheap")
+            cheap["exploration_coverage"][field] -= 1
+        cheap["delivery"]["prefix_prior"].update(
+            paired_deliveries=1, net_prefix_seconds=1
+        )
+        self.assertEqual(ranked()[0]["class_id"], "cheap")
+        self.assertNotIn("reversion", ranked()[0])
+
+    def test_missing_reversion_is_neither_novel_nor_a_penalty(self):
+        a = dict(intervention("a", "x", 1), config_sha256="a")
+        b = dict(intervention("b", "y", 2), config_sha256="b")
+        view = replay_tree([a, b])
+
+        def select(changes=None):
+            return allocator.select(view, state(), mode("EXPLORE"), reversions=changes)
+
+        old = select()
+        self.assertEqual(old, select({}))
+        known = {"scope": "model", "changed": 1, "ratio": 1}
+        for unknown in (
+            {},
+            {"b": {"scope": "model", "changed": 0, "ratio": 0}},
+            {"b": {"scope": "model", "changed": 1}},
+            {"b": {"scope": "model", "changed": 1, "ratio": False}},
+        ):
+            result = select({"a": known, **unknown})
+            self.assertEqual(result["selected"], old["selected"])
+            self.assertNotIn("reversion", result["candidates"][1])
+        self.assertEqual(
+            select({"b": dict(known, ratio=0)})["selected"], old["selected"]
+        )
+
     def test_first_groups_spread_exploration_without_removing_refinements(self):
         broad = intervention("long", "a", 9, new=2)
         short = intervention("short", "a", 3, new=2)
@@ -343,9 +399,20 @@ class DeliveryEvidenceTest(unittest.TestCase):
             }
             for n in (35, 1, 17)
         ]
-        allocator._rank_candidates(scored, [], explore=False)
+        for item in scored:
+            item["config_sha256"] = item["class_id"]
+        allocator._rank_candidates(
+            scored,
+            [],
+            explore=False,
+            reversions={
+                str(n): {"scope": "model", "changed": n, "ratio": 1 / n}
+                for n in (35, 1, 17)
+            },
+        )
         self.assertEqual([n["class_id"] for n in scored], ["1", "17", "35"])
         self.assertTrue(all("exploration_tie" not in n for n in scored))
+        self.assertTrue(all("reversion" not in n for n in scored))
 
     def test_ties_do_not_reward_missing_evidence_or_override_paired_timings(self):
         nodes = [replay_node(str(n), n) for n in (1, 2, 3, 4, 50)]

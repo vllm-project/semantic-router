@@ -509,6 +509,11 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
             strong_model=baseline["strong_model"],
         )
     acceptance = objectives.acceptance(feedback)
+    # The initial parent may itself be a fixed reference. It cannot beat
+    # itself, but its observations still define the first local comparison.
+    compare_parent = enrollment.get("parent_selection") == "portfolio" and all(
+        score.get("paired_cells") == len(controls) for score in feedback.values()
+    )
     return {
         **(
             {
@@ -516,7 +521,7 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
                     attempts, references, enrollment["baselines"], initial=True
                 )
             }
-            if "stability" in enrollment and acceptance == "met"
+            if "stability" in enrollment and (acceptance == "met" or compare_parent)
             else {}
         ),
         "baseline_feedback": feedback,

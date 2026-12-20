@@ -53,7 +53,7 @@ def resolve(ledger, protocol, controls, trials, initial):
             if data:
                 history.append(data)
     result = {"confirmation_trials": cap, "history": history}
-    _observations({"stability": result, "development_controls": initial["cases"]}, {})
+    observations({"stability": result, "development_controls": initial["cases"]}, {})
     return result
 
 
@@ -169,8 +169,8 @@ def _totals(cells, key, metric):
     return tuple(math.fsum(group) if group else None for group in totals)
 
 
-def evaluate(enrollment, policy, cells):
-    """Reapply frozen goals after averaging runs within each task, including losses."""
+def evaluate(enrollment, policy, cells, *, require_qualified=True):
+    """Use the same task-balanced ranks for qualification and local comparisons."""
 
     def compare(key, control):
         return objectives.assess_values(
@@ -181,17 +181,28 @@ def evaluate(enrollment, policy, cells):
         )
 
     feedback = {k: compare(k, c) for k, c in enrollment["baselines"].items()}
-    if objectives.acceptance(feedback) != "met":
+    if require_qualified and objectives.acceptance(feedback) != "met":
         return None
     values = {
         metric: sign
         * math.fsum(obs[metric] / len(group) for group in cells for obs in group)
         for metric, sign in (("resolved", 1), ("seconds", -1))
     }
+    if not require_qualified:
+        # A self-reference never qualifies. Check even its resource evidence
+        # before asking rank_values to construct a complete priority vector.
+        available = {
+            r["metric"]
+            for comparison in feedback.values()
+            for r in objectives.rules(comparison)
+            if r["candidate"] is not None
+        }
+        if not set(enrollment["ranking"]["priorities"]) <= available | values.keys():
+            return None
     return objectives.rank_values(values, feedback, enrollment["ranking"])
 
 
-def _observations(enrollment, closed):
+def observations(enrollment, closed):
     groups = defaultdict(lambda: defaultdict(list))
     seen = set()
     for item in [*enrollment["stability"]["history"], *closed.values()]:
@@ -207,17 +218,17 @@ def _observations(enrollment, closed):
                 check(episode not in seen, "reused stability episode")
                 seen.add(episode)
             groups[item["candidate_sha256"]][task].append(cell)
-    return groups
-
-
-def selection(enrollment, closed, candidates):
-    """Exclude lucky single trials from the final choice. Never promote history alone."""
-    groups = _observations(enrollment, closed)
     initial = enrollment.get("initial_assessment", {}).get("sample")
     if initial:
         groups[enrollment["initial_parent_sha256"]] = {
             t: [cell] for t, cell in initial.items()
         }
+    return groups
+
+
+def selection(enrollment, closed, candidates):
+    """Exclude lucky single trials from the final choice. Never promote history alone."""
+    groups = observations(enrollment, closed)
     contenders = {}
     for row in candidates:
         contenders.setdefault(row["config_sha256"], row)

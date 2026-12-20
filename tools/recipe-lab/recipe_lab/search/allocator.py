@@ -12,7 +12,7 @@ import math
 from collections import defaultdict
 from statistics import median_low
 
-from recipe_lab.core.loop_evidence import check, digest
+from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.search.parameter_space import coordinates, measured_coordinate
 
 SCHEMA = "recipe-lab-allocator-receipt-v1"
@@ -438,17 +438,32 @@ def _intervention_order(items):
     order = {}
     for item, cost, price in zip(items, costs, prices, strict=True):
         tie = item["exploration_tie"]
-        gain = tie["marginal_coverage"]
         tie["cost_order"] = (["gross_price_added"] if priced else []) + fields
         order[item["class_id"]] = (
-            -gain["new_first_tasks"],
             *((price["added"],) if priced else ()),
             *(cost[field] for field in fields),
         )
     return order
 
 
-def _rank_candidates(scored, classes, *, explore):
+def _model_reversion(item, reversions):
+    """Zero model changes provide no evidence of a novel model intervention."""
+    change = reversions.get(item.get("config_sha256"))
+    if (
+        item["timing_evidence"] == "unpaired"
+        and not item["partial"]
+        and isinstance(change, dict)
+        and change.get("scope") == "model"
+        and type(change.get("changed")) is int
+        and change["changed"] > 0
+        and is_number(change.get("ratio"))
+        and 0 <= change["ratio"] <= 1
+    ):
+        return change
+    return None
+
+
+def _rank_candidates(scored, classes, *, explore, reversions=None):
     """Diversify tied exploration without treating changed deliveries as savings."""
     tried = {
         _size(node)
@@ -500,10 +515,35 @@ def _rank_candidates(scored, classes, *, explore):
     for items in comparable.values():
         order.update(_intervention_order(items))
 
+    def priority(item):
+        gain = item.get("exploration_tie", {}).get("marginal_coverage", {})
+        return (
+            -item["score"],
+            -gain.get("new_tasks", 0),
+            -gain.get("new_failed_tasks", 0),
+            -gain["new_first_tasks"] if item["class_id"] in order else 0,
+        )
+
+    # Compare restoration only when every peer at this priority has evidence.
+    # Keep individual observations available for cross-parent comparisons.
+    incomplete = set()
+    if explore and reversions:
+        for item in scored:
+            change = _model_reversion(item, reversions)
+            if change:
+                item["reversion"] = change
+            else:
+                incomplete.add(priority(item))
+
     def rank(item):
         size = _size(item)
         tie = item.get("exploration_tie", {})
-        gain = tie.get("marginal_coverage", {})
+        group = priority(item)
+        ratio = (
+            item["reversion"]["ratio"]
+            if explore and reversions and group not in incomplete
+            else None
+        )
         if not size or item["partial"]:
             distance = size = math.inf
         elif item["timing_evidence"] == "partial":
@@ -514,9 +554,8 @@ def _rank_candidates(scored, classes, *, explore):
             distance = abs(size - tie.get("median_changed_deliveries", size))
         # Changed suffixes describe intervention size, never independent gain.
         return (
-            -item["score"],
-            -gain.get("new_tasks", 0),
-            -gain.get("new_failed_tasks", 0),
+            group,
+            ratio,
             order.get(item["class_id"], ()),
             distance,
             size,
@@ -542,7 +581,7 @@ def _rank_candidates(scored, classes, *, explore):
         )
 
 
-def select(tree, state, mode):
+def select(tree, state, mode, *, reversions=None):
     """Return one deterministic allocator receipt."""
     check(mode.get("mode") in ("STOP", "MEASURE", "EXPLORE", "EXPLOIT"), "unknown mode")
     current = mode["mode"]
@@ -649,7 +688,9 @@ def select(tree, state, mode):
             }
         )
 
-    _rank_candidates(scored, classes, explore=current == "EXPLORE")
+    _rank_candidates(
+        scored, classes, explore=current == "EXPLORE", reversions=reversions
+    )
     selected = scored[0] if scored else None
     if insufficient:
         # A packet that does not cover the measured traffic cannot rank
