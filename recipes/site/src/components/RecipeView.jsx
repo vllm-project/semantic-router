@@ -12,7 +12,8 @@ export function RecipeView({ content, recipe }) {
   const data = routerData(content, recipe);
   const initial = routerSelection(data);
   const Icon = recipeIcon(recipe.id);
-  const scenario = content.taxonomy.scenarios.find((s) => s.id === recipe.scenario);
+  const scenario = content.taxonomy.categories.find((c) => c.id === recipe.category)
+    || content.taxonomy.scenarios.find((s) => s.id === recipe.scenario);
   const levels = content.taxonomy.levels.filter((l) => recipe.levels.includes(l.id));
   const source = `${SITE.repo}/tree/main/recipes/${recipe.source}`;
   const harnesses = data.recipe.harnesses.map((id) => data.harnesses[id]);

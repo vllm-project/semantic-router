@@ -1,6 +1,6 @@
 // Generated inputs of the site build: the official vLLM-SR logos from website/static/img/, the
-// decision models' facts from the runtime catalogs (recipes/tools/build.py facts), and every
-// combination's config.yaml, which the pages link and CI validates.
+// decision models' facts from the runtime catalogs (recipes/tools/build.py facts), connect's
+// matrix, and each recipe's config with its defaults, which the pages offer as a download.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -45,5 +45,5 @@ for (const file of BRAND_FILES) {
   fs.copyFileSync(path.join(img, file), path.join(brand, file));
 }
 
-const index = renderConfigs(path.join(site, "public/configs"));
-console.log(`prepared ${BRAND_FILES.length} brand files and ${index.length} configs from ${recipesRoot()}`);
+const index = renderConfigs(path.join(site, "public/configs"), { defaultsOnly: true });
+console.log(`prepared ${BRAND_FILES.length} brand files and ${index.length} default configs from ${recipesRoot()}`);

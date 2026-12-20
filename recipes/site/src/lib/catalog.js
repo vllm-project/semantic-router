@@ -1,40 +1,45 @@
 // What the two catalogs' cards and filters need, taken from the loaded content at build time.
 import { answers, byId } from "./content.js";
 
+// The home filter's groups: the taxonomy's categories, or its scenarios until a recipe has one.
+function groups(content) {
+  const byCategory = content.taxonomy.categories.length > 0 && content.recipes.some((r) => r.category);
+  const list = byCategory ? content.taxonomy.categories : content.taxonomy.scenarios;
+  return { key: byCategory ? "category" : "scenario", titles: Object.fromEntries(list.map((g) => [g.id, g.title])), list };
+}
+
 export function recipeCards(content) {
-  const scenarios = Object.fromEntries(content.taxonomy.scenarios.map((s) => [s.id, s.title]));
+  const g = groups(content);
   return content.recipes.map((r) => ({
     id: r.id,
     title: r.title,
     summary: r.summary,
-    scenario: r.scenario,
-    scenarioTitle: scenarios[r.scenario] || r.scenario,
+    group: r[g.key],
+    groupTitle: g.titles[r[g.key]] || r[g.key],
     version: r.version,
     levels: r.levels.length,
     steps: r.ladder.length,
-    defaultPack: r.packs.default,
-    packs: r.packs.supported.map((id) => ({ id, title: byId(content.packs, id)?.title || id })),
-    // One config serves every harness in the harness layer.
-    harnesses: content.harnesses.map((h) => ({ id: h.id, title: h.title })),
+    defaultPack: byId(content.packs, r.packs.default)?.title || r.packs.default,
+    harnesses: content.harnesses.length,
     connectVerified: connectAll(content, r.id),
   }));
+}
+
+export function recipeGroups(content) {
+  const g = groups(content);
+  const used = new Set(content.recipes.map((r) => r[g.key]));
+  return g.list.filter((x) => used.has(x.id)).map((x) => ({ id: x.id, label: x.title }));
+}
+
+// Every recipe works with every harness in the harness layer, one command or manual settings.
+export function worksWith(content) {
+  return content.harnesses.map((h) => ({ id: h.id, title: h.title, oneCommand: !!h.connect }));
 }
 
 // Whether connect's Router check passed for every style and harness of a recipe.
 function connectAll(content, recipeId) {
   const cells = Object.values(content.connect?.[recipeId] || {}).flatMap((byHarness) => Object.values(byHarness));
   return cells.length > 0 && cells.every(Boolean);
-}
-
-export function recipeFacets(content) {
-  const used = (pick) => new Set(content.recipes.flatMap(pick));
-  const scenarios = used((r) => [r.scenario]);
-  const packs = used((r) => r.packs.supported);
-  return {
-    scenario: content.taxonomy.scenarios.filter((s) => scenarios.has(s.id)).map((s) => ({ id: s.id, label: s.title })),
-    harness: content.harnesses.map((h) => ({ id: h.id, label: h.title })),
-    pack: content.packs.filter((p) => packs.has(p.id)).map((p) => ({ id: p.id, label: p.title })),
-  };
 }
 
 export function engineCatalog(content) {

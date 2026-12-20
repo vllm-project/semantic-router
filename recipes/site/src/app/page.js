@@ -1,5 +1,5 @@
 import { loadContent } from "@/lib/content";
-import { recipeCards, recipeFacets } from "@/lib/catalog";
+import { recipeCards, recipeGroups, worksWith } from "@/lib/catalog";
 import { RecipeCatalog } from "@/components/RecipeCatalog";
 import { ModeSwitch } from "@/components/ModeSwitch";
 
@@ -21,7 +21,7 @@ export default function HomePage() {
         </p>
         <ModeSwitch current="router" />
       </header>
-      <RecipeCatalog recipes={recipeCards(content)} facets={recipeFacets(content)} />
+      <RecipeCatalog recipes={recipeCards(content)} groups={recipeGroups(content)} worksWith={worksWith(content)} />
     </main>
   );
 }

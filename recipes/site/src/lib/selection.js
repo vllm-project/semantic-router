@@ -1,5 +1,6 @@
 // The selection a page opens on: its query when it names valid choices, else the defaults.
 // Pure, so the static HTML and the client agree.
+import { CPU_ROUTING_GIB, decisionModelFor, memoryFit } from "./router.js";
 
 const valid = (map, id) => (id && map[id] ? id : null);
 
@@ -19,14 +20,29 @@ function firstVerifiedHardware(hardware, dm) {
   return null;
 }
 
-// Router mode: connect-x's query keys, then the recipe's defaults.
+// Where a decision model is best shown first: the CPU for a small CPU-verified model, else a GPU
+// it's verified and fits on, its validated hardware first.
+function preferredHardware(data, dm) {
+  const small = dm && (dm.memoryGib || 0) <= CPU_ROUTING_GIB;
+  if (data.hardware.cpu && small && dm.platforms?.cpu === "verified") return "cpu";
+  for (const platform of Object.keys(dm?.platforms || {}).filter((p) => p !== "cpu")) {
+    if (dm.platforms[platform] !== "verified") continue;
+    const validated = dm.serving?.[platform]?.validatedOn?.find((h) => data.hardware[h] && memoryFit(dm, data.hardware[h]).ok);
+    if (validated) return validated;
+    const any = Object.values(data.hardware).find((h) => h.platform === platform && memoryFit(dm, h).ok);
+    if (any) return any.id;
+  }
+  return data.hardware.cpu ? "cpu" : Object.keys(data.hardware)[0];
+}
+
+// Router mode: connect-x's query keys, then the recipe's defaults, never a model that doesn't fit.
 export function routerSelection(data, query = {}) {
   const { recipe } = data;
   const p = valid(data.packs, query.style) || valid(data.packs, recipe.defaultPack) || recipe.packs[0];
-  const dm = bySlug(data.decisionModels, query.decision_model)
-    || valid(data.decisionModels, recipe.defaultDecisionModel) || Object.keys(data.decisionModels)[0];
-  const hw = valid(data.hardware, query.hardware) || firstVerifiedHardware(data.hardware, data.decisionModels[dm])
-    || Object.keys(data.hardware)[0];
+  let dm = bySlug(data.decisionModels, query.decision_model);
+  const hw = valid(data.hardware, query.hardware)
+    || preferredHardware(data, data.decisionModels[dm || recipe.defaultDecisionModel]);
+  if (!dm || !memoryFit(data.decisionModels[dm], data.hardware[hw]).ok) dm = decisionModelFor(data, hw);
   const harness = valid(data.harnesses, query.harness) || recipe.harnesses[0];
   const target = query.target === "kubernetes" ? "kubernetes" : "docker";
   return { pack: p, dm, hw, harness, target };

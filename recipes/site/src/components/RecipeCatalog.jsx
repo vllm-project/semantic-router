@@ -6,37 +6,27 @@ import { ArrowRight, Search, X } from "lucide-react";
 import { Badge, Chip, StatusDot } from "@/components/ui";
 import { recipeIcon } from "@/components/icons";
 
-const FACETS = [
-  { key: "scenario", label: "Scenario", values: (r) => [r.scenario] },
-  { key: "harness", label: "Harness", values: (r) => r.harnesses.map((h) => h.id) },
-  { key: "pack", label: "Models", values: (r) => r.packs.map((p) => p.id) },
-];
-
 function readQuery() {
   const sp = new URLSearchParams(window.location.search);
-  return {
-    scenario: sp.get("scenario") || "",
-    harness: sp.get("harness") || "",
-    pack: sp.get("pack") || "",
-    q: sp.get("q") || "",
-  };
+  return { group: sp.get("category") || "", q: sp.get("q") || "" };
 }
 
-function writeQuery(state) {
+function writeQuery({ group, q }) {
   const sp = new URLSearchParams();
-  for (const [k, v] of Object.entries(state)) if (v) sp.set(k, v);
+  if (group) sp.set("category", group);
+  if (q) sp.set("q", q);
   const qs = sp.toString();
   window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
 }
 
 function matchesText(r, q) {
   if (!q) return true;
-  const hay = `${r.title} ${r.summary} ${r.scenarioTitle}`.toLowerCase();
+  const hay = `${r.title} ${r.summary} ${r.groupTitle}`.toLowerCase();
   return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
 
-export function RecipeCatalog({ recipes, facets }) {
-  const [state, setState] = useState({ scenario: "", harness: "", pack: "", q: "" });
+export function RecipeCatalog({ recipes, groups, worksWith }) {
+  const [state, setState] = useState({ group: "", q: "" });
   useEffect(() => setState(readQuery()), []);
   const update = (patch) => {
     const next = { ...state, ...patch };
@@ -44,20 +34,17 @@ export function RecipeCatalog({ recipes, facets }) {
     writeQuery(next);
   };
 
-  const matches = (r, except) => matchesText(r, state.q) && FACETS.every((f) =>
-    f.key === except || !state[f.key] || f.values(r).includes(state[f.key]));
-
-  const counts = useMemo(() => Object.fromEntries(FACETS.map((f) => {
+  const counts = useMemo(() => {
     const tally = {};
-    for (const r of recipes) {
-      if (!matches(r, f.key)) continue;
-      for (const v of f.values(r)) tally[v] = (tally[v] || 0) + 1;
-    }
-    return [f.key, tally];
-  })), [recipes, state]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const shown = recipes.filter((r) => matches(r, null));
-  const active = FACETS.filter((f) => state[f.key]).length + (state.q ? 1 : 0);
+    for (const r of recipes) if (matchesText(r, state.q)) tally[r.group] = (tally[r.group] || 0) + 1;
+    return tally;
+  }, [recipes, state.q]);
+  const shown = recipes.filter((r) => matchesText(r, state.q) && (!state.group || r.group === state.group));
+  const active = (state.group ? 1 : 0) + (state.q ? 1 : 0);
+  const tiers = [
+    { label: "One command", items: worksWith.filter((h) => h.oneCommand) },
+    { label: "Manual settings", items: worksWith.filter((h) => !h.oneCommand) },
+  ].filter((t) => t.items.length);
 
   return (
     <section aria-labelledby="routing-recipes" className="space-y-3">
@@ -69,23 +56,16 @@ export function RecipeCatalog({ recipes, facets }) {
       </div>
 
       <div className="rounded-xl border border-foreground/15 divide-y divide-foreground/10 bg-card">
-        {FACETS.map((f) => (
-          <div key={f.key} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5">
-            <div id={`facet-${f.key}`} className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-28 shrink-0">{f.label}</div>
-            <div role="group" aria-labelledby={`facet-${f.key}`} className="flex flex-wrap gap-2">
-              {facets[f.key].map((o) => (
-                <Chip
-                  key={o.id}
-                  active={state[f.key] === o.id}
-                  count={counts[f.key][o.id] || 0}
-                  onClick={() => update({ [f.key]: state[f.key] === o.id ? "" : o.id })}
-                >
-                  {o.label}
-                </Chip>
-              ))}
-            </div>
+        <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5">
+          <div id="facet-category" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-28 shrink-0">Category</div>
+          <div role="group" aria-labelledby="facet-category" className="flex flex-wrap gap-2">
+            {groups.map((g) => (
+              <Chip key={g.id} active={state.group === g.id} count={counts[g.id] || 0} onClick={() => update({ group: state.group === g.id ? "" : g.id })}>
+                {g.label}
+              </Chip>
+            ))}
           </div>
-        ))}
+        </div>
         <div className="px-4 py-3 flex flex-wrap items-center gap-3">
           <label className="relative flex-1 min-w-[220px] max-w-md">
             <span className="sr-only">Search recipes</span>
@@ -101,12 +81,23 @@ export function RecipeCatalog({ recipes, facets }) {
           {active > 0 && (
             <button
               type="button"
-              onClick={() => update({ scenario: "", harness: "", pack: "", q: "" })}
+              onClick={() => update({ group: "", q: "" })}
               className="inline-flex items-center gap-1 rounded-lg border border-foreground/20 px-2.5 py-1.5 text-[13px] text-muted-foreground hover:text-foreground hover:border-foreground/40 hover:bg-muted/40 transition-colors"
             >
               <X size={12} aria-hidden /> Clear filters
             </button>
           )}
+        </div>
+        <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5">
+          <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-28 sm:pt-0.5 shrink-0">Works with</div>
+          <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-[13px]">
+            {tiers.map((t) => (
+              <div key={t.label} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <dt className="text-[11px] text-muted-foreground">{t.label}</dt>
+                <dd className="flex flex-wrap gap-1.5">{t.items.map((h) => <Badge key={h.id} className="text-foreground/80 text-[12px]">{h.title}</Badge>)}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </div>
 
@@ -116,28 +107,21 @@ export function RecipeCatalog({ recipes, facets }) {
         </div>
       ) : (
         <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-          {shown.map((r) => <RecipeCard key={r.id} recipe={r} pack={state.pack} harness={state.harness} />)}
+          {shown.map((r) => <RecipeCard key={r.id} recipe={r} />)}
         </ul>
       )}
     </section>
   );
 }
 
-// A card opens the recipe on the style and harness the filters picked, in the link's own keys.
-function cardHref(r, pack, harness) {
-  const q = new URLSearchParams();
-  if (pack) q.set("style", pack);
-  if (harness) q.set("harness", harness);
-  return `/r/${r.id}/${q.toString() ? `?${q}` : ""}`;
-}
-
-function RecipeCard({ recipe: r, pack, harness }) {
+function RecipeCard({ recipe: r }) {
   const Icon = recipeIcon(r.id);
   return (
     <li>
-      <Link prefetch={false}
-        href={cardHref(r, pack, harness)}
-        className="group h-full rounded-xl border border-border bg-card hover:border-vsr-blue/40 hover:shadow-sm hover:-translate-y-0.5 transition-all p-4 flex flex-col gap-3 min-h-[184px]"
+      <Link
+        prefetch={false}
+        href={`/r/${r.id}/`}
+        className="group h-full rounded-xl border border-border bg-card hover:border-vsr-blue/40 hover:shadow-sm hover:-translate-y-0.5 transition-all p-4 flex flex-col gap-3 min-h-[176px]"
       >
         <div className="flex items-start gap-3">
           <span className="w-9 h-9 rounded-lg bg-vsr-blue/10 text-vsr-blue-strong dark:text-vsr-blue flex items-center justify-center shrink-0" aria-hidden>
@@ -146,7 +130,7 @@ function RecipeCard({ recipe: r, pack, harness }) {
           <div className="min-w-0 flex-1">
             <h3 className="font-semibold text-[15px] leading-tight group-hover:text-vsr-blue-strong dark:group-hover:text-vsr-blue transition-colors">{r.title}</h3>
             <div className="flex items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
-              <span>{r.scenarioTitle}</span>
+              <span>{r.groupTitle}</span>
               {r.version && <><span aria-hidden>·</span><span className="font-mono">v{r.version}</span></>}
               <span aria-hidden>·</span>
               <span>{r.levels} levels, {r.steps} steps</span>
@@ -156,8 +140,8 @@ function RecipeCard({ recipe: r, pack, harness }) {
         </div>
         <p className="text-[13px] text-muted-foreground leading-snug line-clamp-3">{r.summary}</p>
         <div className="mt-auto flex flex-wrap gap-1.5">
-          {r.packs.map((p) => <Badge key={p.id} className={p.id === r.defaultPack ? "text-foreground/80" : ""}>{p.title}</Badge>)}
-          <Badge><StatusDot status={r.connectVerified ? "verified" : null} />{r.harnesses.length} harnesses</Badge>
+          <Badge className="text-foreground/80">{r.defaultPack} by default</Badge>
+          {r.connectVerified && <Badge><StatusDot status="verified" />connect checks pass</Badge>}
         </div>
       </Link>
     </li>

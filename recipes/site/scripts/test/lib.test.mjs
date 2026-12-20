@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { configFile, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
+import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
 import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { routerSelection } from "../../src/lib/selection.js";
@@ -64,11 +64,36 @@ test("no step asks for keys", () => {
   for (const step of [...docker, ...kubernetes]) assert.doesNotMatch(step.code || "", /export \w+_API_KEY/);
 });
 
-test("the config file follows the selection; one serves every harness", () => {
-  const sel = { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code" };
-  assert.equal(configFile(data, sel), "/configs/software-engineering/frontier-api/d3-turbo/amd.yaml");
-  assert.equal(configFile(data, { ...sel, harness: "opencode" }), configFile(data, sel));
-  assert.equal(configFile(data, { ...sel, hw: "cpu" }), "/configs/software-engineering/frontier-api/d3-turbo/cpu.yaml");
+test("the download is the recipe's defaults; any other selection comes from recipe export", () => {
+  assert.equal(configFile("software-engineering"), "/configs/software-engineering.yaml");
+  const steps = routerSteps(data, { pack: "open-weights", dm: "vllm-sr/vela3-fast", hw: "cpu", harness: "opencode", target: "kubernetes" });
+  assert.match(steps.kubernetes.find((s) => s.id === "export").code, /style=open-weights&decision_model=vela3-fast&hardware=cpu/);
+});
+
+test("a decision model must fit one GPU of the node; a large one on a CPU host is flagged", () => {
+  const big = { id: "vllm-sr/d3", memoryGib: 72 };
+  const small = { id: "vllm-sr/vela3-fast", memoryGib: 12 };
+  assert.deepEqual(memoryFit(big, { platform: "amd", perGpuGb: 192, displayName: "MI300X" }).ok, true);
+  assert.equal(memoryFit(big, { platform: "nvidia", perGpuGb: 48, displayName: "L40S" }).ok, false);
+  assert.equal(memoryFit(big, { platform: "cpu" }).warn, true);
+  assert.equal(memoryFit(small, { platform: "cpu" }).warn, false);
+  assert.match(fitNote(big, { platform: "nvidia", perGpuGb: 48, displayName: "L40S" }), /more than one L40S GPU has/);
+});
+
+test("new hardware moves the selection to a decision model that fits it", () => {
+  const sized = {
+    ...data,
+    decisionModels: {
+      "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", memoryGib: 72, platforms: { cpu: "verified", amd: "verified" } },
+      "vllm-sr/d3-mini": { id: "vllm-sr/d3-mini", slug: "d3-mini", memoryGib: 16, platforms: { cpu: "verified" } },
+      "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", memoryGib: 12, platforms: { cpu: "verified" } },
+    },
+  };
+  assert.equal(decisionModelFor(sized, "mi300x"), "vllm-sr/d3-turbo");
+  assert.equal(decisionModelFor(sized, "cpu"), "vllm-sr/d3-mini");
+  const withDefaults = { ...sized, recipe: { ...sized.recipe, decisionModelDefaults: { cpu: "vllm-sr/vela3-fast", gpu: "vllm-sr/d3-turbo" } } };
+  assert.equal(decisionModelFor(withDefaults, "cpu"), "vllm-sr/vela3-fast");
+  assert.equal(routerSelection(sized, { decision_model: "d3-turbo" }).hw, "mi300x");
 });
 
 test("a page opens on the link's keys, else the recipe's defaults on verified hardware", () => {

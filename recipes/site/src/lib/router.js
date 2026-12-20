@@ -30,19 +30,15 @@ export function recipeLink(origin, data, sel) {
   return `${origin}/r/${data.recipe.id}?${recipeQuery(data, sel)}`;
 }
 
-// The composed file for a selection, pre-rendered at build time: one per recipe, style, decision
-// model and platform. One config serves every harness.
-export function configName({ recipe, pack, dmSlug, platform }) {
-  return `/configs/${recipe}/${pack}/${dmSlug}/${platform}.yaml`;
+// The download a recipe page offers: its config with every default, as
+// `vllm-sr recipe export <recipe>` writes it. One config serves every harness.
+export function configFile(recipeId) {
+  return `/configs/${recipeId}.yaml`;
 }
 
-export function configFile(data, sel) {
-  return configName({
-    recipe: data.recipe.id,
-    pack: sel.pack,
-    dmSlug: data.decisionModels[sel.dm]?.slug,
-    platform: platformOf(data, sel.hw),
-  });
+// Where CI's matrix puts the config of one recipe, style, decision model and platform.
+export function matrixPath({ recipe, pack, dmSlug, platform }) {
+  return `${recipe}/${pack}/${dmSlug}/${platform}.yaml`;
 }
 
 export function shellQuote(s) {
@@ -72,12 +68,46 @@ export function verification(dm, platform) {
   return dm?.platforms?.[platform] === "verified" ? "verified" : "unverified";
 }
 
-// Memory against the selected hardware: one GPU's share, or the host's memory on CPU.
+// The decision models the docs size CPU routing for (vela3-fast takes 12 GiB) stay at or under
+// this; a bigger one runs on a CPU host but is flagged.
+export const CPU_ROUTING_GIB = 16;
+
+// How a decision model fits where the selection runs it: within one GPU of the node, which it
+// must, or on a CPU host, where a large model is flagged.
 export function memoryFit(dm, hw) {
-  const need = dm?.memoryGib;
-  if (!need || !hw) return null;
-  if (hw.platform === "cpu") return { need, cpu: true };
-  return { need, fits: hw.perGpuGb >= need, perGpuGb: hw.perGpuGb, gpus: Math.ceil(need / Math.max(hw.perGpuGb, 1)) };
+  const need = dm?.memoryGib || null;
+  if (!hw) return { ok: true, need };
+  if (hw.platform === "cpu") return { ok: true, need, cpu: true, warn: !!need && need > CPU_ROUTING_GIB };
+  return { ok: !need || need <= hw.perGpuGb, need, perGpuGb: hw.perGpuGb, gpu: hw.displayName };
+}
+
+export function fitNote(dm, hw) {
+  const fit = memoryFit(dm, hw);
+  if (!fit.need) return null;
+  if (fit.cpu) {
+    return fit.warn
+      ? `Needs ${fit.need} GiB of memory on the CPU host; on a CPU, a model of ${CPU_ROUTING_GIB} GiB or less suits routing.`
+      : `Needs ${fit.need} GiB of memory on the CPU host.`;
+  }
+  return fit.ok
+    ? `Needs ${fit.need} GiB; fits on one ${fit.gpu} GPU (${fit.perGpuGb} GB).`
+    : `Needs ${fit.need} GiB, more than one ${fit.gpu} GPU has (${fit.perGpuGb} GB).`;
+}
+
+// The decision model a selection moves to when its hardware changes: the recipe's default for that
+// platform, else its default, else the largest verified model that fits.
+export function decisionModelFor(data, hwId) {
+  const hw = data.hardware[hwId];
+  const platform = hw?.platform || "cpu";
+  const models = Object.values(data.decisionModels);
+  const fits = (m) => memoryFit(m, hw).ok && !memoryFit(m, hw).warn;
+  const byDefault = [data.recipe.decisionModelDefaults?.[platform], data.recipe.decisionModelDefaults?.[platform === "cpu" ? "cpu" : "gpu"], data.recipe.defaultDecisionModel]
+    .map((id) => models.find((m) => m.id === id || m.slug === id))
+    .find((m) => m && fits(m));
+  if (byDefault) return byDefault.id;
+  const verified = models.filter((m) => fits(m) && m.platforms?.[platform] === "verified");
+  const pool = verified.length ? verified : models.filter(fits);
+  return [...pool].sort((a, b) => (b.memoryGib || 0) - (a.memoryGib || 0))[0]?.id || models[0]?.id;
 }
 
 function fill(template, values) {

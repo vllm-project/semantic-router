@@ -80,6 +80,7 @@ function taxonomyOf(t) {
   return {
     levels: (t.levels || []).map((l) => ({ id: l.id, title: l.title || l.label || l.id, description: l.description || "" })),
     scenarios: (t.scenarios || []).map((s) => ({ id: s.id, title: s.title || s.label || s.id })),
+    categories: (t.categories || []).map((c) => ({ id: c.id, title: c.title || c.id })),
     deployments: (t.deployments || []).map((d) => ({ id: d.id, title: d.title || d.id })),
     platforms,
     hardware,
@@ -107,7 +108,15 @@ function routingRecipe(dir, root) {
     entrypoint: r.entrypoint || `vllm-sr/${r.id}`,
     levels: r.levels || [],
     packs: { default: packs.default || supported[0] || null, supported },
-    decisionModel: { default: dm.default || null, supported: dm.supported || [], judgment: dm.judgment || null },
+    // default: one model id, or one per platform (cpu, gpu, amd, nvidia); validated: where the
+    // recipe's probes pass, which is what the site offers when it's recorded.
+    decisionModel: {
+      default: typeof dm.default === "object" && dm.default ? dm.default.gpu || dm.default.cpu || Object.values(dm.default)[0] : dm.default || null,
+      defaults: typeof dm.default === "object" && dm.default ? dm.default : dm.defaults || null,
+      supported: dm.validated || dm.supported || [],
+      judgment: dm.judgment || null,
+    },
+    category: r.category || null,
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
     readme,
     changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),

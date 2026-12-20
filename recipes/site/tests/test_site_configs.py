@@ -1,7 +1,8 @@
 """Every config.yaml the site's links compose is one `vllm-sr config validate` accepts.
 
-`npm run build` (or `node scripts/render-configs.mjs DIR`) renders each selection a recipe page
-offers into RECIPES_SITE_CONFIGS with an index.json. Each case runs the CLI's `config validate`
+`node scripts/render-configs.mjs DIR` renders each recipe's defaults and each selection a recipe
+page offers into RECIPES_SITE_CONFIGS with an index.json (`make recipes-site-test` does). Without
+it, the site build's defaults are checked. Each case runs the CLI's `config validate`
 command on one file, in this process; one file per recipe also goes through the installed
 `vllm-sr` executable. When VLLM_SR_ROUTER_BINARY names a Router binary, the Router's own
 load-time validation must have checked every file as well.

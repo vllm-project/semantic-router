@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, Link2 } from "lucide-react";
 import { CommandCard, ConfigRow, CopyButton, PillGroup, StatusDot, Tabs } from "@/components/ui";
 import {
-  SITE_URL, configFile, harnessVerified, memoryFit, platformOf, providerName, recipePath, recipeQuery, routerSteps, verification, vllmRecipeUrl,
+  SITE_URL, configFile, decisionModelFor, fitNote, harnessVerified, memoryFit, platformOf, providerName, recipePath, recipeQuery,
+  routerSteps, verification, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
 import { familyTitle } from "@/lib/site";
@@ -13,15 +14,19 @@ const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
 
 export function RouterBuilder({ data, initial }) {
   const [sel, setSel] = useState(initial);
-  const [origin, setOrigin] = useState(SITE_URL);
-  useEffect(() => {
-    setSel(routerSelection(data, readQuery(QUERY_KEYS)));
-    setOrigin(window.location.origin);
-  }, [data]);
+  const [switched, setSwitched] = useState(null);
+  useEffect(() => setSel(routerSelection(data, readQuery(QUERY_KEYS))), [data]);
 
-  const result = useMemo(() => routerSteps(data, sel, origin), [data, sel, origin]);
+  // Commands always carry the production link; the CLI reads only its path and query.
+  const result = useMemo(() => routerSteps(data, sel, SITE_URL), [data, sel]);
   const choose = (patch) => {
     const next = { ...sel, ...patch };
+    setSwitched(null);
+    // New hardware the decision model doesn't fit moves it to one that does, and says so.
+    if (patch.hw && !memoryFit(data.decisionModels[next.dm], data.hardware[patch.hw]).ok) {
+      setSwitched({ from: data.decisionModels[next.dm]?.title, note: fitNote(data.decisionModels[next.dm], data.hardware[patch.hw]) });
+      next.dm = decisionModelFor(data, patch.hw);
+    }
     setSel(next);
     if (patch.target) return;
     window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, next)}`);
@@ -51,7 +56,8 @@ export function RouterBuilder({ data, initial }) {
     { id: "manual", label: "Manual settings", ids: data.recipe.harnesses.filter((id) => !data.harnesses[id]?.connect) },
   ].filter((t) => t.ids.length);
   const steps = sel.target === "kubernetes" ? result.kubernetes : result.docker;
-  const fit = memoryFit(dm, data.hardware[sel.hw]);
+  const hw = data.hardware[sel.hw];
+  const fit = memoryFit(dm, hw);
 
   return (
     <div className="space-y-6">
@@ -69,7 +75,13 @@ export function RouterBuilder({ data, initial }) {
         <ConfigRow
           id="row-dm"
           label="Decision model"
-          hint={<>{dm?.description} {fit && <span className="block mt-1">{fit.cpu ? `Needs ${fit.need} GiB of memory.` : fit.fits ? `Needs ${fit.need} GiB; fits on one GPU of the selected node.` : `Needs ${fit.need} GiB, more than one GPU of the selected node has.`}</span>}</>}
+          hint={
+            <>
+              {dm?.description}
+              {fitNote(dm, hw) && <span className={`block mt-1 ${fit.warn ? "text-amber-700 dark:text-amber-400" : ""}`} aria-live="polite">{fitNote(dm, hw)}</span>}
+              {switched && <span className="block mt-1 text-amber-700 dark:text-amber-400" aria-live="polite">Switched from {switched.from}: {switched.note}</span>}
+            </>
+          }
         >
           <div className="space-y-1.5">
             {families.map(([family, models]) => (
@@ -79,12 +91,15 @@ export function RouterBuilder({ data, initial }) {
                   label={`${familyTitle(family)} decision models`}
                   value={sel.dm}
                   onChange={(id) => choose({ dm: id })}
-                  options={models.map((m) => ({ id: m.id, m, title: m.description }))}
+                  options={models.map((m) => {
+                    const f = memoryFit(m, hw);
+                    return { id: m.id, m, warn: f.warn, disabled: !f.ok, title: [m.description, fitNote(m, hw)].filter(Boolean).join(" ") };
+                  })}
                   renderOption={(o) => (
                     <>
                       <StatusDot status={verification(o.m, platform)} className="mr-1.5" />
                       <span className="font-mono font-semibold">{o.m.title}</span>
-                      {o.m.parameters && <span className="text-muted-foreground ml-1.5 font-mono">{o.m.parameters}</span>}
+                      {o.m.parameters && <span className={`ml-1.5 font-mono ${o.warn ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{o.m.parameters}</span>}
                       {o.id === data.recipe.defaultDecisionModel && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-vsr-blue-strong dark:text-vsr-blue">default</span>}
                     </>
                   )}
@@ -171,10 +186,13 @@ export function RouterBuilder({ data, initial }) {
           {steps.map((step, i) => <Step key={step.id} n={i + 1} step={step} data={data} sel={sel} />)}
         </ol>
         <p className="mt-4 text-[12px] text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
-          <a href={configFile(data, sel)} download="config.yaml" className="inline-flex items-center gap-1 text-vsr-blue-strong dark:text-vsr-blue hover:underline">
-            <Download size={12} aria-hidden /> config.yaml for this selection
+          <a href={configFile(data.recipe.id)} download="config.yaml" className="inline-flex items-center gap-1 text-vsr-blue-strong dark:text-vsr-blue hover:underline">
+            <Download size={12} aria-hidden /> config.yaml with this recipe&apos;s defaults
           </a>
-          <span>the file <code className="font-mono">vllm-sr recipe export</code> writes, with provider placeholders</span>
+          <span>
+            For this selection, <code className="font-mono">vllm-sr recipe export &apos;&lt;link&gt;&apos; --output config.yaml</code> writes it,
+            with provider placeholders.
+          </span>
         </p>
       </section>
     </div>

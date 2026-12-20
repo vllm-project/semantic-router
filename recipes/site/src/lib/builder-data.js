@@ -43,6 +43,7 @@ export function routerData(content, recipe) {
       packs: recipe.packs.supported.filter((id) => byId(content.packs, id)),
       defaultPack: recipe.packs.default,
       defaultDecisionModel: recipe.decisionModel.default,
+      decisionModelDefaults: recipe.decisionModel.defaults,
       harnesses: content.harnesses.map((h) => h.id),
     },
     packs: keyed(recipe.packs.supported.map((id) => byId(content.packs, id))),
