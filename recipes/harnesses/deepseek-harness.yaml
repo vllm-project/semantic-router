@@ -10,7 +10,8 @@ protocol: chat
 identity: >-
   Known by its User-Agent, deepseek-harness/<version>. It sends no session
   header on Chat Completions; the provider connect writes has it send its
-  session as prompt_cache_key.
+  session as prompt_cache_key, which session protection keys on. A subagent
+  runs in a session of its own that opens with its parent's message.
 connect:
   command: vllm-sr connect deepseek-harness --check
   undo: vllm-sr connect deepseek-harness --undo
@@ -21,6 +22,11 @@ verified_with: [DeepSeek Harness 0.3.0-rc.4]
 # What DeepSeek Harness needs from the Router: connect's configuration check
 # reads it, and the recipes' composer satisfies it.
 router:
+  identity:
+    # the Router reads the session from prompt_cache_key, and knows a subagent
+    # by the parent's message its conversation opens with
+    session: builtin
+    agent: builtin
   lossy:
     - fields: [reasoning.signature]
       backends: [messages]

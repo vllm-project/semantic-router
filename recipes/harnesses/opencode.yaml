@@ -9,7 +9,8 @@ homepage: https://opencode.ai
 protocol: chat
 identity: >-
   Session in x-session-id; a subagent runs in a child session and adds the
-  session that spawned it in x-parent-session-id. Known by its User-Agent,
+  session that spawned it in x-parent-session-id, its own in
+  x-opencode-session-id from OpenCode 2.x. Known by its User-Agent,
   opencode/<version>.
 connect:
   command: vllm-sr connect opencode --check
