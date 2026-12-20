@@ -298,6 +298,15 @@ class BuiltInRecipeConformanceTest(unittest.TestCase):
                 [source.name for source in sources.discover_recipe_sources(root)],
                 ["standalone", "built-in-latest"],
             )
+            bundled = sources.discover_recipe_sources(root, root / "bundles")
+            self.assertEqual(
+                [(source.name, source.report_subdir.as_posix()) for source in bundled],
+                [
+                    ("standalone", "."),
+                    ("built-in-latest", "built-in/latest"),
+                    ("recipes", "recipes"),
+                ],
+            )
 
     def test_default_cpu_plan_fans_out_each_eligible_recipe_by_source(self):
         with tempfile.TemporaryDirectory() as directory:

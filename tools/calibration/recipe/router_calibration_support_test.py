@@ -247,6 +247,65 @@ decisions:
         self.assertEqual(probes[0].tools[0]["function"]["name"], "search")
         self.assertEqual(probes[0].tool_choice, "required")
 
+    def test_manifest_loads_a_group_agent_and_a_variant_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            manifest_path = Path(tempdir) / "probes.yaml"
+            manifest_path.write_text(
+                """
+schema_version: v1
+name: test
+routing_assets:
+  yaml: test.yaml
+  dsl: test.dsl
+coverage:
+  min_signal_assertion_percent: 0
+  min_projection_assertion_percent: 0
+  min_algorithm_assertion_percent: 0
+  min_plugin_assertion_percent: 0
+  required_request_shapes: []
+  min_tag_counts: {}
+  min_tag_pass_rate: {}
+decisions:
+  - id: titles
+    expected_decision: titles
+    agent: {harness: opencode, request_class: auxiliary}
+    variants:
+      - id: opencode
+        query: Name this session.
+      - id: claude-code
+        agent: {harness: claude_code, role: main, request_class: auxiliary}
+        query: Name this session.
+""".lstrip(),
+                encoding="utf-8",
+            )
+
+            _, probes = router_calibration_manifest.load_probe_manifest(manifest_path)
+
+        self.assertEqual(probes[0].agent, {"harness": "opencode", "request_class": "auxiliary"})
+        self.assertEqual(
+            probes[1].agent,
+            {"harness": "claude_code", "role": "main", "request_class": "auxiliary"},
+        )
+
+    def test_evaluate_probe_sends_the_agent_as_preview_context(self) -> None:
+        probe = router_calibration_manifest.Probe(
+            decision_id="titles",
+            variant_id="opencode",
+            probe_id="titles:opencode",
+            expected_decision="titles",
+            query="Name this session.",
+            agent={"harness": "opencode", "request_class": "auxiliary"},
+        )
+        with mock.patch.object(
+            router_calibration_support, "http_json", return_value=(500, {})
+        ) as http_json:
+            with self.assertRaises(RuntimeError):
+                router_calibration_support.evaluate_probe("http://router.example:8080", probe)
+        self.assertEqual(
+            http_json.call_args.args[2]["preview_context"],
+            {"agent": {"harness": "opencode", "request_class": "auxiliary"}},
+        )
+
     def test_manifest_padding_places_one_trigger_in_long_input(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             manifest_path = Path(tempdir) / "probes.yaml"

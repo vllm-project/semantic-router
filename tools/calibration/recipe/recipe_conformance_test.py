@@ -685,6 +685,38 @@ class RecipeConformanceTest(unittest.TestCase):
                 [recipe_conformance.replace(probe, expected_plugins=("tools",))],
             )
 
+    def test_default_entrypoint_recipe_serves_the_auto_model(self) -> None:
+        config = {
+            "providers": {"models": [{"name": "backend"}]},
+            "recipes": [{"name": "coding"}],
+            "entrypoints": [
+                {
+                    "model_names": ["vllm-sr/coding", "vllm-sr/auto"],
+                    "recipe": "coding",
+                    "default": True,
+                }
+            ],
+        }
+        probes = [
+            recipe_conformance.Probe(
+                decision_id="route",
+                variant_id=str(index),
+                probe_id=f"route:{index}",
+                expected_decision="route",
+            )
+            for index in range(2)
+        ]
+
+        self.assertEqual(
+            recipe_conformance.config_entrypoints(config),
+            {"vllm-sr/coding": "coding", "vllm-sr/auto": "coding"},
+        )
+        bound = recipe_conformance.bind_default_entrypoints(config, probes)
+        self.assertEqual(
+            [(probe.model, probe.expected_recipe) for probe in bound],
+            [("vllm-sr/coding", "coding"), ("vllm-sr/auto", "coding")],
+        )
+
     def test_composed_recipe_keeps_runtime_entrypoint_coverage(self) -> None:
         bundle = {
             "global": {"router": {"learning": {"enabled": True}}},
