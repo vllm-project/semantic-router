@@ -20,7 +20,7 @@ import argparse
 import copy
 import sys
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 from typing import Any
 
@@ -533,14 +533,9 @@ class _Binder:
         return out
 
 
-_DEFAULT: Recipes | None = None
-
-
+@cache
 def default() -> Recipes:
-    global _DEFAULT
-    if _DEFAULT is None:
-        _DEFAULT = Recipes()
-    return _DEFAULT
+    return Recipes()
 
 
 def compose(

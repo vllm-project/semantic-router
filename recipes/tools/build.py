@@ -27,8 +27,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import compose  # noqa: E402
@@ -122,11 +120,14 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
         "items": {"enum": tax["modalities"]},
         "uniqueItems": True,
     }
-    head = lambda schema_id, title: {
-        "$schema": DRAFT,
-        "$id": f"https://recipes.vllm-sr.ai/schema/{schema_id}.json",
-        "title": title,
-    }
+
+    def head(schema_id: str, title: str) -> dict[str, str]:
+        return {
+            "$schema": DRAFT,
+            "$id": f"https://recipes.vllm-sr.ai/schema/{schema_id}.json",
+            "title": title,
+        }
+
     return {
         "routing-recipe": {
             **head("routing-recipe", "vLLM-SR routing recipe"),
@@ -296,7 +297,7 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                             "date_updated": DATE,
                             "tasks": {"type": "array", "items": {"const": "decision"}},
                             "hardware": _obj(
-                                platforms, {p: verification for p in platforms}
+                                platforms, dict.fromkeys(platforms, verification)
                             ),
                         },
                     ),
@@ -381,7 +382,7 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                     "verified_with": {"type": "array", "items": STRING},
                     "support": _obj(
                         ["checks"],
-                        {"checks": _obj(checks, {c: support_check for c in checks})},
+                        {"checks": _obj(checks, dict.fromkeys(checks, support_check))},
                     ),
                 },
             ),
@@ -393,7 +394,7 @@ def facts(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
     """Each decision model's facts from the runtime catalogs, by slug."""
     tree = tree or compose.default()
     sys.path.insert(0, str(REPO / "tools" / "docs"))
-    import generate_model_pages as pages
+    import generate_model_pages as pages  # noqa: PLC0415 - after the path insert
 
     by_repo = {m.repo: m for m in pages.load_models()}
     out = {}
@@ -466,7 +467,9 @@ def index(tree: compose.Recipes | None = None) -> dict[str, Any]:
         "styles": list(tree.styles.values()),
         "decision_models": [
             {**doc, "facts": f}
-            for doc, f in zip(tree.decision_models.values(), facts(tree).values())
+            for doc, f in zip(
+                tree.decision_models.values(), facts(tree).values(), strict=True
+            )
         ],
         "judgments": judgments,
         "harnesses": [
@@ -485,6 +488,7 @@ def decompile(config: dict[str, Any], workdir: Path, sr_dsl: Path) -> str:
         [str(sr_dsl), "decompile", "-o", str(target), str(source)],
         capture_output=True,
         text=True,
+        check=False,
     )
     if run.returncode != 0:
         raise compose.RecipeError(

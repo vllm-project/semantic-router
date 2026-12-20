@@ -13,7 +13,6 @@ import argparse
 import re
 import sys
 from pathlib import Path
-from typing import Any
 
 from jsonschema import Draft202012Validator
 

@@ -298,13 +298,15 @@ decisions:
             query="Name this session.",
             agent={"harness": "opencode", "request_class": "auxiliary"},
         )
-        with mock.patch.object(
-            router_calibration_support, "http_json", return_value=(500, {})
-        ) as http_json:
-            with self.assertRaises(RuntimeError):
-                router_calibration_support.evaluate_probe(
-                    "http://router.example:8080", probe
-                )
+        with (
+            mock.patch.object(
+                router_calibration_support, "http_json", return_value=(500, {})
+            ) as http_json,
+            self.assertRaises(RuntimeError),
+        ):
+            router_calibration_support.evaluate_probe(
+                "http://router.example:8080", probe
+            )
         self.assertEqual(
             http_json.call_args.args[2]["preview_context"],
             {"agent": {"harness": "opencode", "request_class": "auxiliary"}},
