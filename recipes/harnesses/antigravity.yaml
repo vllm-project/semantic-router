@@ -38,12 +38,54 @@ support:
     connect: {status: open}
     self-check: {status: open}
     limits: {status: open}
-    identity: {status: open}
-    session: {status: open}
-    subagents: {status: open}
-    housekeeping: {status: open}
-    harness-turns: {status: open}
-    compaction: {status: open}
+    identity:
+      status: done
+      note: "Its User-Agent, antigravity/<client>/<version>."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/antigravity-1.6.1
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [agy 1.6.1]
+    session:
+      status: done
+      note: "The Conversation ID its system prompt names."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/antigravity-1.6.1
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [agy 1.6.1]
+    subagents:
+      status: done
+      note: "The caller its subagent reminder names."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/antigravity-1.6.1
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [agy 1.6.1]
+    housekeeping:
+      status: done
+      note: "Its title and continuation-summary requests."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/antigravity-1.6.1
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [agy 1.6.1]
+    harness-turns:
+      status: done
+      note: "Its SYSTEM_MESSAGE deliveries, read by sender, and the context summary."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/antigravity-1.6.1
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [agy 1.6.1]
+    compaction:
+      status: done
+      note: "The conversation id outlives the compaction; the request from its summary keeps the step."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/antigravity-1.6.1
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
+        versions: [agy 1.6.1]
     api: {status: open}
     recipes: {status: open}
-    recording: {status: open}
+    recording:
+      status: done
+      note: "A real session from the official install, replayed in CI."
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [agy 1.6.1]

@@ -73,7 +73,7 @@ hardware:
   mi355x: {brand: AMD, display_name: MI355X, description: "AMD Instinct MI355X 288 GB HBM3e · 8-GPU OAM node (CDNA 4)", gpu_count: 8, vram_gb: 2304, platform: amd}
 
 # The agent harnesses recipes support, by the Router's agent-signal ids (src/semantic-router/pkg/config/agent_signal.go).
-router_harnesses: [claude_code, codex, opencode, deepseek_harness, openclaw, antigravity]
+router_harnesses: [claude_code, codex, opencode, deepseek_harness, openclaw, antigravity, pi]
 
 # The harness support contract: twelve checks in four layers, each declared in every harnesses/<id>.yaml with its
 # evidence. A harness is Supported when every check is done or not applicable, and in Preview when connect and

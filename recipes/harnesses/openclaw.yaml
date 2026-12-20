@@ -33,12 +33,54 @@ support:
     connect: {status: open}
     self-check: {status: open}
     limits: {status: open}
-    identity: {status: open}
-    session: {status: open}
-    subagents: {status: open}
-    housekeeping: {status: open}
-    harness-turns: {status: open}
-    compaction: {status: open}
+    identity:
+      status: done
+      note: "The <!-- openclaw: comment its system prompt opens with."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [OpenClaw 2026.12.16]
+    session:
+      status: done
+      note: "prompt_cache_key, openclaw-<hash>."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [OpenClaw 2026.12.16]
+    subagents:
+      status: done
+      note: "The session its internal context names in a subagent's task."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [OpenClaw 2026.12.16]
+    housekeeping:
+      status: done
+      note: "Its context checkpoint and the memory flush before it."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [OpenClaw 2026.12.16]
+    harness-turns:
+      status: done
+      note: "Runtime context, inter-session messages, yields, system prompt updates, tool output as text."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [OpenClaw 2026.12.16]
+    compaction:
+      status: done
+      note: "Compressed history, then its turn that goes on with the instruction in flight."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
+        versions: [OpenClaw 2026.12.16]
     api: {status: open}
     recipes: {status: open}
-    recording: {status: open}
+    recording:
+      status: done
+      note: "A real session from the official install, replayed in CI."
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [OpenClaw 2026.12.16]
