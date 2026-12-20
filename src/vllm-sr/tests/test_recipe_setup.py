@@ -12,6 +12,7 @@ from cli.main import main
 from cli.recipe_setup import (
     RecipeSetup,
     RecipeSource,
+    bind_running_config,
     clear_marker,
     has_bound_model,
     marker_file,
@@ -216,6 +217,37 @@ def test_a_level_with_no_live_model_has_its_ladder_steps_skipped(setup, source):
         model["name"].startswith(f"lab/{top}-")
         for model in config["providers"]["models"]
     )
+
+
+def test_binding_keeps_the_running_listeners_and_decision_model():
+    running = {
+        "version": "v0.5",
+        "listeners": [{"name": "http", "port": 28899}],
+        "providers": {"models": [{"name": "placeholder"}]},
+        "recipes": [{"name": "old"}],
+        "entrypoints": [{"model_names": ["vllm-sr/x"], "recipe": "old"}],
+        "global": {"model_catalog": {"deployments": {"primary": {"device": "rocm:0"}}}},
+    }
+    composed = {
+        "version": "v0.5",
+        "listeners": [{"name": "http", "port": 8899}],
+        "providers": {
+            "models": [{"name": "live", "backend_refs": [{"provider": "vllm"}]}]
+        },
+        "recipes": [{"name": "new"}],
+        "entrypoints": [{"model_names": ["vllm-sr/x"], "recipe": "new"}],
+        "global": {"model_catalog": {"deployments": {"primary": {"device": "cpu"}}}},
+    }
+    bound = bind_running_config(running, composed)
+    assert bound["listeners"] == running["listeners"]
+    assert bound["global"] == running["global"]
+    assert (
+        bound["providers"] == composed["providers"]
+        and bound["recipes"] == composed["recipes"]
+    )
+    assert (
+        running["providers"]["models"][0]["name"] == "placeholder"
+    ), "the running config is left as it was"
 
 
 def run_module(operation, request, monkeypatch, capsys, source):

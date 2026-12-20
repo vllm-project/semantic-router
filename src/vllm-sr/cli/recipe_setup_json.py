@@ -15,7 +15,7 @@ import sys
 from typing import Any
 
 from cli.recipe_link import RecipeError
-from cli.recipe_setup import RecipeSetup, RecipeSource
+from cli.recipe_setup import RecipeSetup, RecipeSource, bind_running_config, load_config
 
 # EX_DATAERR, as cli.builtin_recipes_json reports a refused request.
 REJECTED_EXIT_CODE = 65
@@ -40,9 +40,10 @@ def compose(request: dict[str, Any], source: RecipeSource) -> str:
     groups = request.get("groups")
     if not isinstance(groups, dict):
         raise ValueError("The request lists no group of live models")
-    return source.render(
-        source.compose(setup, request.get("style") or setup.style, groups)
-    )
+    composed = source.compose(setup, request.get("style") or setup.style, groups)
+    if request.get("config_path"):
+        composed = bind_running_config(load_config(request["config_path"]), composed)
+    return source.render(composed)
 
 
 def main(argv: list[str] | None = None, source: RecipeSource | None = None) -> int:

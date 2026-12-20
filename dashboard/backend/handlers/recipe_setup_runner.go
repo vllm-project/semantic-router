@@ -31,11 +31,13 @@ type RecipeSetupRunner interface {
 }
 
 // RecipeSetupComposeRequest is a recipe, its style and the live models of
-// each group, in order; a group with none has its steps skipped.
+// each group, in order; a group with none has its steps skipped. ConfigPath
+// is the running config, whose listeners and decision model the result keeps.
 type RecipeSetupComposeRequest struct {
-	Selection recipesetup.Selection              `json:"selection"`
-	Style     string                             `json:"style"`
-	Groups    map[string][]RecipeSetupBoundModel `json:"groups"`
+	Selection  recipesetup.Selection              `json:"selection"`
+	Style      string                             `json:"style"`
+	Groups     map[string][]RecipeSetupBoundModel `json:"groups"`
+	ConfigPath string                             `json:"config_path,omitempty"`
 }
 
 // RecipeSetupBoundModel is one model as the Router config names and reaches it.

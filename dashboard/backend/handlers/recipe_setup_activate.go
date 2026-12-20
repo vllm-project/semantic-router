@@ -68,6 +68,7 @@ func (s *RecipeSetupService) Activate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	request := composeRequest(selection, style, readiness, &draft)
+	request.ConfigPath = s.configPath
 	yamlData, err := s.runner.Compose(r.Context(), request)
 	var rejection *RecipeSetupRejection
 	if errors.As(err, &rejection) {

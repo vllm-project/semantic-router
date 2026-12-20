@@ -609,6 +609,24 @@ def _bound_entry(model: dict[str, Any]) -> dict[str, Any]:
     return entry
 
 
+BOUND_SECTIONS = ("providers", "recipes", "entrypoints")
+
+
+def bind_running_config(
+    running: dict[str, Any], composed: dict[str, Any]
+) -> dict[str, Any]:
+    """The running config with the composed models and routes: binding changes
+    only providers, recipes and entrypoints, so the listeners and the decision
+    model `serve` placed stay, and the Router can hot-reload it."""
+    if not running:
+        return composed
+    bound = copy.deepcopy(running)
+    for section in BOUND_SECTIONS:
+        if section in composed:
+            bound[section] = copy.deepcopy(composed[section])
+    return bound
+
+
 def write_workspace(
     directory: Path, config: dict[str, Any], render, assets: dict[str, bytes] | None
 ) -> Path:

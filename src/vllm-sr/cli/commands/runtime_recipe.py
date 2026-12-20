@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from cli.instance_paths import recipe_workspace_directory
+from cli.pending_activation import read_pending_activation
 from cli.recipe_setup import (
     RecipeSetup,
     RecipeSource,
@@ -22,7 +23,7 @@ from cli.recipe_setup import (
     write_workspace,
 )
 from cli.runtime_stack import RuntimeStackLayout
-from cli.terminal import echo, fields, heading, hint, success
+from cli.terminal import echo, fields, heading, hint, success, warning
 
 POLL_SECONDS = 2.0
 
@@ -176,6 +177,12 @@ def finish_recipe_serve(
         hint(
             "Stopped waiting. The stack and the Dashboard keep running; activate the "
             "recipe there, then connect your agent with `vllm-sr connect <harness> --check`."
+        )
+        return
+    if read_pending_activation(runtime_config) is not None:
+        warning(
+            "The recipe is activated, and the Router needs a restart to serve it: "
+            "run `vllm-sr serve` again."
         )
         return
     listeners = load_config(runtime_config).get("listeners") or [{}]
