@@ -99,7 +99,13 @@ support:
         test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/opencode-2.6.6
         docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
         versions: [OpenCode 2.6.6]
-    api: {status: open}
+    api:
+      status: done
+      note: connect's probes speak Chat Completions through the gateway, a basic reply then a streamed tool loop with its tool result. The Router translates Chat Completions to Responses and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go).
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[opencode]
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [OpenCode 2.6.6]
     recipes: {status: open}
     recording:
       status: done
