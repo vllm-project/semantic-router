@@ -227,6 +227,7 @@ export interface RecipeSetupPreview {
   steps?: SetupStep[]
   state?: DecisionReadiness
   signals: RoutingSignal[]
+  why?: string[]
   recommended_models?: string[]
   fallback?: boolean
   latency_ms?: number

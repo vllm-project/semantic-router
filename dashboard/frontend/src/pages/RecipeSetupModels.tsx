@@ -257,6 +257,8 @@ function PositionRow({
   const binding: SetupBinding | undefined =
     position?.binding ?? view.bindings[`${group.id}.${index}`]
   const test = testOf(view, binding)
+  // A failed reply ends the test before its tool and image calls.
+  const untested = Boolean(test && !test.reply.ok)
   const connection = view.connections.find((candidate) => candidate.id === binding?.connection)
   const state = position?.state ?? 'unbound'
   const facts: ModelFacts | undefined = binding?.facts ?? recommendation.facts
@@ -283,7 +285,11 @@ function PositionRow({
             </span>
           </p>
         ) : (
-          <p className="text-sm text-muted-foreground">Not bound</p>
+          <p className="text-sm text-muted-foreground">
+            {recommendation.serve?.hf_id
+              ? `Serve ${recommendation.serve.hf_id}, or bind any model`
+              : 'Bind a model from a source'}
+          </p>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <Badge size="sm" tone={toneToBadge(positionTone(state))} data-testid="slot-state">
@@ -292,10 +298,16 @@ function PositionRow({
           {binding ? (
             <>
               {group.needs.tools ? (
-                <FitChip label="tools" fit={capabilityFit(facts, 'tools', test?.tools)} />
+                <FitChip
+                  label="tools"
+                  fit={untested ? 'unknown' : capabilityFit(facts, 'tools', test?.tools)}
+                />
               ) : null}
               {group.needs.image_input ? (
-                <FitChip label="images" fit={capabilityFit(facts, 'vision', test?.image)} />
+                <FitChip
+                  label="images"
+                  fit={untested ? 'unknown' : capabilityFit(facts, 'vision', test?.image)}
+                />
               ) : null}
               <Badge size="sm" tone={facts?.context_window_size ? 'outline' : 'danger'}>
                 ctx {formatTokens(facts?.context_window_size)}

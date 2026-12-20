@@ -33,7 +33,7 @@ const STEP_DESCRIPTIONS: Record<RecipeSetupStep, string> = {
   1: 'Add each place your models come from once: a provider, a gateway, or vLLM or Ollama on your machines.',
   2: 'Keep or replace the recommended model of each level. Every decision needs one live model.',
   3: 'See which decision and step a prompt gets, and why. No model is called.',
-  4: 'Every decision that calls a model has a live one. Activating retests them and hot-reloads the Router.',
+  4: 'Activating needs a live model for every decision that calls one. It retests them and hot-reloads the Router.',
   5: 'The Router serves the recipe. Point your agent at it.',
 }
 
@@ -131,7 +131,7 @@ export default function RecipeSetupPage() {
 
   if (!view) {
     return (
-      <AuthBackdrop>
+      <AuthBackdrop workspace>
         <div className="w-full max-w-md rounded-2xl border border-border bg-card/95 p-8 text-center shadow-xl">
           {loadError ? (
             <Alert tone="danger" title="The recipe setup could not be loaded">
@@ -172,12 +172,12 @@ export default function RecipeSetupPage() {
   }
 
   return (
-    <AuthBackdrop>
+    <AuthBackdrop workspace>
       <motion.div
         initial={{ opacity: 0, y: 12, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        className="grid w-full max-w-[1240px] grid-cols-1 overflow-hidden rounded-2xl border border-border bg-card/95 shadow-xl backdrop-blur-xl md:h-[min(880px,calc(100dvh-120px))] md:min-h-[640px] md:grid-cols-[272px_minmax(0,1fr)]"
+        className="grid w-full max-w-[1240px] grid-cols-1 overflow-hidden rounded-2xl border border-border bg-card/95 shadow-xl backdrop-blur-xl md:h-[min(920px,calc(100dvh-8.5rem))] md:min-h-[560px] md:grid-cols-[272px_minmax(0,1fr)]"
         data-testid="recipe-setup"
       >
         <aside className="hidden min-h-0 flex-col border-r border-border bg-surface-subtle/70 p-5 md:flex">

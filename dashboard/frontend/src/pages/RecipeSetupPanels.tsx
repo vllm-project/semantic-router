@@ -652,41 +652,41 @@ export function RecipeSetupRoutingPanel({ view }: { view: RecipeSetupView }) {
                       ? 'Steps it moves along (from the session’s current step)'
                       : 'Its step'}
                   </p>
-                  <ul className="mt-1 flex flex-wrap gap-1.5">
-                    {result.steps.map((step, index) => (
-                      <li key={`${step.group}-${index}`}>
-                        <Badge tone="neutral">
-                          {groupTitle(step.group)}
-                          {step.effort ? ` · ${step.effort}` : ''}
-                        </Badge>
-                      </li>
-                    ))}
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {result.steps.map((step, index) => {
+                      const bound = result.state?.steps?.[index]
+                      return (
+                        <li
+                          key={`${step.group}-${index}`}
+                          className="flex flex-wrap items-center gap-2 text-xs"
+                        >
+                          <Badge tone="neutral">
+                            {groupTitle(step.group)}
+                            {step.effort ? ` · ${step.effort}` : ''}
+                          </Badge>
+                          {bound?.skipped || !bound?.models?.length ? (
+                            <span className="text-muted-foreground">no live model yet</span>
+                          ) : (
+                            <span className="font-mono text-muted-foreground">
+                              {bound.models.map((key) => key.replace(/@[a-z_]+$/, '')).join(', ')}
+                            </span>
+                          )}
+                        </li>
+                      )
+                    })}
                   </ul>
                 </div>
               ) : null}
-              {result.recommended_models?.length ? (
-                <p className="mt-3 text-xs text-muted-foreground">
-                  Models the Router has for it now: {result.recommended_models.join(', ')}
-                </p>
-              ) : null}
               <div className="mt-3">
                 <p className="text-xs font-medium text-muted-foreground">
-                  Why: the signals that matched
+                  Why: the conditions it matched
                 </p>
                 <ul className="mt-1 flex flex-wrap gap-1.5">
-                  {result.signals.length ? (
-                    result.signals.map((signal) => (
-                      <li key={`${signal.type}:${signal.name}`}>
-                        <Badge tone="info">
-                          {signal.type} · {signal.name}
-                        </Badge>
-                      </li>
-                    ))
-                  ) : (
-                    <li className="text-xs text-muted-foreground">
-                      none; the decision matches by default
+                  {(result.why ?? []).map((condition) => (
+                    <li key={condition}>
+                      <Badge tone="info">{condition}</Badge>
                     </li>
-                  )}
+                  ))}
                 </ul>
               </div>
             </>

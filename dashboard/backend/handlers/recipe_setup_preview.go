@@ -27,10 +27,12 @@ type RecipeSetupPreviewResponse struct {
 	Steps       []recipesetup.Step             `json:"steps,omitempty"`
 	State       *recipesetup.DecisionReadiness `json:"state,omitempty"`
 	Signals     []MatchedSignal                `json:"signals"`
-	Recommended []string                       `json:"recommended_models,omitempty"`
-	Fallback    bool                           `json:"fallback,omitempty"`
-	LatencyMS   int64                          `json:"latency_ms,omitempty"`
-	Error       string                         `json:"error,omitempty"`
+	// Why are the chosen decision's conditions, as the Router evaluated them.
+	Why         []string `json:"why,omitempty"`
+	Recommended []string `json:"recommended_models,omitempty"`
+	Fallback    bool     `json:"fallback,omitempty"`
+	LatencyMS   int64    `json:"latency_ms,omitempty"`
+	Error       string   `json:"error,omitempty"`
 }
 
 // Preview answers POST /api/setup/recipe/preview from the Router's routing
@@ -89,6 +91,14 @@ func (s *RecipeSetupService) Preview(w http.ResponseWriter, r *http.Request) {
 	}
 	if response.Signals == nil {
 		response.Signals = []MatchedSignal{}
+	}
+	for _, rule := range result.EvaluatedRules {
+		if rule.DecisionName == response.Decision {
+			response.Why = rule.Conditions
+			if len(response.Why) == 0 {
+				response.Why = []string{"no condition: the decision matches by default"}
+			}
+		}
 	}
 	if result.HTTPStatus >= http.StatusBadRequest && response.Error == "" {
 		response.Error = "The Router could not preview this prompt; it may still be loading its decision model."
