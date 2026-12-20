@@ -10,26 +10,22 @@ FINAL_GRADER_VERSION = "sr-bench-final-v3"
 ARC_MAX_COLOR = 9
 
 _STRICT_ANSWER = re.compile(r"(?:ANSWER\s*:\s*)?\(?([A-J])\)?[.]?", re.IGNORECASE)
-_LABEL = r"(?:\*\*|__|`)?\(?([A-J])\)?(?:\*\*|__|`)?"
-_ANSWER_LABEL = r"(?:final\s+|correct\s+)?answer\s*:"
+_MARK = re.compile(r"\*\*([^*\r\n]+)\*\*|__([^_\r\n]+)__|`([^`\r\n]+)`")
+_TAIL_GUARD = r"(?![*_`]*[A-Za-z0-9_])"
+_LABEL = r"\(?([A-J])\)?" + _TAIL_GUARD
 _DECLARATION = re.compile(
-    r"(?:\bthe\s+(?:correct\s+|final\s+)?answer\s+is|"
-    rf"\b{_ANSWER_LABEL}|\*\*{_ANSWER_LABEL}\*\*)\s*"
-    rf"{_LABEL}(?!(?:\*\*)?[A-Za-z0-9_])",
+    r"\b(?:the\s+(?:correct\s+|final\s+)?answer\s+is\b|"
+    r"(?:final\s+|correct\s+)?answer\s*:)\s*" + _LABEL,
     re.IGNORECASE,
 )
-_ALTERNATIVE = re.compile(
-    r"\s*(?:or|and|/|,)\s*" + _LABEL + r"(?![A-Za-z0-9_])", re.IGNORECASE
-)
+_ALTERNATIVE = re.compile(r"\s*(?:or|and|/|,)\s*" + _LABEL, re.IGNORECASE)
 _BOXED = re.compile(r"\\boxed\{\s*([A-J])\s*\}", re.IGNORECASE)
 
 
-def _unwrapped(line):
-    text = line.strip()
-    for wrapper in ("**", "__", "`"):
-        if text.startswith(wrapper) and text.endswith(wrapper):
-            return text[len(wrapper) : -len(wrapper)].strip()
-    return text
+def _unwrapped(text):
+    # Restore word boundaries before matching any declaration or alternative.
+    # For example, "foo**Answer:**" and "**b**ased" each remain one word.
+    return _MARK.sub(r"\1\2\3", text)
 
 
 def multiple_choice_grade(case, final):
@@ -41,19 +37,20 @@ def multiple_choice_grade(case, final):
     """
     text = final.strip()
     strict = _STRICT_ANSWER.fullmatch(text)
+    text = _unwrapped(text)
     candidates = set()
     # Transport owns channel separation. An unresolved thinking boundary must
     # never become an answer source for direct/offline grader callers either.
     if "<think>" not in text and "</think>" not in text:
-        lines = [line for line in text.splitlines() if line.strip()]
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
         standalone = [
             match.group(1).upper()
             for line in lines
-            if (match := _STRICT_ANSWER.fullmatch(_unwrapped(line)))
+            if (match := _STRICT_ANSWER.fullmatch(line))
         ]
         # A leading answer line may be followed by explanation. Other isolated
         # letters are not an answer unless part of an explicit declaration.
-        if lines and _STRICT_ANSWER.fullmatch(_unwrapped(lines[0])):
+        if lines and _STRICT_ANSWER.fullmatch(lines[0]):
             candidates.update(standalone)
         for match in _DECLARATION.finditer(text):
             candidates.add(match.group(1).upper())

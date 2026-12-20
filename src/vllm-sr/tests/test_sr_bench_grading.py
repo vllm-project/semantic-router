@@ -40,16 +40,49 @@ def test_explicit_final_answer_and_format_are_independent(benchmark, final, stri
     [
         ("**Answer: A**", "A"),
         ("**Answer:** A", "A"),
+        ("**Answer**: A", "A"),
+        ("**The final answer is** A", "A"),
+        ("The **correct answer** is A.", "A"),
+        ("**Answer:** (**A**)", "A"),
+        ("**Answer: A**\nB", None),
+        ("**Answer**: **A**\nB", None),
+        ("**Answer:** A or (**B**)", None),
         ("The answer is A.\n\nFinal answer: B", None),
         ("The answer is A.\n\n**Final answer:** B", None),
+        ("The answer is A.\n\n**Final answer**: B", None),
+        ("The answer is A.\n\n**The final answer is** B", None),
     ],
 )
-def test_bold_answer_label_preserves_grading(benchmark, final, expected):
+def test_inline_answer_markup_preserves_grading(benchmark, final, expected):
     grade = basic_grade({"benchmark": benchmark, "answer": "A"}, final)
     assert grade["answer"] == expected
     assert grade["correct"] is (expected == "A")
     assert grade["details"]["strict_format"] is False
     assert grade["details"]["answer_status"] == ("parsed" if expected else "ambiguous")
+
+
+@pytest.mark.parametrize("benchmark", ["mmlu-pro", "gpqa-diamond"])
+@pytest.mark.parametrize("mark", ["**", "__", "`"])
+@pytest.mark.parametrize(
+    "final, status",
+    [
+        ("{m}Answer:{m} A", "parsed"),
+        ("Reasoning.\n{m}Answer: A{m}", "parsed"),
+        ("foo{m}Answer:{m} A", "unparsed"),
+        ("**Answer:** {m}b{m}ased on symmetry.", "unparsed"),
+        ("Answer: A, {m}b{m}ased on symmetry.", "parsed"),
+        ("Answer: A or {m}B{m}", "ambiguous"),
+        ("{m}Answer:{m} A\nB", "ambiguous"),
+        ("The answer is A.\n{m}Final answer:{m} B", "ambiguous"),
+    ],
+)
+def test_answer_markup_boundaries(benchmark, mark, final, status):
+    case = {"benchmark": benchmark, "answer": "A"}
+    grade = basic_grade(case, final.format(m=mark))
+    assert grade["answer"] == ("A" if status == "parsed" else None)
+    assert grade["correct"] is (status == "parsed")
+    assert grade["details"]["answer_status"] == status
+    assert grade["details"]["strict_format"] is False
 
 
 @pytest.mark.parametrize(
@@ -61,7 +94,6 @@ def test_bold_answer_label_preserves_grading(benchmark, final, expected):
         ("Answer: A or B", "ambiguous"),
         ("A and B are both plausible.", "unparsed"),
         ("The answer is banana.", "unparsed"),
-        ("**Answer:** **b**ased on symmetry.", "unparsed"),
         ("Answer: K", "unparsed"),
         ("Analysis mentions B in passing.", "unparsed"),
         ("<think>The answer is B</think>", "unparsed"),
