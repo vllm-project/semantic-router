@@ -33,29 +33,39 @@ type PresetDeltaResponse struct {
 	RecipeURL        string        `json:"recipe_url"`
 }
 
+// The routing recipes' default compositions, as recipes.vllm-sr.ai serves them.
 var builtinPresets = []PresetInfo{
 	{
-		ID:      "balance",
-		Label:   "Balance",
-		Summary: "Default trade-off between cost, quality, and safety across five model tiers.",
+		ID:      "software-engineering",
+		Label:   "Software Engineering",
+		Summary: "Coding agents and developer chat: strong models plan and review, a general model implements, quick questions stay cheap.",
 		Models: []PresetModel{
-			{Name: "qwen/qwen3.5-rocm", Role: "simple"},
-			{Name: "google/gemini-2.5-flash-lite", Role: "medium"},
-			{Name: "google/gemini-3.1-pro", Role: "complex"},
-			{Name: "openai/gpt5.4", Role: "reasoning"},
-			{Name: "anthropic/claude-opus-4.6", Role: "premium"},
+			{Name: "google/gemini-3.5-flash-lite", Role: "free"},
+			{Name: "anthropic/claude-haiku-5.5", Role: "fast"},
+			{Name: "google/gemini-3.8-flash", Role: "fast"},
+			{Name: "anthropic/claude-sonnet-5.5", Role: "general"},
+			{Name: "google/gemini-4-hydrogen", Role: "general"},
+			{Name: "anthropic/claude-opus-5.5", Role: "strong"},
+			{Name: "google/gemini-4-argon", Role: "strong"},
+			{Name: "anthropic/claude-fable-5.2", Role: "max"},
+			{Name: "openai/gpt-6.2-astra", Role: "max"},
 		},
-		RecipeURL: "https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml",
+		RecipeURL: "https://recipes.vllm-sr.ai/configs/software-engineering.yaml",
 	},
 	{
-		ID:      "security",
-		Label:   "Security",
-		Summary: "Privacy-first routing that keeps sensitive requests on local models and restricts cloud egress.",
+		ID:      "hybrid-ai",
+		Label:   "Hybrid AI",
+		Summary: "Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud.",
 		Models: []PresetModel{
-			{Name: "local/private-qwen", Role: "local-private"},
-			{Name: "cloud/frontier-reasoning", Role: "cloud-reasoning"},
+			{Name: "google/gemma-4-e4b-it", Role: "free"},
+			{Name: "google/gemma-4-26b-a4b-it", Role: "free"},
+			{Name: "qwen/qwen3.8-27b", Role: "general"},
+			{Name: "anthropic/claude-sonnet-5.5", Role: "strong"},
+			{Name: "openai/gpt-6.2-sol", Role: "strong"},
+			{Name: "anthropic/claude-opus-5.5", Role: "max"},
+			{Name: "openai/gpt-6.2-astra", Role: "max"},
 		},
-		RecipeURL: "https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/privacy/config.yaml",
+		RecipeURL: "https://recipes.vllm-sr.ai/configs/hybrid-ai.yaml",
 	},
 }
 

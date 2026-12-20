@@ -434,15 +434,6 @@ def cmd_bootstrap_agentic(args: argparse.Namespace) -> int:
     choice rides a sidecar with its rule and evidence."""
     spec = _load_spec(args.spec)
     template_path = args.template
-    if template_path is None:
-        # the shipped agent recipe, resolved from the repository checkout
-        template_path = str(
-            Path(__file__).resolve().parents[3]
-            / "config"
-            / "recipes"
-            / "agent"
-            / "config.yaml"
-        )
     profile_payload = _load_json_objects([args.profile], "profile")[0]
     try:
         template = yaml.safe_load(Path(template_path).read_text(encoding="utf-8"))
@@ -3786,9 +3777,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_boot.add_argument(
         "--template",
-        default=None,
-        help="agent recipe config.yaml to rewrite (default: config/recipes/agent/config.yaml "
-        "next to the package)",
+        required=True,
+        help="agent recipe config.yaml to rewrite",
     )
     _add_recipe_selectors(p_boot)
     p_boot.add_argument(

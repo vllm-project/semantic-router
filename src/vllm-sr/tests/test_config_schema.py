@@ -192,18 +192,23 @@ def test_protection_cache_economics_matches_generated_structure() -> None:
     assert validate_config_structure(config)
 
 
-@pytest.mark.parametrize(
-    "config_path",
-    sorted(
-        (Path(__file__).resolve().parents[3] / "config" / "recipes").glob(
-            "*/config.yaml"
-        )
-    ),
-    ids=lambda path: path.parent.name,
-)
-def test_maintained_recipes_match_generated_structure(config_path: Path) -> None:
-    with config_path.open(encoding="utf-8") as stream:
-        config = safe_load_router_config(stream)
+RECIPES_ROOT = Path(__file__).resolve().parents[3] / "recipes"
+
+
+def _routing_recipes() -> list[str]:
+    from cli import recipe_link
+
+    if not (RECIPES_ROOT / "routing").is_dir():
+        return []
+    return sorted(recipe_link.RecipeCatalog(RECIPES_ROOT).recipes)
+
+
+@pytest.mark.parametrize("recipe", _routing_recipes())
+def test_routing_recipes_match_generated_structure(recipe: str) -> None:
+    from cli import recipe_link
+
+    catalog = recipe_link.RecipeCatalog(RECIPES_ROOT)
+    config = recipe_link.resolve(recipe, catalog=catalog).config
 
     assert validate_config_structure(config) == []
 

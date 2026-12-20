@@ -3,8 +3,8 @@ name: mom-v1
 description: Portable task-intent probes for five built-in recipes, policy version 4.0.0. Assignment-bound overflow
   rejections are verified separately.
 routing_assets:
-  yaml: config/recipes/built-in/latest/mom-v1/config.yaml
-  dsl: config/recipes/built-in/latest/mom-v1/recipe.dsl
+  yaml: src/semantic-router/pkg/config/testdata/recipes/mom-v1/config.yaml
+  dsl: src/semantic-router/pkg/config/testdata/recipes/mom-v1/recipe.dsl
 fixtures:
   images:
     mom_v1_architecture:

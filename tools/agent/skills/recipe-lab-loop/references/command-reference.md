@@ -311,7 +311,7 @@ proposals.
   profile and the client identity contract; every lane's choice rides a
   sidecar with its rule and evidence (unmeasured-lane default rule when the
   profile has no lane data). The template is the canonical v0.5 document
-  (default: `config/recipes/agent/config.yaml`); the rewrite edits one recipe
+  `--template` names; the rewrite edits one recipe
   in `recipes[]` - its decisions take the lane models and the recipe carries
   `candidate_requirements`. A document with several recipes takes `--recipe
   <name>` or `--public-model <name>` to name the one to rewrite.

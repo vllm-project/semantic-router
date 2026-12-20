@@ -44,7 +44,7 @@ func TestPresetsHandler_ReturnsCatalog(t *testing.T) {
 		}
 	}
 
-	for _, expected := range []string{"balance", "security"} {
+	for _, expected := range []string{"software-engineering", "hybrid-ai"} {
 		if !ids[expected] {
 			t.Errorf("missing expected preset %q", expected)
 		}
@@ -65,7 +65,7 @@ func TestPresetsHandler_RejectsNonGet(t *testing.T) {
 func TestPresetDeltaHandler_AllMissing(t *testing.T) {
 	handler := PresetDeltaHandler()
 	body, _ := json.Marshal(PresetDeltaRequest{
-		PresetID: "balance",
+		PresetID: "software-engineering",
 		Models:   []string{},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/setup/presets/delta", bytes.NewReader(body))
@@ -87,16 +87,16 @@ func TestPresetDeltaHandler_AllMissing(t *testing.T) {
 	if len(resp.ConfiguredModels) != 0 {
 		t.Errorf("expected 0 configured models, got %d", len(resp.ConfiguredModels))
 	}
-	if len(resp.MissingModels) != 5 {
-		t.Errorf("expected 5 missing models for balance preset, got %d", len(resp.MissingModels))
+	if len(resp.MissingModels) != 9 {
+		t.Errorf("expected 9 missing models for the software-engineering preset, got %d", len(resp.MissingModels))
 	}
 }
 
 func TestPresetDeltaHandler_PartialOverlap(t *testing.T) {
 	handler := PresetDeltaHandler()
 	body, _ := json.Marshal(PresetDeltaRequest{
-		PresetID: "balance",
-		Models:   []string{"qwen/qwen3.5-rocm", "openai/gpt5.4"},
+		PresetID: "software-engineering",
+		Models:   []string{"anthropic/claude-haiku-5.5", "openai/gpt-6.2-astra"},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/setup/presets/delta", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
@@ -117,16 +117,19 @@ func TestPresetDeltaHandler_PartialOverlap(t *testing.T) {
 	if len(resp.ConfiguredModels) != 2 {
 		t.Errorf("expected 2 configured, got %d", len(resp.ConfiguredModels))
 	}
-	if len(resp.MissingModels) != 3 {
-		t.Errorf("expected 3 missing, got %d", len(resp.MissingModels))
+	if len(resp.MissingModels) != 7 {
+		t.Errorf("expected 7 missing, got %d", len(resp.MissingModels))
 	}
 }
 
 func TestPresetDeltaHandler_AllConfigured(t *testing.T) {
 	handler := PresetDeltaHandler()
 	body, _ := json.Marshal(PresetDeltaRequest{
-		PresetID: "security",
-		Models:   []string{"local/private-qwen", "cloud/frontier-reasoning"},
+		PresetID: "hybrid-ai",
+		Models: []string{
+			"google/gemma-4-e4b-it", "google/gemma-4-26b-a4b-it", "qwen/qwen3.8-27b",
+			"anthropic/claude-sonnet-5.5", "openai/gpt-6.2-sol", "anthropic/claude-opus-5.5", "openai/gpt-6.2-astra",
+		},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/setup/presets/delta", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
@@ -147,16 +150,19 @@ func TestPresetDeltaHandler_AllConfigured(t *testing.T) {
 	if len(resp.MissingModels) != 0 {
 		t.Errorf("expected 0 missing, got %d", len(resp.MissingModels))
 	}
-	if len(resp.ConfiguredModels) != 2 {
-		t.Errorf("expected 2 configured, got %d", len(resp.ConfiguredModels))
+	if len(resp.ConfiguredModels) != 7 {
+		t.Errorf("expected 7 configured, got %d", len(resp.ConfiguredModels))
 	}
 }
 
 func TestPresetDeltaHandler_CaseInsensitive(t *testing.T) {
 	handler := PresetDeltaHandler()
 	body, _ := json.Marshal(PresetDeltaRequest{
-		PresetID: "security",
-		Models:   []string{"LOCAL/PRIVATE-QWEN", "Cloud/Frontier-Reasoning"},
+		PresetID: "hybrid-ai",
+		Models: []string{
+			"GOOGLE/GEMMA-4-E4B-IT", "Google/Gemma-4-26B-A4B-IT", "QWEN/QWEN3.8-27B",
+			"Anthropic/Claude-Sonnet-5.5", "OpenAI/GPT-6.2-Sol", "Anthropic/Claude-Opus-5.5", "OPENAI/GPT-6.2-ASTRA",
+		},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/setup/presets/delta", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
