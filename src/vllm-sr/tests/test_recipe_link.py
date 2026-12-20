@@ -21,7 +21,16 @@ LINK = "https://recipes.vllm-sr.ai/r/software-engineering"
 # it was given into the recipe's description, so a test can read them back.
 COMPOSE = textwrap.dedent(
     """\
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class Choice:
+        style: str
+
+
     def compose(recipe, style=None, decision_model=None, platform=None):
+        Choice(style)
         if recipe == "broken":
             raise ValueError("cannot compose broken")
         return {

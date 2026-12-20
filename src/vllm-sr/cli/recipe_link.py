@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 import urllib.parse
 from dataclasses import dataclass, field, replace
 from functools import cached_property
@@ -254,14 +255,22 @@ class RecipeCatalog:
         return found
 
     @cached_property
-    def _composer(self):
-        """recipes/tools/compose.py, the recipes' one composer, as a module."""
+    def composer(self):
+        """recipes/tools/compose.py, the recipes' one composer, as a module. It is
+        registered under its name while it loads, as an import would be, since
+        its dataclasses look their module up there."""
         path = self.root / "tools" / "compose.py"
-        spec = importlib.util.spec_from_file_location("vllm_sr_recipes_compose", path)
+        name = "vllm_sr_recipes_compose"
+        spec = importlib.util.spec_from_file_location(name, path)
         if spec is None or spec.loader is None:
             raise RecipeError(f"this vllm-sr carries no recipe composer ({path})")
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
         return module
 
     def compose(
@@ -269,7 +278,7 @@ class RecipeCatalog:
     ) -> dict[str, Any]:
         """The recipe's configuration, as the recipes' own composer writes it."""
         try:
-            config = self._composer.compose(
+            config = self.composer.compose(
                 recipe, style=style, decision_model=decision_model, platform=platform
             )
         except (ValueError, KeyError, OSError) as exc:
