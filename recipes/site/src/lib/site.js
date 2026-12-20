@@ -9,6 +9,8 @@ export const SITE = {
   vllmRecipes: "https://recipes.vllm.ai",
 };
 
+export const OG_IMAGE = { url: "/brand/vllm-sr-logo.social.png", width: 2802, height: 1320, alt: "vLLM Semantic Router" };
+
 // decision-3 -> Decision 3, vela-3 -> Vela 3.
 export function familyTitle(id) {
   return String(id || "").split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");

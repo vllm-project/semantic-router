@@ -1,7 +1,7 @@
 import { ExternalLink, FileText, Pencil } from "lucide-react";
 import { routerData } from "@/lib/builder-data";
 import { routerSelection } from "@/lib/selection";
-import { SITE } from "@/lib/site";
+import { OG_IMAGE, SITE } from "@/lib/site";
 import { Badge } from "@/components/ui";
 import { Markdown } from "@/components/Markdown";
 import { RouterBuilder } from "@/components/RouterBuilder";
@@ -96,6 +96,6 @@ export function recipeMetadata(recipe, path) {
     title: `${recipe.title} routing recipe`,
     description: recipe.summary || recipe.description,
     alternates: { canonical: path },
-    openGraph: { title: `${recipe.title} · vLLM-SR routing recipe`, description: recipe.summary || recipe.description, url: path },
+    openGraph: { title: `${recipe.title} · vLLM-SR routing recipe`, description: recipe.summary || recipe.description, url: path, images: [OG_IMAGE] },
   };
 }

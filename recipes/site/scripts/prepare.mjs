@@ -10,7 +10,7 @@ const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const img = path.resolve(site, "../../website/static/img");
 const brand = path.join(site, "public/brand");
 
-const BRAND_FILES = ["vllm-sr-logo.light.png", "vllm-sr-logo.white.png", "vllm-sr-mark.svg", "vllm.png"];
+const BRAND_FILES = ["vllm-sr-logo.light.png", "vllm-sr-logo.white.png", "vllm-sr-logo.social.png", "vllm-sr-mark.svg", "vllm.png"];
 fs.rmSync(brand, { recursive: true, force: true });
 fs.mkdirSync(brand, { recursive: true });
 for (const file of BRAND_FILES) {

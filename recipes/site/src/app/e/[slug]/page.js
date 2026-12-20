@@ -4,7 +4,7 @@ import { ExternalLink, FileText } from "lucide-react";
 import { loadContent } from "@/lib/content";
 import { engineData } from "@/lib/builder-data";
 import { engineSelection } from "@/lib/selection";
-import { SITE } from "@/lib/site";
+import { OG_IMAGE, SITE } from "@/lib/site";
 import { Badge, StatusDot } from "@/components/ui";
 import { EngineBuilder } from "@/components/EngineBuilder";
 
@@ -24,6 +24,7 @@ export async function generateMetadata({ params }) {
     title: `${dm.id} in Engine mode`,
     description: dm.description,
     alternates: { canonical: `/e/${dm.slug}/` },
+    openGraph: { title: `${dm.id} · vLLM-SR Engine mode`, description: dm.description, url: `/e/${dm.slug}/`, images: [OG_IMAGE] },
   };
 }
 

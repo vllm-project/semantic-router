@@ -2,7 +2,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import Link from "next/link";
-import { SITE, THEME_SCRIPT } from "@/lib/site";
+import { OG_IMAGE, SITE, THEME_SCRIPT } from "@/lib/site";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 export const metadata = {
@@ -10,8 +10,11 @@ export const metadata = {
   title: { default: SITE.name, template: `%s | ${SITE.name}` },
   description: SITE.description,
   icons: { icon: [{ url: "/brand/vllm-sr-mark.svg", type: "image/svg+xml" }, { url: "/brand/vllm.png", type: "image/png" }] },
-  openGraph: { type: "website", siteName: SITE.name, title: SITE.name, description: SITE.description, url: SITE.url },
-  twitter: { card: "summary", title: SITE.name, description: SITE.description },
+  openGraph: {
+    type: "website", siteName: SITE.name, title: SITE.name, description: SITE.description, url: SITE.url,
+    images: [OG_IMAGE],
+  },
+  twitter: { card: "summary_large_image", title: SITE.name, description: SITE.description, images: [OG_IMAGE.url] },
 };
 
 export const viewport = {

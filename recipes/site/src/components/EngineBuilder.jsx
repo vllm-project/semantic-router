@@ -54,7 +54,8 @@ export function EngineBuilder({ data, initial }) {
       ) : (
         <span className="text-[12px] text-[var(--command-fg)]/65">Unverified on {platformTitle}: its self-check reports unverified</span>
       ),
-      note: memoryNote(dm, hw),
+      note: [memoryNote(dm, hw), sel.target === "docker" ? "Add --dashboard for a playground with the same judgment sets." : null]
+        .filter(Boolean).join(" "),
     },
     { id: "ready", title: "Check it's ready", summary: "The Engine lists the models it serves once they're loaded.", code: readiness() },
   ];
