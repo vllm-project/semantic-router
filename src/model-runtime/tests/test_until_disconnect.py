@@ -138,6 +138,35 @@ def test_a_discarded_work_failure_is_not_reported_as_unretrieved():
     assert [context.get("message") for context in seen] == []
 
 
+def test_a_work_failure_after_its_cancellation_is_not_reported_as_unretrieved():
+    seen = []
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: seen.append(context))
+        started = asyncio.Event()
+
+        async def work():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0)
+                raise RuntimeError("the work failed after its cancellation") from None
+
+        async def receive():
+            await started.wait()
+            return {"type": "http.disconnect"}
+
+        assert await until_disconnect(_request(receive), work()) is None
+        for _ in range(4):
+            await asyncio.sleep(0)
+        gc.collect()
+
+    asyncio.run(scenario())
+    assert [context.get("message") for context in seen] == []
+
+
 def test_a_disconnect_in_the_same_turn_as_the_work_answers_499():
     async def scenario():
         async def call(*args):

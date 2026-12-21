@@ -302,7 +302,8 @@ async def until_disconnect(request: Request, work: Awaitable[T]) -> T | None:
     A disconnect observed in the same turn as the work's outcome still wins:
     the client is gone, so the caller answers 499 instead of the work. The
     work's discarded outcome is consumed, so the loop does not report it
-    unretrieved, and it never reaches the caller.
+    unretrieved, and it never reaches the caller. That includes a failure the
+    work raises after its cancellation.
     """
     task = asyncio.ensure_future(work)
     left = asyncio.ensure_future(_disconnected(request))
@@ -316,6 +317,7 @@ async def until_disconnect(request: Request, work: Awaitable[T]) -> T | None:
         left.cancel()
         if not task.done():
             task.cancel()
+            task.add_done_callback(_consume)
     if disconnected:
         _consume(left)
         _consume(task)
