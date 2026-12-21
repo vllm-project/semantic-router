@@ -99,15 +99,24 @@ def catalog(tmp_path, monkeypatch):
             {
                 "id": recipe,
                 "version": version,
-                "packs": {"default": "frontier-api", "supported": ["frontier-api"]},
+                "packs": {
+                    "default": "open-weights",
+                    "supported": ["open-weights", "closed-models"],
+                },
                 "decision_model": {
                     "default": {"cpu": "vllm-sr/d3-lite", "gpu": "vllm-sr/d3-turbo"},
-                    "validated": ["vllm-sr/d3-lite", "vllm-sr/d3-turbo"],
                 },
             },
         )
-    for pack in ("frontier-api", "open-weights"):
-        _write(root / "packs" / f"{pack}.yaml", {"id": pack})
+    _write(root / "packs" / "open-weights.yaml", {"id": "open-weights"})
+    _write(
+        root / "packs" / "closed-models.yaml",
+        {
+            "id": "closed-models",
+            "title": "Closed Models",
+            "previous_ids": ["frontier-api"],
+        },
+    )
     for slug in ("d3-turbo", "d3-lite", "d3-max"):
         _write(
             root / "decision-models" / "decision-3" / f"{slug}.yaml",
@@ -170,7 +179,7 @@ def test_the_site_writes_the_keys_in_one_order():
         ("", "no recipe given"),
         ("Software Engineering", "is not a recipe ID"),
         ("https://recipes.vllm-sr.ai/software-engineering", "is not a recipe link"),
-        (f"{LINK}/frontier-api", "is not a recipe link"),
+        (f"{LINK}/closed-models", "is not a recipe link"),
         (f"{LINK}?style=a&style=b", "sets style twice"),
         (f"{LINK}?style=../x", "is not a style"),
         (f"{LINK}?v=latest", "is not a v"),
@@ -192,15 +201,15 @@ def test_resolve_fills_in_the_recipes_defaults(catalog):
     resolved = rl.resolve("software-engineering")
     assert resolved.version == "1.2.0"
     assert (resolved.style, resolved.decision_model) == (
-        "frontier-api",
+        "open-weights",
         "vllm-sr/d3-lite",
     )
     # no platform given: the CPU default, its device left to the Router, and
     # serve resolves its own platform
     assert resolved.platform is None
-    assert _choices(resolved) == "frontier-api vllm-sr/d3-lite None"
+    assert _choices(resolved) == "open-weights vllm-sr/d3-lite None"
     assert resolved.id == (
-        "software-engineering?style=frontier-api&decision_model=d3-lite&v=1.2.0"
+        "software-engineering?style=open-weights&decision_model=d3-lite&v=1.2.0"
     )
     assert resolved.key_names() == ["OPENAI_API_KEY"]
     assert resolved.notes == []
@@ -209,14 +218,26 @@ def test_resolve_fills_in_the_recipes_defaults(catalog):
 def test_a_gpu_gets_the_recipes_gpu_default(catalog):
     resolved = rl.resolve(f"{LINK}?hardware=h100")
     assert resolved.platform == "cuda"
-    assert _choices(resolved) == "frontier-api vllm-sr/d3-turbo nvidia"
+    assert _choices(resolved) == "open-weights vllm-sr/d3-turbo nvidia"
 
 
-def test_a_decision_model_the_recipe_has_not_validated_is_used_and_said(catalog):
+def test_any_decision_model_is_used_as_chosen_with_no_note(catalog):
     resolved = rl.resolve(f"{LINK}?decision_model=d3-max")
     assert resolved.decision_model == "vllm-sr/d3-max"
-    (note,) = resolved.notes
-    assert "vllm-sr/d3-max is not a decision model software-engineering's" in note
+    assert resolved.notes == []
+
+
+def test_a_renamed_styles_previous_id_resolves_to_it_with_a_note(catalog):
+    for resolved in (
+        rl.resolve(f"{LINK}?style=frontier-api"),
+        rl.resolve(LINK, style="frontier-api"),
+    ):
+        assert resolved.style == "closed-models"
+        assert resolved.notes == [
+            "frontier-api is now closed-models (Closed Models); using closed-models."
+        ]
+        assert "style=closed-models" in resolved.selection.url
+        assert _choices(resolved).startswith("closed-models ")
 
 
 def test_the_links_choices_and_then_the_commands_own_win(catalog):
@@ -228,11 +249,11 @@ def test_the_links_choices_and_then_the_commands_own_win(catalog):
     resolved = rl.resolve(
         f"{LINK}?hardware=mi300x&style=open-weights",
         platform="cuda",
-        style="frontier-api",
+        style="closed-models",
         decision_model="vllm-sr/d3-turbo",
     )
     assert resolved.platform == "cuda"
-    assert _choices(resolved) == "frontier-api vllm-sr/d3-turbo nvidia"
+    assert _choices(resolved) == "closed-models vllm-sr/d3-turbo nvidia"
 
 
 def test_a_link_newer_than_this_vllm_sr_says_to_upgrade(catalog):
@@ -283,10 +304,9 @@ def test_a_renamed_recipes_previous_id_resolves_to_it_with_a_note(catalog):
             "title": "Private Assistant",
             "previous_ids": ["hybrid-ai"],
             "version": "1.0.0",
-            "packs": {"default": "frontier-api", "supported": ["frontier-api"]},
+            "packs": {"default": "open-weights", "supported": ["open-weights"]},
             "decision_model": {
                 "default": {"cpu": "vllm-sr/d3-lite", "gpu": "vllm-sr/d3-turbo"},
-                "validated": ["vllm-sr/d3-lite"],
             },
         },
     )
@@ -301,7 +321,7 @@ def test_a_renamed_recipes_previous_id_resolves_to_it_with_a_note(catalog):
         assert resolved.selection.url.startswith(
             "https://recipes.vllm-sr.ai/r/private-assistant?"
         )
-        assert _choices(resolved) == "frontier-api vllm-sr/d3-lite None"
+        assert _choices(resolved) == "open-weights vllm-sr/d3-lite None"
 
 
 def test_a_composer_failure_is_said(catalog):
@@ -390,6 +410,19 @@ def test_export_of_a_real_recipe_has_no_yaml_anchors():
     assert result.exit_code == 0, result.stderr
     assert "&id" not in result.stdout and "*id" not in result.stdout
     assert yaml.safe_load(result.stdout)["recipes"]
+
+
+@needs_repository
+def test_a_link_with_style_frontier_api_reaches_closed_models():
+    resolved = rl.resolve(
+        "https://recipes.vllm-sr.ai/r/software-engineering?style=frontier-api",
+        catalog=rl.RecipeCatalog(REPOSITORY_RECIPES),
+        compose=False,
+    )
+    assert resolved.style == "closed-models"
+    assert resolved.notes == [
+        "frontier-api is now closed-models (Closed Models); using closed-models."
+    ]
 
 
 @needs_repository

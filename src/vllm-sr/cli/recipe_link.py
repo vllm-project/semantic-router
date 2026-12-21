@@ -4,8 +4,8 @@ An ID names a routing recipe, `software-engineering`, and may carry a link's
 query: `software-engineering?style=open-weights`. A link is the site's recipe
 page, `https://recipes.vllm-sr.ai/r/<recipe>?<query>`. Only its path and query
 are read, so the host is never contacted, and a preview of the site resolves
-the same. An ID or link with a renamed recipe's previous id resolves to the
-recipe, with a note. The query picks what runs, never an endpoint or a
+the same. An ID or link that names a renamed recipe or style by its previous id
+resolves to it, with a note. The query picks what runs, never an endpoint or a
 credential:
 
 - `style`, the recommendation style: the model pack whose models the setup
@@ -250,8 +250,24 @@ class RecipeCatalog:
         }
 
     @cached_property
+    def style_headers(self) -> dict[str, dict[str, Any]]:
+        return {
+            path.stem: self._yaml(path)
+            for path in sorted((self.root / "packs").glob("*.yaml"))
+        }
+
+    @cached_property
     def styles(self) -> list[str]:
-        return sorted(path.stem for path in (self.root / "packs").glob("*.yaml"))
+        return list(self.style_headers)
+
+    @cached_property
+    def renamed_styles(self) -> dict[str, str]:
+        """Each previous id of a renamed style, to the style's id now."""
+        return {
+            previous: style
+            for style, header in self.style_headers.items()
+            for previous in header.get("previous_ids") or []
+        }
 
     @cached_property
     def decision_models(self) -> dict[str, str]:
@@ -383,6 +399,11 @@ def resolve(
             )
     packs = header.get("packs") or {}
     chosen_style = style or selection.style or packs.get("default")
+    current = catalog.renamed_styles.get(chosen_style)
+    if current and chosen_style not in catalog.styles:
+        title = catalog.style_headers[current].get("title") or current
+        notes.append(f"{chosen_style} is now {current} ({title}); using {current}.")
+        chosen_style = current
     if chosen_style not in catalog.styles:
         raise _newer(selection, f"style {chosen_style}", catalog.styles)
     own = None
@@ -404,12 +425,6 @@ def resolve(
     if model_id is None:
         slugs = sorted(k for k in catalog.decision_models if "/" not in k)
         raise _newer(selection, f"decision model {wanted}", slugs)
-    validated = (header.get("decision_model") or {}).get("validated") or []
-    if validated and model_id not in validated:
-        notes.append(
-            f"{model_id} is not a decision model {selection.recipe}'s probes have"
-            f" validated ({', '.join(validated)}); it is used as chosen."
-        )
     resolved_selection = replace(
         selection,
         style=chosen_style,

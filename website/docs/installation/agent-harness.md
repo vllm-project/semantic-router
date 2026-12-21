@@ -152,7 +152,7 @@ with vSR 0.1.10, Claude Code 2.1.317 without it, and Codex CLI 0.166.0, against
 ### Start from a recipe
 
 ```bash
-vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=frontier-api'
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=closed-models'
 # bind each decision's models in the Dashboard, then activate
 vllm-sr connect claude-code --check
 ```
@@ -164,8 +164,8 @@ picks what runs, never an endpoint or a key:
 
 | Key | What it picks | Default |
 | --- | --- | --- |
-| `style` | The recommendation style, a model pack: `frontier-api`, `open-weights` or `hybrid-ai`. Its models are preselected, and any can be replaced. | The recipe's own |
-| `decision_model` | The decision model, by slug (`d3-mini`) or model ID (`vllm-sr/d3-mini`). One the recipe's probes have not validated is used, with a note. | The recipe's own for the hardware: its GPU default on a GPU, else its CPU default |
+| `style` | The recommendation style, a model pack: `open-weights`, `closed-models` or `hybrid-ai`. Its models are preselected, and any can be replaced. `frontier-api`, the old name of `closed-models`, still works, with a note. | The recipe's own, `open-weights` |
+| `decision_model` | The decision model, by slug (`d3-flash`) or model ID (`vllm-sr/d3-flash`). Any decision model that runs on the hardware can be chosen. | The recipe's own for the hardware: its GPU default on a GPU, else its CPU default |
 | `hardware` | Where the decision model runs: a hardware ID such as `mi300x` or `h100`, or `cpu`. | What `vllm-sr serve` detects |
 | `v` | The recipe's version the link was made for. | |
 
@@ -180,7 +180,7 @@ For configuration as code, such as on Kubernetes, write the recipe's
 configuration as a file instead:
 
 ```bash
-vllm-sr recipe export 'https://recipes.vllm-sr.ai/r/software-engineering?style=frontier-api&hardware=mi300x' --output config.yaml
+vllm-sr recipe export 'https://recipes.vllm-sr.ai/r/software-engineering?style=closed-models&hardware=mi300x' --output config.yaml
 ```
 
 The file binds each decision to the style's models, which read their
