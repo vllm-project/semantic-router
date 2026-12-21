@@ -53,8 +53,8 @@ var builtinPresets = []PresetInfo{
 		RecipeURL: "https://recipes.vllm-sr.ai/configs/software-engineering.yaml",
 	},
 	{
-		ID:      "hybrid-ai",
-		Label:   "Hybrid AI",
+		ID:      "private-assistant",
+		Label:   "Private Assistant",
 		Summary: "Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud.",
 		Models: []PresetModel{
 			{Name: "google/gemma-4-e4b-it", Role: "free"},
@@ -65,7 +65,7 @@ var builtinPresets = []PresetInfo{
 			{Name: "anthropic/claude-opus-5.5", Role: "max"},
 			{Name: "openai/gpt-6.2-astra", Role: "max"},
 		},
-		RecipeURL: "https://recipes.vllm-sr.ai/configs/hybrid-ai.yaml",
+		RecipeURL: "https://recipes.vllm-sr.ai/configs/private-assistant.yaml",
 	},
 }
 

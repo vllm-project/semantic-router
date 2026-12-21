@@ -13,9 +13,10 @@ styles and supported harnesses.
 - **The built-in models.** `vllm-sr/software-engineering`, `vllm-sr/research`,
   `vllm-sr/business`, `vllm-sr/hardware-engineering`,
   `vllm-sr/information-technology`, `vllm-sr/operations`,
-  `vllm-sr/sales-marketing`, `vllm-sr/solutions` and `vllm-sr/hybrid-ai`
-  replace `vllm-sr/mom-v1-blend`, `-lite`, `-flash`, `-ultra` and `-vault`.
-  The catalog's default is `vllm-sr/software-engineering`.
+  `vllm-sr/sales-marketing`, `vllm-sr/solutions` and
+  `vllm-sr/private-assistant` replace `vllm-sr/mom-v1-blend`, `-lite`,
+  `-flash`, `-ultra` and `-vault`. The catalog's default is
+  `vllm-sr/software-engineering`.
 - **Starting a recipe.** `vllm-sr serve --recipe <id>` starts one and the
   Dashboard's recipe setup binds its levels to your models.
   `vllm-sr recipe export <id>` writes its configuration for configuration as

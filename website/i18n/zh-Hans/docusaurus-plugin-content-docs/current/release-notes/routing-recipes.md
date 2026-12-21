@@ -12,7 +12,7 @@ translation:
 
 ## 变化 {#what-changes}
 
-- **内置模型。** `vllm-sr/software-engineering`、`vllm-sr/research`、`vllm-sr/business`、`vllm-sr/hardware-engineering`、`vllm-sr/information-technology`、`vllm-sr/operations`、`vllm-sr/sales-marketing`、`vllm-sr/solutions` 和 `vllm-sr/hybrid-ai` 取代了 `vllm-sr/mom-v1-blend`、`-lite`、`-flash`、`-ultra` 和 `-vault`。目录的默认模型是 `vllm-sr/software-engineering`。
+- **内置模型。** `vllm-sr/software-engineering`、`vllm-sr/research`、`vllm-sr/business`、`vllm-sr/hardware-engineering`、`vllm-sr/information-technology`、`vllm-sr/operations`、`vllm-sr/sales-marketing`、`vllm-sr/solutions` 和 `vllm-sr/private-assistant` 取代了 `vllm-sr/mom-v1-blend`、`-lite`、`-flash`、`-ultra` 和 `-vault`。目录的默认模型是 `vllm-sr/software-engineering`。
 - **启动配方。** `vllm-sr serve --recipe <id>` 启动一个配方，由 Dashboard 的配方设置把它的等级绑定到你的模型。`vllm-sr recipe export <id>` 写出它的配置，以配置即代码的方式管理。`vllm-sr recipe builtin list` 和 `export` 提供这九个 bundle。
 - **已退役。** `vllm-sr recipe builtin init`，以及 Dashboard 中为内置配方创建模型的流程，两者都是逐个绑定 bundle 的决策。独立配方以及 v0.4 和 v0.5 目录快照已移除；它们仍可在 [v0.5.0 标签](https://github.com/vllm-project/semantic-router/tree/v0.5.0/config/recipes)中查看。
 

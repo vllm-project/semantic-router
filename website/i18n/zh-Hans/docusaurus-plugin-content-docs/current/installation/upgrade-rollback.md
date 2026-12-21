@@ -197,7 +197,7 @@ docker rm vllm-sr-sim-container
 | [Operations](https://recipes.vllm-sr.ai/r/operations) | `vllm-sr/operations` | 制造和供应链：计划和表格模型用强模型，请求和报告保持低成本。 |
 | [Sales & Marketing](https://recipes.vllm-sr.ai/r/sales-marketing) | `vllm-sr/sales-marketing` | 提案、营销活动、文案和客户邮件，成本优先：草稿保持低成本，被否定的草稿升级。 |
 | [Solutions & Field](https://recipes.vllm-sr.ai/r/solutions) | `vllm-sr/solutions` | 解决方案架构师和现场工程师：参考设计用强模型，客户答复和部署步骤保持低成本。 |
-| [Hybrid AI](https://recipes.vllm-sr.ai/r/hybrid-ai) | `vllm-sr/hybrid-ai` | 个人 AI 和本地部署团队：日常和私密工作留在本地模型，困难或失败的工作交给云端。 |
+| [Private Assistant](https://recipes.vllm-sr.ai/r/private-assistant) | `vllm-sr/private-assistant` | 个人 AI 和本地部署团队：日常和私密工作留在本地模型，困难或失败的工作交给云端。 |
 
 以前的配方仍可在 [v0.5.0 标签](https://github.com/vllm-project/semantic-router/tree/v0.5.0/config/recipes)中查看。要继续原样使用其中某个，请固定 `vllm-sr==0.5.0`。独立配方的 `config.yaml` 指名的是它自己的模型，而不是目录中的虚拟模型；用本版本运行之前，请先用 `vllm-sr config validate` 校验它。
 

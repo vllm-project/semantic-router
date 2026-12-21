@@ -240,7 +240,7 @@ Choose a routing recipe by the work it serves. The old models' goals
 | [Operations](https://recipes.vllm-sr.ai/r/operations) | `vllm-sr/operations` | Manufacturing and supply chain: plans and spreadsheet models on a strong model, requests and reports kept cheap. |
 | [Sales & Marketing](https://recipes.vllm-sr.ai/r/sales-marketing) | `vllm-sr/sales-marketing` | Proposals, campaigns, copy and customer email, cost first: drafts stay cheap, a rejected draft moves up. |
 | [Solutions & Field](https://recipes.vllm-sr.ai/r/solutions) | `vllm-sr/solutions` | Solution architects and field engineers: reference designs on a strong model, customer answers and deployment steps kept cheap. |
-| [Hybrid AI](https://recipes.vllm-sr.ai/r/hybrid-ai) | `vllm-sr/hybrid-ai` | Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud. |
+| [Private Assistant](https://recipes.vllm-sr.ai/r/private-assistant) | `vllm-sr/private-assistant` | Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud. |
 
 The previous recipes stay readable at the
 [v0.5.0 tag](https://github.com/vllm-project/semantic-router/tree/v0.5.0/config/recipes).

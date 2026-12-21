@@ -44,7 +44,7 @@ func TestPresetsHandler_ReturnsCatalog(t *testing.T) {
 		}
 	}
 
-	for _, expected := range []string{"software-engineering", "hybrid-ai"} {
+	for _, expected := range []string{"software-engineering", "private-assistant"} {
 		if !ids[expected] {
 			t.Errorf("missing expected preset %q", expected)
 		}
@@ -125,7 +125,7 @@ func TestPresetDeltaHandler_PartialOverlap(t *testing.T) {
 func TestPresetDeltaHandler_AllConfigured(t *testing.T) {
 	handler := PresetDeltaHandler()
 	body, _ := json.Marshal(PresetDeltaRequest{
-		PresetID: "hybrid-ai",
+		PresetID: "private-assistant",
 		Models: []string{
 			"google/gemma-4-e4b-it", "google/gemma-4-26b-a4b-it", "qwen/qwen3.8-27b",
 			"anthropic/claude-sonnet-5.5", "openai/gpt-6.2-sol", "anthropic/claude-opus-5.5", "openai/gpt-6.2-astra",
@@ -158,7 +158,7 @@ func TestPresetDeltaHandler_AllConfigured(t *testing.T) {
 func TestPresetDeltaHandler_CaseInsensitive(t *testing.T) {
 	handler := PresetDeltaHandler()
 	body, _ := json.Marshal(PresetDeltaRequest{
-		PresetID: "hybrid-ai",
+		PresetID: "private-assistant",
 		Models: []string{
 			"GOOGLE/GEMMA-4-E4B-IT", "Google/Gemma-4-26B-A4B-IT", "QWEN/QWEN3.8-27B",
 			"Anthropic/Claude-Sonnet-5.5", "OpenAI/GPT-6.2-Sol", "Anthropic/Claude-Opus-5.5", "OPENAI/GPT-6.2-ASTRA",
