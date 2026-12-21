@@ -60,7 +60,14 @@ func (r *RateLimitResolver) FailOpen() bool {
 // A check that is not admitted releases the local quota it charged, in the
 // window it was charged in, as Finalize does for a reservation.
 func (r *RateLimitResolver) Check(ctx Context) (*Decision, error) {
-	var charges []quotaCharge
+	decision, _, err := r.CheckWithCharges(ctx)
+	return decision, err
+}
+
+// CheckWithCharges checks all providers immediately and returns the local
+// charges in case final admission rejects the request before dispatch.
+func (r *RateLimitResolver) CheckWithCharges(ctx Context) (*Decision, LocalCharges, error) {
+	var charges LocalCharges
 	decision, err := r.checkProviders(ctx, func(provider Provider) (*Decision, error) {
 		limiter, ok := provider.(*LocalLimiter)
 		if !ok {
@@ -72,8 +79,9 @@ func (r *RateLimitResolver) Check(ctx Context) (*Decision, error) {
 	})
 	if err != nil || !decision.Allowed {
 		refundQuota(charges)
+		return decision, nil, err
 	}
-	return decision, err
+	return decision, charges, nil
 }
 
 func (r *RateLimitResolver) checkProviders(ctx Context, check func(Provider) (*Decision, error)) (*Decision, error) {
@@ -148,7 +156,7 @@ type Reservation struct {
 
 type localReservation struct {
 	limiter *LocalLimiter
-	charges []quotaCharge
+	charges LocalCharges
 }
 
 // ReserveLocal checks local quotas before a request whose selected model may change.
@@ -172,23 +180,27 @@ func (r *RateLimitResolver) ReserveLocal(ctx Context) (*Reservation, *Decision) 
 	return reservation, decision
 }
 
-func (local *localReservation) refundModelCharges() {
-	kept := local.charges[:0]
-	for _, charge := range local.charges {
+// LocalCharges records local quota consumed by one request.
+type LocalCharges []quotaCharge
+
+// ReleaseModelQuota refunds model limits once and retains request-wide charges.
+func (charges *LocalCharges) ReleaseModelQuota() {
+	kept := (*charges)[:0]
+	for _, charge := range *charges {
 		if charge.modelScoped {
 			charge.bucket.refund(charge.cost, charge.windowEnd)
 		} else {
 			kept = append(kept, charge)
 		}
 	}
-	local.charges = kept
+	*charges = kept
 }
 
 // ReleaseModelQuota ends a reservation when no model can serve the request.
 // Request-wide charges still count for work done before final admission.
 func (r *Reservation) ReleaseModelQuota() {
 	for i := range r.local {
-		r.local[i].refundModelCharges()
+		r.local[i].charges.ReleaseModelQuota()
 	}
 	r.local = nil
 }
@@ -203,7 +215,7 @@ func (r *RateLimitResolver) Finalize(ctx Context, reservation *Reservation) (*De
 				reservation.refund()
 				return decision, nil
 			}
-			local.refundModelCharges()
+			local.charges.ReleaseModelQuota()
 			local.charges = append(local.charges, charges...)
 		}
 	}

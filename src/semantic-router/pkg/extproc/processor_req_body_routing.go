@@ -453,10 +453,8 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	}
 	if err != nil {
 		if isDispatchBudgetError(err) || errors.Is(err, selection.ErrNoEligibleCandidates) && admission.ExcludedCandidates > 0 {
-			if ctx.rateLimitReservation != nil && isFinalContextOverflow(err) {
-				ctx.rateLimitReservation.ReleaseModelQuota()
-				ctx.rateLimitReservation = nil
-				ctx.RateLimitCtx = nil
+			if isFinalContextOverflow(err) {
+				ctx.releaseModelQuota()
 			}
 			return r.respondSelectionRejected(ctx, firstNonEmpty(dispatch.entrypoint, primary), err), nil
 		}

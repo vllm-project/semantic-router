@@ -78,6 +78,14 @@ func finalAdmissionChatBody(prompt string) string {
 	return fmt.Sprintf(`{"model":"auto","max_tokens":16,"messages":[{"role":"user","content":%q}]}`, prompt)
 }
 
+func finalAdmissionToolResultBody(result string) string {
+	return fmt.Sprintf(`{"model":"auto","max_tokens":16,"messages":[
+		{"role":"user","content":"read"},
+		{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"call_1","content":%q}
+	]}`, result)
+}
+
 func TestFinalAdmissionReselectsAfterRAGOverflow(t *testing.T) {
 	for mode, adapter := range looperAdapters {
 		t.Run(mode, func(t *testing.T) {
@@ -161,31 +169,44 @@ func TestFinalAdmissionReselectsAfterRAGOverflow(t *testing.T) {
 }
 
 func TestFinalAdmissionMaskedOverflowReleasesModelQuota(t *testing.T) {
+	chat := finalAdmissionChatBody(strings.Repeat("x ", 30))
+	tool := finalAdmissionToolResultBody(strings.Repeat("x ", 25))
+	narrowBoth := func(document string) string {
+		return strings.Replace(document, "context_window_size: 4096", "context_window_size: 96", 1)
+	}
 	for mode, adapter := range looperAdapters {
-		t.Run(mode, func(t *testing.T) {
-			g := newFinalAdmissionGateway(t, adapter, llmprotocol.OpenAIChatV1, finalAdmissionModelPair, func(document string) string {
-				return strings.Replace(document, "context_window_size: 4096", "context_window_size: 96", 1)
-			})
-			g.router.RateLimiter = ratelimit.NewRateLimitResolver(ratelimit.NewLocalLimiter([]ratelimit.Rule{
-				{Name: "attempts", RequestsPerUnit: 2, Unit: time.Minute},
-				{Name: "small", Match: ratelimit.RuleMatch{Model: "small"}, RequestsPerUnit: 1, Unit: time.Minute},
-			}))
-			const path = "/v1/chat/completions"
-			rejected := g.post(path, finalAdmissionChatBody(strings.Repeat("x ", 30)), "alice")
-			require.Equal(t, http.StatusBadRequest, rejected.Code)
-			require.Contains(t, rejected.Body.String(), "context_length_exceeded")
-			require.Empty(t, g.small.ownCalls())
-			require.Empty(t, g.wide.ownCalls())
+		for _, tc := range []struct {
+			name, refs, body string
+			customize        func(string) string
+		}{
+			{"single", "{model: small}", chat, nil},
+			{"multiple", finalAdmissionModelPair, chat, narrowBoth},
+			{"locked single", "{model: small}", tool, nil},
+			{"locked multiple", finalAdmissionModelPair, tool, nil},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				g := newFinalAdmissionGateway(t, adapter, llmprotocol.OpenAIChatV1, tc.refs, tc.customize)
+				g.router.RateLimiter = ratelimit.NewRateLimitResolver(ratelimit.NewLocalLimiter([]ratelimit.Rule{
+					{Name: "attempts", RequestsPerUnit: 2, Unit: time.Minute},
+					{Name: "small", Match: ratelimit.RuleMatch{Model: "small"}, RequestsPerUnit: 1, Unit: time.Minute},
+				}))
+				const path = "/v1/chat/completions"
+				rejected := g.post(path, tc.body, "alice")
+				require.Equal(t, http.StatusBadRequest, rejected.Code)
+				require.Contains(t, rejected.Body.String(), "context_length_exceeded")
+				require.Empty(t, g.small.ownCalls())
+				require.Empty(t, g.wide.ownCalls())
 
-			followUp := g.post(path, finalAdmissionChatBody("hi"), "alice")
-			require.Equal(t, http.StatusOK, followUp.Code, followUp.Body.String())
-			require.Len(t, g.small.ownCalls(), 1)
-			blocked := g.post(path, finalAdmissionChatBody("hi"), "alice")
-			require.Equal(t, http.StatusTooManyRequests, blocked.Code)
-			require.Equal(t, "2", blocked.Header().Get("X-RateLimit-Limit"), "both attempts should count")
-			require.Empty(t, g.small.ownCalls())
-			require.Empty(t, g.wide.ownCalls())
-		})
+				followUp := g.post(path, finalAdmissionChatBody("hi"), "alice")
+				require.Equal(t, http.StatusOK, followUp.Code, followUp.Body.String())
+				require.Len(t, g.small.ownCalls(), 1)
+				blocked := g.post(path, finalAdmissionChatBody("hi"), "alice")
+				require.Equal(t, http.StatusTooManyRequests, blocked.Code)
+				require.Equal(t, "2", blocked.Header().Get("X-RateLimit-Limit"), "both attempts should count")
+				require.Empty(t, g.small.ownCalls())
+				require.Empty(t, g.wide.ownCalls())
+			})
+		}
 	}
 }
 
@@ -280,19 +301,53 @@ func (s *combinedAdmissionRLS) ShouldRateLimit(_ context.Context, request *rls.R
 	return &rls.RateLimitResponse{OverallCode: rls.RateLimitResponse_OK}, nil
 }
 
+func newAdmissionRLS(t *testing.T) (*ratelimit.EnvoyRLSProvider, *combinedAdmissionRLS) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	service := &combinedAdmissionRLS{}
+	rls.RegisterRateLimitServiceServer(server, service)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	provider, err := ratelimit.NewEnvoyRLSProvider(listener.Addr().String(), "test")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = provider.Close() })
+	return provider, service
+}
+
+func TestFinalAdmissionFixedModelChecksEnvoyBeforeMasking(t *testing.T) {
+	for mode, adapter := range looperAdapters {
+		for _, tc := range []struct {
+			name, refs string
+			body       func(string) string
+		}{
+			{"single", "{model: small}", finalAdmissionChatBody},
+			{"locked multiple", finalAdmissionModelPair, finalAdmissionToolResultBody},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				provider, service := newAdmissionRLS(t)
+				g := newFinalAdmissionGateway(t, adapter, llmprotocol.OpenAIChatV1, tc.refs, nil)
+				g.router.RateLimiter = ratelimit.NewRateLimitResolver(provider)
+				const path = "/v1/chat/completions"
+
+				oversized := tc.body(strings.Repeat("x ", 25))
+				require.Equal(t, http.StatusTooManyRequests, g.post(path, oversized, "at-model-limit").Code)
+				require.Empty(t, g.small.ownCalls())
+				require.Equal(t, http.StatusOK, g.post(path, tc.body("hi"), "with-quota").Code)
+				require.Len(t, g.small.ownCalls(), 1)
+				service.mu.Lock()
+				defer service.mu.Unlock()
+				require.Len(t, service.requests, 2)
+			})
+		}
+	}
+}
+
 func TestFinalAdmissionEnvoyChecksOneDescriptorSetForWinner(t *testing.T) {
 	for mode, adapter := range looperAdapters {
 		t.Run(mode, func(t *testing.T) {
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			server := grpc.NewServer()
-			service := &combinedAdmissionRLS{}
-			rls.RegisterRateLimitServiceServer(server, service)
-			go func() { _ = server.Serve(listener) }()
-			t.Cleanup(server.Stop)
-			provider, err := ratelimit.NewEnvoyRLSProvider(listener.Addr().String(), "test")
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = provider.Close() })
+			provider, service := newAdmissionRLS(t)
 			g := newFinalAdmissionGateway(t, adapter, llmprotocol.OpenAIChatV1, finalAdmissionModelPair, nil)
 			g.router.RateLimiter = ratelimit.NewRateLimitResolver(provider)
 			body := finalAdmissionChatBody(strings.Repeat("x ", 30))
