@@ -556,6 +556,7 @@ def test_summary_reports_cost_routing_latency_and_truncation():
     [
         ("", None),
         ('session_phase="user_turn"', None),
+        ("routing_latency_ms=0", 0.0),
         ("routing_latency_ms=0.25", 0.25),
     ],
 )
@@ -585,6 +586,14 @@ def test_trace_fields_preserve_normalized_optional_routing_latency(
     assert row["routing_latency_ms"] == latency
     summary = bench.summarize(rows=[row], elapsed_seconds=1.0, label="native-latency")
     assert summary["routing_latency_ms"]["p50"] == latency
+    missing = int(latency is None)
+    assert summary["missing_router_header_counts"]["routing_latency_ms"] == missing
+    required = bench.parse_args(["--require-router-header", "routing_latency_ms"])
+    assert bench.validate_summary(required, summary) == (
+        ["missing_router_header routing_latency_ms: 1 successful requests"]
+        if missing
+        else []
+    )
 
 
 def test_cost_summary_counts_priced_requests_per_currency():

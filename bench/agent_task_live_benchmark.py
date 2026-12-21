@@ -715,7 +715,9 @@ def task_key(row: dict[str, Any]) -> str:
 
 def missing_router_header_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     return {
-        header: sum(1 for row in rows if row["success"] and not row.get(header))
+        header: sum(
+            1 for row in rows if row["success"] and row.get(header) in (None, "")
+        )
         for header in VSR_HEADERS
     }
 
