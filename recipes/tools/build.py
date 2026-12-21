@@ -355,7 +355,23 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                     "variants": {"type": "object", "required": ["default"]},
                     "records": {
                         "type": "array",
-                        "items": _obj(["source"], {"source": STRING, "title": STRING}),
+                        "items": _obj(
+                            ["source"],
+                            {
+                                "source": STRING,
+                                "title": STRING,
+                                "platforms": {
+                                    "type": "array",
+                                    "items": {"enum": platforms},
+                                    "uniqueItems": True,
+                                },
+                                "hardware": {
+                                    "type": "array",
+                                    "items": {"enum": hardware},
+                                    "uniqueItems": True,
+                                },
+                            },
+                        ),
                     },
                 },
             ),
@@ -439,6 +455,7 @@ def facts(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
             "modalities": list(model.modalities),
             "spans": list(model.span_heads),
             "reference_device_classes": classes,
+            "docs_page": f"model-runtime/supported-models/{model.family_dir}/{model.page}",
         }
     return out
 

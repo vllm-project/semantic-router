@@ -195,13 +195,25 @@ serving:                                 # per platform: the Engine command's fl
   amd: {args: [--platform, rocm], device: "rocm:0", replicas: true, validated_on: [mi300x, mi325x]}
 variants:
   default: {precision: bf16}
-records:                                 # where the numbers come from
-  - {source: src/model-runtime/docs/records/decision3-parity.md}
+records:                                 # where the numbers come from, and what each record measured on
+  - {source: src/model-runtime/docs/records/decision3-parity.md, platforms: [cpu, amd], hardware: [cpu, mi325x]}
 ```
 
-A platform is `verified` only when the runtime has recorded reference answers for that device class. The model's
-facts (revision, parameters, backbone, device memory, question types, modalities, span heads) aren't written here:
-`build.py facts` reads them from the runtime's catalogs, the way the Supported models pages do.
+A platform is `verified` only when the runtime has recorded reference answers for that device class. A record's
+optional `platforms` and `hardware` (taxonomy ids) say what it measured on, so a page can link the record behind each
+claim; a record on hardware outside the taxonomy names only its platform.
+
+On a given hardware id a decision model is in one of three states:
+
+- **Verified:** its platform is `verified`, and the hardware is in that platform's `validated_on` (any hardware of the
+  platform when the platform lists none, as CPU does).
+- **Not yet verified:** it has a `serving` entry for the platform and fits one GPU, but nothing verified it there.
+- **Not supported:** it has no `serving` entry for the platform, or needs more device memory than one GPU of that
+  hardware has (`vram_gb / gpu_count`, in GB, against the facts' `device_memory_gib`, in GiB).
+
+The model's facts (revision, parameters, backbone, device memory, question types, modalities, span heads) aren't
+written here: `build.py facts` reads them from the runtime's catalogs, the way the Supported models pages do, and adds
+`docs_page`, the model's page under `/docs/` (its Hardware section lists the reference answers behind each claim).
 
 Engine mode serves it with `vllm-sr serve <model_id> -e <serving args>`, adding `-dp <n> --device-ids ...` for
 replicas where `replicas` is true.

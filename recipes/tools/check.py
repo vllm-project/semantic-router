@@ -254,6 +254,12 @@ def _decision_models(tree: compose.Recipes) -> list[str]:
         for record in doc.get("records") or []:
             if not (build.REPO / record["source"]).is_file():
                 out.append(f"{where}: record {record['source']} doesn't exist")
+            for hw in record.get("hardware") or []:
+                platform = (hardware.get(hw) or {}).get("platform")
+                if platform not in (record.get("platforms") or []):
+                    out.append(
+                        f"{where}: record {record['source']} names {hw} but not its platform"
+                    )
     return out
 
 

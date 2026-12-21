@@ -55,5 +55,17 @@ variants:
     precision: fp32
 records:
 - source: src/model-runtime/docs/records/vela3v-parity.md
+  platforms:
+  - cpu
+  hardware:
+  - cpu
 - source: src/model-runtime/docs/records/vela3v-preprocessing.md
+  platforms:
+  - cpu
+  hardware:
+  - cpu
 - source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x

@@ -73,6 +73,8 @@ hardware:
   gb300: {brand: NVIDIA, display_name: GB300 NVL4, description: "NVIDIA GB300 Grace-Blackwell Ultra compute tray · 288 GB HBM3e/GPU · 4 GPUs (NVL72 tray unit)", gpu_count: 4, vram_gb: 1152, platform: nvidia}
   rtx_pro_6000: {brand: NVIDIA, display_name: RTX Pro 6000, description: "NVIDIA RTX Pro 6000 · 1× RTX Pro 6000 GPU · 96 GB VRAM", gpu_count: 1, vram_gb: 96, platform: nvidia}
   dgx_spark_gb10: {brand: NVIDIA, display_name: DGX Spark (GB10), description: "NVIDIA DGX Spark · 1× GB10 Grace Blackwell Superchip · 128 GB unified memory", gpu_count: 1, vram_gb: 128, platform: nvidia}
+  l40s: {brand: NVIDIA, display_name: L40S, description: "NVIDIA L40S · 1× L40S GPU · 48 GB GDDR6 ECC (PCIe, no NVLink)", gpu_count: 1, vram_gb: 48, platform: nvidia}
+  rtx_4090: {brand: NVIDIA, display_name: RTX 4090, description: "NVIDIA RTX 4090 · 1× RTX 4090 GPU · 24 GB VRAM", gpu_count: 1, vram_gb: 24, platform: nvidia}
   mi300x: {brand: AMD, display_name: MI300X, description: "AMD Instinct MI300X 192 GB HBM3 · 8-GPU OAM node (CDNA 3)", gpu_count: 8, vram_gb: 1536, platform: amd}
   mi325x: {brand: AMD, display_name: MI325X, description: "AMD Instinct MI325X 256 GB HBM3e · 8-GPU OAM node (CDNA 3)", gpu_count: 8, vram_gb: 2048, platform: amd}
   mi350x: {brand: AMD, display_name: MI350X, description: "AMD Instinct MI350X 288 GB HBM3e · 8-GPU OAM node (CDNA 4)", gpu_count: 8, vram_gb: 2304, platform: amd}

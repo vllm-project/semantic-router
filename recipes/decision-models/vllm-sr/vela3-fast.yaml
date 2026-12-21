@@ -55,6 +55,22 @@ variants:
     precision: fp32
 records:
 - source: src/model-runtime/docs/records/vela3-parity.md
+  platforms:
+  - cpu
+  hardware:
+  - cpu
 - source: src/model-runtime/docs/records/cuda-vela3-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200
 - source: src/model-runtime/docs/records/vela3-router-signals.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_4090
 - source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x

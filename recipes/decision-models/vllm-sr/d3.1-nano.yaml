@@ -53,3 +53,7 @@ variants:
     precision: bf16
 records:
 - source: src/model-runtime/docs/records/rocm-d3.1-nano.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x

@@ -52,5 +52,15 @@ variants:
     precision: bf16
 records:
 - source: src/model-runtime/docs/records/decision3-parity.md
+  platforms:
+  - cpu
+  - amd
+  hardware:
+  - cpu
+  - mi325x
 - source: src/model-runtime/docs/records/npu-bf16-ascend950dt.md
 - source: src/model-runtime/docs/records/cpu-d3-mini-routing-recipes.md
+  platforms:
+  - cpu
+  hardware:
+  - cpu

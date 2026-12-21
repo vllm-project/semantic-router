@@ -93,6 +93,17 @@ def test_a_decision_model_sits_under_the_org_that_publishes_it(tree):
     )
 
 
+def test_a_record_names_hardware_only_on_the_platforms_it_lists(tree):
+    edit(
+        tree.root / "decision-models" / "vllm-sr" / "d3-mini.yaml",
+        lambda doc: doc["records"][0].update(platforms=["cpu"]),
+    )
+    problems = check._decision_models(tree())
+    assert any(
+        "decision3-parity.md names mi325x but not its platform" in p for p in problems
+    )
+
+
 def test_another_providers_model_is_its_own_file_with_its_own_block(tree):
     models = tree.root / "decision-models"
     (models / "acme").mkdir()

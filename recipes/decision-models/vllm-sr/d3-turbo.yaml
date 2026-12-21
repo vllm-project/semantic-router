@@ -53,3 +53,7 @@ variants:
     precision: bf16
 records:
 - source: src/model-runtime/docs/records/state-once.md
+  platforms:
+  - amd
+  hardware:
+  - mi325x
