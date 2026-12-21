@@ -3,14 +3,15 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-func responsesRequestsEncryptedReasoning(raw json.RawMessage) bool {
+func responsesIncludes(raw json.RawMessage, value string) bool {
 	var include []string
 	_ = json.Unmarshal(raw, &include)
-	return len(include) > 0
+	return slices.Contains(include, value)
 }
 
 func decodeResponsesEncryptedReasoning(item responsesItemWire, policy llmprotocol.Policy, provider bool) (*llmprotocol.Content, error) {

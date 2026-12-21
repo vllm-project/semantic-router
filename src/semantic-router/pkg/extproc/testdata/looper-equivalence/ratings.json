@@ -74,7 +74,8 @@
       "x-vsr-schema-version": "3",
       "x-vsr-selected-decision": "looper_route",
       "x-vsr-selected-model": "model-c",
-      "x-vsr-selected-recipe": "default"
+      "x-vsr-selected-recipe": "default",
+      "x-vsr-turn-kind": "instruction"
     },
     "body": {
       "choices": [

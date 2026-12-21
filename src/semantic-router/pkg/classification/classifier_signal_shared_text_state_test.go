@@ -342,9 +342,19 @@ func TestRulesOfOneTextInputAskOneStateInOneCall(t *testing.T) {
 			if err := json.Unmarshal(request["state"], &state); err != nil {
 				t.Fatalf("state %.300s is not one text: %v", request["state"], err)
 			}
-			want := "Previous instruction:\nImplement step one.\n\nPrevious answer:\nStep one is done.\n\nCurrent instruction:\n" + tailCap(current, 8000)
-			if state != want {
+			sections := []textSection{
+				{label: textLabelPreviousInstruction, text: "Implement step one."},
+				{label: textLabelPreviousAnswer, text: "Step one is done."},
+				{label: textLabelCurrentInstruction, text: currentTurnCap(current, 8000)},
+			}
+			budget, share := classifier.routingViewBudget("gateway", sectionTexts(sections)...)
+			if want := boundedTextState(sections, budget, share); state != want {
 				t.Fatalf("state = %.300q, want %.300q", state, want)
+			}
+			// The decision model reads the instruction's opening within its
+			// view's tokens however long the log after it is.
+			if !strings.Contains(state, "Current instruction:\nThat is wrong") || signalTextUnits(state)/4 > 1024+32 {
+				t.Fatalf("state of %d estimated tokens: %.300q", signalTextUnits(state)/4, state)
 			}
 			var questions map[string]json.RawMessage
 			_ = json.Unmarshal(request["questions"], &questions)

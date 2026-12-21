@@ -731,6 +731,60 @@ global:
 	}
 }
 
+const configSourceDocument = `
+version: v0.5
+listeners: []
+providers:
+  defaults: {}
+recipes:
+  - name: default
+    signals: {}
+global:
+  router:
+    config_source: `
+
+// Only the exact value kubernetes starts the CRD controller, so a misspelled
+// source must not load as a file configuration.
+func TestParseYAMLBytesRefusesUnknownRouterConfigSource(t *testing.T) {
+	for _, source := range []string{"file", "kubernetes"} {
+		cfg, err := ParseYAMLBytes([]byte(configSourceDocument + source + "\n"))
+		if err != nil || string(cfg.ConfigSource) != source {
+			t.Fatalf("config_source %q: %v", source, err)
+		}
+	}
+	for _, source := range []string{"kubrenetes", "Kubernetes", "k8s"} {
+		cfg, err := ParseYAMLBytes([]byte(configSourceDocument + source + "\n"))
+		want := `global.router.config_source: "` + source + `" is not supported, use one of: file, kubernetes`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("config_source %q: error %v, want %q", source, err, want)
+		}
+		if cfg != nil {
+			t.Errorf("config_source %q: an invalid config was returned", source)
+		}
+	}
+}
+
+// A load that keeps environment references as written cannot judge a
+// config_source written as one; the Router's own load resolves it and does.
+func TestParseYAMLBytesChecksRouterConfigSourceAfterEnvExpansion(t *testing.T) {
+	document := []byte(configSourceDocument + "${VSR_TEST_CONFIG_SOURCE}\n")
+	if _, err := ParseYAMLBytesWithoutEnvExpansion(document); err != nil {
+		t.Fatalf("a load that keeps the reference refuses it: %v", err)
+	}
+
+	t.Setenv("VSR_TEST_CONFIG_SOURCE", "kubernetes")
+	cfg, err := ParseYAMLBytes(document)
+	if err != nil || cfg.ConfigSource != ConfigSourceKubernetes {
+		t.Fatalf("reference to kubernetes: %v", err)
+	}
+
+	t.Setenv("VSR_TEST_CONFIG_SOURCE", "kubrenetes")
+	want := `global.router.config_source: "kubrenetes" is not supported, use one of: file, kubernetes`
+	if _, err := ParseYAMLBytes(document); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("reference to kubrenetes: error %v, want %q", err, want)
+	}
+}
+
 func TestParseYAMLBytesParsesCanonicalLoRACatalog(t *testing.T) {
 	canonicalYAML := []byte(`
 version: v0.5

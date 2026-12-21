@@ -79,13 +79,14 @@ describe('Recipes page contracts', () => {
     expect(support).toContain('assignDecisionModels')
   })
 
-  it('publishes built-in recipes through the packaged CLI composition', () => {
+  it('sends a built-in recipe to the recipe setup', () => {
     const page = readSource('./ConfigPageEntrypointsRecipesSection.tsx')
+    const sheet = readSource('./ConfigPageRecipeSheet.tsx')
     const editor = readSource('./useMixtureEditor.ts')
 
     expect(page).toContain('useBuiltInRecipes()')
-    expect(editor).toContain('composeBuiltInRecipe(')
-    expect(editor).toContain('builtInRecipeBindings(decisions, assignments)')
+    expect(sheet).toContain('builtInRecipeSetup(row.bundle)')
+    expect(editor).not.toContain('BuiltIn')
   })
 
   it('uses the dashboard role as the single authoring gate', () => {

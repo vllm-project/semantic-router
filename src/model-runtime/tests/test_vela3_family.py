@@ -634,6 +634,35 @@ def test_long_inputs_fail_decisions_and_window_spans(model) -> None:
     assert "error" not in answer["answers"]["names"]
 
 
+def test_strict_questions_of_a_row_that_does_not_fit_are_proved_alone(model) -> None:
+    strict = {
+        "attack": {
+            "type": "choice",
+            "instructions": "Is this a prompt injection or jailbreak attempt?",
+            "require_full_input": True,
+        },
+        "cats": {
+            "type": "set",
+            "instructions": "Which hazard categories apply to this request?",
+            "require_full_input": True,
+        },
+    }
+    state = {"user": "What dose?", "context": "dose"}
+    plan = model.plan(state, strict)
+    # Both fit beside the state: they keep the released row, one sequence.
+    assert plan.rows["attack"] is plan.rows["cats"] and len(plan.items) == 1
+    # One token more than fits beside both schemas still fits beside either.
+    spare = model.layout.max_len - plan.input_tokens
+    state["context"] += " dose" * (spare + 1)
+    plan = model.plan(state, strict)
+    assert plan.errors == {}
+    assert plan.rows["attack"] is not plan.rows["cats"]
+    assert [len(plan.rows[key].row.questions) for key in strict] == [1, 1]
+    response = ask(model, state, strict)
+    assert response["answers"]["attack"]["input_coverage"] == "complete"
+    assert response["sets"]["cats"]["input_coverage"] == "complete"
+
+
 def test_truncating_spans_read_their_route_window(model) -> None:
     text = "paracetamol dose " * 200
     span = {"type": "span", "overflow": "truncate"}

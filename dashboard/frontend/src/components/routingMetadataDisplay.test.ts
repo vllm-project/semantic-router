@@ -38,7 +38,7 @@ describe('formatRoutingMetadataValue', () => {
 
   it('humanizes every decision, signal, and projection in the maintained recipe', () => {
     const dsl = readFileSync(
-      new URL('../../../../config/recipes/multi-objective/recipe.dsl', import.meta.url),
+      new URL('../../../../recipes/routing/software-engineering/recipe.dsl', import.meta.url),
       'utf8',
     )
     const decisions = Array.from(dsl.matchAll(/^\s*ROUTE\s+([^\s(]+)/gm), (match) => match[1])
@@ -52,7 +52,7 @@ describe('formatRoutingMetadataValue', () => {
     )
 
     expect(decisions).toHaveLength(21)
-    expect(signals).toHaveLength(23)
+    expect(signals).toHaveLength(26)
     expect(projections).toHaveLength(0)
 
     for (const decision of decisions) {

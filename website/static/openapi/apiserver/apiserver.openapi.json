@@ -10495,6 +10495,24 @@
                     "nullable": true,
                     "type": "object",
                     "properties": {
+                      "agent": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "harness": {
+                            "type": "string"
+                          },
+                          "request_class": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      },
                       "conversation_id": {
                         "type": "string"
                       },
@@ -20532,7 +20550,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -20723,6 +20741,9 @@
                             "type": "integer"
                           },
                           "category": {
+                            "type": "string"
+                          },
+                          "client_protocol": {
                             "type": "string"
                           },
                           "completion_tokens": {
@@ -22546,6 +22567,22 @@
                               "hard_lock_reason": {
                                 "type": "string"
                               },
+                              "hosted_tool_executor": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "reason"
+                                ]
+                              },
                               "looper": {
                                 "nullable": true,
                                 "type": "object",
@@ -22716,6 +22753,29 @@
                               },
                               "original_model": {
                                 "type": "string"
+                              },
+                              "passed_over": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "field": {
+                                      "type": "string"
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "reason": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "model",
+                                    "field",
+                                    "reason"
+                                  ]
+                                }
                               },
                               "prepared_dispatch": {
                                 "nullable": true,
@@ -23356,6 +23416,208 @@
                                 "additionalProperties": {
                                   "type": "string"
                                 }
+                              },
+                              "skipped_questions": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "stage_timings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "decision": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "memory_load": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "memory_update": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "selection": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "session_policy": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "signals": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  },
+                                  "upstream": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "duration_ms": {
+                                        "type": "number"
+                                      },
+                                      "first_byte_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "first_token_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "outcome": {
+                                        "type": "string"
+                                      },
+                                      "start_ms": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "start_ms",
+                                      "duration_ms"
+                                    ]
+                                  }
+                                }
+                              },
+                              "upstream_error": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "bytes": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "content_type": {
+                                    "type": "string"
+                                  },
+                                  "decoded": {
+                                    "type": "boolean"
+                                  },
+                                  "keys": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "param": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  },
+                                  "wire_format": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "bytes",
+                                  "decoded"
+                                ]
                               }
                             }
                           },
@@ -23655,6 +23917,9 @@
                           },
                           "turn_index": {
                             "type": "integer"
+                          },
+                          "turn_kind": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -24027,7 +24292,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -25254,7 +25519,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -25884,7 +26149,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -26970,6 +27235,9 @@
                     "object": {
                       "type": "string"
                     },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
                     "run": {
                       "type": "object",
                       "properties": {
@@ -27253,6 +27521,9 @@
                           ]
                         },
                         "prompt": {
+                          "type": "string"
+                        },
+                        "routing_memory_ref": {
                           "type": "string"
                         },
                         "session_id": {
@@ -27602,7 +27873,7 @@
           {
             "name": "harness",
             "in": "query",
-            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, and api_client for the records no harness sent.",
+            "description": "Keep the records of these harnesses, comma-separated: claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, and api_client for the records no harness sent.",
             "schema": {
               "type": "string"
             }
@@ -27610,7 +27881,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 timestamp, such as 2026-11-15T15:00:00Z; send an offset's + as %2B.",
+            "description": "Summarize the records of a window back from now (24h, 90m, 7d, up to the retention) or back to an RFC 3339 time, to the minute; defaults to 24h. The answer's since and refreshed_at say which scan it comes from.",
             "schema": {
               "type": "string"
             }
@@ -28007,6 +28278,9 @@
                           "prompt": {
                             "type": "string"
                           },
+                          "routing_memory_ref": {
+                            "type": "string"
+                          },
                           "session_id": {
                             "type": "string"
                           },
@@ -28046,6 +28320,12 @@
                     },
                     "offset": {
                       "type": "integer"
+                    },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
+                    "since": {
+                      "type": "string"
                     },
                     "total": {
                       "type": "integer"
@@ -28860,6 +29140,9 @@
                       "type": "integer"
                     },
                     "category": {
+                      "type": "string"
+                    },
+                    "client_protocol": {
                       "type": "string"
                     },
                     "completion_tokens": {
@@ -30683,6 +30966,22 @@
                         "hard_lock_reason": {
                           "type": "string"
                         },
+                        "hosted_tool_executor": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "reason"
+                          ]
+                        },
                         "looper": {
                           "nullable": true,
                           "type": "object",
@@ -30853,6 +31152,29 @@
                         },
                         "original_model": {
                           "type": "string"
+                        },
+                        "passed_over": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "model",
+                              "field",
+                              "reason"
+                            ]
+                          }
                         },
                         "prepared_dispatch": {
                           "nullable": true,
@@ -31493,6 +31815,208 @@
                           "additionalProperties": {
                             "type": "string"
                           }
+                        },
+                        "skipped_questions": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "stage_timings": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "decision": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "memory_load": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "memory_update": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "selection": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "session_policy": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "signals": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            },
+                            "upstream": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "duration_ms": {
+                                  "type": "number"
+                                },
+                                "first_byte_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "first_token_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "start_ms",
+                                "duration_ms"
+                              ]
+                            }
+                          }
+                        },
+                        "upstream_error": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "bytes": {
+                              "type": "integer"
+                            },
+                            "code": {
+                              "type": "string"
+                            },
+                            "content_type": {
+                              "type": "string"
+                            },
+                            "decoded": {
+                              "type": "boolean"
+                            },
+                            "keys": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "param": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "integer"
+                            },
+                            "type": {
+                              "type": "string"
+                            },
+                            "wire_format": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "bytes",
+                            "decoded"
+                          ]
                         }
                       }
                     },
@@ -31792,6 +32316,9 @@
                     },
                     "turn_index": {
                       "type": "integer"
+                    },
+                    "turn_kind": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -32069,7 +32596,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 time.",
+            "description": "Keep the records of a window back from now (24h, 90m, 7d) or at or after an RFC 3339 time; the list and the fleet default to 24h.",
             "schema": {
               "type": "string"
             }
@@ -32154,6 +32681,12 @@
                     "memory_errors_rate": {
                       "type": "number"
                     },
+                    "recorded_turns": {
+                      "type": "integer"
+                    },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
                     "regret": {
                       "nullable": true,
                       "type": "array",
@@ -32172,6 +32705,9 @@
                           "turns"
                         ]
                       }
+                    },
+                    "since": {
+                      "type": "string"
                     },
                     "stickiness": {
                       "nullable": true,
@@ -32226,6 +32762,12 @@
                           "escalations_per_turn"
                         ]
                       }
+                    },
+                    "unavailable_rate": {
+                      "type": "number"
+                    },
+                    "unrecorded_turns": {
+                      "type": "integer"
                     }
                   },
                   "required": [
@@ -32234,7 +32776,10 @@
                     "calibration",
                     "regret",
                     "fallbacks_rate",
-                    "memory_errors_rate"
+                    "memory_errors_rate",
+                    "recorded_turns",
+                    "unrecorded_turns",
+                    "unavailable_rate"
                   ]
                 }
               }
@@ -32467,6 +33012,50 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "x-vllm-sr-permission": "replay.read",
@@ -32548,6 +33137,12 @@
                         "memory_errors_rate": {
                           "type": "number"
                         },
+                        "recorded_turns": {
+                          "type": "integer"
+                        },
+                        "refreshed_at": {
+                          "type": "string"
+                        },
                         "regret": {
                           "nullable": true,
                           "type": "array",
@@ -32566,6 +33161,9 @@
                               "turns"
                             ]
                           }
+                        },
+                        "since": {
+                          "type": "string"
                         },
                         "stickiness": {
                           "nullable": true,
@@ -32620,6 +33218,12 @@
                               "escalations_per_turn"
                             ]
                           }
+                        },
+                        "unavailable_rate": {
+                          "type": "number"
+                        },
+                        "unrecorded_turns": {
+                          "type": "integer"
                         }
                       },
                       "required": [
@@ -32628,7 +33232,10 @@
                         "calibration",
                         "regret",
                         "fallbacks_rate",
-                        "memory_errors_rate"
+                        "memory_errors_rate",
+                        "recorded_turns",
+                        "unrecorded_turns",
+                        "unavailable_rate"
                       ]
                     },
                     "session": {
@@ -32726,6 +33333,9 @@
                                 "savings_usd"
                               ]
                             },
+                            "client_protocol": {
+                              "type": "string"
+                            },
                             "cost_usd": {
                               "type": "object",
                               "properties": {
@@ -32773,6 +33383,9 @@
                             "recipe": {
                               "type": "string"
                             },
+                            "recorded_turns": {
+                              "type": "integer"
+                            },
                             "requests": {
                               "type": "integer"
                             },
@@ -32786,6 +33399,9 @@
                               "type": "integer"
                             },
                             "turns": {
+                              "type": "integer"
+                            },
+                            "unavailable_fallbacks": {
                               "type": "integer"
                             }
                           },
@@ -32804,7 +33420,9 @@
                             "switches",
                             "escalations",
                             "flaps",
-                            "fallbacks"
+                            "fallbacks",
+                            "recorded_turns",
+                            "unavailable_fallbacks"
                           ]
                         },
                         "transitions": {
@@ -33025,6 +33643,59 @@
                                   "interrupt"
                                 ]
                               },
+                              "failover": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "anchor": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "effort": {
+                                        "type": "string"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "model"
+                                    ]
+                                  },
+                                  "fallback_requests": {
+                                    "type": "integer"
+                                  },
+                                  "moved": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "from": {
+                                        "type": "string"
+                                      },
+                                      "to": {
+                                        "type": "string"
+                                      },
+                                      "vendor": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "vendor",
+                                      "from",
+                                      "to"
+                                    ]
+                                  },
+                                  "retried_same_model": {
+                                    "type": "boolean"
+                                  },
+                                  "served_by": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "fallback_cause": {
+                                "type": "string"
+                              },
                               "feedback": {
                                 "nullable": true,
                                 "type": "object",
@@ -33034,6 +33705,9 @@
                               },
                               "gap_s": {
                                 "type": "number"
+                              },
+                              "held_requests": {
+                                "type": "integer"
                               },
                               "hysteresis_band": {
                                 "nullable": true,
@@ -33124,6 +33798,9 @@
                               "type": {
                                 "type": "string"
                               },
+                              "unscored_reason": {
+                                "type": "string"
+                              },
                               "utilities": {
                                 "nullable": true,
                                 "type": "object",
@@ -33189,7 +33866,8 @@
                               "cost",
                               "counterfactual",
                               "outcome",
-                              "replay_ids"
+                              "replay_ids",
+                              "held_requests"
                             ]
                           }
                         }
@@ -33206,6 +33884,9 @@
                       "properties": {
                         "next_cursor": {
                           "nullable": true,
+                          "type": "string"
+                        },
+                        "refreshed_at": {
                           "type": "string"
                         },
                         "sessions": {
@@ -33232,6 +33913,9 @@
                                   "write_tokens",
                                   "savings_usd"
                                 ]
+                              },
+                              "client_protocol": {
+                                "type": "string"
                               },
                               "cost_usd": {
                                 "type": "object",
@@ -33280,6 +33964,9 @@
                               "recipe": {
                                 "type": "string"
                               },
+                              "recorded_turns": {
+                                "type": "integer"
+                              },
                               "requests": {
                                 "type": "integer"
                               },
@@ -33293,6 +33980,9 @@
                                 "type": "integer"
                               },
                               "turns": {
+                                "type": "integer"
+                              },
+                              "unavailable_fallbacks": {
                                 "type": "integer"
                               }
                             },
@@ -33311,9 +34001,14 @@
                               "switches",
                               "escalations",
                               "flaps",
-                              "fallbacks"
+                              "fallbacks",
+                              "recorded_turns",
+                              "unavailable_fallbacks"
                             ]
                           }
+                        },
+                        "since": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -33545,7 +34240,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 time.",
+            "description": "Keep the records of a window back from now (24h, 90m, 7d) or at or after an RFC 3339 time; the list and the fleet default to 24h.",
             "schema": {
               "type": "string"
             }
@@ -33622,6 +34317,9 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "refreshed_at": {
+                      "type": "string"
+                    },
                     "sessions": {
                       "nullable": true,
                       "type": "array",
@@ -33646,6 +34344,9 @@
                               "write_tokens",
                               "savings_usd"
                             ]
+                          },
+                          "client_protocol": {
+                            "type": "string"
                           },
                           "cost_usd": {
                             "type": "object",
@@ -33694,6 +34395,9 @@
                           "recipe": {
                             "type": "string"
                           },
+                          "recorded_turns": {
+                            "type": "integer"
+                          },
                           "requests": {
                             "type": "integer"
                           },
@@ -33707,6 +34411,9 @@
                             "type": "integer"
                           },
                           "turns": {
+                            "type": "integer"
+                          },
+                          "unavailable_fallbacks": {
                             "type": "integer"
                           }
                         },
@@ -33725,9 +34432,14 @@
                           "switches",
                           "escalations",
                           "flaps",
-                          "fallbacks"
+                          "fallbacks",
+                          "recorded_turns",
+                          "unavailable_fallbacks"
                         ]
                       }
+                    },
+                    "since": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -33965,6 +34677,50 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "x-vllm-sr-permission": "replay.read",
@@ -34005,7 +34761,7 @@
           {
             "name": "since",
             "in": "query",
-            "description": "Keep the records at or after this RFC 3339 time.",
+            "description": "Keep the records of a window back from now (24h, 90m, 7d) or at or after an RFC 3339 time; the list and the fleet default to 24h.",
             "schema": {
               "type": "string"
             }
@@ -34133,6 +34889,9 @@
                             "savings_usd"
                           ]
                         },
+                        "client_protocol": {
+                          "type": "string"
+                        },
                         "cost_usd": {
                           "type": "object",
                           "properties": {
@@ -34180,6 +34939,9 @@
                         "recipe": {
                           "type": "string"
                         },
+                        "recorded_turns": {
+                          "type": "integer"
+                        },
                         "requests": {
                           "type": "integer"
                         },
@@ -34193,6 +34955,9 @@
                           "type": "integer"
                         },
                         "turns": {
+                          "type": "integer"
+                        },
+                        "unavailable_fallbacks": {
                           "type": "integer"
                         }
                       },
@@ -34211,7 +34976,9 @@
                         "switches",
                         "escalations",
                         "flaps",
-                        "fallbacks"
+                        "fallbacks",
+                        "recorded_turns",
+                        "unavailable_fallbacks"
                       ]
                     },
                     "transitions": {
@@ -34432,6 +35199,59 @@
                               "interrupt"
                             ]
                           },
+                          "failover": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "anchor": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "effort": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model"
+                                ]
+                              },
+                              "fallback_requests": {
+                                "type": "integer"
+                              },
+                              "moved": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "string"
+                                  },
+                                  "to": {
+                                    "type": "string"
+                                  },
+                                  "vendor": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "vendor",
+                                  "from",
+                                  "to"
+                                ]
+                              },
+                              "retried_same_model": {
+                                "type": "boolean"
+                              },
+                              "served_by": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "fallback_cause": {
+                            "type": "string"
+                          },
                           "feedback": {
                             "nullable": true,
                             "type": "object",
@@ -34441,6 +35261,9 @@
                           },
                           "gap_s": {
                             "type": "number"
+                          },
+                          "held_requests": {
+                            "type": "integer"
                           },
                           "hysteresis_band": {
                             "nullable": true,
@@ -34531,6 +35354,9 @@
                           "type": {
                             "type": "string"
                           },
+                          "unscored_reason": {
+                            "type": "string"
+                          },
                           "utilities": {
                             "nullable": true,
                             "type": "object",
@@ -34596,7 +35422,8 @@
                           "cost",
                           "counterfactual",
                           "outcome",
-                          "replay_ids"
+                          "replay_ids",
+                          "held_requests"
                         ]
                       }
                     }
@@ -34797,6 +35624,50 @@
           },
           "500": {
             "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -40578,8 +41449,8 @@
     },
     "/api/v1/routing/preview": {
       "post": {
-        "summary": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
-        "description": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
+        "summary": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity, the agent a harness would name (harness, role, type, request class), and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
+        "description": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity, the agent a harness would name (harness, role, type, request class), and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
         "operationId": "post_api_v1_routing_preview",
         "tags": [
           "routing"
@@ -44074,6 +44945,25 @@
                     "nullable": true,
                     "type": "object",
                     "properties": {
+                      "agent": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "harness": {
+                            "type": "string"
+                          },
+                          "request_class": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "conversation_id": {
                         "type": "string"
                       },
@@ -52329,6 +53219,50 @@
               }
             }
           },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Management authentication configuration is invalid",
             "content": {
@@ -52813,8 +53747,52 @@
               }
             }
           },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "500": {
-            "description": "Management authentication configuration is invalid",
+            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {
@@ -53207,7 +54185,7 @@
             }
           },
           "500": {
-            "description": "Management authentication configuration is invalid",
+            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {

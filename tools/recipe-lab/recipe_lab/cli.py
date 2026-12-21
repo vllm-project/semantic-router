@@ -62,6 +62,7 @@ from recipe_lab.authoring.bootstrap import (
     DEFAULT_LISTENER_PORT,
     run_bootstrap,
 )
+from recipe_lab.authoring.recipe_template import template_info
 from recipe_lab.core.contract import (
     DEFAULT_AGENTIC_GATES,
     RUNNABLE_SPLITS,
@@ -163,7 +164,6 @@ from recipe_lab.run.observe_lanes import (
     observation_config_fingerprint,
     observe_lanes_split,
     publish_observation_snapshot,
-    template_info,
     write_lanes,
     write_lanes_summary,
 )
@@ -434,15 +434,6 @@ def cmd_bootstrap_agentic(args: argparse.Namespace) -> int:
     choice rides a sidecar with its rule and evidence."""
     spec = _load_spec(args.spec)
     template_path = args.template
-    if template_path is None:
-        # the shipped agent recipe, resolved from the repository checkout
-        template_path = str(
-            Path(__file__).resolve().parents[3]
-            / "config"
-            / "recipes"
-            / "agent"
-            / "config.yaml"
-        )
     profile_payload = _load_json_objects([args.profile], "profile")[0]
     try:
         template = yaml.safe_load(Path(template_path).read_text(encoding="utf-8"))
@@ -788,22 +779,30 @@ def cmd_observe_labels(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_recipes_root(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--recipes-root",
+        default=None,
+        help="the recipes tree the template comes from (default: "
+        "RECIPE_LAB_RECIPES_ROOT, else this checkout's recipes/)",
+    )
+
+
 def cmd_observe_lanes(args: argparse.Namespace) -> int:
     """C2 (template path): observe which template lane each case hits.
 
-    Reads the template's lanes via ``vllm-sr recipe builtin list``, builds
-    the observation config via ``recipe builtin init`` (template bound to
-    placeholder models; the bundle's pinned decision model decides the
-    lane), boots the stack with tagged request ids, and writes
-    lanes-<split>.jsonl (case_id/lane/confidence) plus a summary carrying
-    the lane coverage.
+    Reads the template recipe's lanes and model groups, composes the
+    observation config with the recipes' composer (every group bound to
+    placeholder models; the recipe's decision model decides the lane), boots
+    the stack with tagged request ids, and writes lanes-<split>.jsonl
+    (case_id/lane/confidence) plus a summary carrying the lane coverage.
     """
     spec = _load_spec(args.spec)
     if spec.template is None:
         raise ContractError(
             "spec declares no template section: observe-lanes generates the "
-            "observation config from a built-in recipe template (sub-issue-8 "
-            "§2.1; the legacy path is observe-labels)"
+            "observation config from a routing recipe (sub-issue-8 §2.1; the "
+            "legacy path is observe-labels)"
         )
     # M5/Y1: observe-lanes is labeling, never tuning. A transfer workload may
     # be observed only on frozen_test (the final verify's grouping source);
@@ -832,24 +831,20 @@ def cmd_observe_lanes(args: argparse.Namespace) -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     template = template_info(
-        bundle=spec.template.bundle,
         recipe=spec.template.recipe,
-        vllm_sr_bin=args.vllm_sr_bin,
-        catalog_version=args.catalog_version,
-        timeout_s=args.init_timeout,
+        style=spec.template.style,
+        root=args.recipes_root,
     )
-    # builtin init exclusively creates its output. Keep the evaluated
-    # config and router logs for each attempt, including repeated splits.
+    # Keep the evaluated config and router logs for each attempt, including
+    # repeated splits.
     run_dir = Path(tempfile.mkdtemp(prefix=f"observe-{split_name}-", dir=out_dir))
     try:
         observation = build_observation_config(
             template=template,
             out_dir=run_dir,
             backend_endpoint=f"127.0.0.1:{args.backend_port}",
-            vllm_sr_bin=args.vllm_sr_bin,
             model_name=args.model_name,
             listener_port=args.listener_port,
-            timeout_s=args.init_timeout,
         )
     except ContractError as exc:
         raise SystemExit(f"observation config generation failed: {exc}") from exc
@@ -893,12 +888,8 @@ def cmd_observe_lanes(args: argparse.Namespace) -> int:
             observation["config"]
         ),
         "template": {
-            "bundle": template["bundle"],
-            "recipe": template["recipe"],
-            "sha256": template["sha256"],
-            "catalog_version": template["catalog_version"],
+            key: template[key] for key in ("recipe", "style", "version", "sha256")
         },
-        "init_command": observation["init_command"],
         "cache_disabled": observation["cache_disabled"],
         "join_stats": result["stats"],
         "timings": result["timings"],
@@ -1082,14 +1073,15 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
 
 
 def cmd_bindings(args: argparse.Namespace) -> int:
-    """C4+C5 (template path): per-lane bindings + candidate configs.
+    """C4+C5 (template path): group bindings + candidate configs.
 
-    Runs the routing-space check, plans the per-lane bindings for every
-    lambda (capability filter, accuracy - lambda * normalized cost,
-    minimum_candidates, unmeasured lanes by the default rule), generates
-    each candidate via ``recipe builtin init`` over the spec's
-    providers_config, and validates it. A ``no_routing_space`` verdict ends
-    the command with the report and no candidates (sub-issue-8 §2.2).
+    Runs the routing-space check, plans each model group's bindings for
+    every lambda (capability filter, accuracy - lambda * normalized cost
+    over the lanes that use the group, unmeasured groups by the default
+    rule), composes each candidate with the recipes' composer into the
+    spec's providers_config, and validates it. A ``no_routing_space``
+    verdict ends the command with the report and no candidates (sub-issue-8
+    §2.2).
     """
     spec = _load_spec(args.spec)
     if not spec.models:
@@ -1108,11 +1100,10 @@ def cmd_bindings(args: argparse.Namespace) -> int:
         profile_dir=profile_dir,
         out_dir=Path(args.out),
         lambdas_raw=args.lambdas,
-        exclude=tuple(args.exclude_decision or ()),
         vllm_sr_bin=args.vllm_sr_bin,
-        catalog_version=args.catalog_version,
+        recipes_root=args.recipes_root,
+        platform=args.platform,
         model_name=args.model_name,
-        timeout_s=args.init_timeout,
     )
     _print_json(result)
     return 0
@@ -2755,6 +2746,36 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_signal_evidence(args: argparse.Namespace) -> int:
+    """Normalize router replay records into one per-request evidence packet.
+
+    The packet keeps the matched decision, the selected model, the observed
+    duration and the signal values the decision model produced, so later edits
+    on choice, score or projection signals can be replayed offline. Records
+    that did not carry a field are reported as excluded with a reason.
+    """
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+
+    if bool(args.records) == bool(args.management_url):
+        _fail("pass exactly one of --records or --management-url")
+    if args.records:
+        records = signal_evidence.load_records(args.records)
+    else:
+        from recipe_lab.adapters.router_replay import fetch_replays  # noqa: PLC0415
+
+        records = fetch_replays(args.management_url)
+    packet = signal_evidence.normalize(records)
+    signal_evidence.write(packet, args.output)
+    _print_json(
+        {
+            "schema": packet["schema"],
+            "output": args.output,
+            "coverage": packet["coverage"],
+        }
+    )
+    return 0
+
+
 def cmd_score_candidate(args: argparse.Namespace) -> int:
     """Score one deployed candidate against a saved sr-bench baseline.
 
@@ -3018,11 +3039,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bindings = sub.add_parser(
         "bindings",
-        help="per-lane bindings + candidate configs from the C3 profile "
+        help="model group bindings + candidate configs from the C3 profile "
         "(C4+C5 template path: routing-space check, capability filter, "
-        "accuracy - lambda * normalized cost ranking, minimum_candidates, "
-        "unmeasured lanes by the default rule, then recipe builtin init "
-        "generates and config validate accepts every candidate; a "
+        "accuracy - lambda * normalized cost ranking over the lanes that use "
+        "each group, unmeasured groups by the default rule, then the recipes' "
+        "composer writes and config validate accepts every candidate; a "
         "no-routing-space verdict ends with the report and no candidates)",
     )
     p_bindings.add_argument(
@@ -3049,33 +3070,22 @@ def build_parser() -> argparse.ArgumentParser:
         "bootstrap.lambdas, else 0 = pure accuracy)",
     )
     p_bindings.add_argument(
-        "--exclude-decision",
-        action="append",
-        default=None,
-        help="explicitly omit a named lane whose capability requirement no "
-        "model satisfies (repeatable; passed to recipe builtin init)",
-    )
-    p_bindings.add_argument(
         "--vllm-sr-bin",
         default="vllm-sr",
-        help="vllm-sr binary for recipe builtin list/init and config validate",
+        help="vllm-sr binary for config validate",
     )
+    _add_recipes_root(p_bindings)
     p_bindings.add_argument(
-        "--catalog-version",
-        default="latest",
-        help="built-in bundle catalog version (recipe builtin list/init)",
+        "--platform",
+        choices=("cpu", "amd", "nvidia"),
+        default="cpu",
+        help="where the candidate's decision model runs: the recipe's CPU "
+        "default, or its GPU default on amd or nvidia",
     )
     p_bindings.add_argument(
         "--model-name",
         default=OBSERVE_MODEL_NAME,
-        help="public entrypoint name of the generated config (recipe builtin "
-        "init --model-name)",
-    )
-    p_bindings.add_argument(
-        "--init-timeout",
-        type=float,
-        default=300.0,
-        help="per-invocation timeout for recipe builtin list/init",
+        help="public model name the candidate adds to the recipe's entrypoint",
     )
     p_bindings.set_defaults(func=cmd_bindings)
 
@@ -3149,15 +3159,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_observe_lanes = sub.add_parser(
         "observe-lanes",
         help="observe which template lane each case hits (C2 template path: "
-        "recipe builtin list reads the lanes, recipe builtin init binds the "
-        "template to placeholder models, the bundle's pinned decision model "
-        "decides; writes lanes-<split>.jsonl with case_id/lane/confidence)",
+        "the recipes' composer binds the template recipe's model groups to "
+        "placeholder models, the recipe's decision model decides; writes "
+        "lanes-<split>.jsonl with case_id/lane/confidence)",
     )
     p_observe_lanes.add_argument(
         "--spec",
         required=True,
         help="experiment spec YAML (template section "
-        "selects the built-in bundle/recipe; selects the split)",
+        "selects the routing recipe and style; selects the split)",
     )
     p_observe_lanes.add_argument(
         "--split",
@@ -3177,22 +3187,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="output directory for lanes-<split>.jsonl and its summary; "
         "config and router logs are retained under observe-<split>-<run>/",
     )
-    p_observe_lanes.add_argument(
-        "--vllm-sr-bin",
-        default="vllm-sr",
-        help="vllm-sr binary for recipe builtin list/init (its hash-held "
-        "commands land in the summary)",
-    )
-    p_observe_lanes.add_argument(
-        "--catalog-version",
-        default="latest",
-        help="built-in bundle catalog version (recipe builtin list/init)",
-    )
+    _add_recipes_root(p_observe_lanes)
     p_observe_lanes.add_argument(
         "--model-name",
         default=OBSERVE_MODEL_NAME,
-        help="entrypoint model name of the observation config (recipe builtin "
-        "init --model-name)",
+        help="public model name the observation config adds to the recipe's "
+        "entrypoint; the probe sends it",
     )
     p_observe_lanes.add_argument(
         "--router-bin", required=True, help="path to the semantic-router binary"
@@ -3212,12 +3212,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8899,
         help="listener port written into the observation config",
-    )
-    p_observe_lanes.add_argument(
-        "--init-timeout",
-        type=float,
-        default=300.0,
-        help="per-invocation timeout for recipe builtin list/init",
     )
     p_observe_lanes.add_argument(
         "--ready-timeout",
@@ -3783,9 +3777,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_boot.add_argument(
         "--template",
-        default=None,
-        help="agent recipe config.yaml to rewrite (default: config/recipes/agent/config.yaml "
-        "next to the package)",
+        required=True,
+        help="agent recipe config.yaml to rewrite",
     )
     _add_recipe_selectors(p_boot)
     p_boot.add_argument(
@@ -4495,6 +4488,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft.add_argument("--output", required=True, help="output Markdown draft path")
     p_draft.set_defaults(func=cmd_record_draft)
 
+    p_sig = sub.add_parser(
+        "signal-evidence",
+        help="normalize router replay records into per-request routing evidence",
+    )
+    p_sig.add_argument(
+        "--records", default=None, help="replay records JSON array or JSONL file"
+    )
+    p_sig.add_argument(
+        "--management-url",
+        default=None,
+        help="router management base URL to fetch replay records from",
+    )
+    p_sig.add_argument("--output", required=True, help="output packet JSON path")
+    p_sig.set_defaults(func=cmd_signal_evidence)
+
     p_bundle = sub.add_parser(
         "bundle",
         help="package final-verify evidence into a reviewable bundle (C9)",
@@ -4566,7 +4574,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "suggest-depth":
         # the depth proposal owns its own argparse surface and receipt policy
         from recipe_lab.eval.bench_depth import main as suggest_depth  # noqa: PLC0415
@@ -4574,7 +4582,7 @@ def main(argv: list[str] | None = None) -> int:
         return suggest_depth(argv[1:])
     if argv and argv[0] == "draft":
         # the starter draft owns its own argparse surface and receipt policy
-        from recipe_lab.authoring.speed_draft import main as draft  # noqa: PLC0415
+        from recipe_lab.authoring.recipe_draft import main as draft  # noqa: PLC0415
 
         return draft(argv[1:], prog="recipe-lab draft")
     if argv and argv[0] == "loop":
@@ -4582,6 +4590,11 @@ def main(argv: list[str] | None = None) -> int:
         from recipe_lab.loop import main as dev_loop  # noqa: PLC0415
 
         return dev_loop(argv[1:], prog="recipe-lab loop")
+    # RSI control plane lives in recipe_lab.rsi; keep a single orchestrator.
+    if argv and argv[0] == "rsi":
+        from recipe_lab.rsi.cli import main as rsi_main  # noqa: PLC0415
+
+        return rsi_main(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

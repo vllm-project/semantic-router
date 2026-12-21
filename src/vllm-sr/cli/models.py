@@ -56,6 +56,7 @@ from .context_bands import (
     validate_context_band,
 )
 from .durations import parse_duration
+from .runtime_env_names import valid_entrypoint_key_env_name
 
 RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
@@ -318,10 +319,11 @@ class Listener(BaseModel):
     apis: Optional[Dict[str, ListenerAPI]] = Field(
         default=None,
         description="The APIs this listener serves, by API name: "
-        "chat_completions, responses, messages, images, speech and systemone (openai "
-        "and anthropic are aliases of chat_completions and messages). Other "
-        "API paths answer 404. Omitted, the listener serves chat_completions, "
-        "responses, messages, images and speech, and not systemone. A model "
+        "chat_completions, responses, messages, images, image_edits, speech and "
+        "systemone (openai and anthropic are aliases of chat_completions and "
+        "messages). Other API paths answer 404. Omitted, the listener serves "
+        "chat_completions, responses, messages, images, image_edits and speech, and "
+        "not systemone. A model "
         "allow-list is enforced in standalone mode; --gateway extproc rejects it. "
         "Standalone mode serves systemone; --gateway extproc rejects it.",
     )
@@ -363,7 +365,7 @@ class Listener(BaseModel):
         if not apis:
             raise ValueError(
                 "apis names no API; name the APIs the listener serves, or omit apis to serve "
-                "chat_completions, responses, messages, images and speech"
+                "chat_completions, responses, messages, images, image_edits and speech"
             )
         resolved: dict[str, ListenerAPI] = {}
         named: dict[str, str] = {}
@@ -717,7 +719,7 @@ class AgentRule(BaseModel):
                 f"harness must be one of {', '.join(AGENT_HARNESSES)},"
                 f" got {self.harness!r}"
             )
-        if self.request_classes and self.harness in ("deepseek_harness", "cursor"):
+        if self.request_classes and self.harness == "cursor":
             raise ValueError(
                 f"{self.harness} calls carry no request class, so"
                 f" request_classes cannot go with harness {self.harness}"
@@ -1270,6 +1272,9 @@ class ResponseGuardPluginConfig(BaseModel):
     Each rule reads named signals over the answer (and the request); a rule
     whose response-stage signal could not be read takes on_unknown.
     enabled: false turns off the guard a decision inherits.
+    hold_stream holds a streamed answer until the guard has read all of it so
+    annotate-only rules' codes reach x-vsr-warnings, at the cost of time to
+    first token; mirrors the Go-side ResponseGuardPluginConfig.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1277,6 +1282,7 @@ class ResponseGuardPluginConfig(BaseModel):
     enabled: bool = True
     rules: List[ResponseGuardRule] = Field(default_factory=list)
     on_unknown: Optional[ResponseGuardAction] = None
+    hold_stream: bool = False
 
     @model_validator(mode="after")
     def rules_when_enabled(self):
@@ -1764,6 +1770,9 @@ class RouterLearningSessionMemoryConfig(BaseModel):
     ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
     max_bytes: Optional[int] = Field(default=None, ge=1024, le=16384)
     opener_excerpt_bytes: Optional[int] = Field(default=None, ge=16, le=400)
+    max_instructions: Optional[int] = Field(default=None, ge=4, le=64)
+    max_segments: Optional[int] = Field(default=None, ge=2, le=32)
+    max_warm_models: Optional[int] = Field(default=None, ge=1, le=16)
 
 
 class RouterLearningSessionPolicyQuestions(BaseModel):
@@ -1776,6 +1785,7 @@ class RouterLearningSessionPolicyQuestions(BaseModel):
     role: Optional[StrictStr] = None
     pace: Optional[StrictStr] = None
     complexity: Optional[StrictStr] = None
+    task_type: Optional[StrictStr] = None
 
 
 class RouterLearningSessionPolicyCues(BaseModel):
@@ -1790,6 +1800,7 @@ class RouterLearningSessionPolicyCues(BaseModel):
     side: Optional[StrictStr] = None
     back: Optional[StrictStr] = None
     wrong: Optional[StrictStr] = None
+    reask: Optional[StrictStr] = None
     faster: Optional[StrictStr] = None
     deeper: Optional[StrictStr] = None
 
@@ -1823,13 +1834,25 @@ class RouterLearningSessionFailover(BaseModel):
     cooldown_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
 
 
+class RouterLearningSessionFreshGate(BaseModel):
+    """The calibration of the gate on the step an agent session's new task
+    starts on, which decisions turn on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    calibration_id: Optional[StrictStr] = None
+    score_threshold: Optional[float] = Field(default=None, ge=-1, le=2)
+    type_threshold: Optional[float] = Field(default=None, ge=0, le=1)
+    code_harnesses: Optional[List[StrictStr]] = None
+
+
 class RouterLearningSessionPolicyConfig(BaseModel):
     """Protection's session policy: a routing memory of each agent session."""
 
     model_config = ConfigDict(extra="forbid")
 
     enabled: Optional[StrictBool] = None
-    mode: Optional[Literal["observe"]] = None
+    mode: Optional[Literal["observe", "apply"]] = None
     memory: Optional[RouterLearningSessionMemoryConfig] = None
     questions: Optional[RouterLearningSessionPolicyQuestions] = None
     cues: Optional[RouterLearningSessionPolicyCues] = None
@@ -1840,6 +1863,7 @@ class RouterLearningSessionPolicyConfig(BaseModel):
     value_usd: Optional[float] = Field(default=None, ge=0)
     margin_usd: Optional[float] = Field(default=None, ge=0)
     failover: Optional[RouterLearningSessionFailover] = None
+    fresh_gate: Optional[RouterLearningSessionFreshGate] = None
 
 
 class RouterLearningProtectionConfig(BaseModel):
@@ -2021,12 +2045,25 @@ class DecisionRetention(BaseModel):
 OUTPUT_KINDS = ("text", "image", "audio", "video")
 
 
+class DecisionFreshGate(BaseModel):
+    """A decision's fresh gate: the model a new task the gate passes starts
+    on, and the one every other new task starts on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "apply"]
+    model: StrictStr
+    otherwise: StrictStr
+
+
 class DecisionSessionPolicy(BaseModel):
     """A decision's override of protection's session policy."""
 
     model_config = ConfigDict(extra="forbid")
 
     value_usd: Optional[float] = Field(default=None, ge=0)
+    fresh_gate: Optional[DecisionFreshGate] = None
+    mode: Optional[Literal["observe", "apply"]] = None
 
 
 class DecisionOutput(BaseModel):
@@ -2518,6 +2555,26 @@ class ProviderReliability(BaseModel):
         return 0 if self.retry_on else DEFAULT_RETRY_COUNT
 
 
+class ModelPromptCache(BaseModel):
+    """How the Router marks prompt-cache breakpoints in the requests it sends
+    one provider model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    automatic: bool = Field(
+        default=False,
+        description="Add breakpoints to a request sent over Anthropic Messages "
+        "whose client sent no cache_control: the end of the tools and system "
+        "prompt, the end of the conversation, and the end of the previous "
+        "user turn.",
+    )
+    ttl: Optional[Literal["5m", "1h"]] = Field(
+        default=None,
+        description="How long the provider keeps what the breakpoints mark; "
+        "omitted, 5m.",
+    )
+
+
 TOKENIZER_BUILTINS = ("o200k_base", "cl100k_base")
 _TOKENIZER_HUB_REPO = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
@@ -2959,8 +3016,8 @@ class Model(ModelFacts):
     api_format: Optional[str] = Field(
         default=None,
         description="The API the model's backends serve: chat_completions "
-        "(the default), responses, messages, images, speech or systemone; openai and "
-        "anthropic are aliases of chat_completions and messages.",
+        "(the default), responses, messages, images, image_edits, speech or "
+        "systemone; openai and anthropic are aliases of chat_completions and messages.",
     )
     schema_: Optional[str] = Field(
         default=None,
@@ -2976,6 +3033,14 @@ class Model(ModelFacts):
         "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
         "Router leaves out of this model's requests, or developer_role.",
     )
+    max_tools: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The most tools the model's backends accept in one "
+        "request, such as 512 for Gemini on Vertex AI. Auto routing passes the "
+        "model over for a request that declares more; unset, "
+        "global.router.max_tools_per_request bounds it.",
+    )
     tokenizer: Optional[str] = Field(
         default=None,
         description="Counts the model's prompts for the context window check: "
@@ -2984,6 +3049,11 @@ class Model(ModelFacts):
         "(o200k_base, cl100k_base), or a path to a tokenizer.json. Omitted, it "
         "is the repo the model comes from, if any; else "
         "global.router.context_window.proxy_tokenizer counts.",
+    )
+    prompt_cache: Optional[ModelPromptCache] = Field(
+        default=None,
+        description="How the Router marks prompt-cache breakpoints in the "
+        "requests it sends the model.",
     )
 
     @field_validator("api_format")
@@ -3222,14 +3292,33 @@ class CandidateRequirements(BaseModel):
     context: Optional[Literal["known_limits"]] = None
 
 
+class EntrypointClientAuth(BaseModel):
+    """Client key references carried by configuration tools."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    type: Literal["bearer_api_key"]
+    api_key_envs: List[StrictStr] = Field(min_length=1, strict=True)
+
+    @field_validator("api_key_envs")
+    @classmethod
+    def validate_key_env_names(cls, names: list[str]) -> list[str]:
+        if any(not valid_entrypoint_key_env_name(name) for name in names):
+            raise ValueError("api_key_envs entries must be environment variable names")
+        if len(set(names)) != len(names):
+            raise ValueError("api_key_envs entries must be distinct")
+        return names
+
+
 class Entrypoint(BaseModel):
     """Request-facing virtual model names mapped to one routing recipe."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
     recipe: str = Field(min_length=1)
+    client_auth: EntrypointClientAuth | None = None
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)
@@ -3289,7 +3378,9 @@ class Recipe(BaseModel):
 class UserConfig(BaseModel):
     """Canonical v0.5 user configuration."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(
+        populate_by_name=True, extra="forbid", hide_input_in_errors=True
+    )
 
     version: str
     listeners: List[Listener] = Field(default_factory=list)
