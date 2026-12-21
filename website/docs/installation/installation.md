@@ -158,17 +158,26 @@ Dashboard, after the first administrator:
 1. **Connections:** add each place your models come from once: a provider's
    API, an OpenAI or Anthropic compatible gateway, or vLLM or Ollama on your
    machines. A key is stored in this instance as a secret; the configuration
-   only refers to it.
+   only refers to it. Each source shows the models it lists, searchable, and
+   how many of the recommended models are among them.
 2. **Models:** each level of the recipe, such as Fast, General and Strong,
-   lists its positions with the style's recommendation. Keep it, or bind any
-   model a connection lists. Every bound model gets a real test call: a reply,
-   a tool call where the level needs tools, and an image where it reads images.
+   lists its positions with the style's recommendation. A recommendation your
+   sources list is bound to it; one they don't is marked **Not on this
+   source**, and the Models step offers the listed models that meet the
+   level's needs instead. Every bound model gets a real test call: a reply, a
+   tool call where the level needs tools, and an image where it reads images.
+   A model is live only when its source lists it or its reply names it: a
+   gateway can answer a name it doesn't serve with a model of its own, and the
+   row then says which model answered.
 3. **Try routing:** shows the decision and the steps a prompt gets, and the
    conditions it matched. No model is called.
 4. **Activate:** needs a model that passed its test for every decision that
    calls one; a decision that blocks a request needs none. A bound model that
    fails its test is left out and listed, and its steps use the level's other
-   live models. The Router reloads with the configuration.
+   live models. The Router reloads with the configuration. Bound models are
+   named after their source, such as `gateway/vllm-sr/auto`. If a source's
+   own model is called like one of the recipe's names, such as `vllm-sr/auto`,
+   the recipe is published under its other name, and Activate says so first.
 5. **Connect your agent:** the endpoint, the model names and one
    `vllm-sr connect` command for each agent harness.
 
