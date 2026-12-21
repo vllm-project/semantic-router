@@ -471,6 +471,10 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 			read, write := replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens)
 			summary.Cache.ReadTokens += read
 			summary.Cache.WriteTokens += write
+			if record.FromCache {
+				// The hit made no provider call, so it saved nothing either.
+				continue
+			}
 			pricing := r.sessionTurnPricing(record.SelectedModel)
 			summary.Cache.SavingsUSD += float64(read) * (pricing.PromptPer1M - pricing.CachedInputPer1M) / 1e6
 		}
@@ -639,17 +643,26 @@ func (r *OpenAIRouter) routingMemoryCost(model string, group []routerreplay.Rout
 		write = *pricing.CacheWritePer1M
 	}
 	var cost routerreplay.RoutingMemoryTurnCost
+	var served float64
 	for _, record := range group {
+		// A response-cache hit recorded its own cost, often zero: re-pricing
+		// its tokens would charge a call no provider made.
+		if record.FromCache {
+			if record.ActualCost != nil {
+				served += *record.ActualCost
+			}
+			continue
+		}
 		prompt, cached, written, output := replayTokens(record.PromptTokens), replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens), replayTokens(record.CompletionTokens)
 		cost.Uncached += float64(max(prompt-cached-written, 0)) * pricing.PromptPer1M / 1e6
 		cost.CacheRead += float64(cached) * pricing.CachedInputPer1M / 1e6
 		cost.CacheWrite += float64(written) * write / 1e6
 		cost.Output += float64(output) * pricing.CompletionPer1M / 1e6
 	}
-	cost.Total = cost.Uncached + cost.CacheRead + cost.CacheWrite + cost.Output
+	cost.Total = cost.Uncached + cost.CacheRead + cost.CacheWrite + cost.Output + served
 	if pricing.PromptPer1M == 0 && pricing.CompletionPer1M == 0 {
 		for _, record := range group {
-			if record.ActualCost != nil {
+			if record.ActualCost != nil && !record.FromCache {
 				cost.Total += *record.ActualCost
 			}
 		}
