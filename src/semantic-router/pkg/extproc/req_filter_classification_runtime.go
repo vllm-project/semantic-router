@@ -390,18 +390,9 @@ func (r *OpenAIRouter) applyDecisionResultToContext(result *decision.DecisionRes
 	applyDecisionRetention(result.Decision, ctx)
 	observeDecisionRetention(ctx)
 
-	categoryName := extractDecisionCategory(result.MatchedRules)
+	categoryName := decision.MatchedDomainName(result.MatchedRules)
 	ctx.VSRSelectedCategory = categoryName
 	return categoryName
-}
-
-func extractDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
 }
 
 func (r *OpenAIRouter) selectDecisionRuntimeModel(
