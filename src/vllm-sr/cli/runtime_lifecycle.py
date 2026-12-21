@@ -752,13 +752,23 @@ def _print_curl_example(
         return
     if not listeners:
         return
-    first_port = listeners[0].get("port", DEFAULT_LISTENER_PORT)
+    listener = listeners[0]
+    first_port = listener.get("port", DEFAULT_LISTENER_PORT)
     if isinstance(first_port, int):
         first_port += stack_layout.port_offset
+    served = listener.get("apis")
+    if served and "chat_completions" not in served:
+        echo()
+        heading("Try it")
+        echo(f"  This listener serves {', '.join(sorted(served))}, not /v1/chat/completions.")
+        return
+    scheme = "https" if listener.get("tls") else "http"
 
     echo()
     heading("Try it")
-    echo(f"  curl -v http://localhost:{first_port}/v1/chat/completions \\")
+    if _takes_keys(listener):
+        echo("  Set VLLM_SR_API_KEY to a key this listener accepts.")
+    echo(f"  curl -v {scheme}://localhost:{first_port}/v1/chat/completions \\")
     echo('    -H "Content-Type: application/json" \\')
     echo("    -d '{")
     model_json = json.dumps(_example_model(config)).replace("'", "'\"'\"'")
