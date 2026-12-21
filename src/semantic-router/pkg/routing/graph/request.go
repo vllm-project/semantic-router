@@ -176,7 +176,7 @@ func completionText(body []byte) string {
 }
 
 // completionFinishReason returns the finish reason of the choice
-// completionText reads: the first choice of a chat completion, or the last
+// completionText reads: choice index 0 of a chat completion, or the last
 // reason choice 0 of its event stream reports. It is empty when the answer
 // reports none. Each choice decodes on its own, so a malformed choice cannot
 // hide the reason of the one read.
@@ -189,16 +189,24 @@ func completionFinishReason(body []byte) string {
 		var completion struct {
 			Choices []json.RawMessage `json:"choices"`
 		}
-		if json.Unmarshal(body, &completion) != nil || len(completion.Choices) == 0 {
+		if json.Unmarshal(body, &completion) != nil {
 			return ""
 		}
-		var first struct {
-			FinishReason string `json:"finish_reason"`
+		for _, raw := range completion.Choices {
+			var choice struct {
+				Index        int             `json:"index"`
+				FinishReason json.RawMessage `json:"finish_reason"`
+			}
+			if json.Unmarshal(raw, &choice) != nil || choice.Index != 0 {
+				continue
+			}
+			var reason string
+			if json.Unmarshal(choice.FinishReason, &reason) != nil {
+				return ""
+			}
+			return reason
 		}
-		if json.Unmarshal(completion.Choices[0], &first) != nil {
-			return ""
-		}
-		return first.FinishReason
+		return ""
 	}
 	var reason string
 	for _, data := range eventData(body) {
