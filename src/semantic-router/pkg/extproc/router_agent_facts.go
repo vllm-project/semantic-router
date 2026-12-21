@@ -19,7 +19,8 @@ const maxAgentTypeBytes = 128
 // harness sends with a subagent's requests: Claude Code's
 // x-claude-code-agent-type, Codex's x-openai-subagent. The request class is
 // Claude Code's x-claude-code-request-class, or the class the built-in
-// prompts of another harness's call show (harnessRequestClass).
+// prompts of another harness's call show (harnessRequestClass), or the one
+// Copilot CLI's x-interaction-type names.
 func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) classification.AgentFacts {
 	facts := classification.AgentFacts{Harness: requestHarness(ctx)}
 	if facts.Harness == config.AgentHarnessClaudeCode {
@@ -55,6 +56,8 @@ func harnessRequestClass(ctx *RequestContext, harness string, subagent bool) str
 		return deepSeekHarnessRequestClass(ctx.SemanticRequest, subagent)
 	case config.AgentHarnessPi:
 		return piRequestClass(ctx.SemanticRequest, subagent)
+	case config.AgentHarnessCopilotCLI:
+		return copilotRequestClass(ctx, subagent)
 	}
 	return ""
 }
