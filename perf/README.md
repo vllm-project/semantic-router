@@ -80,7 +80,19 @@ separately in this module.
 The previous classification and cache baseline files contain no measurements.
 CI therefore measures those families against the PR base revision (or the prior
 main revision for scheduled runs), using the current benchmark program and the
-same pinned models on both revisions:
+same pinned models on both revisions. The comparison runs cache, regular
+classification, and long-input classification in separate Go test processes.
+Each process releases its model runtime when it exits. The current revision
+also runs the remaining component benchmarks in a separate process.
+
+CI writes a heartbeat when each model and component group starts, appends its
+output as it arrives, and records a checkpoint when the group finishes. While
+the group runs it samples available memory, load, and the kernel `oom_kill`
+counter. The base-side artifacts upload before the current-side benchmarks
+start, and the current-side progress uploads as soon as its component suite
+finishes, so a later runner disconnect still leaves the completed groups. They
+are diagnostic only: the performance gate still requires the complete benchmark
+results and comparison.
 
 ```bash
 bash perf/scripts/compare-model-baseline.sh "$BASE_REF" reports
@@ -115,9 +127,11 @@ make perf-check PERF_BASE_REF="$(python3 tools/ci/ci_plan.py performance-base --
 ```
 
 The base is the previous release unless `PERFORMANCE_BASES` in
-`tools/ci/ci_plan.py` declares one. v0.4.0 predates the model runtime, so 0.5.0
-declares #4707 (`abae8ff99`): it pinned the classify benchmarks to the Vela 1.0
-specialists, and its own Production Benchmarks job passed with this harness.
+`tools/ci/ci_plan.py` declares one. v0.4.0 predates the model runtime, and every
+earlier `main` commit predates the decision model's preset questions, so 0.5.0
+declares #5886 (`4952ca055`): it answers the classify benchmarks' signals with
+the decision model, and its own Production Benchmarks job passed with this
+harness.
 From 0.5.0 on, the previous release has the model runtime; when it can't run
 the current harness, declare a reviewed `main` commit whose Production
 Benchmarks job passed with it. Resolution refuses a previous release that

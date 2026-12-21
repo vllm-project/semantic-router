@@ -17,6 +17,7 @@ import provider_mocker_image as mocker
 
 DUAL = ["linux/amd64", "linux/arm64"]
 ROUTER_DOCKERFILE = "tools/docker/Dockerfile.extproc"
+ATTACHED_DOCKERFILE = "tools/docker/Dockerfile.attached"
 DEFINITIONS = {
     "dashboard": (".", "dashboard/backend/Dockerfile", DUAL),
     mocker.IMAGE: (mocker.CONTEXT, mocker.CONTEXT + "/Dockerfile", DUAL),
@@ -24,12 +25,14 @@ DEFINITIONS = {
     "operator": (".", "deploy/operator/Dockerfile", DUAL),
     "operator-bundle": ("deploy/operator", "deploy/operator/bundle/Dockerfile", DUAL),
     "vllm-sr": (".", ROUTER_DOCKERFILE, DUAL),
-    "vllm-sr-cuda": (".", ROUTER_DOCKERFILE, ["linux/amd64"]),
+    "vllm-sr-riscv64": (".", ATTACHED_DOCKERFILE, ["linux/riscv64"]),
+    "vllm-sr-cuda": (".", ROUTER_DOCKERFILE, DUAL),
     "vllm-sr-rocm": (".", ROUTER_DOCKERFILE, ["linux/amd64"]),
 }
 # Router images are one Dockerfile target per accelerator: (target, accelerator).
 ROUTER_BUILDS = {
     "vllm-sr": ("vllm-sr", "cpu"),
+    "vllm-sr-riscv64": ("vllm-sr-attached", "cpu"),
     "vllm-sr-cuda": ("vllm-sr", "cuda"),
     "vllm-sr-rocm": ("vllm-sr", "rocm"),
 }
@@ -64,6 +67,16 @@ def file_digest(stream, digest="sha256"):
 def sha256(path: Path) -> str:
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
+
+
+def run_date() -> str:
+    """The run's publication date: CI_RUN_DATE when the caller set one, else today (UTC)."""
+    date = os.environ.get("CI_RUN_DATE", "")
+    if not date:
+        return datetime.now(timezone.utc).strftime("%Y%m%d")
+    if not re.fullmatch(r"\d{8}", date):
+        raise ValueError("CI_RUN_DATE must be YYYYMMDD")
+    return date
 
 
 def source_sha() -> str:
@@ -132,6 +145,8 @@ def verify(directory: Path, image: str) -> dict:
         archive
     ):
         raise ValueError("Image artifact content differs from its receipt")
+    if "reused_from" in manifest:
+        verify_rocm_provenance(directory, image, manifest)
     if image == mocker.IMAGE:
         if manifest.get("inputs_sha256") != mocker.input_fingerprint():
             raise ValueError("provider-mocker build inputs differ from this checkout")
@@ -142,6 +157,36 @@ def verify(directory: Path, image: str) -> dict:
                     "imported provider-mocker content differs from registry receipt"
                 )
     return manifest
+
+
+def verify_rocm_provenance(directory: Path, image: str, manifest: dict) -> None:
+    origin = manifest["reused_from"]
+    main_receipt = directory / "main-manifest.json"
+    if (
+        image != "vllm-sr-rocm"
+        or manifest["mode"] != "nightly"
+        or manifest["tag"] != ""
+        or origin["run_attempt"] != 1
+        or type(origin["run_id"]) is not int
+        or origin["run_id"] <= 0
+    ):
+        raise ValueError("Invalid Nightly ROCm reuse provenance")
+    if sha256(main_receipt) != origin["receipt_sha256"]:
+        raise ValueError("Original Main receipt digest differs")
+    original = json.loads(main_receipt.read_bytes())
+    if (
+        original["mode"] != "main"
+        or original["tag"] != ""
+        or "reused_from" in original
+        or {
+            **original,
+            "mode": "nightly",
+            "date": manifest["date"],
+            "reused_from": origin,
+        }
+        != manifest
+    ):
+        raise ValueError("Nightly publication does not match the original Main receipt")
 
 
 def verify_loaded_image(archive: Path, expected: dict, actual: dict) -> None:
@@ -200,6 +245,9 @@ def publication_tags(
     else:
         raise ValueError("PR artifacts cannot be published")
     if latest:
+        if mode != "release":
+            # latest_tags.py moves it once main's complete image set exists.
+            raise ValueError("only a release publishes latest with its images")
         tags.append("latest")
     return tags
 
@@ -285,7 +333,7 @@ def main() -> None:
         parser.error("--image is required")
     context, dockerfile, supported = DEFINITIONS[args.image]
     target, accelerator = ROUTER_BUILDS.get(args.image, ("", ""))
-    platforms = supported if args.multiarch else ["linux/amd64"]
+    platforms = supported if args.multiarch else supported[:1]
     if args.command == "definition":
         values = {
             "context": context,
@@ -293,7 +341,7 @@ def main() -> None:
             "target": target,
             "accelerator": accelerator,
             "platforms": ",".join(platforms),
-            "date": datetime.now(timezone.utc).strftime("%Y%m%d"),
+            "date": run_date(),
         }
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             for key, value in values.items():
@@ -369,6 +417,8 @@ def main() -> None:
                         [
                             "skopeo",
                             "copy",
+                            "--retry-times",
+                            "3",
                             "--all",
                             "--preserve-digests",
                             "--digestfile",
@@ -401,6 +451,8 @@ def acquire_published(directory: Path) -> None:
         [
             "skopeo",
             "copy",
+            "--retry-times",
+            "3",
             "--all",
             "--preserve-digests",
             "docker://" + record["ref"],

@@ -13,6 +13,58 @@ const probeTool: ToolDefinition = {
   },
 }
 
+const streamedEvent = (payload: unknown) => `data: ${JSON.stringify(payload)}\n\n`
+
+const runStreamedPlaygroundTask = async (chunks: string[]) => {
+  const encoder = new TextEncoder()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            chunks.forEach((chunk) => controller.enqueue(encoder.encode(chunk)))
+            controller.close()
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+    ),
+  )
+  const task: PlaygroundTask = {
+    id: 'task-stream-end',
+    conversationId: 'conversation-stream-end',
+    prompt: 'Say first second.',
+    createdAt: 1,
+    requestOptions: {
+      enableWebSearch: false,
+      model: 'vllm-sr/balance',
+    },
+  }
+  let messages: Message[] = []
+  const setConversationError = vi.fn()
+
+  await runPlaygroundTask({
+    buildTaskTools: () => [],
+    clearConversationActiveTask: vi.fn(),
+    endpoint: '/api/router/v1/chat/completions',
+    executeTools: vi.fn(async () => []),
+    expandedToolCardCount: 0,
+    generateId: () => crypto.randomUUID(),
+    getConversationMessagesSnapshot: () => messages,
+    registerAbortController: vi.fn(),
+    setConversationError,
+    setConversationThinking: vi.fn(),
+    setExpandedToolCards: vi.fn(),
+    task,
+    updateConversationMessages: (_conversationId, updater) => {
+      messages = updater(messages)
+    },
+  })
+
+  return { messages, setConversationError, task }
+}
+
 describe('runPlaygroundTask', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -98,7 +150,7 @@ describe('runPlaygroundTask', () => {
       stream: true,
     })
     expect(requestInit.headers).toMatchObject({
-      'x-session-id': 'conversation-1',
+      'x-vsr-session-id': 'conversation-1',
       'x-conversation-id': 'conversation-1',
     })
     expect(messages[messages.length - 1]).toMatchObject({
@@ -260,7 +312,7 @@ describe('runPlaygroundTask', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2)
       for (const [, requestInit] of fetchMock.mock.calls as [string, RequestInit][]) {
         expect(requestInit.headers).toMatchObject({
-          'x-session-id': conversationId,
+          'x-vsr-session-id': conversationId,
           'x-conversation-id': conversationId,
         })
       }
@@ -515,4 +567,84 @@ describe('runPlaygroundTask', () => {
       expect(clearConversationActiveTask).toHaveBeenCalledWith(task.conversationId, task.id)
     },
   )
+
+  describe('stream completion', () => {
+    it('completes a normally terminated stream without an incomplete marker', async () => {
+      const { messages, setConversationError, task } = await runStreamedPlaygroundTask([
+        streamedEvent({ choices: [{ index: 0, delta: { content: 'first' } }] }),
+        streamedEvent({ choices: [{ index: 0, delta: { content: ' second' } }] }),
+        streamedEvent({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+        'data: [DONE]\n\n',
+      ])
+
+      const assistant = messages[messages.length - 1]
+      expect(assistant).toMatchObject({
+        role: 'assistant',
+        content: 'first second',
+        isStreaming: false,
+      })
+      expect(assistant.incomplete).toBeUndefined()
+      expect(setConversationError).toHaveBeenCalledTimes(1)
+      expect(setConversationError).toHaveBeenCalledWith(task.conversationId, null)
+    })
+
+    it('marks the received text incomplete when the stream closes between events', async () => {
+      const { messages, setConversationError, task } = await runStreamedPlaygroundTask([
+        streamedEvent({ choices: [{ index: 0, delta: { content: 'first' } }] }),
+      ])
+
+      const assistant = messages[messages.length - 1]
+      expect(assistant).toMatchObject({
+        role: 'assistant',
+        content: 'first',
+        isStreaming: false,
+      })
+      expect(assistant.incomplete).toContain('incomplete response')
+      expect(setConversationError).toHaveBeenLastCalledWith(
+        task.conversationId,
+        expect.objectContaining({ message: expect.stringContaining('incomplete response') }),
+      )
+    })
+
+    it('marks the received text incomplete when the stream closes mid-JSON', async () => {
+      const { messages, setConversationError, task } = await runStreamedPlaygroundTask([
+        streamedEvent({ choices: [{ index: 0, delta: { content: 'first' } }] }),
+        'data: {"choices":[{"index":0,"delta":{"content":" second',
+      ])
+
+      const assistant = messages[messages.length - 1]
+      expect(assistant).toMatchObject({
+        role: 'assistant',
+        content: 'first',
+        isStreaming: false,
+      })
+      expect(assistant.incomplete).toContain('incomplete response')
+      expect(setConversationError).toHaveBeenLastCalledWith(
+        task.conversationId,
+        expect.objectContaining({ message: expect.stringContaining('incomplete response') }),
+      )
+    })
+
+    it('reports the output limit when a completed stream stops on length', async () => {
+      const { messages, setConversationError, task } = await runStreamedPlaygroundTask([
+        streamedEvent({ choices: [{ index: 0, delta: { content: 'first' } }] }),
+        streamedEvent({ choices: [{ index: 0, delta: {}, finish_reason: 'length' }] }),
+        'data: [DONE]\n\n',
+      ])
+
+      const assistant = messages[messages.length - 1]
+      expect(assistant).toMatchObject({
+        role: 'assistant',
+        content: 'first',
+        isStreaming: false,
+      })
+      expect(assistant.incomplete).toContain('backend output limit was reached')
+      expect(setConversationError).toHaveBeenLastCalledWith(
+        task.conversationId,
+        expect.objectContaining({
+          message: expect.stringContaining('backend output limit was reached'),
+        }),
+      )
+    })
+  })
 })

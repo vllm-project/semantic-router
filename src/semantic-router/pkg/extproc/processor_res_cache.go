@@ -7,6 +7,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
@@ -23,8 +25,40 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 	if !r.semanticCacheEnabledForRequest(ctx) {
 		return
 	}
+	// An answer whose stop reason reports cancellation, an error, context
+	// window exhaustion, or a provider-specific abnormal termination (such as
+	// abort, error, model_length, repetition, or insufficient_system_resource)
+	// reaches the client as 200 but must not be cached and replayed to later
+	// requests. Check this before probing streaming replay so an aborted or
+	// errored stream is not re-encoded only to be discarded.
+	if shouldSkipCacheWriteForStopReason(ctx.SemanticResponse) {
+		metrics.RecordCacheWriteSkipped(nonCacheableStopReasonLabel)
+		if span := trace.SpanFromContext(ctx.TraceContext); span.IsRecording() {
+			span.SetAttributes(attribute.String(tracing.AttrCacheWriteSkippedReason, nonCacheableStopReasonLabel))
+		}
+		return
+	}
+	// A streamed request's hit streams the entry back, so an answer the stream
+	// encoder cannot write, such as a generated image, would fail every hit.
+	if ctx.ExpectStreamingResponse && ctx.SemanticResponse != nil && !r.streamsFromCache(ctx) {
+		metrics.RecordCacheWriteSkipped("stream_content_unsupported")
+		return
+	}
 	if ctx.CacheWriteBypass {
 		metrics.RecordCacheWriteSkipped("request_no_store")
+		return
+	}
+	// An answer the output limit cut inside a tool call is the asking
+	// client's to keep; a hit would give another request the cut call.
+	if response := ctx.SemanticResponse; response != nil &&
+		llmprotocol.TruncatedToolCall(*response, llmprotocol.DefaultPolicy().Limits.JSONDepth) != nil {
+		metrics.RecordCacheWriteSkipped("tool_call_cut")
+		return
+	}
+	// A cache hit runs no guard, so an answer is kept only as the guard let it
+	// through.
+	if reason := ctx.ResponseGuard.cacheSkipReason(); reason != "" {
+		metrics.RecordCacheWriteSkipped(reason)
 		return
 	}
 
@@ -58,9 +92,20 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 		return
 	}
 
+	// A fallback candidate answered, so the answer belongs to the candidate's
+	// selected-model partition, not to the primary's the lookup used.
+	if ctx.ResponsePath == headers.ResponsePathFallback && ctx.CacheSelectedModel != ctx.VSRSelectedModel {
+		ctx.CacheSelectedModel = ctx.VSRSelectedModel
+		ctx.CacheIdentity = responseCacheIdentity(ctx, ctx.CacheRequestModel)
+	}
+
+	// Without a plugin ttl_seconds the entry lives the store's ttl_seconds,
+	// which a caller's ttl and ttl_turns may only shorten.
 	ttlSeconds := -1
-	if r != nil && r.Config != nil {
-		ttlSeconds = r.Config.GetCacheTTLSecondsForDecisionObject(ctx.VSRSelectedDecision)
+	if plugin := requestResponseCache(ctx); plugin != nil && plugin.TTLSeconds != nil {
+		ttlSeconds = *plugin.TTLSeconds
+	} else if r.Config != nil && r.Config.SemanticCache.TTLSeconds > 0 {
+		ttlSeconds = r.Config.SemanticCache.TTLSeconds
 	}
 	ttlSeconds = applyResponseCacheRequestTTL(ctx, ttlSeconds)
 	ttlSeconds = applyRetentionTTLOverride(ttlSeconds, ctx)
@@ -116,4 +161,54 @@ func (r *OpenAIRouter) addSemanticCacheEntry(
 		ResponseBody: responseBody,
 		TTL:          cache.TTLPolicyFromLegacySeconds(ttlSeconds),
 	})
+}
+
+// streamsFromCache reports whether a cache hit can stream the request's
+// answer back.
+func (r *OpenAIRouter) streamsFromCache(ctx *RequestContext) bool {
+	engine, err := r.protocolEngine(ctx)
+	if err == nil {
+		_, _, err = encodeCachedSemanticStream(engine, ctx, *ctx.SemanticResponse, nil)
+	}
+	return err == nil
+}
+
+const nonCacheableStopReasonLabel = "non_cacheable_stop"
+
+// shouldSkipCacheWriteForStopReason reports whether the answer ended with a
+// stop reason that must not be cached and replayed to future requests:
+// cancellation (e.g. Chat "abort" or Responses "cancelled"), an error stop,
+// context window exhaustion (e.g. Chat "model_length" or Anthropic
+// "model_context_window_exceeded"), or an unknown stop reason carrying a
+// provider source stop reason (e.g. Chat "error", "repetition", or
+// "insufficient_system_resource"). Both the primary choice and any alternative
+// choices are checked.
+func shouldSkipCacheWriteForStopReason(response *llmprotocol.Response) bool {
+	if response == nil {
+		return false
+	}
+	if response.Error != nil || nonCacheableStopReason(response.StopReason, response.SourceStopReason) {
+		return true
+	}
+	for index, stop := range response.AlternativeStopReasons {
+		var sourceStop string
+		if index < len(response.AlternativeSourceStopReasons) {
+			sourceStop = response.AlternativeSourceStopReasons[index]
+		}
+		if nonCacheableStopReason(stop, sourceStop) {
+			return true
+		}
+	}
+	return false
+}
+
+func nonCacheableStopReason(stop llmprotocol.StopReason, sourceStop string) bool {
+	switch stop {
+	case llmprotocol.StopError, llmprotocol.StopCanceled, llmprotocol.StopContextWindow:
+		return true
+	case llmprotocol.StopUnknown:
+		return sourceStop != ""
+	default:
+		return false
+	}
 }

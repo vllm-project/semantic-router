@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,13 +12,16 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
 const (
-	configReloadDebounceWindow = 250 * time.Millisecond
-	configReloadSettleDelay    = 300 * time.Millisecond
-	configReloadPollInterval   = time.Second
+	configReloadDebounceWindow      = 250 * time.Millisecond
+	configReloadSettleDelay         = 300 * time.Millisecond
+	configReloadPollInterval        = time.Second
+	configReloadSymlinkPollInterval = 3 * time.Second
+	configWatcherPollingLink        = "config_watcher_polling_symlink"
 )
 
 type configFileReloadLoop struct {
@@ -29,55 +33,128 @@ type configFileReloadLoop struct {
 	last    time.Time
 }
 
-// watchConfigAndReload watches the active config source and reloads the router on changes.
-func (s *Server) watchConfigAndReload(ctx context.Context) {
+// prepareConfigWatch starts observing the active config source and returns
+// the loop that reloads the router on its changes. The server calls it before
+// it reports serving: a change written as soon as the server is ready must
+// find the watch in place.
+func (s *Server) prepareConfigWatch() func(context.Context) {
 	if s.usesKubernetesConfigSource() {
 		// The controller calls ActivateKubernetesConfig directly and waits for
 		// acknowledgement. A best-effort broadcast cannot establish readiness.
-		<-ctx.Done()
-		return
+		return func(ctx context.Context) { <-ctx.Done() }
 	}
 
-	s.watchFileConfigAndReload(ctx)
-}
-
-func (s *Server) watchFileConfigAndReload(ctx context.Context) {
+	// A watch on a symlink's target can disappear when the target is replaced.
+	// Poll the configured path so both file and directory links are resolved again.
+	if configPathUsesSymlink(s.configPath) {
+		return s.prepareFileConfigPoll(configWatcherPollingLink, configReloadSymlinkPollInterval)
+	}
 	watcher, cfgDir, ok := newConfigFileWatcher(s.configPath)
 	if !ok {
-		s.pollFileConfigAndReload(ctx)
-		return
+		return s.prepareFileConfigPoll("config_watcher_polling_fallback", configReloadPollInterval)
 	}
-	defer func() {
-		_ = watcher.Close()
-	}()
-
 	loop := configFileReloadLoop{
 		server:  s,
 		watcher: watcher,
 		cfgFile: s.configPath,
 		cfgDir:  cfgDir,
 	}
-	loop.run(ctx)
+	return func(ctx context.Context) {
+		followLink := loop.run(ctx)
+		_ = watcher.Close()
+		if followLink {
+			loop.poll(ctx, configFileBaseline{}, configWatcherPollingLink, configReloadSymlinkPollInterval)
+		}
+	}
 }
 
-// pollFileConfigAndReload preserves file-backed reloads when the host has
-// exhausted its inotify instances or the watched directory cannot be added.
-func (s *Server) pollFileConfigAndReload(ctx context.Context) {
-	logging.ComponentEvent("extproc", "config_watcher_polling_fallback", map[string]interface{}{
-		"file":        s.configPath,
-		"interval_ms": int(configReloadPollInterval / time.Millisecond),
+func configPathUsesSymlink(path string) bool {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	for path := absolute; ; path = filepath.Dir(path) {
+		// Lstat recognizes a link even while its target is unavailable.
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+		if filepath.Dir(path) == path {
+			return false
+		}
+	}
+}
+
+func (s *Server) prepareFileConfigPoll(event string, interval time.Duration) func(context.Context) {
+	baseline := newConfigFileBaseline(s.configPath)
+	if cfg := s.CurrentConfig(); baseline.ok && cfg != nil && cfg.DocumentHash != "" {
+		// The active configuration was loaded before the watcher was prepared.
+		if cfg.DocumentHash != baseline.revision.digest() ||
+			(cfg.ConfigBaseDir != "" && strings.TrimSpace(os.Getenv(config.ConfigBaseDirEnv)) == "" && cfg.ConfigBaseDir != filepath.Dir(baseline.revision.path)) {
+			baseline.ok = false
+		}
+	}
+	return func(ctx context.Context) {
+		loop := configFileReloadLoop{server: s, cfgFile: s.configPath}
+		loop.poll(ctx, baseline, event, interval)
+	}
+}
+
+func (l *configFileReloadLoop) poll(ctx context.Context, baseline configFileBaseline, event string, interval time.Duration) {
+	logging.ComponentEvent("extproc", event, map[string]interface{}{
+		"file":        l.cfgFile,
+		"interval_ms": int(interval / time.Millisecond),
 	})
-	loop := configFileReloadLoop{server: s, cfgFile: s.configPath}
-	ticker := time.NewTicker(configReloadPollInterval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	pollConfigFileChanges(ctx, s.configPath, ticker.C, func() {
-		loop.scheduleReload(ctx, fsnotify.Event{Name: s.configPath, Op: fsnotify.Write})
+	pollConfigFileChanges(ctx, l.cfgFile, baseline, ticker.C, func(revision configFileRevision) bool {
+		finish, ok := l.server.lifecycle.startReload()
+		if !ok {
+			return false
+		}
+		done := make(chan struct{})
+		attempted := false
+		goSafely("config_reload_poller", func() {
+			defer close(done)
+			defer finish()
+			err := l.reloadAfterSettle(ctx, &revision)
+			attempted = !errors.Is(err, errConfigReloadSuperseded)
+		})
+		<-done
+		return attempted
 	})
 }
 
-func pollConfigFileChanges(ctx context.Context, cfgFile string, ticks <-chan time.Time, onChange func()) {
-	previous, err := configFileHash(cfgFile)
-	haveBaseline := err == nil
+// configFileBaseline identifies the previous target and content;
+// ok is false when the file could not be read then.
+type configFileBaseline struct {
+	revision configFileRevision
+	ok       bool
+}
+
+type configFileRevision struct {
+	path string
+	hash [sha256.Size]byte
+}
+
+func (r configFileRevision) digest() string {
+	return hex.EncodeToString(r.hash[:])
+}
+
+func (r configFileRevision) verify(path string) error {
+	current, err := readConfigFileRevision(path)
+	if err != nil || current != r {
+		return errConfigReloadSuperseded
+	}
+	return nil
+}
+
+func newConfigFileBaseline(cfgFile string) configFileBaseline {
+	revision, err := readConfigFileRevision(cfgFile)
+	return configFileBaseline{revision: revision, ok: err == nil}
+}
+
+func pollConfigFileChanges(ctx context.Context, cfgFile string, baseline configFileBaseline, ticks <-chan time.Time, onChange func(configFileRevision) bool) {
+	previous, haveBaseline := baseline.revision, baseline.ok
 	for {
 		select {
 		case <-ctx.Done():
@@ -86,25 +163,29 @@ func pollConfigFileChanges(ctx context.Context, cfgFile string, ticks <-chan tim
 			if !ok {
 				return
 			}
-			current, readErr := configFileHash(cfgFile)
+			current, readErr := readConfigFileRevision(cfgFile)
 			if readErr != nil {
 				continue
 			}
-			if !haveBaseline || current != previous {
+			// Keep the previous baseline if the file changed during the reload.
+			if (!haveBaseline || current != previous) && onChange(current) {
 				previous = current
 				haveBaseline = true
-				onChange()
 			}
 		}
 	}
 }
 
-func configFileHash(path string) ([sha256.Size]byte, error) {
-	data, err := os.ReadFile(path)
+func readConfigFileRevision(path string) (configFileRevision, error) {
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return configFileRevision{}, err
 	}
-	return sha256.Sum256(data), nil
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return configFileRevision{}, err
+	}
+	return configFileRevision{path: resolved, hash: sha256.Sum256(data)}, nil
 }
 
 func newConfigFileWatcher(cfgFile string) (*fsnotify.Watcher, string, bool) {
@@ -132,19 +213,25 @@ func newConfigFileWatcher(cfgFile string) (*fsnotify.Watcher, string, bool) {
 	return watcher, cfgDir, true
 }
 
-func (l *configFileReloadLoop) run(ctx context.Context) {
+func (l *configFileReloadLoop) run(ctx context.Context) bool {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case ev, ok := <-l.watcher.Events:
 			if !ok {
-				return
+				return false
 			}
-			l.handleEvent(ctx, ev)
+			if !l.isReloadEvent(ev) {
+				continue
+			}
+			if configPathUsesSymlink(l.cfgFile) {
+				return true
+			}
+			l.scheduleReload(ctx, ev)
 		case err, ok := <-l.watcher.Errors:
 			if !ok {
-				return
+				return false
 			}
 			logging.ComponentErrorEvent("extproc", "config_watcher_error", map[string]interface{}{
 				"stage": "watch_loop",
@@ -154,15 +241,12 @@ func (l *configFileReloadLoop) run(ctx context.Context) {
 	}
 }
 
-func (l *configFileReloadLoop) handleEvent(ctx context.Context, ev fsnotify.Event) {
+func (l *configFileReloadLoop) isReloadEvent(ev fsnotify.Event) bool {
 	logging.ComponentDebugEvent("extproc", "config_watcher_event", map[string]interface{}{
 		"name": ev.Name,
 		"op":   ev.Op.String(),
 	})
-	if !isConfigMutationOp(ev.Op) || !shouldReloadForConfigEvent(l.cfgFile, l.cfgDir, ev.Name) {
-		return
-	}
-	l.scheduleReload(ctx, ev)
+	return isConfigMutationOp(ev.Op) && shouldReloadForConfigEvent(l.cfgFile, l.cfgDir, ev.Name)
 }
 
 func isConfigMutationOp(op fsnotify.Op) bool {
@@ -215,32 +299,33 @@ func (l *configFileReloadLoop) scheduleReload(ctx context.Context, ev fsnotify.E
 	})
 	goSafely("config_reload_debouncer", func() {
 		defer finish()
-		timer := time.NewTimer(configReloadSettleDelay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			l.reload()
-		}
+		_ = l.reloadAfterSettle(ctx, nil)
 	})
 }
 
-func (l *configFileReloadLoop) reload() {
+func (l *configFileReloadLoop) reloadAfterSettle(ctx context.Context, expected *configFileRevision) error {
+	timer := time.NewTimer(configReloadSettleDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+	}
 	logging.ComponentDebugEvent("extproc", "config_reload_triggered", map[string]interface{}{
 		"file": l.cfgFile,
 	})
 	l.logConfigFileStat()
 
-	if err := l.server.reloadRouterFromFile(l.cfgFile); err != nil {
+	if err := l.server.reloadRouterFromFileRevision(l.cfgFile, expected); err != nil {
 		if errors.Is(err, errConfigReloadSuperseded) {
 			logging.ComponentEvent("extproc", "config_reload_superseded", map[string]interface{}{"file": l.cfgFile})
-			return
+			return err
 		}
 		l.logReloadFailure(err)
-		return
+		return err
 	}
 	l.logReloadSuccess()
+	return nil
 }
 
 func (l *configFileReloadLoop) logConfigFileStat() {

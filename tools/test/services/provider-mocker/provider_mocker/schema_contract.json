@@ -46,6 +46,7 @@
         "chat_template_kwargs",
         "min_p",
         "reasoning_budget_tokens",
+        "reasoning_display",
         "repetition_penalty",
         "top_k"
       ],
@@ -228,6 +229,7 @@
         "usage"
       ],
       "extension_response_fields": [
+        "citations",
         "do_remote_decode",
         "do_remote_prefill",
         "ec_transfer_params",
@@ -243,6 +245,9 @@
         "remote_engine_id",
         "remote_host",
         "remote_port",
+        "search_results",
+        "stats",
+        "time_info",
         "usage_breakdown",
         "x_groq"
       ],
@@ -261,10 +266,13 @@
         "cost_in_usd_ticks",
         "is_byok",
         "num_sources_used",
+        "prompt_cache_hit_tokens",
+        "prompt_cache_miss_tokens",
         "prompt_time",
         "queue_time",
         "server_tool_use",
         "service_tier",
+        "total_cost",
         "total_time"
       ]
     },
@@ -444,7 +452,11 @@
       "extension_response_fields": [
         "billing",
         "conversation_id",
+        "ec_transfer_params",
         "frequency_penalty",
+        "input_messages",
+        "kv_transfer_params",
+        "output_messages",
         "presence_penalty",
         "store",
         "tool_usage"
@@ -456,6 +468,9 @@
         "output_tokens",
         "output_tokens_details",
         "total_tokens"
+      ],
+      "extension_usage_fields": [
+        "total_cost"
       ]
     },
     "anthropic_messages": {
@@ -481,7 +496,7 @@
         "top_k",
         "top_p"
       ],
-      "extension_request_fields": [],
+      "extension_request_fields": ["safeguards"],
       "required_request_fields": [
         "max_tokens",
         "messages",
@@ -514,7 +529,11 @@
         "output_tokens",
         "output_tokens_details",
         "server_tool_use",
-        "service_tier"
+        "service_tier",
+        "speed"
+      ],
+      "extension_usage_fields": [
+        "total_cost"
       ]
     },
     "openai_images": {
@@ -539,6 +558,43 @@
         "data"
       ],
       "extension_request_fields": [],
+      "official_usage_fields": []
+    },
+    "openai_speech": {
+      "schema_revision": "router-speech-fixture-v1",
+      "official_request_fields": [
+        "model",
+        "input",
+        "voice",
+        "instructions",
+        "response_format",
+        "speed",
+        "stream_format"
+      ],
+      "required_request_fields": [
+        "input"
+      ],
+      "official_response_fields": [],
+      "extension_request_fields": [
+        "ambient_sound",
+        "duration_seconds",
+        "extra_params",
+        "initial_codec_chunk_frames",
+        "language",
+        "max_new_tokens",
+        "non_streaming_mode",
+        "ref_audio",
+        "ref_audio_2",
+        "ref_text",
+        "sample_rate",
+        "seed",
+        "speaker",
+        "speaker_embedding",
+        "stream",
+        "task_type",
+        "word_timestamps",
+        "x_vector_only_mode"
+      ],
       "official_usage_fields": []
     }
   }

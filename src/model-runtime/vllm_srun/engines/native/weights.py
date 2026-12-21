@@ -5,7 +5,9 @@ Every tensor is upcast to FP32, as the released runtime loads with
 parameters. A missing or unexpected backbone tensor is an error; tensors
 outside ``prefix`` (for example a vision tower) are ignored, and so are
 unknown tensors under it unless ``strict`` asks otherwise. A module's
-``ignored_tensors`` names checkpoint tensors it recomputes or never reads.
+``ignored_tensors`` names checkpoint tensors it recomputes or never reads, and
+its ``unread_prefixes`` the name prefixes (under ``prefix``) of another
+module's tensors that share its files: those are neither read nor loaded.
 """
 
 from __future__ import annotations
@@ -20,8 +22,9 @@ from .models.lora import adapter_key
 
 
 def iter_tensors(
-    files: Iterable[Path], prefix: str = ""
+    files: Iterable[Path], prefix: str = "", skip: tuple[str, ...] = ()
 ) -> Iterator[tuple[str, torch.Tensor]]:
+    """Every tensor under ``prefix``, named without it; names (under ``prefix``) that start with ``skip`` are never read."""
     from safetensors import safe_open
 
     for path in files:
@@ -29,6 +32,8 @@ def iter_tensors(
             names = handle.keys()
             for name in names:
                 if prefix and not name.startswith(prefix):
+                    continue
+                if skip and name[len(prefix) :].startswith(skip):
                     continue
                 yield name[len(prefix) :], handle.get_tensor(name)
 
@@ -58,13 +63,19 @@ def set_parameter(
     )
 
 
-def set_buffer(root: nn.Module, name: str, tensor: torch.Tensor) -> None:
-    """Replace a (possibly meta) persistent buffer with a loaded tensor, FP32 when floating (FP8 weights stay FP8)."""
+def set_buffer(
+    root: nn.Module, name: str, tensor: torch.Tensor, private: bool = True
+) -> None:
+    """Replace a (possibly meta) persistent buffer with a loaded tensor, FP32 when floating (FP8 weights stay FP8).
+
+    ``private`` is ``set_parameter``'s: a model bound for a GPU keeps a buffer
+    it does not widen (FP8 and packed int4 weights) as the mapping's view.
+    """
     owner_name, _, leaf = name.rpartition(".")
     owner = root.get_submodule(owner_name) if owner_name else root
     widen = tensor.is_floating_point() and tensor.element_size() > 1
     dtype = torch.float32 if widen else tensor.dtype
-    owner._buffers[leaf] = tensor.to(dtype, copy=True).contiguous()
+    owner._buffers[leaf] = tensor.to(dtype, copy=private).contiguous()
 
 
 def persistent_buffers(module: nn.Module) -> dict[str, torch.Tensor]:
@@ -99,8 +110,9 @@ def load_backbone(
     buffers = persistent_buffers(module)
     expected = set(parameters) | set(buffers)
     ignored = tuple(getattr(module, "ignored_tensors", ()))
+    unread = tuple(getattr(module, "unread_prefixes", ()))
     seen: set[str] = set()
-    for checkpoint_name, tensor in iter_tensors(files, prefix):
+    for checkpoint_name, tensor in iter_tensors(files, prefix, unread):
         name = _renamed(checkpoint_name, renames or {})
         target = parameters.get(name, buffers.get(name))
         if target is None:
@@ -114,7 +126,7 @@ def load_backbone(
         if name in parameters:
             set_parameter(module, name, tensor, dtype, private)
         else:
-            set_buffer(module, name, tensor)
+            set_buffer(module, name, tensor, private)
         seen.add(name)
     missing = sorted(expected - seen)
     if missing:
@@ -159,14 +171,25 @@ def cast_parameters(module: nn.Module, dtype: torch.dtype) -> None:
 
 
 def lay_out_linears(
-    module: nn.Module, make: Callable[[nn.Linear], nn.Module]
+    module: nn.Module,
+    make: Callable[[nn.Linear], nn.Module],
+    memo: dict[tuple[int, int | None], nn.Module] | None = None,
 ) -> nn.Module:
-    """Every ``nn.Linear`` inside ``module`` replaced in place by ``make(linear)``."""
+    """Every ``nn.Linear`` inside ``module`` replaced in place by ``make(linear)``.
+
+    Linears that hold the same weight and bias (adapter branches over the
+    backbone's tensors) are laid out once when the trees pass one ``memo``, so
+    the laid-out weight is held once, as the tensors were.
+    """
+    memo = {} if memo is None else memo
     for name, child in module.named_children():
         if isinstance(child, nn.Linear):
-            setattr(module, name, make(child))
+            key = (id(child.weight), None if child.bias is None else id(child.bias))
+            if key not in memo:
+                memo[key] = make(child)
+            setattr(module, name, memo[key])
         else:
-            lay_out_linears(child, make)
+            lay_out_linears(child, make, memo)
     return module
 
 

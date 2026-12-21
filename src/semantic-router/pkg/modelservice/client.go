@@ -3,12 +3,17 @@ package modelservice
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sync/atomic"
+	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice/api"
 )
 
@@ -21,6 +26,7 @@ const DefaultBundleTasks = 64
 type Client struct {
 	endpoint   string
 	base       string
+	transport  *http.Transport
 	httpClient api.HttpRequestDoer
 	api        *api.ClientWithResponses
 	// bundleTasks is the most tasks one /v1/bundle request to this runtime carries.
@@ -34,9 +40,30 @@ type Client struct {
 
 // NewClient builds a client for unix:///path, http://host:port or https://host:port.
 func NewClient(endpoint string) (*Client, error) {
-	base, httpClient, err := newHTTPClient(endpoint)
+	return NewAttachedClient(endpoint, config.ModelDeployment{})
+}
+
+// NewAttachedClient builds a client for a runtime the Router attaches to,
+// through the deployment's connection block: its auth and headers on every
+// call, its tls for an https endpoint, and timeout_ms for each call.
+func NewAttachedClient(endpoint string, connection config.ModelDeployment) (*Client, error) {
+	var tlsConfig *tls.Config
+	if connection.TLS != nil {
+		var err error
+		if tlsConfig, err = connection.TLS.ClientConfig(); err != nil {
+			return nil, err
+		}
+	}
+	base, httpClient, err := newHTTPClient(endpoint, tlsConfig)
 	if err != nil {
 		return nil, err
+	}
+	transport, _ := httpClient.Transport.(*http.Transport)
+	if connection.Auth != nil || len(connection.Headers) > 0 {
+		httpClient.Transport = authorizingTransport{next: httpClient.Transport, authorize: connector.DeploymentAuthorizer(connection.Auth, connection.Headers, nil)}
+	}
+	if connection.TimeoutMs > 0 {
+		httpClient.Timeout = time.Duration(connection.TimeoutMs) * time.Millisecond
 	}
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	physical := budgetTransport{next: httpClient}
@@ -44,13 +71,22 @@ func NewClient(endpoint string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := &Client{endpoint: endpoint, base: base, httpClient: physical, api: generated}
+	client := &Client{endpoint: endpoint, base: base, transport: transport, httpClient: physical, api: generated}
 	client.bundleTasks.Store(DefaultBundleTasks)
 	return client, nil
 }
 
 // Endpoint is the address the client calls.
 func (c *Client) Endpoint() string { return c.endpoint }
+
+// Close releases idle connections owned by this client. In-flight requests
+// remain governed by their contexts.
+func (c *Client) Close() error {
+	if c != nil && c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+	return nil
+}
 
 // Ready reports whether the runtime answers /health with 200.
 func (c *Client) Ready(ctx context.Context) (bool, string, error) {
@@ -187,6 +223,14 @@ func encodeDecisionRequest(ctx context.Context, request Request) (api.DecisionRe
 		Questions: make(map[string]api.Question, len(request.Questions)),
 		Options:   &api.RequestOptions{DeadlineMs: deadline},
 	}
+	if len(request.Images) > 0 {
+		images := slices.Clone(request.Images)
+		body.Images = &images
+	}
+	if len(request.Videos) > 0 {
+		videos := slices.Clone(request.Videos)
+		body.Videos = &videos
+	}
 	if request.MaxTokens > 0 {
 		body.Options.MaxTokens = &request.MaxTokens
 	}
@@ -247,6 +291,10 @@ func encodeQuestion(question Question) api.Question {
 	if question.RequireFullInput {
 		required := true
 		encoded.RequireFullInput = &required
+	}
+	if question.DecisionAdapter {
+		adapter := true
+		encoded.DecisionAdapter = &adapter
 	}
 	if len(question.Labels) > 0 {
 		var criteria interface{} = labelCriteria(question.Labels)

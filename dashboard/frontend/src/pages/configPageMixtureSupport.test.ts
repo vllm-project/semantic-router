@@ -5,6 +5,9 @@ import {
   assignmentState,
   assignDecisionModels,
   minimumCandidatesForDecision,
+  mixtureRecipeKey,
+  recipeAssignments,
+  resolveMixtureRecipe,
 } from './configPageMixtureSupport'
 import type { ConfigData, DecisionConfig } from './configPageSupport'
 
@@ -140,5 +143,21 @@ describe('Mixture model assignments', () => {
 
     expect(updated.routing?.decisions?.[0].modelRefs?.[0].model).toBe('local/balanced')
     expect(updated.decisions).toBeUndefined()
+  })
+})
+
+describe('Config recipe assignments', () => {
+  it("takes each decision's minimum and the models the recipe already assigns", () => {
+    const config: ConfigData = { recipes: [{ name: 'vault', routing: { decisions } }] }
+
+    expect(
+      resolveMixtureRecipe(config, { name: 'vault' }).decisions.map(
+        (decision) => decision.minimumCandidates,
+      ),
+    ).toEqual([1, 1])
+    expect(recipeAssignments(config, { name: 'vault' })).toEqual(assignmentState(decisions))
+    expect(resolveMixtureRecipe(config, null)).toEqual({ decisions: [] })
+    expect(recipeAssignments(config, null)).toEqual({})
+    expect(mixtureRecipeKey({ name: 'vault' })).toBe('["vault"]')
   })
 })

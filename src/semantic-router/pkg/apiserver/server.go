@@ -142,15 +142,14 @@ func StartWithOptions(opts InitOptions) (*Server, error) {
 
 	// Create server instance
 	apiServer := &ClassificationAPIServer{
-		classificationSvc:     liveClassificationSvc,
-		config:                cfg,
-		runtimeConfig:         newLiveRuntimeConfig(cfg, buildConfigResolver(opts.RuntimeRegistry), buildConfigUpdater(opts.RuntimeRegistry, liveClassificationSvc)),
-		runtimeRegistry:       opts.RuntimeRegistry,
-		configPath:            opts.ConfigPath,
-		gatewayMode:           opts.GatewayMode,
-		memoryStore:           memoryStore,
-		knowledgeBaseMapCache: newKnowledgeBaseMapCache(),
-		startupStatusConfig:   &cfg.StartupStatus,
+		classificationSvc:   liveClassificationSvc,
+		config:              cfg,
+		runtimeConfig:       newLiveRuntimeConfig(cfg, buildConfigResolver(opts.RuntimeRegistry)),
+		runtimeRegistry:     opts.RuntimeRegistry,
+		configPath:          opts.ConfigPath,
+		gatewayMode:         opts.GatewayMode,
+		memoryStore:         memoryStore,
+		startupStatusConfig: &cfg.StartupStatus,
 	}
 
 	opts.RuntimeRegistry.OnConfigAttempt(apiServer.recordConfigAudit)
@@ -326,24 +325,6 @@ func buildConfigResolver(runtimeRegistry *routerruntime.Registry) func() *config
 	return runtimeRegistry.CurrentConfig
 }
 
-func buildConfigUpdater(
-	runtimeRegistry *routerruntime.Registry,
-	liveClassificationSvc classificationService,
-) func(*config.RouterConfig) {
-	if runtimeRegistry == nil {
-		return func(newCfg *config.RouterConfig) {
-			if liveClassificationSvc != nil {
-				liveClassificationSvc.RefreshRuntimeConfig(newCfg)
-			}
-			config.Replace(newCfg)
-		}
-	}
-	// The persisted document is a candidate. The router watcher publishes the
-	// complete generation after preparation; mutating its borrowed service here
-	// would expose a new API classifier beside the old extproc/cache snapshot.
-	return func(*config.RouterConfig) {}
-}
-
 func classificationServiceForStartup(cfg *config.RouterConfig, registry *routerruntime.Registry) (*services.ClassificationService, io.Closer, error) {
 	service := resolveClassificationService(cfg, registry)
 	created := service == nil && registry == nil
@@ -405,18 +386,7 @@ func initMemoryStore(maxRetries int, retryInterval time.Duration) memory.Store {
 }
 
 func shouldInitMemoryStore(cfg *config.RouterConfig) bool {
-	if cfg == nil {
-		return false
-	}
-	if cfg.Memory.Enabled {
-		return true
-	}
-	for _, decision := range cfg.Decisions {
-		if decision.HasPlugin("memory") {
-			return true
-		}
-	}
-	return false
+	return cfg != nil && cfg.Memory.InUse
 }
 
 // setupRoutes configures all API routes
@@ -451,7 +421,11 @@ func (s *ClassificationAPIServer) handleReady(w http.ResponseWriter, _ *http.Req
 			Phase: state.Phase, Message: state.Message, DownloadingModel: state.DownloadingModel,
 			PendingModels: state.PendingModels, ReadyModels: state.ReadyModels, TotalModels: state.TotalModels,
 		}
-		if state.Ready {
+		if state.Ready && !s.runtimeRegistry.ResponseStoreReady() {
+			response.Ready = false
+			response.Message = "waiting for the Responses API store to connect"
+		}
+		if response.Ready {
 			response.Status = "ready"
 			status = http.StatusOK
 		}

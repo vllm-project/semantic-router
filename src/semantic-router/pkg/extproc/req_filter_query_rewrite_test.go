@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
 )
 
 type mockChatRequest struct {
@@ -32,37 +33,15 @@ type mockChatChoice struct {
 	Message mockChatMessage `json:"message"`
 }
 
+// createMockRouterConfig names the mock chat server as the memory query
+// rewrite's openai_chat deployment.
 func createMockRouterConfig(serverURL string) *config.RouterConfig {
-	var address string
-	var port int
-	if serverURL != "" {
-		hostPort := serverURL[7:] // skip "http://"
-		for i := len(hostPort) - 1; i >= 0; i-- {
-			if hostPort[i] == ':' {
-				address = hostPort[:i]
-				portStr := hostPort[i+1:]
-				for _, c := range portStr {
-					port = port*10 + int(c-'0')
-				}
-				break
-			}
-		}
-	}
-
-	return &config.RouterConfig{
-		ExternalModels: []config.ExternalModelConfig{
-			{
-				Provider:  "vllm",
-				ModelRole: config.ModelRoleMemoryRewrite,
-				ModelEndpoint: config.ClassifierVLLMEndpoint{
-					Address: address,
-					Port:    port,
-				},
-				ModelName:      "test-model",
-				TimeoutSeconds: 5,
-			},
-		},
-	}
+	cfg := &config.RouterConfig{}
+	cfg.ModelDeployments = map[string]config.ModelDeployment{"rewriter": {
+		Provider: config.OpenAIChatProvider, Endpoint: serverURL + "/v1", Model: "test-model", TimeoutMs: 5000,
+	}}
+	cfg.Memory.QueryRewrite = &config.MemoryQueryRewriteConfig{Deployment: "rewriter"}
+	return cfg
 }
 
 func TestBuildSearchQuery_NoExternalModel(t *testing.T) {
@@ -145,7 +124,9 @@ func TestBuildSearchQuery_ResponseLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			routerCfg := createMockRouterConfig(server.URL)
-			routerCfg.ExternalModels[0].MaxResponseBytes = tt.limit
+			rewriter := routerCfg.ModelDeployments["rewriter"]
+			rewriter.Limits = &config.DeploymentLimits{MaxResponseBytes: tt.limit}
+			routerCfg.ModelDeployments["rewriter"] = rewriter
 
 			result, err := BuildSearchQuery(context.Background(), nil, "original query", routerCfg)
 			require.NoError(t, err)
@@ -240,4 +221,59 @@ func TestBuildSearchQuery_EmptyChoices(t *testing.T) {
 	result, err := BuildSearchQuery(context.Background(), nil, "original query", routerCfg)
 	require.NoError(t, err)
 	assert.Equal(t, "original query", result, "should fallback on empty choices")
+}
+
+type rewriteQueryStore struct {
+	noopMemoryStore
+	queries []string
+}
+
+func (s *rewriteQueryStore) Retrieve(_ context.Context, opts memory.RetrieveOptions) ([]*memory.RetrieveResult, error) {
+	s.queries = append(s.queries, opts.Query)
+	return []*memory.RetrieveResult{{
+		Memory: &memory.Memory{Content: "The user's deadline is Friday."}, Score: 0.9,
+	}}, nil
+}
+
+func TestMemoryRetrievalAfterQueryRewriteCleanup(t *testing.T) {
+	const original = "What is my deadline?"
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"whitespace", " \t\n", original},
+		{"quotes only", "\"\"", original},
+		{"quoted whitespace", "\"   \"", original},
+		{"thinking only", "<think>checking context</think>", original},
+		{"valid rewrite", "<think>checking context</think>\n\"Project deadline?\"", "Project deadline?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(mockChatResponse{
+					ID:      "chatcmpl-rewrite",
+					Choices: []mockChatChoice{{Message: mockChatMessage{Role: "assistant", Content: tc.content}}},
+				})
+			}))
+			defer server.Close()
+
+			cfg := createMockRouterConfig(server.URL)
+			cfg.GlobalPlugins = []config.DecisionPlugin{memoryTestPlugin()}
+			cfg.Memory.InUse, cfg.Memory.Backend = true, "milvus"
+			store := &rewriteQueryStore{}
+			router := &OpenAIRouter{Config: cfg, MemoryStore: store}
+			request := testNeutralRequest("entrypoint", original)
+			ctx := &RequestContext{
+				Headers:         map[string]string{"x-authz-user-id": "user-1"},
+				TraceContext:    context.Background(),
+				SemanticRequest: request,
+			}
+
+			require.NoError(t, router.retrieveContextSources(ctx, original, request))
+			assert.Equal(t, []string{tc.want}, store.queries)
+			assert.Equal(t, "injected", ctx.MemoryReason)
+			assert.False(t, ctx.MemoryFailOpen)
+		})
+	}
 }

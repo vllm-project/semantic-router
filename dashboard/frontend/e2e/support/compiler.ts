@@ -81,3 +81,46 @@ export async function mockAuthenticatedAppShell(page: Page): Promise<void> {
     await route.fulfill({ response })
   })
 }
+
+async function compileWith<T>(operation: string, source: string): Promise<T> {
+  if (!compilerURL) throw new Error('Use the compiler fixture test export')
+  const response = await fetch(`${compilerURL}/api/dsl/${operation}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source }),
+  })
+  return (await response.json()) as T
+}
+
+/**
+ * Serves config as the Router's active configuration: its YAML, and the
+ * editor's server-built views of it, decompiled, parsed and compiled by the
+ * real compiler. A failure answers every one of them with its status.
+ */
+export async function routeActiveConfig(
+  page: Page,
+  config: string | { status: number; body: string },
+): Promise<void> {
+  if (typeof config !== 'string') {
+    await page.route(/\/api\/(?:dsl\/active(?:\/compiled)?|router\/config\/yaml)$/, (route) =>
+      route.fulfill({ status: config.status, body: config.body }),
+    )
+    return
+  }
+  const source = { hash: `e2e-${config.length}`, bytes: config.length }
+  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await page.route('**/api/dsl/active', async (route) => {
+    const decompiled = await compileWith<{ dsl: string; error?: string }>('decompile', config)
+    const parsed = decompiled.error
+      ? { diagnostics: [], errorCount: 1, error: decompiled.error }
+      : await compileWith<object>('parse', decompiled.dsl)
+    await route.fulfill({ json: { dsl: decompiled.dsl, ...parsed, source, readonly: false } })
+  })
+  await page.route('**/api/dsl/active/compiled', async (route) => {
+    const decompiled = await compileWith<{ dsl: string; error?: string }>('decompile', config)
+    const compiled = decompiled.error
+      ? { yaml: '', diagnostics: [], error: decompiled.error }
+      : await compileWith<object>('compile', decompiled.dsl)
+    await route.fulfill({ json: { ...compiled, ast: undefined, source } })
+  })
+}
