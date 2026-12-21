@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CommandCard, ConfigRow, PillGroup, StatusDot } from "@/components/ui";
+import { CommandCard, ConfigRow, PillGroup, StatusBadge } from "@/components/ui";
+import { HardwarePicker, recordUrl } from "@/components/HardwarePicker";
 import { INSTALL } from "@/lib/router";
+import { hardwareState } from "@/lib/hardware";
 import { memoryNote, readiness, requestExamples, serveCommand } from "@/lib/engine";
 import { engineSelection, readQuery } from "@/lib/selection";
 
@@ -26,19 +28,13 @@ export function EngineBuilder({ data, initial }) {
   const { dm } = data;
   const hw = data.hardware[sel.hw];
   const platform = hw?.platform || "cpu";
-  const platformTitle = data.platforms.find((p) => p.id === platform)?.title || platform;
-  const verified = dm.platforms?.[platform] === "verified";
+  const state = hardwareState(dm, hw, data.hardware);
   const judgmentSet = data.judgments[sel.judgment];
   const examples = useMemo(() => requestExamples(dm, judgmentSet), [dm, judgmentSet]);
-  const brands = useMemo(() => {
-    const groups = new Map();
-    for (const h of Object.values(data.hardware)) {
-      const key = h.platform === "cpu" ? "CPU" : h.brand;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(h);
-    }
-    return [...groups];
-  }, [data.hardware]);
+  const where = hw ? (platform === "cpu" ? "CPU" : `${hw.brand} ${hw.displayName}`) : "this hardware";
+  const badge = state.state === "verified"
+    ? <StatusBadge state="verified" href={recordUrl(state.record)}>Verified on {where}</StatusBadge>
+    : <StatusBadge state={state.state}>{state.state === "unsupported" ? "Not supported" : "Not yet verified"} on {where}{state.reason ? `: ${state.reason}` : ""}</StatusBadge>;
 
   const steps = [
     { id: "install", title: "Install vllm-sr", summary: "The CLI runs the decision model in the Router's image; nothing else is installed.", code: INSTALL },
@@ -49,20 +45,16 @@ export function EngineBuilder({ data, initial }) {
         ? "It deploys the Engine with Helm in the namespace kubectl points at, with no credentials (open weights, a pinned revision)."
         : "It needs no credentials (open weights, a pinned revision) and prints the endpoint and the model ID when it's ready.",
       code: serveCommand(dm, platform, { target: sel.target, replicas: sel.replicas }),
-      header: verified ? (
-        <span className="text-[12px] font-medium text-verified inline-flex items-center gap-1.5"><StatusDot status="verified" /> Verified on {platformTitle}</span>
-      ) : (
-        <span className="text-[12px] text-[var(--command-fg)]/65">Unverified on {platformTitle}: its self-check reports unverified</span>
-      ),
-      note: [memoryNote(dm, hw), sel.target === "docker" ? "Add --dashboard for a playground with the same judgment sets." : null]
-        .filter(Boolean).join(" "),
+      badge,
+      views: [{ id: "curl", label: "cURL", code: `${readiness()}\n\n${examples.curl}`, note: "The readiness check, then the judgment set's request." }],
+      note: [memoryNote(dm, hw), sel.target === "docker" ? "Add --dashboard for a playground with the same judgment sets." : null].filter(Boolean).join(" "),
     },
     { id: "ready", title: "Check it's ready", summary: "The Engine lists the models it serves once they're loaded.", code: readiness() },
   ];
 
   return (
     <div className="space-y-6">
-      <section aria-labelledby="choose" className="rounded-xl border border-border divide-y divide-border bg-card">
+      <section aria-labelledby="choose" className="rounded-2xl border border-border divide-y divide-border bg-card">
         <h2 id="choose" className="sr-only">Choose your setup</h2>
         {Object.keys(data.judgments).length > 0 && (
           <ConfigRow id="row-judgment" label="Judgment set" hint={judgmentSet?.summary}>
@@ -75,27 +67,8 @@ export function EngineBuilder({ data, initial }) {
             />
           </ConfigRow>
         )}
-        <ConfigRow id="row-hw" label="Hardware" hint={<><StatusDot status="verified" className="mr-1 align-middle" /> {dm.title} is verified on that platform.</>}>
-          <div className="space-y-1.5">
-            {brands.map(([brand, profiles]) => (
-              <div key={brand} className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-14 shrink-0">{brand}</span>
-                <PillGroup
-                  label={`${brand} hardware`}
-                  value={sel.hw}
-                  onChange={(id) => choose({ hw: id })}
-                  options={profiles.map((h) => ({ id: h.id, h, title: h.description || h.displayName }))}
-                  renderOption={(o) => (
-                    <>
-                      <StatusDot status={dm.platforms?.[o.h.platform] === "verified" ? "verified" : null} className="mr-1.5" />
-                      <span className="font-semibold">{o.h.displayName}</span>
-                      {o.h.perGpuGb > 0 && <span className="text-muted-foreground ml-1.5 font-mono">{o.h.perGpuGb}G/GPU</span>}
-                    </>
-                  )}
-                />
-              </div>
-            ))}
-          </div>
+        <ConfigRow id="row-hw" label="Hardware">
+          <HardwarePicker hardware={data.hardware} dm={dm} value={sel.hw} onChange={(id) => choose({ hw: id })} lockUnsupported />
         </ConfigRow>
         <ConfigRow id="row-target" label="Target">
           <PillGroup
@@ -122,7 +95,7 @@ export function EngineBuilder({ data, initial }) {
         <ol className="space-y-4">
           {steps.map((step, i) => (
             <StepCard key={step.id} n={i + 1} step={step}>
-              <CommandCard code={step.code} header={step.header} note={step.note} />
+              <CommandCard code={step.code} badge={step.badge} note={step.note} views={step.views} />
             </StepCard>
           ))}
           {judgmentSet && (
@@ -136,11 +109,11 @@ export function EngineBuilder({ data, initial }) {
                 label="Request in"
               />
               {judgmentSet.sample && (
-                <details className="mt-3 rounded-lg border border-border">
+                <details className="mt-3 rounded-xl border border-border">
                   <summary className="px-3 py-2 text-[13px] font-medium">
-                    A recorded answer <span className="text-muted-foreground font-normal">({judgmentSet.sample.model} on {judgmentSet.sample.platform}, {judgmentSet.sample.date})</span>
+                    A recorded answer <span className="text-muted-foreground font-normal">({judgmentSet.sample.model} on {judgmentSet.sample.platform}, {judgmentSet.sample.recorded || judgmentSet.sample.date})</span>
                   </summary>
-                  <pre className="px-3 pb-3 text-[12px] font-mono overflow-x-auto">{JSON.stringify(judgmentSet.sample.response, null, 2)}</pre>
+                  <pre className="px-3 pb-3 text-[12px] font-mono overflow-x-auto">{JSON.stringify(recorded(judgmentSet.sample), null, 2)}</pre>
                 </details>
               )}
             </StepCard>
@@ -151,9 +124,15 @@ export function EngineBuilder({ data, initial }) {
   );
 }
 
+// A recorded sample's answer (and spans), without who recorded it, which the summary says.
+function recorded(sample) {
+  const { model, platform, recorded: when, date, ...answer } = sample;
+  return answer.response || answer;
+}
+
 function StepCard({ n, step, children }) {
   return (
-    <li className="rounded-xl border border-border bg-card p-4 sm:p-5" aria-labelledby={`step-${step.id}`}>
+    <li className="rounded-2xl border border-border bg-card p-4 sm:p-5" aria-labelledby={`step-${step.id}`}>
       <div className="flex items-start gap-3 mb-3">
         <span className="w-6 h-6 rounded-full bg-foreground text-background text-[12px] font-semibold flex items-center justify-center shrink-0 mt-0.5" aria-hidden>{n}</span>
         <div className="min-w-0">

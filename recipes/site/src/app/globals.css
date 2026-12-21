@@ -1,5 +1,6 @@
 /* Adapted from vllm-project/recipes src/app/globals.css (Apache-2.0); changed: vLLM-SR's
-   mark colors, the step and Markdown styles this site uses. */
+   mark colors, a dark theme of its own, the decision-group colors, the mode animation, the
+   recipe diagram, and the step and Markdown styles this site uses. */
 @import "tailwindcss";
 
 @custom-variant dark (&:is(.dark *));
@@ -19,11 +20,14 @@
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-verified: var(--verified);
+  --color-warn: var(--warn);
+  --color-accent-text: var(--accent-text);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -32,7 +36,7 @@
 
 :root {
   --radius: 0.625rem;
-  --command-bg: oklch(0.965 0.005 265);
+  --command-bg: oklch(0.975 0.004 265);
   --command-fg: oklch(0.18 0.04 265);
   --code-bg: oklch(0.97 0.005 265);
   --code-fg: oklch(0.25 0.04 265);
@@ -42,37 +46,68 @@
   --sh-accent: oklch(0.5 0.17 250);
   --sh-image: oklch(0.5 0.16 300);
   --background: oklch(1 0 0);
-  --foreground: oklch(0.129 0.042 264.695);
+  --foreground: oklch(0.17 0.03 264);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.129 0.042 264.695);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.5 0.046 257.417);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
+  --card-foreground: oklch(0.17 0.03 264);
+  --muted: oklch(0.968 0.006 255);
+  --muted-foreground: oklch(0.5 0.035 257);
+  --border: oklch(0.925 0.01 255);
+  --border-strong: oklch(0.86 0.015 255);
+  --input: oklch(0.925 0.01 255);
   --ring: oklch(0.704 0.04 256.788);
-  --verified: oklch(0.47 0.13 150);
+  --verified: oklch(0.5 0.13 150);
+  --warn: oklch(0.52 0.13 65);
+  --accent-text: #0a70c2;
+
+  /* The recipe diagram's decision groups. */
+  --g-private: oklch(0.62 0.13 160);
+  --g-plan: oklch(0.56 0.19 295);
+  --g-review: oklch(0.6 0.11 195);
+  --g-implement: oklch(0.58 0.17 255);
+  --g-ask: oklch(0.72 0.15 70);
+  --g-pictures: oklch(0.64 0.18 350);
+  --g-moves: oklch(0.56 0.06 265);
+  --g-harness: oklch(0.66 0.02 260);
+  --g-other: oklch(0.66 0.02 260);
+  --sankey-node: oklch(0.62 0.012 260);
+  --sankey-flow: 0.3;
 }
 
 .dark {
-  --command-bg: oklch(0.175 0.018 258);
-  --command-fg: oklch(0.95 0.008 245);
-  --code-bg: oklch(0.245 0.016 258);
+  --command-bg: oklch(0.13 0.012 265);
+  --command-fg: oklch(0.95 0.006 250);
+  --code-bg: oklch(0.24 0.014 265);
   --code-fg: oklch(0.92 0.008 245);
   --sh-flag: oklch(0.76 0.05 255);
   --sh-string: oklch(0.8 0.08 160);
   --sh-var: oklch(0.83 0.09 75);
   --sh-accent: oklch(0.76 0.14 245);
   --sh-image: oklch(0.78 0.11 300);
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.208 0.042 265.755);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.72 0.04 256.788);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 15%);
+  --background: oklch(0.155 0.012 265);
+  --foreground: oklch(0.96 0.005 250);
+  --card: oklch(0.19 0.014 265);
+  --card-foreground: oklch(0.96 0.005 250);
+  --muted: oklch(0.24 0.015 265);
+  --muted-foreground: oklch(0.72 0.02 258);
+  --border: oklch(1 0 0 / 9%);
+  --border-strong: oklch(1 0 0 / 17%);
+  --input: oklch(1 0 0 / 14%);
   --ring: oklch(0.551 0.027 264.364);
-  --verified: oklch(0.75 0.15 150);
+  --verified: oklch(0.78 0.15 150);
+  --warn: oklch(0.82 0.13 75);
+  --accent-text: #30a2ff;
+
+  --g-private: oklch(0.72 0.13 160);
+  --g-plan: oklch(0.68 0.17 295);
+  --g-review: oklch(0.72 0.1 195);
+  --g-implement: oklch(0.68 0.15 255);
+  --g-ask: oklch(0.8 0.14 75);
+  --g-pictures: oklch(0.72 0.16 350);
+  --g-moves: oklch(0.66 0.05 265);
+  --g-harness: oklch(0.6 0.02 260);
+  --g-other: oklch(0.6 0.02 260);
+  --sankey-node: oklch(0.5 0.012 260);
+  --sankey-flow: 0.28;
   color-scheme: dark;
 }
 
@@ -106,8 +141,7 @@ html {
 .md ol { list-style: decimal; }
 .md li { margin-bottom: 0.2rem; }
 .md li::marker { color: var(--muted-foreground); }
-.md a { color: var(--color-vsr-blue-strong); overflow-wrap: anywhere; }
-.dark .md a { color: var(--color-vsr-blue); }
+.md a { color: var(--accent-text); overflow-wrap: anywhere; }
 .md a:hover { text-decoration: underline; }
 .md strong { font-weight: 600; }
 .md code { font-family: var(--font-mono); font-size: 0.85em; background: var(--code-bg); color: var(--code-fg); padding: 0.12em 0.38em; border-radius: 4px; overflow-wrap: anywhere; }
@@ -121,3 +155,119 @@ html {
 .md hr { border: none; border-top: 1px solid var(--border); margin: 1.5rem 0; }
 .md-compact { font-size: 0.875rem; line-height: 1.65; }
 .md-compact ul { margin-bottom: 0; }
+
+/* The home page's glow behind the hero, in the mark's two colors. */
+.hero-glow {
+  background:
+    radial-gradient(40rem 18rem at 85% 0%, color-mix(in oklch, var(--color-vsr-blue) 12%, transparent), transparent 70%),
+    radial-gradient(30rem 14rem at 10% 10%, color-mix(in oklch, var(--color-vsr-yellow) 8%, transparent), transparent 70%);
+}
+
+/* ---- The mode animation (src/components/ModeAnimation.jsx) ----
+   Router mode loops four turns, 3 s each; Engine mode three requests, 4 s each. Every element
+   holds the first frame until motion is allowed. */
+.ma-svg text { font-family: inherit; }
+.ma-req { fill: var(--muted-foreground); }
+.ma-caption { font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 650; fill: var(--muted-foreground); }
+.ma-active .ma-caption { fill: var(--accent-text); }
+.ma-lane { transition: opacity 0.3s; }
+.ma-lane:not(.ma-active) { opacity: 0.55; }
+.ma-node { fill: var(--background); stroke: var(--border-strong); }
+.ma-row { fill: var(--muted); }
+.ma-wire { stroke: var(--border-strong); stroke-width: 1.2; }
+.ma-wire-on { stroke: var(--color-vsr-blue); stroke-width: 1.6; }
+.ma-divider { stroke: var(--border); stroke-dasharray: 3 4; }
+.ma-chip-box { fill: color-mix(in oklch, var(--color-vsr-blue) 10%, var(--background)); stroke: color-mix(in oklch, var(--color-vsr-blue) 45%, transparent); }
+.ma-chip-text, .ma-title, .ma-label { fill: var(--foreground); }
+.ma-chip-text { font-weight: 500; }
+.ma-title, .ma-label { font-weight: 600; }
+.ma-mono, .ma-value { font-family: var(--font-mono); }
+.ma-muted { fill: var(--muted-foreground); }
+.ma-read { fill: var(--accent-text); font-weight: 600; }
+.ma-kind { fill: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 650; }
+.ma-value { fill: var(--foreground); }
+.ma-icon { color: var(--muted-foreground); }
+.ma-dot, .ma-edot, .ma-mem { fill: var(--color-vsr-blue); }
+.ma-pick, .ma-out { fill: color-mix(in oklch, var(--color-vsr-blue) 16%, transparent); stroke: var(--color-vsr-blue); stroke-width: 1.2; }
+.ma-pulse { fill: none; stroke: var(--color-vsr-blue); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
+
+.ma-chip, .ma-read, .ma-pick, .ma-wire-on, .ma-req, .ma-out { opacity: 0; }
+:is(.ma-chip, .ma-read, .ma-pick, .ma-wire-on, .ma-req, .ma-out)[data-i="0"] { opacity: 1; }
+.ma-dot, .ma-edot, .ma-pulse { opacity: 0; }
+.ma-mem { opacity: 0.25; }
+.ma-mem-0 { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ma-chip { animation: ma-chip 12s cubic-bezier(0.22, 1, 0.36, 1) infinite backwards; animation-delay: calc(var(--i) * 3s); }
+  .ma-dot { animation: ma-dot 12s ease-in-out infinite backwards; animation-delay: calc(var(--i) * 3s); }
+  .ma-read { animation: ma-read 12s ease infinite backwards; animation-delay: calc(var(--i) * 3s); }
+  .ma-pick, .ma-wire-on { animation: ma-pick 12s ease infinite backwards; animation-delay: calc(var(--i) * 3s); }
+  .ma-mem-0 { animation: ma-mem-0 12s step-end infinite; }
+  .ma-mem-1 { animation: ma-mem-1 12s step-end infinite; }
+  .ma-mem-2 { animation: ma-mem-2 12s step-end infinite; }
+  .ma-mem-3 { animation: ma-mem-3 12s step-end infinite; }
+  .ma-req { animation: ma-req 12s ease infinite backwards; animation-delay: calc(var(--i) * 4s); }
+  .ma-edot { animation: ma-edot 12s ease-in-out infinite backwards; animation-delay: calc(var(--i) * 4s); }
+  .ma-pulse { animation: ma-pulse 12s ease-out infinite backwards; animation-delay: calc(var(--i) * 4s); }
+  .ma-out { animation: ma-out 12s ease infinite backwards; animation-delay: calc(var(--i) * 4s); }
+}
+
+@keyframes ma-chip {
+  0% { opacity: 0; transform: translateX(-8px); }
+  3%, 15% { opacity: 1; transform: translateX(0); }
+  21%, 100% { opacity: 0; transform: translateX(10px); }
+}
+@keyframes ma-dot {
+  0%, 10% { opacity: 0; transform: translateX(0); }
+  11% { opacity: 1; transform: translateX(0); }
+  16% { opacity: 1; transform: translateX(var(--dx)); }
+  17%, 100% { opacity: 0; transform: translateX(var(--dx)); }
+}
+@keyframes ma-read {
+  0%, 15% { opacity: 0; }
+  17%, 24% { opacity: 1; }
+  25.5%, 100% { opacity: 0; }
+}
+@keyframes ma-pick {
+  0%, 17% { opacity: 0; }
+  19%, 24% { opacity: 1; }
+  25.5%, 100% { opacity: 0; }
+}
+@keyframes ma-mem-0 { 0% { opacity: 0.25; } 4% { opacity: 1; } }
+@keyframes ma-mem-1 { 0% { opacity: 0.25; } 29% { opacity: 1; } }
+@keyframes ma-mem-2 { 0% { opacity: 0.25; } 54% { opacity: 1; } }
+@keyframes ma-mem-3 { 0% { opacity: 0.25; } 79% { opacity: 1; } }
+@keyframes ma-req {
+  0% { opacity: 0; }
+  3%, 30% { opacity: 1; }
+  33.3%, 100% { opacity: 0; }
+}
+@keyframes ma-edot {
+  0%, 6% { opacity: 0; transform: translateX(0); }
+  7% { opacity: 1; transform: translateX(0); }
+  12% { opacity: 1; transform: translateX(var(--dx)); }
+  13%, 100% { opacity: 0; transform: translateX(var(--dx)); }
+}
+@keyframes ma-pulse {
+  0%, 12% { opacity: 0; transform: scale(1); }
+  13% { opacity: 0.9; transform: scale(1); }
+  21%, 100% { opacity: 0; transform: scale(1.1); }
+}
+@keyframes ma-out {
+  0%, 17% { opacity: 0; }
+  19%, 31% { opacity: 1; }
+  33.3%, 100% { opacity: 0; }
+}
+
+/* ---- The recipe diagram (src/components/RecipeDiagram.jsx) ---- */
+.sk text { font-family: inherit; }
+.sk-node { fill: var(--sankey-node); }
+.sk-label { fill: var(--foreground); font-weight: 600; }
+.sk-sub { fill: var(--muted-foreground); }
+.sk-flow { opacity: var(--sankey-flow); transition: opacity 0.15s; }
+.sk-dim .sk-flow:not(.sk-on) { opacity: 0.07; }
+.sk-dim .sk-flow.sk-on { opacity: 0.6; }
+.sk-dim .sk-seg:not(.sk-on) { opacity: 0.35; }
+.sk-seg { transition: opacity 0.15s; }
+.sk-seg:focus-visible { outline: none; stroke: var(--foreground); stroke-width: 2; }
+.sk-empty { fill: none; stroke: var(--sankey-node); stroke-dasharray: 3 3; }

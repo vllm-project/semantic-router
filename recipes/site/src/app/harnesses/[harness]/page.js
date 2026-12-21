@@ -5,6 +5,7 @@ import { byId, loadContent } from "@/lib/content";
 import { LEVELS, testPath } from "@/lib/support";
 import { OG_IMAGE, SITE } from "@/lib/site";
 import { CommandCard } from "@/components/ui";
+import { Logo } from "@/components/Logo";
 import { LevelBadge, PROTOCOLS, StatusMark } from "@/components/support";
 
 export const dynamicParams = false;
@@ -47,7 +48,8 @@ export default async function HarnessPage({ params }) {
       </nav>
       <header>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{h.title}</h1>
+          <Logo id={h.id} size={32} />
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">{h.title}</h1>
           <LevelBadge level={h.support.level} className="text-[12px]" />
         </div>
         <p className="text-sm text-muted-foreground mt-1">

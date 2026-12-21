@@ -1,12 +1,13 @@
 // Generated inputs of the site build: the official vLLM-SR logos from website/static/img/,
 // recipes/tools/build.py index (the decision models' facts from the runtime catalogs and each
-// harness's support level), connect's matrix, and each recipe's config with its defaults, which
-// the pages offer as a download.
+// harness's support level), compose.py's setup() for every recipe and style, connect's matrix,
+// the decision-model providers' logos, the redirects from a recipe's old ids, and each recipe's
+// config with its defaults, which the pages offer as a download.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { INDEX_FILE, MATRIX_FILE, loadContent, recipesRoot } from "../src/lib/content.js";
+import { INDEX_FILE, MATRIX_FILE, SETUPS_FILE, loadContent, recipesRoot } from "../src/lib/content.js";
 import { renderConfigs } from "./render-configs.mjs";
 
 const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -18,6 +19,8 @@ const tools = path.join(recipesRoot(), "tools");
 fs.mkdirSync(path.dirname(INDEX_FILE), { recursive: true });
 fs.rmSync(INDEX_FILE, { force: true });
 execFileSync(python, [path.join(tools, "build.py"), "index", "--out", INDEX_FILE], { stdio: "inherit" });
+
+fs.writeFileSync(SETUPS_FILE, execFileSync(python, [path.join(site, "scripts/recipe_setups.py"), recipesRoot()], { maxBuffer: 64 * 1024 * 1024 }));
 
 // connect's Router check for every recipe, style and harness: the site calls a harness verified
 // only where its cell has no finding, and claims nothing when the matrix can't run here.
@@ -37,8 +40,9 @@ if (fs.existsSync(path.join(tools, "connect_matrix.py"))) {
   }
 }
 
+const content = loadContent();
 // A static export can't have a harness page route with no pages.
-if (loadContent().harnesses.length === 0) {
+if (content.harnesses.length === 0) {
   console.error("no harness in recipes/harnesses reaches Preview: the site lists only Supported and Preview harnesses, and needs one");
   process.exit(1);
 }
@@ -50,5 +54,24 @@ for (const file of BRAND_FILES) {
   fs.copyFileSync(path.join(img, file), path.join(brand, file));
 }
 
+// Each decision-model provider's logo, named in its provider block by a path in the repository.
+const providers = path.join(site, "public/providers");
+fs.rmSync(providers, { recursive: true, force: true });
+fs.mkdirSync(providers, { recursive: true });
+for (const p of content.providers) {
+  if (!p.logo || /^https?:\/\//.test(p.logo)) continue;
+  const from = path.resolve(recipesRoot(), "..", p.logo);
+  if (!fs.existsSync(from)) {
+    console.error(`provider ${p.id}: logo ${p.logo} not found`);
+    process.exit(1);
+  }
+  fs.copyFileSync(from, path.join(site, "public", p.logoUrl));
+}
+
+// A recipe's old ids: Netlify answers their links with a 301 to the recipe's page, keeping the
+// query; the page at the old path does the same on any static server.
+const redirects = content.recipes.flatMap((r) => r.aliases.flatMap((a) => [`/r/${a} /r/${r.id}/ 301!`, `/r/${a}/* /r/${r.id}/ 301!`]));
+fs.writeFileSync(path.join(site, "public/_redirects"), redirects.length ? `${redirects.join("\n")}\n` : "");
+
 const index = renderConfigs(path.join(site, "public/configs"), { defaultsOnly: true });
-console.log(`prepared ${BRAND_FILES.length} brand files and ${index.length} default configs from ${recipesRoot()}`);
+console.log(`prepared ${BRAND_FILES.length} brand files, ${content.providers.length} provider logos, ${redirects.length / 2} redirects and ${index.length} default configs from ${recipesRoot()}`);

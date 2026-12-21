@@ -3,8 +3,14 @@ import assert from "node:assert/strict";
 import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
 import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
-import { routerSelection } from "../../src/lib/selection.js";
+import { engineSelection, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
+import { hardwareState, recordFor, recordPlatforms } from "../../src/lib/hardware.js";
+import { groupOf, ruleText } from "../../src/lib/rules.js";
+import { diagramModel, layoutDiagram, stepText } from "../../src/lib/diagram.js";
+import { search } from "../../src/lib/search.js";
+import { probeScores } from "../../src/lib/content.js";
+import { modelLogo, modelTitle } from "../../src/lib/logos.js";
 
 const data = {
   recipe: {
@@ -185,4 +191,166 @@ test("the changelog and the model card summary come out of the Markdown", () => 
     { version: "1.0.0", date: "2026-12-20", body: "- A" },
   ]);
   assert.equal(summaryOf("# Title\n\nFirst line\nsecond line.\n\n## Next\n\nMore."), "First line second line.");
+});
+
+const HW = {
+  cpu: { id: "cpu", platform: "cpu", displayName: "CPU", brand: "CPU" },
+  mi300x: { id: "mi300x", platform: "amd", displayName: "MI300X", brand: "AMD", perGpuGb: 192 },
+  mi325x: { id: "mi325x", platform: "amd", displayName: "MI325X", brand: "AMD", perGpuGb: 256 },
+  mi355x: { id: "mi355x", platform: "amd", displayName: "MI355X", brand: "AMD", perGpuGb: 288 },
+  h100: { id: "h100", platform: "nvidia", displayName: "H100", brand: "NVIDIA", perGpuGb: 80 },
+  rtx_4090: { id: "rtx_4090", platform: "nvidia", displayName: "RTX 4090", brand: "NVIDIA", perGpuGb: 24 },
+};
+const flash = {
+  title: "d3-flash", memoryGib: 32,
+  platforms: { cpu: "verified", amd: "verified", nvidia: "unverified" },
+  serving: { cpu: {}, amd: { validatedOn: ["mi300x", "mi325x"] }, nvidia: {} },
+  records: [{ source: "src/model-runtime/docs/records/decision3-parity.md" }, { source: "src/model-runtime/docs/records/cuda-h200.md" }],
+};
+
+test("hardware is verified, not yet verified, or not supported, each with its reason", () => {
+  assert.equal(hardwareState(flash, HW.cpu, HW).state, "verified");
+  assert.equal(hardwareState(flash, HW.mi300x, HW).state, "verified");
+  assert.deepEqual(hardwareState(flash, HW.mi355x, HW), { state: "unverified", reason: "Recorded on MI300X and MI325X, not yet on MI355X" });
+  assert.deepEqual(hardwareState(flash, HW.h100, HW), { state: "unverified", reason: "No reference answers recorded on NVIDIA yet" });
+  assert.deepEqual(hardwareState(flash, HW.rtx_4090, HW), { state: "unsupported", reason: "Needs 32 GiB per GPU; one RTX 4090 has 24 GB" });
+  const noCuda = { ...flash, serving: { cpu: {}, amd: {} } };
+  assert.deepEqual(hardwareState(noCuda, HW.h100, HW), { state: "unsupported", reason: "No d3-flash build for NVIDIA" });
+  // 72 GiB is 77.3 GB: it fits an H100's 80 GB.
+  assert.equal(hardwareState({ ...flash, memoryGib: 72, platforms: { nvidia: "verified" } }, HW.h100, HW).state, "verified");
+});
+
+test("a verified state links the record for its hardware, its platform, then the family's", () => {
+  assert.deepEqual(recordPlatforms({ source: "x/cuda-vela3-parity.md" }), ["nvidia"]);
+  assert.deepEqual(recordPlatforms({ source: "x/rocm-vela3-golden-answers.md" }), ["amd"]);
+  assert.deepEqual(recordPlatforms({ source: "x/cpu-d3-mini-routing-recipes.md" }), ["cpu"]);
+  assert.deepEqual(recordPlatforms({ source: "x/npu-bf16-ascend950dt.md" }), []);
+  assert.equal(recordPlatforms({ source: "x/decision3-parity.md" }), null);
+  assert.deepEqual(recordPlatforms({ source: "x/any.md", platforms: ["amd"] }), ["amd"]);
+  assert.equal(recordFor(flash, "nvidia", "h200").source, "src/model-runtime/docs/records/cuda-h200.md");
+  assert.equal(recordFor(flash, "amd", "mi300x").source, "src/model-runtime/docs/records/decision3-parity.md");
+  assert.equal(recordFor({ records: [{ source: "a.md" }, { source: "b.md", hardware: ["mi300x"] }] }, "amd", "mi300x").source, "b.md");
+});
+
+test("an Engine link's hardware is kept only where the model runs", () => {
+  const data = { dm: flash, hardware: HW, judgments: {} };
+  assert.equal(engineSelection(data, { hardware: "mi355x" }).hw, "mi355x");
+  assert.equal(engineSelection(data, { hardware: "rtx_4090" }).hw, "cpu");
+});
+
+const signals = {
+  agent: [{ name: "titles-agent", request_classes: ["auxiliary"] }],
+  context: [{ name: "titles-context", max_tokens: "12K" }],
+  turn_relation: [{ name: "relation-reask", labels: ["reask"] }],
+  user_feedbacks: [{ name: "feedback-wrong-answer", labels: ["WRONG_ANSWER"] }],
+};
+const and = (...conditions) => ({ operator: "AND", conditions });
+
+test("a decision's rule reads as words, and its group comes from the rule", () => {
+  const planHard = { name: "plan-hard", rules: and({ type: "systemone", name: "role", label: "plan" }, { type: "systemone", name: "complexity", label: "hard" }) };
+  assert.equal(ruleText(planHard.rules, signals), "Role is plan and complexity is hard");
+  assert.equal(groupOf(planHard), "plan");
+  const titles = { name: "titles", rules: and({ type: "agent", name: "titles-agent" }, { type: "context", name: "titles-context" }, { operator: "NOT", conditions: [{ type: "input_modality", name: "images" }] }) };
+  assert.equal(ruleText(titles.rules, signals), "A harness's title call, under 12K tokens of context and without an image");
+  assert.equal(groupOf(titles), "harness");
+  assert.equal(groupOf({ name: "pictures", rules: and({ type: "input_modality", name: "images" }) }), "pictures");
+  assert.equal(groupOf({ name: "escalate", move: "up", rules: and({ type: "user_feedback", name: "feedback-wrong-answer" }) }), "moves");
+  assert.equal(ruleText(and({ type: "user_feedback", name: "feedback-wrong-answer" }, { type: "turn_relation", name: "relation-reask" }), signals), "Says the last answer was wrong and asks again");
+  const fallback = { name: "implement", rules: { operator: "AND" } };
+  assert.equal(ruleText(fallback.rules, signals), "anything no other decision takes");
+  assert.equal(groupOf(fallback), "implement");
+  assert.equal(groupOf({ name: "private", rules: and({ operator: "OR", conditions: [{ type: "systemone", name: "private" }, { type: "keyword", name: "private-cue" }] }) }), "private");
+});
+
+const diagramRecipe = {
+  levels: ["free", "fast", "general", "strong", "max"],
+  ladder: ["free", "fast", "general", "strong", "max"].map((model) => ({ model })),
+  bindings: { plan: { start: "strong", effort: "high" }, implement: { start: "general" }, escalate: { ladder: true }, titles: { pool: "free-tier" } },
+  signals,
+  decisions: [
+    { name: "titles", description: "Titles", rules: and({ type: "agent", name: "titles-agent" }), prompts: 1 },
+    { name: "escalate", description: "Up", move: "up", rules: and({ type: "user_feedback", name: "feedback-wrong-answer" }), prompts: 2 },
+    { name: "plan", description: "Plans", rules: and({ type: "systemone", name: "role", label: "plan" }), prompts: 3 },
+    { name: "implement", description: "Work", rules: { operator: "AND" }, prompts: 1 },
+  ],
+};
+const setup = {
+  levels: { strong: ["anthropic/claude-opus-5.5"], general: ["anthropic/claude-sonnet-5.5"], max: ["anthropic/claude-fable-5.2"] },
+  pools: { "free-tier": ["google/gemini-3.5-flash-lite"] },
+  decisions: [
+    { name: "titles", binding: { pool: "free-tier" }, steps: [{ pool: "free-tier", recommended: ["google/gemini-3.5-flash-lite"] }] },
+    { name: "escalate", binding: { ladder: true }, steps: [] },
+    { name: "plan", binding: { start: "strong", effort: "high" }, steps: [{ level: "strong", effort: "high", recommended: ["anthropic/claude-opus-5.5"] }] },
+    { name: "implement", binding: { start: "general" }, steps: [{ level: "general", effort: "high", recommended: ["anthropic/claude-sonnet-5.5"] }] },
+  ],
+};
+const levels = ["free", "fast", "general", "strong", "max"].map((id) => ({ id, title: id.charAt(0).toUpperCase() + id.slice(1) }));
+
+test("the diagram groups decisions by role and sizes them by the recipe's example prompts", () => {
+  const model = diagramModel(diagramRecipe, setup, levels);
+  assert.equal(model.total, 7);
+  assert.equal(model.weighting, "probes");
+  assert.deepEqual(model.groups.map((g) => g.id), ["plan", "implement", "moves", "harness"]);
+  const byId = Object.fromEntries(model.targets.map((t) => [t.id, t]));
+  assert.deepEqual(model.targets.map((t) => t.id), ["level:max", "level:strong", "level:general", "level:fast", "level:free", "pool:free-tier", "moves"]);
+  assert.equal(byId["level:strong"].prompts, 3);
+  assert.equal(byId["level:max"].value, 0);
+  assert.equal(byId["pool:free-tier"].title, "Free tier pool");
+  const plan = model.decisions.find((d) => d.name === "plan");
+  assert.equal(stepText(plan, (id) => id.toUpperCase()), "STRONG, high effort");
+  assert.equal(stepText(model.decisions.find((d) => d.name === "escalate")), "Moves to one step up the ladder, the effort first");
+  assert.deepEqual(plan.models, ["anthropic/claude-opus-5.5"]);
+
+  const L = layoutDiagram(model);
+  // One flow in to every decision, one out from every decision that starts on a step.
+  assert.equal(L.links.filter((l) => l.id.startsWith("in:")).length, 4);
+  assert.equal(L.links.filter((l) => l.id.startsWith("out:")).length, 4);
+  const leftHeight = L.decisions.reduce((n, d) => n + d.h, 0);
+  assert.equal(L.left.h, leftHeight);
+  assert.ok(L.targets.find((t) => t.id === "level:max").empty);
+});
+
+test("a level no decision starts on is drawn only when the ladder climbs through it", () => {
+  const skipping = { ...diagramRecipe, ladder: diagramRecipe.ladder.filter((s) => s.model !== "fast") };
+  assert.ok(!diagramModel(skipping, setup, levels).targets.some((t) => t.id === "level:fast"));
+  assert.ok(diagramModel(skipping, setup, levels).targets.some((t) => t.id === "level:max"));
+});
+
+test("a recipe without probes is drawn at structural widths", () => {
+  const bare = { ...diagramRecipe, decisions: diagramRecipe.decisions.map((d) => ({ ...d, prompts: 0 })) };
+  const model = diagramModel(bare, setup, levels);
+  assert.equal(model.weighting, "structure");
+  assert.ok(model.decisions.every((d) => d.w === 1));
+});
+
+test("search ranks title matches first, then recipes before models and harnesses", () => {
+  const index = [
+    { type: "model", title: "vllm-sr/d3-flash", detail: "Decision model", terms: "decision-3" },
+    { type: "recipe", title: "Private Assistant", detail: "Routing recipe", terms: "hybrid-ai privacy local" },
+    { type: "harness", title: "Claude Code", detail: "Harness", terms: "messages" },
+    { type: "recipe", title: "Software Engineering", detail: "Routing recipe", terms: "code" },
+  ];
+  assert.deepEqual(search(index, "hybrid").map((e) => e.title), ["Private Assistant"]);
+  assert.deepEqual(search(index, "d3").map((e) => e.title), ["vllm-sr/d3-flash"]);
+  assert.deepEqual(search(index, "routing").map((e) => e.title), ["Private Assistant", "Software Engineering"]);
+  assert.deepEqual(search(index, "claude code").map((e) => e.title), ["Claude Code"]);
+  assert.deepEqual(search(index, "   "), []);
+});
+
+test("probe scores read from a map, a string or a list, keyed by model id", () => {
+  assert.deepEqual(probeScores({ "d3-lite": { passed: 19, total: 23, date: "2026-12-21", platform: "cpu" } })["vllm-sr/d3-lite"], { passed: 19, total: 23, date: "2026-12-21", platform: "cpu", note: null });
+  assert.deepEqual(probeScores({ "vllm-sr/d3-nano": "13/23" })["vllm-sr/d3-nano"].passed, 13);
+  assert.equal(probeScores([{ model: "vllm-sr/vela3-fast", matched: 12, total: 23 }])["vllm-sr/vela3-fast"].total, 23);
+  assert.deepEqual(probeScores(undefined), {});
+});
+
+test("models read as names with their family's mark", () => {
+  assert.equal(modelTitle("anthropic/claude-sonnet-5.5"), "Claude Sonnet 5.5");
+  assert.equal(modelTitle("openai/gpt-6.2-astra"), "GPT-6.2 Astra");
+  assert.equal(modelTitle("qwen/qwen3.6-35b-a3b", "Qwen/Qwen3.6-35B-A3B"), "Qwen3.6-35B-A3B");
+  assert.equal(modelLogo("anthropic/claude-opus-5.5"), "claude");
+  assert.equal(modelLogo("google/gemma-4-e4b-it"), "gemma");
+  assert.equal(modelLogo("zai/glm-5.3-flash"), "zai");
+  assert.equal(modelLogo("moonshot/kimi-k3"), "kimi");
+  assert.equal(modelLogo("openai/gpt-6.2-sol"), "openai");
 });

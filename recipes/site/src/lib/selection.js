@@ -1,6 +1,7 @@
 // The selection a page opens on: its query when it names valid choices, else the defaults.
 // Pure, so the static HTML and the client agree.
 import { CPU_ROUTING_GIB, decisionModelFor, memoryFit } from "./router.js";
+import { hardwareState } from "./hardware.js";
 
 const valid = (map, id) => (id && map[id] ? id : null);
 
@@ -48,8 +49,11 @@ export function routerSelection(data, query = {}) {
   return { pack: p, dm, hw, harness, target };
 }
 
+// Engine mode: the link's hardware unless the model doesn't run there, else where it's verified.
 export function engineSelection(data, query = {}) {
-  const hw = valid(data.hardware, query.hardware) || firstVerifiedHardware(data.hardware, data.dm) || Object.keys(data.hardware)[0];
+  const asked = valid(data.hardware, query.hardware);
+  const runs = asked && hardwareState(data.dm, data.hardware[asked], data.hardware).state !== "unsupported";
+  const hw = (runs ? asked : null) || firstVerifiedHardware(data.hardware, data.dm) || Object.keys(data.hardware)[0];
   const judgment = valid(data.judgments, query.judgment) || Object.keys(data.judgments)[0] || null;
   const target = query.target === "kubernetes" ? "kubernetes" : "docker";
   const replicas = Math.min(Math.max(parseInt(query.replicas, 10) || 1, 1), 8);

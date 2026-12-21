@@ -18,5 +18,5 @@ export function familyTitle(id) {
 }
 
 export const THEME_KEY = "vsr-recipes-theme";
-// Light by default; a stored choice of dark applies before the first paint.
-export const THEME_SCRIPT = `try{if(localStorage.getItem("${THEME_KEY}")==="dark")document.documentElement.classList.add("dark")}catch(e){}`;
+// The system's theme unless the reader chose one, applied before the first paint.
+export const THEME_SCRIPT = `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("dark")}catch(e){}`;

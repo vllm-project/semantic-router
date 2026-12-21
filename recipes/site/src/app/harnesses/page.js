@@ -4,6 +4,7 @@ import { supportMatrix } from "@/lib/catalog";
 import { LEVELS } from "@/lib/support";
 import { OG_IMAGE, SITE } from "@/lib/site";
 import { LevelBadge, PROTOCOLS, StatusMark } from "@/components/support";
+import { Logo } from "@/components/Logo";
 
 const description = "Which agent harnesses vLLM-SR supports, and the checks each one passes, from connecting it in one command to a real session replayed in CI.";
 
@@ -27,7 +28,7 @@ export default function HarnessesPage() {
           Supporting a harness is one contract of {total} checks: it connects in one command and checks itself, the Router knows its
           sessions, subagents and housekeeping calls, its API reaches any backend, and every recipe passes with it. Each check names
           its evidence: a test, a docs section and the versions tested. The{" "}
-          <a href={SITE.harnessSupportDocs} className="text-vsr-blue-strong dark:text-vsr-blue underline underline-offset-2">Agent harness support</a>{" "}
+          <a href={SITE.harnessSupportDocs} className="text-accent-text underline underline-offset-2">Agent harness support</a>{" "}
           docs define the checks and how a harness is added.
         </p>
         <dl className="grid sm:grid-cols-2 gap-3 mt-5 text-[13px]">
@@ -55,7 +56,7 @@ export default function HarnessesPage() {
                     className="block h-full rounded-xl border border-border bg-card px-4 py-3 hover:border-vsr-blue/60 transition-colors"
                   >
                     <span className="flex items-start justify-between gap-2">
-                      <span className="font-semibold">{h.title}</span>
+                      <span className="inline-flex items-center gap-2 font-semibold"><Logo id={h.id} size={18} />{h.title}</span>
                       <LevelBadge level={h.level} />
                     </span>
                     <span className="block text-[12px] text-muted-foreground mt-1">
@@ -79,7 +80,7 @@ export default function HarnessesPage() {
                     <th scope="col" className="sticky left-0 z-10 bg-background text-left font-semibold px-3 py-2.5 w-44 lg:w-64">Check</th>
                     {matrix.harnesses.map((h) => (
                       <th key={h.id} scope="col" className="text-left font-semibold px-3 py-2.5 align-bottom">
-                        <Link prefetch={false} href={`/harnesses/${h.id}/`} className="hover:text-vsr-blue-strong dark:hover:text-vsr-blue">{h.title}</Link>
+                        <Link prefetch={false} href={`/harnesses/${h.id}/`} className="inline-flex items-center gap-1.5 hover:text-accent-text"><Logo id={h.id} size={14} />{h.title}</Link>
                         <span className="block mt-1"><LevelBadge level={h.level} /></span>
                       </th>
                     ))}

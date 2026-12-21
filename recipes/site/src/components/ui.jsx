@@ -1,10 +1,11 @@
 "use client";
-// Pill, ConfigRow, Chip and CopyButton follow the look of vllm-project/recipes'
+// Pill, ConfigRow, Chip, CopyButton and the command block follow the look of vllm-project/recipes'
 // CommandBuilder.jsx and BrowseList.jsx (Apache-2.0); rewritten for this site.
 
 import { useCallback, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Ban, Check, CircleCheck, CircleDashed, Copy, Terminal } from "lucide-react";
 import { highlightShell } from "@/lib/shell-highlight";
+import { STATES } from "@/lib/hardware";
 
 export function ShellCode({ children }) {
   const text = Array.isArray(children) ? children.join("") : String(children ?? "");
@@ -29,9 +30,9 @@ export function CopyButton({ text, label = "Copy", className = "" }) {
       type="button"
       onClick={copy}
       aria-label={copied ? "Copied" : label}
-      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${copied
-        ? "bg-green-500/15 text-green-700 dark:text-green-400"
-        : "bg-foreground/10 text-foreground/70 hover:bg-foreground/15 hover:text-foreground"} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${copied
+        ? "bg-green-500/15 text-verified"
+        : "bg-foreground/[0.07] text-foreground/75 hover:bg-foreground/15 hover:text-foreground"} ${className}`}
     >
       {copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
       <span aria-live="polite">{copied ? "Copied" : label}</span>
@@ -58,18 +59,69 @@ export function Tabs({ label, tabs, active, onChange, className = "" }) {
   );
 }
 
-export function CommandCard({ code, header, tabs, active, onTab, note, language = "shell", label }) {
+// A hardware state's mark: a green check, a dashed circle, or a ban sign.
+export function StateIcon({ state, size = 13, className = "" }) {
+  if (state === "verified") return <CircleCheck size={size} className={`text-verified shrink-0 ${className}`} aria-hidden />;
+  if (state === "unsupported") return <Ban size={size} className={`text-muted-foreground/70 shrink-0 ${className}`} aria-hidden />;
+  return <CircleDashed size={size} className={`text-muted-foreground shrink-0 ${className}`} aria-hidden />;
+}
+
+export function StateLegend({ className = "" }) {
   return (
-    <div className="rounded-2xl overflow-hidden bg-[var(--command-bg)] text-[var(--command-fg)] border border-border">
+    <ul aria-label="Hardware states" className={`flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
+      {Object.entries(STATES).map(([id, s]) => (
+        <li key={id} className="inline-flex items-center gap-1.5" title={s.hint}>
+          <StateIcon state={id} size={12} />
+          <span className={id === "verified" ? "text-verified font-medium" : ""}>{s.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The status line on top of a command block: green and linked when verified.
+export function StatusBadge({ state, children, href }) {
+  const tone = state === "verified" ? "text-verified" : state === "warn" ? "text-warn" : "text-[var(--command-fg)]/70";
+  const body = (
+    <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${tone}`}>
+      {state === "warn" ? <CircleDashed size={13} aria-hidden /> : <StateIcon state={state} size={13} className={state === "verified" ? "" : "text-current"} />}
+      {children}
+    </span>
+  );
+  return href ? <a href={href} className="hover:underline underline-offset-2">{body}</a> : body;
+}
+
+// A command, as vLLM recipes shows one: a status on the left; Copy, and the views that apply
+// (a cURL check, environment), on the right.
+export function CommandCard({ code, header, badge, tabs, active, onTab, note, language = "shell", label, views = [] }) {
+  const [view, setView] = useState(null);
+  const shown = views.find((v) => v.id === view) || null;
+  const text = shown ? shown.code : code;
+  return (
+    <div className="rounded-xl overflow-hidden bg-[var(--command-bg)] text-[var(--command-fg)] border border-border">
       <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+        {badge}
         {header}
         {tabs && tabs.length > 1 && <Tabs label={label || "Variant"} tabs={tabs} active={active} onChange={onTab} />}
-        <CopyButton text={code} className="ml-auto" />
+        <div className="ml-auto flex items-center gap-1">
+          <CopyButton text={text} />
+          {views.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              aria-pressed={view === v.id}
+              onClick={() => setView(view === v.id ? null : v.id)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${view === v.id ? "bg-vsr-blue/15 text-accent-text" : "bg-foreground/[0.07] text-foreground/75 hover:bg-foreground/15 hover:text-foreground"}`}
+            >
+              <Terminal size={12} aria-hidden /> {v.label}
+            </button>
+          ))}
+        </div>
       </div>
-      {note && <p className="px-4 pt-2 text-[12px] text-[var(--command-fg)]/75 leading-snug">{note}</p>}
+      {(shown?.note || note) && <p className="px-4 pt-2 text-[12px] text-[var(--command-fg)]/75 leading-snug">{shown?.note || note}</p>}
       {/* Focusable, so a keyboard can scroll a long line into view. */}
       <pre tabIndex={0} className="px-4 py-3 text-[13px] font-mono leading-relaxed whitespace-pre overflow-x-auto">
-        <code>{language === "shell" ? <ShellCode>{code}</ShellCode> : code}</code>
+        <code>{language === "shell" ? <ShellCode>{text}</ShellCode> : text}</code>
       </pre>
     </div>
   );
@@ -77,13 +129,13 @@ export function CommandCard({ code, header, tabs, active, onTab, note, language 
 
 export function ConfigRow({ label, hint, id, children }) {
   return (
-    <div role="group" aria-labelledby={id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
+    <div role="group" aria-labelledby={id} className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
       <div id={id} className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-32 sm:pt-1.5 shrink-0">
         {label}
       </div>
       <div className="flex-1 min-w-0">
         {children}
-        {hint && <p className="text-[12px] text-muted-foreground mt-2 leading-snug">{hint}</p>}
+        {hint && <div className="text-[12px] text-muted-foreground mt-2 leading-snug">{hint}</div>}
       </div>
     </div>
   );
@@ -110,6 +162,7 @@ export function PillGroup({ label, value, options, onChange, renderOption }) {
           id={o.id}
           active={o.id === value}
           disabled={o.disabled}
+          muted={o.muted}
           title={o.title}
           onClick={() => !o.disabled && onChange(o.id)}
         >
@@ -120,12 +173,14 @@ export function PillGroup({ label, value, options, onChange, renderOption }) {
   );
 }
 
-export function Pill({ id, active, disabled, title, onClick, children }) {
+export function Pill({ id, active, disabled, muted, title, onClick, children }) {
   const style = disabled
-    ? "border-dashed border-border text-muted-foreground/50 bg-muted/30"
+    ? "border-dashed border-border text-muted-foreground/60 bg-muted/30"
     : active
-      ? "border-vsr-blue bg-vsr-blue/5 text-foreground ring-1 ring-vsr-blue/25 shadow-sm"
-      : "border-border text-muted-foreground hover:text-foreground hover:border-muted-foreground/40 hover:bg-muted/40";
+      ? "border-vsr-blue bg-vsr-blue/[0.07] text-foreground ring-1 ring-vsr-blue/30 shadow-sm"
+      : muted
+        ? "border-border text-muted-foreground hover:text-foreground hover:border-border-strong hover:bg-muted/40"
+        : "border-border-strong/70 text-foreground/85 hover:text-foreground hover:border-border-strong hover:bg-muted/40";
   return (
     <button
       type="button"
@@ -143,9 +198,9 @@ export function Pill({ id, active, disabled, title, onClick, children }) {
   );
 }
 
-export function StatusDot({ status, className = "" }) {
+export function StatusDot({ status, className = "", title }) {
   if (status !== "verified") return null;
-  return <span className={`inline-block w-1.5 h-1.5 rounded-full bg-verified shrink-0 ${className}`} aria-hidden />;
+  return <span title={title} className={`inline-block w-1.5 h-1.5 rounded-full bg-verified shrink-0 ${className}`} aria-hidden />;
 }
 
 export function Badge({ children, className = "" }) {
@@ -156,15 +211,14 @@ export function Badge({ children, className = "" }) {
   );
 }
 
-// A filter chip on the home page: toggles one value of a facet, with the count that the
-// other active filters leave.
+// A filter chip: toggles one value of a facet, with the count that the other active filters leave.
 export function Chip({ active, count, onClick, children }) {
   const disabled = !active && !count;
   const style = disabled
-    ? "border-dashed border-foreground/15 text-muted-foreground/50"
+    ? "border-dashed border-foreground/15 text-muted-foreground/60"
     : active
       ? "border-vsr-blue bg-vsr-blue/10 text-foreground ring-1 ring-vsr-blue/30 shadow-sm"
-      : "border-foreground/20 text-foreground/80 hover:text-foreground hover:border-foreground/40 hover:bg-muted/40";
+      : "border-border-strong/70 text-foreground/85 hover:text-foreground hover:border-border-strong hover:bg-muted/40";
   return (
     <button
       type="button"
@@ -173,7 +227,7 @@ export function Chip({ active, count, onClick, children }) {
       aria-pressed={!!active}
       className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13px] transition-all ${style}`}
     >
-      <span className="font-medium">{children}</span>
+      {children}
       {count != null && <span className={`tabular-nums text-[11px] ${active ? "text-foreground/60" : "text-muted-foreground"}`}>{count}</span>}
     </button>
   );

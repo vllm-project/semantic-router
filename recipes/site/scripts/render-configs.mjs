@@ -1,8 +1,8 @@
 // node scripts/render-configs.mjs <out-dir> [--defaults-only]: every recipe's config with its
 // defaults (<recipe>.yaml, the site's downloads) and, unless --defaults-only, the config of every
-// selection a recipe page offers (recipe x supported style x offered decision model x platform; one
-// config serves every harness), each composed by recipes/tools/compose.py, with index.json listing
-// them. CI validates the whole matrix; the site ships only the defaults.
+// selection a recipe page offers (recipe x supported style x offered decision model, validated or
+// not, x platform; one config serves every harness), each composed by recipes/tools/compose.py,
+// with index.json listing them. CI validates the whole matrix; the site ships only the defaults.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -19,7 +19,7 @@ export function siteMatrix(content, { defaultsOnly = false } = {}) {
   for (const recipe of content.recipes) {
     for (const packId of recipe.packs.supported) {
       if (!byId(content.packs, packId)) continue;
-      for (const dm of decisionModelsFor(content, recipe)) {
+      for (const dm of decisionModelsFor(content, recipe).all) {
         for (const platform of content.taxonomy.platforms.map((p) => p.id)) {
           out.push({ recipe: recipe.id, style: packId, decision_model: dm.id, platform,
             path: matrixPath({ recipe: recipe.id, pack: packId, dmSlug: dm.slug, platform }) });

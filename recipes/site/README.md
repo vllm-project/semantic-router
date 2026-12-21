@@ -4,12 +4,17 @@ The site for the recipes in this directory's parent, `recipes/`. It reads the la
 (`routing/`, `packs/`, `decision-models/`, `judgments/`, `harnesses/`, `taxonomy.yaml`; see
 [`../SCHEMA.md`](../SCHEMA.md)) and writes a static site to `out/`.
 
-- **Router mode** (`/`, `/r/<recipe>/`): the routing recipes by category, and the harnesses they
-  work with; each recipe page picks the recommended models, the decision model, the hardware and
-  the harness, and shows the commands that start it: `vllm-sr serve --recipe '<link>'`, the
-  Dashboard setup, then `vllm-sr connect <harness> --check` or the harness's manual settings. A
-  page's address is the link `--recipe` takes.
-- **Engine mode** (`/engine/`, `/e/<model>/`): the decision models and the judgment sets, with
+- **Router mode** (`/`, `/r/<recipe>/`): featured recipes, the recipes by category, and the
+  harnesses they work with. Each recipe page opens on a diagram of how it routes (its decisions by
+  role, sized by the example prompts in `probes.yaml`, and the step each starts on in the chosen
+  style), then picks the recommended models, the decision model (validated ones first, every
+  other one that can run the recipe marked "Not validated for this recipe" with its probe score),
+  the hardware (verified, not yet verified or not supported) and the harness, and shows the
+  commands that start it: `vllm-sr serve --recipe '<link>'`, the Dashboard setup, then
+  `vllm-sr connect <harness> --check` or the harness's manual settings. A page's address is the
+  link `--recipe` takes; a recipe's old ids (`aliases:`) redirect to it.
+- **Engine mode** (`/engine/`, `/e/<model>/`): the decision models by provider, with family, size,
+  modality and hardware filters, and the judgment sets; each model page shows where it's verified,
   `vllm-sr serve <model> -e`, its readiness check and requests in curl, Python and TypeScript.
 - **Harness support** (`/harnesses/`, `/harnesses/<harness>/`): the support contract's checks for
   every harness, each with its status and evidence, from the `support:` block of
@@ -36,12 +41,14 @@ python3 -m http.server 4321 --directory out    # then open http://localhost:4321
 `npm run dev` serves it with live reload. `RECIPES_ROOT` points the build at another `recipes/`
 tree.
 
-`scripts/prepare.mjs` copies the official logos from `website/static/img/`, writes
-`recipes/tools/build.py index` (the decision models' facts and each harness's support level) and
-connect's matrix (`recipes/tools/connect_matrix.py`, when present: a harness is shown as verified only for the
-recipe and style whose cell has no finding), and composes each recipe's `config.yaml` with its
-defaults into `public/configs/`, the page's download. `vllm-sr recipe export '<link>'` writes any
-other selection. Nothing it writes is committed.
+`scripts/prepare.mjs` copies the official logos from `website/static/img/` and each decision-model
+provider's logo, writes `recipes/tools/build.py index` (the decision models' facts and each
+harness's support level), `compose.py`'s `setup()` for every recipe and style (what the diagrams
+draw) and connect's matrix (`recipes/tools/connect_matrix.py`, when present: a harness is shown as
+verified only for the recipe and style whose cell has no finding), writes `public/_redirects` for
+the recipes' old ids, and composes each recipe's `config.yaml` with its defaults into
+`public/configs/`, the page's download. `vllm-sr recipe export '<link>'` writes any other
+selection. Nothing it writes is committed.
 
 ## The check in CI
 
@@ -62,6 +69,11 @@ PR previews come from a `/netlify` comment by a writer, through
 `.github/workflows/recipes-site-preview.yml`: the PR is built in a job without secrets, then
 uploaded as a draft deploy. It uses the repository secret `NETLIFY_AUTH_TOKEN` and the variable
 `NETLIFY_RECIPES_SITE_ID`, and builds only PRs that change `recipes/`.
+
+## Logos
+
+`public/logos/` holds the harness, model, vendor and hardware marks, and `public/logos/SOURCES.json`
+records each one's source, license and checksum. Add a mark there with its entry; never redraw one.
 
 ## Credits
 

@@ -60,25 +60,18 @@ export function recommendations(data, packId) {
     }));
 }
 
-export function platformOf(data, hwId) {
-  return data.hardware[hwId]?.platform || "cpu";
-}
-
-export function verification(dm, platform) {
-  return dm?.platforms?.[platform] === "verified" ? "verified" : "unverified";
-}
-
 // The decision models the docs size CPU routing for (vela3-fast takes 12 GiB) stay at or under
 // this; a bigger one runs on a CPU host but is flagged.
 export const CPU_ROUTING_GIB = 16;
+const GIB = 1024 ** 3 / 1e9;
 
-// How a decision model fits where the selection runs it: within one GPU of the node, which it
-// must, or on a CPU host, where a large model is flagged.
+// How a decision model fits where the selection runs it: within one GPU of the node (GiB against
+// the node's GB), which it must, or on a CPU host, where a large model is flagged.
 export function memoryFit(dm, hw) {
   const need = dm?.memoryGib || null;
   if (!hw) return { ok: true, need };
   if (hw.platform === "cpu") return { ok: true, need, cpu: true, warn: !!need && need > CPU_ROUTING_GIB };
-  return { ok: !need || need <= hw.perGpuGb, need, perGpuGb: hw.perGpuGb, gpu: hw.displayName };
+  return { ok: !need || need * GIB <= hw.perGpuGb, need, perGpuGb: hw.perGpuGb, gpu: hw.displayName };
 }
 
 export function fitNote(dm, hw) {
@@ -95,7 +88,8 @@ export function fitNote(dm, hw) {
 }
 
 // The decision model a selection moves to when its hardware changes: the recipe's default for that
-// platform, else its default, else the largest verified model that fits.
+// platform, else its default, else the largest validated model that fits and is verified there,
+// else any that fits.
 export function decisionModelFor(data, hwId) {
   const hw = data.hardware[hwId];
   const platform = hw?.platform || "cpu";
@@ -105,9 +99,19 @@ export function decisionModelFor(data, hwId) {
     .map((id) => models.find((m) => m.id === id || m.slug === id))
     .find((m) => m && fits(m));
   if (byDefault) return byDefault.id;
-  const verified = models.filter((m) => fits(m) && m.platforms?.[platform] === "verified");
-  const pool = verified.length ? verified : models.filter(fits);
-  return [...pool].sort((a, b) => (b.memoryGib || 0) - (a.memoryGib || 0))[0]?.id || models[0]?.id;
+  const ranked = (pool) => [...pool].sort((a, b) => (b.memoryGib || 0) - (a.memoryGib || 0))[0];
+  const validated = models.filter((m) => m.validated !== false && fits(m));
+  const pick = ranked(validated.filter((m) => m.platforms?.[platform] === "verified")) || ranked(validated)
+    || ranked(models.filter((m) => fits(m) && m.platforms?.[platform] === "verified")) || ranked(models.filter(fits));
+  return pick?.id || models[0]?.id;
+}
+
+// A request to the Router once its models are bound, on the recipe's own model name, with one of
+// the recipe's example prompts.
+export function routerCurl(data, baseUrl = `http://localhost:${ROUTER_PORT}`) {
+  const content = data.recipe.examplePrompt || "Plan the next step of this task.";
+  const body = JSON.stringify({ model: data.recipe.entrypoint, messages: [{ role: "user", content }] });
+  return `curl -s ${baseUrl}/v1/chat/completions \\\n  -H 'content-type: application/json' \\\n  -d ${shellQuote(body)}`;
 }
 
 function fill(template, values) {
@@ -172,6 +176,7 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       title: `Start ${data.recipe.title}`,
       summary: "It starts the Router, the decision model and the Dashboard, with no credentials yet. The Router waits for this recipe's models, says what's missing, and prints the Dashboard's address.",
       code: `vllm-sr serve --recipe ${shellQuote(link)}`,
+      curl: routerCurl(data),
       link,
     },
     {
@@ -202,14 +207,10 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       title: "Deploy it",
       summary: "Setup mode isn't available on Kubernetes, so the models are bound in the file.",
       code: "vllm-sr config validate --config config.yaml\nvllm-sr serve --target kubernetes --config config.yaml --namespace vllm-sr",
+      curl: routerCurl(data, `http://<router-address>:${ROUTER_PORT}`),
       recommendations: recs,
     },
     ...connectTo(`http://<router-address>:${ROUTER_PORT}/v1`),
   ];
   return { link, docker, kubernetes };
-}
-
-const PROVIDERS = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini", vllm: "vLLM" };
-export function providerName(id) {
-  return PROVIDERS[id] || id;
 }

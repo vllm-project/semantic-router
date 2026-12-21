@@ -11,12 +11,21 @@ export function recipesRoot() {
   return path.resolve(process.env.RECIPES_ROOT || path.join(process.cwd(), ".."));
 }
 
+const GENERATED = path.resolve(process.env.RECIPES_GENERATED || path.join(process.cwd(), "src/generated"));
+
 // What recipes/tools/build.py index derives, written by scripts/prepare.mjs: the decision models'
 // runtime facts and each harness's level under the support contract.
-export const INDEX_FILE = path.resolve(process.env.RECIPES_INDEX || path.join(process.cwd(), "src/generated/index.json"));
+export const INDEX_FILE = path.resolve(process.env.RECIPES_INDEX || path.join(GENERATED, "index.json"));
+// compose.py's setup() for every recipe and style: each decision's binding and steps with the
+// style's recommended models, as the Dashboard binds them.
+export const SETUPS_FILE = path.join(GENERATED, "setups.json");
+
+function readJson(file, fallback) {
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : fallback;
+}
 
 function generatedIndex() {
-  const index = fs.existsSync(INDEX_FILE) ? JSON.parse(fs.readFileSync(INDEX_FILE, "utf8")) : {};
+  const index = readJson(INDEX_FILE, {});
   return {
     facts: Object.fromEntries((index.decision_models || []).map((dm) => [dm.meta?.slug, dm.facts])),
     levels: Object.fromEntries((index.harnesses || []).map((h) => [h.id, h.level])),
@@ -24,7 +33,7 @@ function generatedIndex() {
 }
 
 // connect's Router check per recipe, style and harness (recipes/tools/connect_matrix.py --json).
-export const MATRIX_FILE = path.resolve(process.env.RECIPES_CONNECT_MATRIX || path.join(process.cwd(), "src/generated/connect-matrix.json"));
+export const MATRIX_FILE = path.resolve(process.env.RECIPES_CONNECT_MATRIX || path.join(GENERATED, "connect-matrix.json"));
 
 function connectMatrix() {
   if (!fs.existsSync(MATRIX_FILE)) return null;
@@ -36,7 +45,7 @@ function connectMatrix() {
 }
 
 function readYaml(file) {
-  return yaml.load(fs.readFileSync(file, "utf8")) ?? {};
+  return fs.existsSync(file) ? yaml.load(fs.readFileSync(file, "utf8")) ?? {} : {};
 }
 
 function readText(file) {
@@ -61,6 +70,7 @@ function subdirs(dir, file) {
 }
 
 const rel = (root, p) => path.relative(root, p).split(path.sep).join("/");
+const list = (v) => (Array.isArray(v) ? v : v ? [v] : []);
 
 // 26086635760 -> 26.1B, 8390000000 -> 8.39B, 595000000 -> 0.595B, as the docs' model pages print them.
 export function formatParameters(n) {
@@ -97,14 +107,61 @@ function taxonomyOf(t) {
   };
 }
 
+// The recipe's example prompts per decision (each probe's variants, on the decision it expects),
+// and one short single-turn prompt to show in a request, a planning one first.
+function examples(dir) {
+  const counts = {};
+  const short = [];
+  for (const probe of readYaml(path.join(dir, "probes.yaml")).decisions || []) {
+    const name = probe.expected_decision || probe.id;
+    counts[name] = (counts[name] || 0) + Math.max(list(probe.variants).length, 1);
+    for (const v of list(probe.variants)) {
+      const msgs = list(v.messages);
+      if (msgs.length === 1 && msgs[0].role === "user" && typeof msgs[0].content === "string" && msgs[0].content.length <= 140 && !v.agent) {
+        short.push({ name, text: msgs[0].content });
+      }
+    }
+  }
+  const pick = short.find((s) => /^plan/.test(s.name)) || short[0];
+  return { counts, prompt: pick?.text || null };
+}
+
+// A recipe's probe scores per decision model, from the shapes recipes/ may record them in:
+// {<model>: {passed, total, date, platform}}, {<model>: "19/23"} or [{model, passed, total, ...}].
+// Keys are model ids (vllm-sr/<slug>) or slugs.
+export function probeScores(raw) {
+  const entries = Array.isArray(raw) ? raw.map((e) => [e.model || e.decision_model || e.id, e]) : Object.entries(raw || {});
+  const out = {};
+  for (const [key, value] of entries) {
+    if (!key) continue;
+    const v = typeof value === "string" ? { score: value } : value || {};
+    const [p, t] = String(v.score || "").split("/").map(Number);
+    const passed = v.passed ?? v.matched ?? v.pass ?? (Number.isFinite(p) ? p : null);
+    const total = v.total ?? v.probes ?? v.of ?? (Number.isFinite(t) ? t : null);
+    const id = String(key).includes("/") ? String(key) : `vllm-sr/${key}`;
+    out[id] = {
+      passed: typeof passed === "number" ? passed : null,
+      total: typeof total === "number" ? total : null,
+      date: v.date || v.run || v.recorded || v.run_date || null,
+      platform: v.platform || null,
+      note: v.note || v.reason || null,
+    };
+  }
+  return out;
+}
+
 function routingRecipe(dir, root) {
   const r = readYaml(path.join(dir, "recipe.yaml"));
   const readme = readText(path.join(dir, "README.md"));
   const packs = r.packs || {};
   const supported = packs.supported || [];
   const dm = r.decision_model || {};
+  const policy = r.recipe || {};
+  const { counts: prompts, prompt } = examples(dir);
   return {
     id: r.id || path.basename(dir),
+    // The ids this recipe had before; their pages and links redirect here.
+    aliases: [...list(r.aliases), ...list(r.previous_ids), ...list(r.renamed_from)].map(String),
     title: r.title || r.id,
     summary: r.summary || "",
     description: r.description || summaryOf(readme) || "",
@@ -117,15 +174,27 @@ function routingRecipe(dir, root) {
     levels: r.levels || [],
     packs: { default: packs.default || supported[0] || null, supported },
     // default: one model id, or one per platform (cpu, gpu, amd, nvidia); validated: where the
-    // recipe's probes pass, which is what the site offers when it's recorded.
+    // recipe's probes pass, which the site offers first.
     decisionModel: {
       default: typeof dm.default === "object" && dm.default ? dm.default.gpu || dm.default.cpu || Object.values(dm.default)[0] : dm.default || null,
       defaults: typeof dm.default === "object" && dm.default ? dm.default : dm.defaults || null,
       supported: dm.validated || dm.supported || [],
       judgment: dm.judgment || null,
+      scores: probeScores(dm.probes || dm.scores || dm.probe_scores || r.probe_scores),
     },
     category: r.category || null,
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
+    bindings: r.bindings || {},
+    decisions: (policy.decisions || []).map((d) => ({
+      name: d.name,
+      description: d.description || "",
+      rules: d.rules || null,
+      move: d.retention?.move || null,
+      prompts: prompts[d.name] || 0,
+    })),
+    signals: policy.signals || {},
+    prompts: Object.values(prompts).reduce((n, c) => n + c, 0),
+    examplePrompt: prompt,
     readme,
     changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),
     source: rel(root, dir),
@@ -153,8 +222,23 @@ function pack(file, root) {
     providers: Object.keys(p.providers || {}),
     models,
     levels: p.levels || {},
+    pools: p.pools || {},
     source: rel(root, file),
   };
+}
+
+const slugOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+// The provider block of decision-models/<provider>/<model>.yaml, else the provider named in
+// meta, else the directory.
+function providerOf(r, file) {
+  const p = typeof r.provider === "object" && r.provider ? r.provider : {};
+  const name = p.name || r.meta?.provider || path.basename(path.dirname(file));
+  const id = p.id || slugOf(name);
+  const logo = p.logo || null;
+  // A logo is a link, or a file in the repository that scripts/prepare.mjs copies into public/providers/.
+  const logoUrl = logo ? (/^https?:\/\//.test(logo) ? logo : `/providers/${id}${path.extname(logo)}`) : null;
+  return { id, name, logo, logoUrl, homepage: p.homepage || null };
 }
 
 function decisionModel(file, root, generated) {
@@ -165,7 +249,8 @@ function decisionModel(file, root, generated) {
   return {
     id: model.model_id || `vllm-sr/${meta.slug}`,
     slug: meta.slug || path.basename(file).replace(/\.ya?ml$/, ""),
-    family: model.family || path.basename(path.dirname(file)),
+    provider: providerOf(r, file),
+    family: model.family || r.family || path.basename(path.dirname(file)),
     title: meta.title || meta.slug,
     description: meta.description || "",
     dateUpdated: meta.date_updated ? String(meta.date_updated) : null,
@@ -179,12 +264,13 @@ function decisionModel(file, root, generated) {
     }])),
     precision: r.variants?.default?.precision || null,
     parameters: formatParameters(facts.parameters),
+    parameterCount: typeof facts.parameters === "number" ? facts.parameters : null,
     memoryGib: facts.device_memory_gib || r.variants?.default?.vram_minimum_gb || null,
     questionTypes: facts.question_types || [],
     modalities: facts.modalities || [],
     spans: Array.isArray(facts.spans) ? facts.spans.length > 0 : typeof facts.spans === "boolean" ? facts.spans : null,
     revision: facts.revision ? String(facts.revision).slice(0, 12) : null,
-    records: r.records || [],
+    records: (r.records || []).map((x) => (typeof x === "string" ? { source: x } : x)).filter((x) => x.source),
     source: rel(root, file),
   };
 }
@@ -235,21 +321,36 @@ function listedHarnesses(root, taxonomy, levels) {
     .sort(harnessOrder(taxonomy.routerHarnesses));
 }
 
+// The providers of the decision models, each with how many it publishes, largest first.
+function providersOf(decisionModels) {
+  const byId = new Map();
+  for (const dm of decisionModels) {
+    const p = byId.get(dm.provider.id) || { ...dm.provider, models: 0, families: [] };
+    p.models += 1;
+    if (!p.families.includes(dm.family)) p.families.push(dm.family);
+    byId.set(p.id, p);
+  }
+  return [...byId.values()].sort((a, b) => b.models - a.models || a.name.localeCompare(b.name));
+}
+
 let cached = null;
 
 export function loadContent(root = recipesRoot()) {
   if (cached && cached.root === root) return cached;
   const generated = generatedIndex();
   const taxonomy = taxonomyOf(readYaml(path.join(root, "taxonomy.yaml")));
+  const decisionModels = yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, generated.facts));
   cached = {
     root,
     taxonomy,
     recipes: subdirs(path.join(root, "routing"), "recipe.yaml").map((d) => routingRecipe(d, root)),
     packs: yamlFiles(path.join(root, "packs")).map((f) => pack(f, root)),
-    decisionModels: yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, generated.facts)),
+    decisionModels,
+    providers: providersOf(decisionModels),
     judgments: subdirs(path.join(root, "judgments"), "judgment.yaml").map((d) => judgment(d, root)),
     harnesses: listedHarnesses(root, taxonomy, generated.levels),
     connect: connectMatrix(),
+    setups: readJson(SETUPS_FILE, {}),
   };
   return cached;
 }
