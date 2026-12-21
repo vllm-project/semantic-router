@@ -11,7 +11,7 @@
     "release",
     "compatibility",
     "defaults",
-    "assets",
+    "recipe_tree",
     "inventory",
     "resources"
   ],
@@ -50,18 +50,7 @@
         "intelligence_index": {"$ref": "#/$defs/versionedID"}
       }
     },
-    "assets": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["id", "bundle"],
-        "properties": {
-          "id": {"$ref": "#/$defs/slug"},
-          "bundle": {"type": "string", "minLength": 1}
-        }
-      }
-    },
+    "recipe_tree": {"type": "string", "minLength": 1},
     "inventory": {
       "type": "object",
       "additionalProperties": false,

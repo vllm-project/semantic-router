@@ -2,7 +2,7 @@
 
 .PHONY: built-in-model-snapshot release release-check
 
-built-in-model-snapshot: ## Freeze config/recipes/built-in/latest into vMAJOR.MINOR before tagging
+built-in-model-snapshot: ## Freeze the latest built-in catalog, composed from recipes/, into vMAJOR.MINOR before tagging
 	@test -n "$(RELEASE_VERSION)" || { \
 		echo "RELEASE_VERSION is required. Example: make built-in-model-snapshot RELEASE_VERSION=X.Y.Z"; \
 		exit 1; \

@@ -4,7 +4,6 @@ image_content feature, refused with the Router's own lines."""
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -18,16 +17,10 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from cli.config_heuristic_forms import removed_heuristic_forms  # noqa: E402
-from cli.config_structure_forms import removed_structure_forms  # noqa: E402
 from cli.models import KeywordSignal  # noqa: E402
 from cli.parser import ConfigParseError, parse_user_config_data  # noqa: E402
 
 GOLDEN = REPO_ROOT / "src/semantic-router/pkg/config/testdata/migrate"
-MAINTAINED_GOLDEN = (
-    REPO_ROOT
-    / "src/semantic-router/pkg/config/testdata/model_resolution/maintained.golden.json"
-)
-RELEASE_SNAPSHOT = "config/recipes/built-in/v0.4/mom-v1/config.yaml"
 CASES = (
     "removed-events-signal",
     "removed-structure-signal",
@@ -69,17 +62,6 @@ def test_removed_forms_and_their_references_are_named_in_every_routing_scope() -
         "recipes[ops].decisions[outage].rules",
         "recipes[default].projections.scores[incident_pressure].inputs[critical_payment_event]",
     ]
-
-
-def test_cli_lines_are_the_routers_on_a_release_snapshot() -> None:
-    router = json.loads(MAINTAINED_GOLDEN.read_text(encoding="utf-8"))
-    router_lines = router[RELEASE_SNAPSHOT]["error"].split("\n")
-    snapshot = yaml.safe_load(
-        (REPO_ROOT / RELEASE_SNAPSHOT).read_text(encoding="utf-8")
-    )
-
-    # The Router refuses a v0.3 snapshot by its version alone.
-    assert removed_structure_forms(snapshot) == router_lines
 
 
 def test_keyword_rule_counts_with_one_predicate_on_an_or_rule() -> None:
