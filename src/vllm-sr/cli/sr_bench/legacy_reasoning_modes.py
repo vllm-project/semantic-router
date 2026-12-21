@@ -195,10 +195,13 @@ def _controls_request(conditions: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _validate_targets(manifest: dict[str, Any], targets: list[dict[str, Any]]) -> None:
+def _validate_targets(
+    manifest: dict[str, Any], targets: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Validate the targets and return the sampling that `plan()` will freeze."""
     from .contracts import plan  # noqa: PLC0415 - frozen-plan registry cycle
 
-    plan(
+    return plan(
         {
             **{
                 key: manifest[key]
@@ -222,7 +225,7 @@ def _validate_targets(manifest: dict[str, Any], targets: list[dict[str, Any]]) -
                 }
             ],
         }
-    )
+    )["sampling"]
 
 
 def _native_request(operation: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -448,7 +451,7 @@ def export_manifest(
         or not all(isinstance(value, str) and value for value in categories)
     ):
         raise ValueError("categories must contain nonempty native category names")
-    _validate_targets(manifest, [item["target"] for item in conditions])
+    sampling = _validate_targets(manifest, [item["target"] for item in conditions])
     inspect_runtime()
     exported = _native_request(
         "export-modes",
@@ -461,9 +464,7 @@ def export_manifest(
             **_controls_request(conditions),
         },
     )
-    _bind_controls(
-        conditions, exported["controls"], manifest.get("sampling", {}), frozen=False
-    )
+    _bind_controls(conditions, exported["controls"], sampling, frozen=False)
     eligible = any(member["has_cot"] for member in exported["members"][:10])
     for item in conditions:
         skipped = item["mode"] == "XC" and not eligible

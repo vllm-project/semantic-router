@@ -75,11 +75,9 @@ def make_condition_report(
     from .report import metric  # noqa: PLC0415 - report projection cycle
 
     section = manifest[FIELD]
+    usage = store.raw_usage(run_id)
     subjects = {
-        call["id"]: {
-            **call,
-            "raw_usage": store.call(run_id, call["id"]).get("raw_usage"),
-        }
+        call["id"]: {**call, "raw_usage": usage.get(call["id"])}
         for call in calls
         if call["role"] == "subject"
     }

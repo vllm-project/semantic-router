@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from cli.sr_bench.canonical import digest
-from cli.sr_bench.contracts import plan
+from cli.sr_bench.contracts import DEFAULT_LIMITS, plan
 from cli.sr_bench.engine import Engine
 from cli.sr_bench.legacy_reasoning import CONFIGURATIONS, inspect_runtime
 from cli.sr_bench.legacy_reasoning_explicit_cot import validate_case as validate_xc_case
@@ -370,6 +370,28 @@ def test_unrepresentable_native_controls_fail_without_http(
             source_bundle=bundle,
             samples_per_category=1,
         )
+    assert not target.requests
+
+
+@pytest.mark.parametrize(
+    "default", [{"temperature": 0}, {"max_tokens": DEFAULT_LIMITS["max_output_tokens"]}]
+)
+def test_explicit_defaults_match_omitted_defaults_across_conditions(
+    default: dict[str, Any], bundle: Path, target: Any
+) -> None:
+    source = template(target, ("NR", "NR_REASONING"))
+    source["targets"][0]["request_params"] = dict(default)
+    compiled = export_manifest(
+        manifest=source, dataset="mmlu", source_bundle=bundle, samples_per_category=1
+    )
+    bodies = [
+        {**compiled["sampling"], **profile["request_params"]}
+        for profile in compiled["targets"]
+    ]
+    for body in bodies:
+        body.pop("chat_template_kwargs")
+    expected = {"temperature": 0, "max_tokens": DEFAULT_LIMITS["max_output_tokens"]}
+    assert bodies == [expected, expected]
     assert not target.requests
 
 

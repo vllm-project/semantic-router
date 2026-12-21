@@ -425,7 +425,8 @@ Create a run template with a target profile for each condition:
 
 Use `api_key_env` when a target needs credentials. Every target must have one
 condition; aliases cannot duplicate a mode on the same endpoint/model. Keep
-non-reasoning request settings equal within that group.
+non-reasoning request settings equal within that group; a default stated on one
+target, such as `temperature: 0`, matches the same default omitted from another.
 
 ```bash
 python -m cli.sr_bench.legacy_reasoning_modes \

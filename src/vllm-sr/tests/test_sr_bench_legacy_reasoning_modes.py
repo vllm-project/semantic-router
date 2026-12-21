@@ -14,8 +14,10 @@ from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import BENCHMARK_WEIGHTS, catalog
 from cli.sr_bench.legacy_reasoning import CONFIGURATIONS
 from cli.sr_bench.legacy_reasoning_explicit_cot import PROTOCOL as XC_PROTOCOL
+from cli.sr_bench.legacy_reasoning_mode_report import make_condition_report
 from cli.sr_bench.legacy_reasoning_modes import (
     FIELD,
+    PROTOCOL,
     _validate_member,
     canonical_mode,
     export_manifest,
@@ -274,6 +276,82 @@ def test_saved_run_summary_preserves_condition_identity(tmp_path: Path) -> None:
     contract = {"version": 1, "conditions": [], "selection_sha256": "fixture"}
     run["manifest"][FIELD] = contract
     assert run_summary(run)["manifest"][FIELD] == contract
+
+
+def test_saved_run_summary_counts_condition_members_without_listing_them(
+    tmp_path: Path,
+) -> None:
+    run = record(Store(tmp_path))
+    contract = {
+        "version": 1,
+        "protocol": PROTOCOL,
+        "selection_sha256": "fixture",
+        "conditions": [{"mode": "NR", "target": {"id": "off"}}],
+    }
+    member = {"native_id": "7", "plain_id": "plain", "xc_id": "xc", "stratum": "art"}
+    run["manifest"][FIELD] = {**contract, "members": [member] * 10_000}
+    summary = run_summary(run)["manifest"][FIELD]
+    assert summary == {**contract, "member_count": 10_000}
+    assert len(run["manifest"][FIELD]["members"]) == 10_000
+
+
+def test_condition_report_reads_usage_in_one_query_without_call_details(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    usage = {
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "completion_tokens_details": {"reasoning_tokens": 3},
+    }
+    members = []
+    for index in range(4):
+        case = f"case-{index}"
+        members.append({"plain_id": case, "xc_id": "xc-" + case, "stratum": "art"})
+        call = store.start_call(
+            "run", case, "off", "subject", {"request": {"messages": ["private prompt"]}}
+        )
+        store.finish_call(
+            call,
+            "completed",
+            {
+                "final": "private answer",
+                "reasoning": "private reasoning",
+                "raw_usage": usage,
+                "latency_s": 2.0,
+                "output_complete": True,
+            },
+        )
+        store.result("run", case, "off", "completed", {"correct": True})
+    section = {
+        "selection_sha256": "fixture",
+        "members": members,
+        "conditions": [
+            {
+                "requested_mode": "NR",
+                "mode": "NR",
+                "target": {"id": "off", "model": "Qwen3-fixture"},
+                "group": "fixture",
+                "status": "planned",
+                "reason": None,
+                "controls": {},
+            }
+        ],
+    }
+    calls, results = store.calls("run", summary=True), store.results("run")
+    assert all("raw_usage" not in call for call in calls)
+    monkeypatch.setattr(
+        Store, "call", lambda *_: pytest.fail("a subject call was read in full")
+    )
+    statements: list[str] = []
+    store.db.set_trace_callback(statements.append)
+    report = make_condition_report(store, "run", {FIELD: section}, results, calls)
+    store.db.set_trace_callback(None)
+    summary = report["conditions"][0]["summary"]
+    assert summary["measured_calls"] == summary["reasoning_usage_reported_calls"] == 4
+    assert summary["avg_completion_tokens"] == 5
+    assert summary["reported_reasoning_tokens"] == 12
+    assert sum("FROM calls" in statement for statement in statements) <= 1
 
 
 def test_candidate_and_comparison_reject_condition_matrices(tmp_path: Path) -> None:
