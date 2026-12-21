@@ -397,3 +397,31 @@ def test_baseline_namespace_drops_previous_response_id_by_default(tmp_path):
 
     assert baseline_args.base_url == "http://direct/v1"
     assert baseline_args.include_previous_response_id is False
+
+
+def test_cached_tokens_supports_all_usage_field_paths():
+    live = load_live_module()
+
+    cases = [
+        (
+            {"prompt_tokens_details": {"cached_tokens": 40}},
+            40,
+        ),
+        (
+            {"input_tokens_details": {"cached_tokens": 40}},
+            40,
+        ),
+        ({"cached_tokens": 40}, 40),
+        ({"prompt_cache_hit_tokens": 40}, 40),
+        (
+            {
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "input_tokens_details": {"cached_tokens": 40},
+            },
+            0,
+        ),
+        ({}, 0),
+    ]
+
+    for usage, expected in cases:
+        assert live.cached_tokens({"usage": usage}) == expected
