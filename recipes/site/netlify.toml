@@ -17,6 +17,9 @@
   NODE_VERSION = "22"
   PYTHON_VERSION = "3.12"
   NEXT_TELEMETRY_DISABLED = "1"
+  # A static export (next.config.mjs): out/ is served as plain files, so the Next.js Runtime that
+  # Netlify would otherwise add to the build has nothing to do.
+  NETLIFY_NEXT_PLUGIN_SKIP = "true"
 
 [[headers]]
   for = "/*"
