@@ -9,7 +9,7 @@ from recipe_lab.evidence import schedule
 from recipe_lab.search import objectives, ranking
 
 
-def resolve(ledger, protocol, controls, trials, initial):
+def resolve(ledger, protocol, controls, trials, initial, *, exploration=None):
     """Pin complete, verified development studies. No historical scores are imported."""
     from recipe_lab import loop  # noqa: PLC0415
     from recipe_lab.search import search_accounting, stages  # noqa: PLC0415
@@ -17,7 +17,7 @@ def resolve(ledger, protocol, controls, trials, initial):
     spec = protocol["stability"]
     check(
         isinstance(spec, dict)
-        and set(spec) <= {"confirmation_trials", "prior_studies"},
+        and set(spec) <= {"confirmation_trials", "prior_studies", "prior_mode"},
         "invalid stability options",
     )
     cap = spec.get("confirmation_trials", 0)
@@ -25,6 +25,8 @@ def resolve(ledger, protocol, controls, trials, initial):
         type(cap) is int and cap >= 0 and (not cap or (trials and cap < trials)),
         "confirmation_trials must leave at least one exploration slot",
     )
+    mode = spec.get("prior_mode", "continue")
+    check(mode in ("continue", "scores_only"), "invalid prior_mode")
     sources = spec.get("prior_studies", [])
     check(isinstance(sources, list), "prior_studies must list comparable studies")
     history = []
@@ -48,10 +50,33 @@ def resolve(ledger, protocol, controls, trials, initial):
         search_accounting.check_trial_slots(
             archive, enrolled, "tree_guided", list(closed)
         )
+        reuse = exploration is not None and mode == "continue"
+        if reuse:
+            parents = {e["stage_sha256"]: e for e in stages.history(folder, enrolled)}
         for slot, record in closed.items():
             data = _historical_sample(ledger, controls, initial, archive, slot, record)
             if data:
                 history.append(data)
+                if reuse:
+                    stage = parents[record["stage_sha256"]]
+                    packet = stage["inputs"]["packet"]
+                    card = schedule.parse(Path(record["card_path"]).read_bytes())
+                    check(
+                        card["based_on"] == stage["parent"]["measurement"]
+                        and card["search_stage_sha256"] == stage["stage_sha256"],
+                        "prior trial and measured stage differ",
+                    )
+                    exploration.append(
+                        {
+                            "workspace": source["workspace"],
+                            "parent": stage["parent"],
+                            "packet": packet,
+                            "card_path": record["card_path"],
+                            "card_sha256": data["card_sha256"],
+                            "candidate_sha256": data["candidate_sha256"],
+                            "status": record["status"],
+                        }
+                    )
     result = {"confirmation_trials": cap, "history": history}
     observations({"stability": result, "development_controls": initial["cases"]}, {})
     return result

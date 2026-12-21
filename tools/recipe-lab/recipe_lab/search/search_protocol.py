@@ -330,7 +330,7 @@ def check_concurrency(measurement, width):
         )
 
 
-def preflight(ledger, args):
+def preflight(ledger, args, *, exploration=None):
     from recipe_lab.loop import (  # noqa: PLC0415
         baseline_config,
         check_visible,
@@ -695,7 +695,12 @@ def preflight(ledger, args):
                 )
                 declared["parent_selection"] = protocol["parent_selection"]
             declared["stability"] = stability.resolve(
-                ledger, protocol, declared["baselines"], trials, base
+                ledger,
+                protocol,
+                declared["baselines"],
+                trials,
+                base,
+                exploration=exploration,
             )
     return {
         "schema": "recipe-lab-search-preflight-report-v2",

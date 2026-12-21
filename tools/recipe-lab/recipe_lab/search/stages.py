@@ -130,11 +130,13 @@ def _local(ledger, events, closed, stage, enrollment, summary):
     )
     search_tree.require_sufficient_evidence(tree)
     visited = {e["parent"]["config_sha256"] for e in events}
+    prior = enrollment.get("exploration_history", ())
     comparison = _comparison(events, stage)
     if comparison.get("status") == "compared":
         first = events[0]["inputs"]["packet"]
         anchor = comparison.get("anchor_sha256", first["sha256"])
         pins = {e["inputs"]["packet"]["sha256"]: e["inputs"]["packet"] for e in events}
+        pins.update({x["packet"]["sha256"]: x["packet"] for x in prior})
         check(anchor in pins, "history anchor is missing")
         _read_pin(pins[anchor])
     duplicates = comparison.get("duplicates", {})
@@ -146,6 +148,7 @@ def _local(ledger, events, closed, stage, enrollment, summary):
         and row["stage_sha256"]
         not in (stage["stage_sha256"], stage.get("restored_stage"))
     }
+    tested.update(x["candidate_sha256"] for x in prior)
     for family in tree["root"]["families"]:
         for node in family["classes"]:
             coords = [
@@ -746,6 +749,7 @@ def transition(ledger, args):
                 args.signal_evidence,
                 getattr(args, "replay_bin", None),
                 candidates.values(),
+                prior=enrollment.get("exploration_history", ()),
             )
             stage = {
                 "kind": "promotion" if promotion else "initial",
@@ -781,6 +785,7 @@ def transition(ledger, args):
                         getattr(args, "replay_bin", None),
                         old["candidates"].values(),
                         previous=_comparison(events, old),
+                        prior=enrollment.get("exploration_history", ()),
                     )
                     for old in events
                 }

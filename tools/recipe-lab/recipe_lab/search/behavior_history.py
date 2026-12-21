@@ -16,7 +16,17 @@ def references(ledger, events, closed, current):
     """Use only admitted stage parents and closed trials, including rejected edits."""
     from recipe_lab import loop  # noqa: PLC0415
 
-    rows = [ledger.measure(e["parent"]["measurement"]) for e in events]
+    rows = []
+    for event in events:
+        source = (
+            loop.Ledger(Path(event["workspace"])) if "workspace" in event else ledger
+        )
+        row = source.measure(event["parent"]["measurement"])
+        check(
+            row["config_sha256"] == event["parent"]["config_sha256"],
+            "changed stage parent",
+        )
+        rows.append(row)
     configs = {}
     for row in rows:
         loop.verify(row)
@@ -180,7 +190,16 @@ def _update(parent, packet, policies, candidates, helper, original, anchor, old)
 
 
 def compare(
-    ledger, events, closed, parent, packet_path, helper, eligible, *, previous=None
+    ledger,
+    events,
+    closed,
+    parent,
+    packet_path,
+    helper,
+    eligible,
+    *,
+    previous=None,
+    prior=()
 ):
     """Refresh historical comparisons for one frozen parent on stage transitions."""
     raw = packet_path.read_bytes()
@@ -196,12 +215,33 @@ def compare(
             and old.get("packet_sha256", packet_sha) == packet_sha,
             "stage packet changed during history refresh",
         )
+    if prior:
+        # Archived parents provide witnesses, never active search branches.
+        archived = {
+            ref["packet"]["sha256"]: {
+                "parent": ref["parent"],
+                "inputs": {"packet": ref["packet"]},
+                "workspace": ref["workspace"],
+            }
+            for ref in prior
+        }
+        events = [*events, *archived.values()]
+        closed = {**closed, **{("prior", i): row for i, row in enumerate(prior)}}
     if not events or not proof or (not helper and not old):
         return {"status": "exact_only"}
     # A reopened root uses the earliest distinct stage as its second witness.
     # Keep that witness fixed when new parents are appended.
     witness = next(
-        (e for e in events if e["inputs"]["packet"]["sha256"] != packet_sha), None
+        (
+            e
+            for e in events
+            if e["inputs"]["packet"]["sha256"] != packet_sha
+            and (
+                not old.get("anchor_sha256")
+                or e["inputs"]["packet"]["sha256"] == old["anchor_sha256"]
+            )
+        ),
+        None,
     )
     if not witness:
         check(not old, "history anchor is missing")

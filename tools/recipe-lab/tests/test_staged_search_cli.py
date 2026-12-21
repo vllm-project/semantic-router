@@ -448,6 +448,50 @@ def test_register_promote_resume_and_freeze(trial, reuse):
     assert report["tried_candidates_per_method"][METHOD] == 2
 
 
+@pytest.mark.parametrize("scores_only", [False, True])
+def test_prior_study_reuse_separates_exploration_and_scoring(
+    trial, monkeypatch, scores_only
+):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    options = dict(
+        parent_selection="portfolio",
+        ranking={"priorities": ["resolved", "seconds"]},
+        objectives={
+            "batch": {
+                "guards": [{"metric": "resolved"}],
+                "improve_all": [{"metric": "seconds"}],
+            }
+        },
+        baselines=[
+            {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "batch"}
+        ],
+    )
+    enroll(trial, slots=("previous",), **options)
+    stage = ["search-stage", "--study", STUDY]
+    start = ["--parent", trial.base, "--fast", "B", "--signal-evidence", evidence]
+    first = cli(*stage, *start)
+    card, candidate, _ = build_card(root, trial, first, evidence, "previous")
+    run_card(trial, card, lambda _: False)
+    old = evaluation.pin(candidate)["sha256"]
+    settings = {
+        "prior_studies": [{"workspace": str(trial.ledger.path.parent), "study": STUDY}]
+    }
+    if scores_only:
+        settings["prior_mode"] = "scores_only"
+    monkeypatch.setitem(globals(), "STUDY", "next-study")
+    _, _, enrolled = enroll(trial, slots=("current",), stability=settings, **options)
+    assert len(enrolled["stability"]["history"]) == 1
+    stage = ["search-stage", "--study", STUDY]
+    cli(*stage, *start)
+    choice = cli(*stage, "--decide")
+    assert choice["mode"]["history"] == []
+    assert (choice["receipt"]["selected"]["config_sha256"] == old) is scores_only
+    assert cli(*stage)["trial_episodes"] == 0
+
+
 def test_portfolio_opens_a_sibling_and_resumes_the_preferred_child(trial, capsys):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)

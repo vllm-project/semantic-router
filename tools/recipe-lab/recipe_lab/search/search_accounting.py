@@ -57,7 +57,8 @@ def _cohort_assessment(ledger, enrollment, stage):
 def enroll(ledger, args):
     from recipe_lab.search import stages  # noqa: PLC0415
 
-    report = search_protocol.preflight(ledger, args)
+    exploration = []
+    report = search_protocol.preflight(ledger, args, exploration=exploration)
     meta = report["comparison"]
     check(
         report["status"] == "target_actions_distinguished"
@@ -177,6 +178,7 @@ def enroll(ledger, args):
                         "enrollment",
                         "stage_selection",
                         "initial_assessment",
+                        "exploration_history",
                         "cohort_evaluation",
                         "parent_evaluation",
                     }
@@ -200,6 +202,10 @@ def enroll(ledger, args):
         )
         folder.mkdir(exist_ok=True)
         result = dict(identity, enrollment=secrets.token_hex(32))
+        if exploration:
+            # Paths are pinned at registration. Keep the existing preflight
+            # digest and score-only enrollments reproducible.
+            result["exploration_history"] = exploration
         # Pin selection semantics at first enrollment so old closed trials can replay.
         if "baselines" in identity:
             result["cohort_evaluation"] = True

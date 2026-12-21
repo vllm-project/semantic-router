@@ -1565,6 +1565,13 @@ Optional settings inside `stability` include
   receipts and re-scores the individual observations with the current goals.
   Reusing one physical episode twice is rejected. Only byte-identical policies
   share results.
+- `"prior_mode": "continue"` (default for new enrollments) also reuses
+  verified complete development trials for exploration. Ordinary proposals
+  skip configurations already measured in the named studies. Supply
+  `--replay-bin` at stage creation for comparison across distinct native
+  prefix packets. Set `"prior_mode": "scores_only"` for independent searches
+  that combine observations only for scoring. Neither mode imports old rewards,
+  stop counters, or trial charges. An old study alone cannot win a new one.
 - `"confirmation_trials": 1` to allow a final slot for a full-cohort repeat
   when omitting a task changes the winner or removes all qualifiers, or a
   task's result has flipped. The default is zero. Confirmations use existing
