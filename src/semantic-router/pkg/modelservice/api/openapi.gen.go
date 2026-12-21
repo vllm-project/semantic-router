@@ -517,9 +517,10 @@ type ClassifyWindow struct {
 	Start         int        `json:"start"`
 }
 
-// ContentPart `{type: text, text}`, `{type: image_url, image_url: {url}}` (a base64 data URL) or
+// ContentPart `{type: text, text}`, `{type: image_url, image_url: {url}}` (a base64 PNG, JPEG or WebP data URL;
+// an animated image is refused, as on the Decision paths) or
 // `{type: input_audio, input_audio: {data, format}}` (base64 WAV), for models whose `embedding.modalities`
-// include the part's modality.
+// include the part's modality. An input that cannot be read gets `invalid_input` in its own `data` entry.
 type ContentPart struct {
 	ImageUrl   *ImagePart      `json:"image_url,omitempty"`
 	InputAudio *AudioPart      `json:"input_audio,omitempty"`

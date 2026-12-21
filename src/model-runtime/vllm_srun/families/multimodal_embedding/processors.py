@@ -18,10 +18,17 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ...assets import animated
 from ...errors import INVALID_INPUT, MAX_LENGTH_EXCEEDED
 from ...heads import embedding
+from ..image_decode import DATA_URL_FORMATS, IMAGE_FORMATS
 from . import audio
 from .bundle import OmniBundle
+
+# A phone photo is often an MPO: a JPEG that carries more images after it
+# (an Ultra HDR gain map, a depth map). Its first image is the photo.
+STILL_FORMATS = frozenset((*IMAGE_FORMATS, "MPO"))
+IMAGE_MEDIA_TYPES = frozenset(f"image/{kind}" for kind in DATA_URL_FORMATS)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -161,12 +168,26 @@ class ImageProcessor:
             config["image_std"],
         )
 
+    @staticmethod
+    def supports_media_type(media_type: str | None) -> bool:
+        """A data URL's media type the Decision image paths accept too (``image_decode``)."""
+        return media_type in IMAGE_MEDIA_TYPES
+
     def pixels(self, data: bytes) -> NDArray[np.float32] | str:
-        """``[1, 3, size, size]`` float32, or ``invalid_input`` for an unreadable image."""
+        """``[1, 3, size, size]`` float32, or ``invalid_input`` for an unreadable image.
+
+        As on the Decision image paths, only a PNG, JPEG or WebP is read, and an
+        animated one is refused: PIL would read its first frame only. A JPEG
+        that carries more images (MPO) is read as its first image, the photo.
+        """
         from PIL import Image, UnidentifiedImageError
 
+        if animated(data):
+            return INVALID_INPUT
         try:
             with Image.open(io.BytesIO(data)) as image:
+                if image.format not in STILL_FORMATS:
+                    return INVALID_INPUT
                 if image.width * image.height > MAX_IMAGE_PIXELS:
                     return INVALID_INPUT
                 image.load()
