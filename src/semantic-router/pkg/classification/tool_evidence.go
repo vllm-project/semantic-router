@@ -150,6 +150,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	out.progress.HasOpenFailures = len(pending) > 0
 	out.task = taskToolObservations(calls)
 	out.projectToolProgress(messages, calls)
+	out.progress.corroboratePlateau(req.Messages, messages, calls)
 	// Only a new, completed foreground call can corroborate a repeat. Never
 	// import another instruction's failures, batch keys or hold state.
 	if len(messages) == 3 && len(calls) == 1 && out.outcomes.feedback && !out.progress.Incomplete &&

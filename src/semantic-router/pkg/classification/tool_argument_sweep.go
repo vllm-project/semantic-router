@@ -54,8 +54,12 @@ func toolArgumentSweep(calls []*completedCall) int {
 }
 
 func sameSweepFeedback(a, b *completedCall) bool {
+	return a.outputKey == b.outputKey && sameToolStatus(a, b)
+}
+
+func sameToolStatus(a, b *completedCall) bool {
 	x, y := a.result.IsError, b.result.IsError
-	return a.outputKey == b.outputKey && a.call.Name == b.call.Name &&
+	return a.call.Name == b.call.Name &&
 		a.call.Namespace == b.call.Namespace && a.call.Kind == b.call.Kind &&
 		a.result.Kind == b.result.Kind && (x == y || (x != nil && y != nil && *x == *y))
 }
@@ -64,6 +68,28 @@ func sameSweepFeedback(a, b *completedCall) bool {
 // rewritten prefix can retain the last dispatch even when its batch digest
 // changes. Never use this link to start or extend a hold, or to add counts.
 func ArgumentSweepLink(history []llmprotocol.Message, turn int) (previous, current string) {
+	return toolPatternLink(history, turn, true)
+}
+
+// PatternLink carries suppression only while a complete observation supports
+// the same pattern. Never reconstruct a count or reuse an old model here.
+func (e *ToolEvidence) PatternLink(history []llmprotocol.Message, turn int, source string) (previous, current string) {
+	switch source {
+	case "tool_argument_sweep":
+		return ArgumentSweepLink(history, turn)
+	case "tool_feedback_plateau":
+		if e.progress.ToolFeedbackPlateau > 0 {
+			return toolPatternLink(history, turn, false)
+		}
+	case "tool_result_cycle":
+		if e.progress.ToolResultCycle > 0 {
+			return toolPatternLink(history, turn, false)
+		}
+	}
+	return "", ""
+}
+
+func toolPatternLink(history []llmprotocol.Message, turn int, sweep bool) (previous, current string) {
 	instruction := currentToolTurn(history)
 	if len(instruction) == 0 || !plainUserText(instruction[0]) {
 		return "", ""
@@ -88,12 +114,15 @@ func ArgumentSweepLink(history []llmprotocol.Message, turn int) (previous, curre
 		history = history[:len(history)-2]
 	}
 	last, prior := &pair[0], &pair[1]
-	if last.call.ID == prior.call.ID || !sameSweepFeedback(last, prior) {
+	if last.call.ID == prior.call.ID {
 		return "", ""
 	}
-	slot := changedArgument(sweepParts(last), sweepParts(prior))
-	if slot < 0 {
-		return "", ""
+	slot := -1
+	if sweep {
+		slot = changedArgument(sweepParts(last), sweepParts(prior))
+		if slot < 0 || !sameSweepFeedback(last, prior) {
+			return "", ""
+		}
 	}
 	key := func(c *completedCall) string {
 		h := sha256.New()
@@ -113,7 +142,7 @@ type argumentPart struct {
 
 func sweepParts(item *completedCall) []argumentPart {
 	args := structuredToolArguments(item.call)
-	if args == nil || args["background"] == true {
+	if args == nil {
 		return nil
 	}
 	return appendArgumentParts(nil, args)

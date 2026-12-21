@@ -1,0 +1,111 @@
+package classification
+
+import (
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+)
+
+func TestToolPatternsRespectProgressAndStrictIdentity(t *testing.T) {
+	x := "one two three four five six seven "
+	for _, tc := range []struct {
+		name, a, b, x, y string
+		want             int
+	}{
+		{"growth", "list the active jobs", "list the active pending jobs", "none", "none", 1},
+		{"coordinated", "find active jobs in a left", "find active jobs in b right", "empty", "empty", 1},
+		{"ordinary sweep", "list jobs a", "list jobs b", "empty", "empty", 0},
+		{"different", "first entry", "second item", "ok", "ok", 0},
+		{"new information", "list the active jobs", "list the active pending jobs", "none", "found", 0},
+		{"verification", "list the active jobs", "list the active pending jobs", "2 passed in 1s", "2 passed in 1s", 0},
+		{"bulk diagnostics", "find active jobs in a left", "find active jobs in b right", x, x, 0},
+		{"volatile id", "check", "check", x + "ab123c99", x + "ab456d88", 1},
+		{"counter", "check", "check", x + "position=123", x + "position=124", 0},
+		{"two changes", "check", "check", x + "a ab123c99", x + "b ab456d88", 0},
+		{"status", "check", "check", x + "pending", x + "succeeded", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req llmprotocol.Request
+			progressRun(&req, "a", tc.a, tc.x)
+			p := progressRun(&req, "b", tc.b, tc.y).Progress()
+			if p.ToolFeedbackPlateau != tc.want || p.RepeatedToolResults != 0 || p.ToolResultCycle != 0 {
+				t.Fatalf("unexpected progress: %+v", p)
+			}
+		})
+	}
+}
+
+func TestToolResultCycleNeedsTwoCompleteCopies(t *testing.T) {
+	var req llmprotocol.Request
+	for i, op := range []string{"a", "b", "c", "a", "b", "c", "a", "b", "d"} {
+		p := progressRun(&req, strconv.Itoa(i), op, op).Progress()
+		if p.ToolResultCycle != []int{0, 0, 0, 0, 0, 1, 2, 3, 0}[i] {
+			t.Fatalf("step %d: %+v", i, p)
+		}
+	}
+	for _, mode := range []string{"parallel", "partial", "background", "silent", "new instruction", "changed feedback", "single operation"} {
+		req = llmprotocol.Request{}
+		for i, op := range []string{"a", "b", "a", "b"} {
+			if mode == "single operation" {
+				op = "a"
+			}
+			progressRun(&req, strconv.Itoa(i), op, op)
+		}
+		m := req.Messages
+		switch mode {
+		case "parallel":
+			m[1], m[2] = m[2], m[1]
+		case "partial":
+			m[1].Content[0].ToolResult.Content = append(m[1].Content[0].ToolResult.Content, llmprotocol.Content{})
+		case "background":
+			for _, i := range []int{0, 4} {
+				m[i].Content[0].ToolCall.Arguments = `{"background":true}`
+			}
+		case "silent":
+			m[1], m[5] = evidenceResult("0", " "), evidenceResult("2", " ")
+		case "new instruction":
+			req.Messages = slices.Insert(m, 4, llmprotocol.Message{Role: llmprotocol.RoleUser})
+		case "changed feedback":
+			m[7] = evidenceResult("3", "ready")
+		}
+		if p := RequestToolEvidence(&req)().Progress(); p.ToolResultCycle != 0 {
+			t.Fatalf("%s: %+v", mode, p)
+		}
+	}
+}
+
+func TestPlateauAcrossIdenticalInstructionsNeedsFreshCorroboration(t *testing.T) {
+	const x = "one two three four five six seven "
+	for _, mode := range []string{"same", "different", "extra operation", "duplicate ID", "new feedback"} {
+		var req llmprotocol.Request
+		for i := 0; i < 2; i++ {
+			user, id, op, result := "continue", strconv.Itoa(i), "check", x+"abc12d34"
+			if i == 0 {
+				switch mode {
+				case "different":
+					user = "new request"
+				case "extra operation":
+					op = "other"
+				case "duplicate ID":
+					id = "1"
+				case "new feedback":
+					result = "done"
+				}
+			}
+			req.Messages = append(req.Messages, llmprotocol.Message{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: user}}})
+			if p := progressRun(&req, "a"+id, "check", result).Progress(); p.ToolFeedbackPlateau != 0 {
+				t.Fatalf("no local pair yet: %+v", p)
+			}
+			progressRun(&req, "b"+id, "check", x+"abc23e56")
+			if i == 0 {
+				progressRun(&req, "c"+id, op, x+"abc34f67")
+			}
+		}
+		p := RequestToolEvidence(&req)().Progress()
+		if p.ToolFeedbackPlateau != 1+conversationBoolCount(mode == "same") || p.CompletedToolCalls != 2 || p.RepeatedToolResults != 0 {
+			t.Errorf("%s: %+v", mode, p)
+		}
+	}
+}

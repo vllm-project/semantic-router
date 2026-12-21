@@ -9,6 +9,10 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
+func isToolPattern(source string) bool {
+	return source == "tool_argument_sweep" || source == "tool_feedback_plateau" || source == "tool_result_cycle"
+}
+
 // A sliding prefix can reach the same count again without any new feedback.
 // Carry only the consumed leaf, never the old hold or model. Consecutive
 // requests must overlap at the exact same paired call, including its ID.
@@ -17,16 +21,22 @@ func (r *OpenAIRouter) continuingToolSweep(ctx *RequestContext) sessiontelemetry
 	if !explicitToolSession(ctx) || ctx.SemanticRequest == nil || ctx.toolEvidence == nil || ctx.Routing.SelectedRecipe() == nil {
 		return empty
 	}
+	var last sessiontelemetry.ToolSweepReceipt
 	for _, rule := range ctx.Routing.SelectedRecipe().Profile.Signals.ConversationRules {
-		if rule.Feature.Source.Type != "tool_argument_sweep" {
+		if !isToolPattern(rule.Feature.Source.Type) {
 			continue
 		}
-		snapshot, ok := routerSessionSnapshotForKey(ctx, r.toolTurnHoldKey(ctx))
-		last := snapshot.ConsumedSweep
-		if !ok || last.Pair == "" || ctx.toolEvidence().Progress().Incomplete {
-			return empty
+		if last.Pair == "" {
+			snapshot, ok := routerSessionSnapshotForKey(ctx, r.toolTurnHoldKey(ctx))
+			last = snapshot.ConsumedSweep
+			if !ok || last.Pair == "" || ctx.toolEvidence().Progress().Incomplete {
+				return empty
+			}
 		}
-		previous, current := classification.ArgumentSweepLink(ctx.SemanticRequest.Messages, ctx.VSRConversationFacts.TurnIndex)
+		if last.Signal != config.SignalTypeConversation+":"+rule.Name {
+			continue
+		}
+		previous, current := ctx.toolEvidence().PatternLink(ctx.SemanticRequest.Messages, ctx.VSRConversationFacts.TurnIndex, rule.Feature.Source.Type)
 		if current != "" && (last.Pair == previous || last.Pair == current) {
 			last.Pair = current
 			return last
@@ -38,18 +48,18 @@ func (r *OpenAIRouter) continuingToolSweep(ctx *RequestContext) sessiontelemetry
 
 // Only the winning positive trigger consumes a sweep, on dispatch commit.
 func (ctx *RequestContext) noteToolSweep(result *decision.DecisionResult) {
-	if !explicitToolSession(ctx) || ctx.SemanticRequest == nil || len(result.MatchedRules) == 0 || ctx.Routing.SelectedRecipe() == nil {
+	if !explicitToolSession(ctx) || ctx.SemanticRequest == nil || ctx.toolEvidence == nil || len(result.MatchedRules) == 0 || ctx.Routing.SelectedRecipe() == nil {
 		return
 	}
 	for _, rule := range ctx.Routing.SelectedRecipe().Profile.Signals.ConversationRules {
-		if rule.Feature.Source.Type != "tool_argument_sweep" || classification.ConversationCountMatches(rule, 0) {
+		if !isToolPattern(rule.Feature.Source.Type) || classification.ConversationCountMatches(rule, 0) {
 			continue
 		}
 		key := config.SignalTypeConversation + ":" + rule.Name
 		if !slices.Contains(result.MatchedRules, key) {
 			continue
 		}
-		_, current := classification.ArgumentSweepLink(ctx.SemanticRequest.Messages, ctx.VSRConversationFacts.TurnIndex)
+		_, current := ctx.toolEvidence().PatternLink(ctx.SemanticRequest.Messages, ctx.VSRConversationFacts.TurnIndex, rule.Feature.Source.Type)
 		if current != "" {
 			ctx.consumedSweep = sessiontelemetry.ToolSweepReceipt{
 				Decision: config.RoutingDecisionKey(ctx.Routing.RecipeName(), result.Decision.Name),

@@ -185,6 +185,8 @@ describe('DSL structured field schemas', () => {
       'repeated_tool_result',
       'resumed_tool_repeat',
       'tool_argument_sweep',
+      'tool_feedback_plateau',
+      'tool_result_cycle',
       'tool_failure_event',
       'repeated_assistant_reply',
       'identical_request_repeat',

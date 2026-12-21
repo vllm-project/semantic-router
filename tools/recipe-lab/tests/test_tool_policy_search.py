@@ -256,7 +256,15 @@ class PolicyTest(unittest.TestCase):
         self.assertFalse(any(field == "gte" for field, _ in sweep_edits()))
 
     def test_sweep_added_from_standby_is_tunable_without_parent_changes(self):
-        source = "tool_argument_sweep"
+        for source in (
+            "tool_argument_sweep",
+            "tool_feedback_plateau",
+            "tool_result_cycle",
+        ):
+            with self.subTest(source=source):
+                self._check_standby_thresholds(source)
+
+    def _check_standby_thresholds(self, source):
         proposal = next(
             p
             for p in tool_policy.proposals(

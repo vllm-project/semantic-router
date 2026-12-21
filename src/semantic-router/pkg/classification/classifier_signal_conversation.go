@@ -132,9 +132,10 @@ func ToolResultStatusOf(format llmprotocol.WireFormat, call *llmprotocol.ToolCal
 
 func runsInBackground(arguments string) bool {
 	var input struct {
-		RunInBackground bool `json:"run_in_background"`
+		RunInBackground bool            `json:"run_in_background"`
+		Background      json.RawMessage `json:"background"`
 	}
-	return json.Unmarshal([]byte(arguments), &input) == nil && input.RunInBackground
+	return json.Unmarshal([]byte(arguments), &input) == nil && (input.RunInBackground || string(input.Background) == "true")
 }
 
 // codexExitStatus reads the header Codex ends with an "Output:" line above a
@@ -286,6 +287,10 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.ResumedToolRepeats
 	case "tool_argument_sweep":
 		return facts.ToolArgumentSweep
+	case "tool_feedback_plateau":
+		return facts.ToolFeedbackPlateau
+	case "tool_result_cycle":
+		return facts.ToolResultCycle
 	case "tool_failure_event":
 		return facts.NewFailures
 	case "completed_tool_call":

@@ -869,6 +869,16 @@ a different initial count, declare an unused signal in the recipe.
 Polling and bulk acknowledgments can produce the same observation.
 Review fixed-prefix coverage and actual task outcomes before adopting it.
 
+Two optional standby sources use the same threshold edits as the sweep.
+`tool_feedback_plateau` tracks growing arguments with identical output,
+coordinated substitutions with a terse response and near-identical retries
+with a changing identifier. `tool_result_cycle` starts at one after two
+complete copies of an operation and result sequence containing at least
+two different operations. Ordinary polling and repeated searches can
+match either source. Both inspect at most 64 recent calls. They never
+establish that a repair worked. Keep a negative control of useful
+exploration and check where each proposed policy actually changes delivery.
+
 For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
 `exits` and the directions of delivery changes. `repeat_on_return` counts
 repetition already visible at handback, including a fresh matching
