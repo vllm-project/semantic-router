@@ -361,6 +361,7 @@ def publish_without_model_names(config: dict[str, Any]) -> None:
 
 
 MOVES_ALONG_THE_LADDER = ("up", "down", "next_model")
+RUNGS_A_MOVE_NEEDS = 2
 
 
 def keep_where_the_ladder_has_one_rung(config: dict[str, Any]) -> list[str]:
@@ -375,7 +376,7 @@ def keep_where_the_ladder_has_one_rung(config: dict[str, Any]) -> list[str]:
             if retention.get("move") not in MOVES_ALONG_THE_LADDER:
                 continue
             rungs = {ref.get("rung", 0) for ref in decision.get("modelRefs") or []}
-            if len(rungs) < 2:
+            if len(rungs) < RUNGS_A_MOVE_NEEDS:
                 retention["move"] = "keep"
                 kept.append(decision["name"])
     return kept
