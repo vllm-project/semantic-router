@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build what the recipes/ tree generates; nothing it writes is committed but recipe.dsl, judgment samples and the
-docs' harness support table.
+"""Build what the recipes/ tree generates; nothing it writes is committed but recipe.dsl and the docs' harness support
+table.
 
     python3 recipes/tools/build.py schema --out DIR      # one JSON Schema per layer, from taxonomy.yaml
     python3 recipes/tools/build.py facts --out FILE      # the decision models with their runtime facts
@@ -8,7 +8,6 @@ docs' harness support table.
     python3 recipes/tools/build.py dsl [--check]         # each routing recipe's recipe.dsl, with its defaults
     python3 recipes/tools/build.py bundles [--out DIR]   # five-file bundles for recipe conformance
     python3 recipes/tools/build.py support-matrix [--check]   # the docs' harness support table
-    python3 recipes/tools/build.py record SET --url URL --model ID --platform P   # a judgment set's sample answer
 
 Facts come from the sources the Router and the runtime use, read the way the Supported models pages read them
 (tools/docs/generate_model_pages.py), so no number is copied by hand.
@@ -21,9 +20,6 @@ import json
 import re
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -395,7 +391,6 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                         },
                     ),
                     "request": {"type": "object", "required": ["questions"]},
-                    "sample": {"type": "object"},
                 },
             ),
         },
@@ -695,52 +690,6 @@ def support_matrix(tree: compose.Recipes) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _rounded(value: Any) -> Any:
-    if isinstance(value, float):
-        return round(value, 3)
-    if isinstance(value, dict):
-        return {k: _rounded(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_rounded(v) for v in value]
-    return value
-
-
-def record(
-    tree: compose.Recipes, set_id: str, url: str, model: str, platform: str, day: str
-) -> dict[str, Any]:
-    """Ask a running Engine a judgment set's request and keep its answer as the set's sample."""
-    path = tree.root / "judgments" / set_id / "judgment.yaml"
-    if not path.is_file():
-        raise compose.RecipeError(f"unknown judgment set {set_id!r}")
-    doc = compose._load(path)
-    body = json.dumps({"model": model, **doc["request"]}).encode("utf-8")
-    request = urllib.request.Request(
-        f"{url.rstrip('/')}/v1/systemone",
-        data=body,
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=900) as response:
-            answer = json.load(response)
-    except urllib.error.HTTPError as error:
-        raise compose.RecipeError(
-            f"{set_id}: the Engine answered {error.code}: {error.read().decode('utf-8', 'replace')[:2000]}"
-        ) from None
-    sample = {
-        "model": model,
-        "platform": platform,
-        "recorded": day,
-        "answers": _rounded(answer["answers"]),
-    }
-    if answer.get("spans"):
-        sample["spans"] = _rounded(answer["spans"])
-    text = (
-        path.read_text(encoding="utf-8").split("\nsample:\n", 1)[0].rstrip("\n") + "\n"
-    )
-    path.write_text(text + compose.dump({"sample": sample}), encoding="utf-8")
-    return sample
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -779,18 +728,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     p = sub.add_parser("support-matrix", help="write the docs' harness support table")
     p.add_argument("--check", action="store_true")
-    p = sub.add_parser(
-        "record", help="record a judgment set's sample answer from a running Engine"
-    )
-    p.add_argument("set")
-    p.add_argument(
-        "--url",
-        required=True,
-        help="the Engine's base URL, such as http://127.0.0.1:8000",
-    )
-    p.add_argument("--model", required=True)
-    p.add_argument("--platform", required=True)
-    p.add_argument("--date", default=time.strftime("%Y-%m-%d"))
     args = parser.parse_args(argv)
     tree = compose.default()
     try:
@@ -835,16 +772,6 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             else:
                 SUPPORT_MATRIX.write_text(text, encoding="utf-8")
-        elif args.command == "record":
-            print(
-                json.dumps(
-                    record(
-                        tree, args.set, args.url, args.model, args.platform, args.date
-                    ),
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
     except compose.RecipeError as error:
         print(f"build: {error}", file=sys.stderr)
         return 2

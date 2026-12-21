@@ -55,8 +55,6 @@ own check), and runs each recipe's probes on CPU with their reader, the decision
 
 - `requires` lists the question types and modalities the request uses, and `spans: true` when it asks a span
   question.
-- Record the sample from a real Engine, never by hand:
-  `python3 recipes/tools/build.py record <set> --url http://127.0.0.1:8000 --model <id> --platform <platform>`.
 - Requests use made-up data only; mail addresses use the documentation domains (`example.com`).
 
 ## A harness

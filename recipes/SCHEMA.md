@@ -241,16 +241,10 @@ requires: {question_types: [noul, span], modalities: [text], spans: true}
 request:                                 # a POST /v1/systemone body without its model
   state: "..."
   questions: {jailbreak: {type: noul, instructions: "..."}, ...}
-sample:                                  # one real answer, recorded with build.py record
-  model: vllm-sr/vela3-mini
-  platform: cpu
-  recorded: "2026-12-20"
-  answers: {...}
-  spans: {...}
 ```
 
 The models that can answer a set are those whose question types and modalities cover `requires` (and that have a span
-head when `spans` is true).
+head when `spans` is true). A set holds the request only, never a model's answer to it.
 
 ## Harness: `harnesses/<id>.yaml`
 
@@ -299,7 +293,7 @@ it. `build.py support-matrix` writes the docs' support table from these files.
 
 ## What the tools generate
 
-Nothing generated is committed but `recipe.dsl`, the judgment sets' samples and the docs' support table.
+Nothing generated is committed but `recipe.dsl` and the docs' support table.
 
 | Command | Output |
 | --- | --- |
@@ -309,7 +303,6 @@ Nothing generated is committed but `recipe.dsl`, the judgment sets' samples and 
 | `build.py dsl [--check]` | Each `recipe.dsl`, or a check that they're current |
 | `build.py bundles [--out DIR]` | One five-file bundle per recipe (`config.yaml`, `metadata.yaml`, `recipe.dsl`, `probes.yaml`, `README.md`) for recipe conformance, under `.agent-harness/recipes/bundles` |
 | `build.py support-matrix [--check]` | The docs' harness support table, `website/docs/installation/_harness-support-matrix.md` |
-| `build.py record SET --url URL --model ID --platform P` | A judgment set's sample, from a running Engine |
 
 `check.py` validates every file against its schema and checks the cross-references (levels, slots, styles, decision
 models, judgment sets), that probes reach every decision, that each default decision model runs on its platforms, that a

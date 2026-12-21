@@ -19,7 +19,7 @@ There are two modes:
 | `routing/<id>/` | A routing recipe: `recipe.yaml` (the policy, its models abstracted to levels), `recipe.dsl` (generated), `probes.yaml`, `README.md` (the model card) and `CHANGELOG.md` |
 | `packs/<id>.yaml` | A recommendation style: the models it suggests for each level and pool, and how each is reached |
 | `decision-models/<provider>/<model>.yaml` | A System One decision model, under the org that publishes it: an Engine-mode recipe, and the decision model a routing recipe can use |
-| `judgments/<id>/judgment.yaml` | A judgment set: a System One request for Engine mode, the models that can answer it, and a recorded answer |
+| `judgments/<id>/judgment.yaml` | A judgment set: a System One request for Engine mode, and the models that can answer it |
 | `harnesses/<id>.yaml` | How an agent harness connects to the Router |
 | `taxonomy.yaml` | The one vocabulary: levels, efforts, scenarios, deployments, decision-model families, platforms, hardware, harness ids |
 | `tools/` | `compose.py` (a recipe and a style into a Router config), `build.py` (what the tree generates) and `check.py` (CI's checks) |

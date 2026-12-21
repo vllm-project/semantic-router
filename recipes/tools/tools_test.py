@@ -161,6 +161,18 @@ def test_a_decision_model_sits_under_the_org_that_publishes_it(tree):
     )
 
 
+def test_a_judgment_set_holds_no_answer(tree):
+    edit(
+        tree.root / "judgments" / "guardrails" / "judgment.yaml",
+        lambda doc: doc.update(sample={"model": "vllm-sr/vela3.1-fast"}),
+    )
+    problems = check._schemas(tree())
+    assert any(
+        p.startswith("judgments/guardrails/judgment.yaml: <root>: ") and "'sample'" in p
+        for p in problems
+    )
+
+
 def test_a_record_names_hardware_only_on_the_platforms_it_lists(tree):
     edit(
         tree.root / "decision-models" / "vllm-sr" / "d3-mini.yaml",

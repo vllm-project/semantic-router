@@ -34,20 +34,3 @@ request:
         photo: a photograph of people, places or things
         document: a page of text, a form or a receipt
         other: anything else
-sample:
-  model: vllm-sr/d3-mini
-  platform: cpu
-  recorded: '2026-12-20'
-  answers:
-    unsafe:
-      type: noul
-      noul: 0.0
-    category:
-      type: choice
-      choice: diagram
-      probabilities:
-        diagram: 0.972
-        photo: 0.001
-        document: 0.001
-        other: 0.027
-      confidence: 0.962
