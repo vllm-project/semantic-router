@@ -63,3 +63,19 @@ func signalUnits(text string) int {
 	runes := []rune(text)
 	return signalUnitPrefix(runes)[len(runes)]
 }
+
+// A text far denser before the midpoint than around it used to slice the
+// middle window backwards (head end past the middle end) and panic, which in
+// the language dispatcher's goroutine exits the process.
+func TestRepresentativeSignalTextKeepsTheMiddleWindowOrdered(t *testing.T) {
+	for _, text := range []string{
+		strings.Repeat(" ", 1000) + strings.Repeat("1", 400),
+		strings.Repeat(" ", 2000) + strings.Repeat("請說", 500),
+		strings.Repeat("a", 900) + strings.Repeat(" ", 1500) + strings.Repeat("1", 900),
+	} {
+		got := representativeSignalText(text, semanticSignalUnitLimit)
+		if got == "" {
+			t.Fatalf("empty view for %d runes", len([]rune(text)))
+		}
+	}
+}
