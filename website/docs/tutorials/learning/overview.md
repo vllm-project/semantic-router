@@ -60,11 +60,9 @@ When configuration omits a setting, the defaults are:
 | `protection.scope` | `conversation` |
 | Protection identity headers | The session the request pins, else Codex's `session-id`; `x-conversation-id`; the agent Claude Code (`x-claude-code-agent-id`) or Codex (`thread-id`) sends. See [session identification](../../api/session-identification#choose-the-identity-you-need). |
 
-Initializing a built-in recipe with `vllm-sr recipe builtin init` enables
-conversation protection and leaves online adaptation off unless your base
-configuration already sets these values. Existing settings, including explicit
-`false` values, custom identity headers, and tuning, are preserved. These are
-configuration-wide defaults; decision-level `bypass` controls still apply.
+The routing recipes enable conversation protection (scope `conversation`,
+holding the decision on tool turns) and leave online adaptation off. These are
+configuration-wide settings; decision-level `bypass` controls still apply.
 
 Clients must send a stable session identity for protection to retain a model;
 under `scope: conversation`, a request without a conversation identity is held
