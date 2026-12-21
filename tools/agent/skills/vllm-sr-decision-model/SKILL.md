@@ -115,9 +115,9 @@ and the existing [recipe tuning guide](https://vllm-sr.ai/install/agent/vllm-sr/
 Do not tune on the holdout or promote a configuration from one probe.
 
 For a maintained example, inspect the
-[accuracy recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/accuracy/README.md):
-`accuracy_mode` is a Choice and `accuracy_difficulty` a Score; both use its
-declared decision deployment unless a rule overrides it. Its request-fact
-`accuracy_long_context` needs no model answer. A missing answer to either
-model-backed question keeps a workstreams request out of the workflow rule;
-the traced preview, rather than the final model name alone, explains why.
+[Software Engineering recipe](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/README.md):
+its decisions read the Agent turn reading judgment, Choice questions such as
+`role` and `complexity` that its decision model answers in one call. Its
+request facts, such as the context bands, need no model answer. A missing
+answer keeps a request out of the decisions that read it; the traced preview,
+rather than the final model name alone, explains why.

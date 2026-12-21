@@ -241,7 +241,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		return nil, fmt.Errorf("resolve backend for model %q: %w", backendModel, err)
 	}
 	if !found {
-		return nil, fmt.Errorf("model %q has no configured backend", backendModel)
+		return nil, &modelNotReadyError{model: backendModel}
 	}
 	profile, err := r.Config.GetProviderProfileForEndpoint(backendName)
 	if err != nil {
@@ -360,6 +360,8 @@ func wireFormatForModel(apiFormat string) (llmprotocol.WireFormat, error) {
 		return llmprotocol.OpenAIResponsesV1, nil
 	case config.APIFormatImages, "openai.images", string(llmprotocol.OpenAIImagesV1):
 		return llmprotocol.OpenAIImagesV1, nil
+	case config.APIFormatImageEdits, "openai.image_edits", string(llmprotocol.OpenAIImageEditsV1):
+		return llmprotocol.OpenAIImageEditsV1, nil
 	case config.APIFormatSpeech, "openai.speech", string(llmprotocol.OpenAISpeechV1):
 		return llmprotocol.OpenAISpeechV1, nil
 	default:
@@ -392,6 +394,11 @@ func (r *OpenAIRouter) buildProviderDispatchResponse(
 	}
 	appendRoutingHeaders(&state.setHeaders, dispatch.effectiveBackendModel())
 	setProviderRequestPath(&state.setHeaders, dispatch.profile, dispatch.targetFormat)
+	if dispatch.targetFormat == llmprotocol.OpenAIImageEditsV1 {
+		state.setHeaders = append(state.setHeaders, overwriteRequestHeader(
+			"content-type", "multipart/form-data; boundary="+protocolcodec.ImageEditsMultipartBoundary,
+		))
+	}
 	r.applyDecisionHeaderMutations(state, ctx)
 	// Removals apply before every set, so an operator deletion wins only once
 	// the negotiated value yields to it.

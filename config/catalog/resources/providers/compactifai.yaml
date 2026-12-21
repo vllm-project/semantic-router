@@ -18,7 +18,7 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:compactifai
   monogram: MV
   monochrome: false
 conformance:

@@ -104,7 +104,11 @@ def test_resolve_effective_config_path_injects_no_model_settings(tmp_path: Path)
 
 def test_resolve_effective_config_path_keeps_a_recipe_catalog(tmp_path: Path):
     config_path = tmp_path / "config.yaml"
-    balance_recipe = REPO_ROOT / "config" / "recipes" / "balance" / "config.yaml"
+    # The retired balance recipe, frozen as the Router's test fixture.
+    balance_recipe = (
+        REPO_ROOT
+        / "src/semantic-router/pkg/config/testdata/recipes/balance/config.yaml"
+    )
     config_path.write_text(balance_recipe.read_text(encoding="utf-8"))
 
     effective_path = resolve_effective_config_path(
