@@ -8,8 +8,9 @@ sources' own.
 
 Product names, logos and brands are trademarks of their owners: among them
 Anthropic (Anthropic, Claude, Claude Code), OpenAI (OpenAI, Codex), Google
-(Gemini, Gemma), Moonshot AI (Kimi, Moonshot) and the OpenCode and OpenClaw
-projects. They identify the harnesses, model vendors and providers the
+(Gemini, Gemma, Antigravity), DeepSeek (DeepSeek, DeepSeek Harness),
+Moonshot AI (Kimi, Moonshot) and the OpenCode, OpenClaw and Pi projects.
+They identify the harnesses, model vendors and providers the
 dashboard shows; their use implies no endorsement or partnership. Monochrome
 marks are drawn in black or white only. The vLLM Semantic Router mark is the
 project's own.
@@ -20,10 +21,12 @@ https://github.com/lobehub/lobe-icons
 -------------------------------------------------------------------------
 
 The Memory page inlines these files from the package, as published:
-anthropic.svg, claude-color.svg, claudecode-color.svg, codex-color.svg,
-gemini-color.svg, gemma-color.svg, kimi-color.svg, moonshot.svg, openai.svg,
-openclaw-color.svg and opencode.svg. Other pages load further marks from the
-same package.
+anthropic.svg, antigravity.svg, claude-color.svg, claudecode-color.svg,
+codex-color.svg, deepseek-color.svg, gemini-color.svg, gemma-color.svg,
+kimi-color.svg, moonshot.svg, openai.svg, openclaw-color.svg and
+opencode.svg. Other pages load further marks from the same package.
+src/assets/harness-logos/SOURCES.json records the file and checksum of each
+agent harness's mark.
 
 MIT License
 
@@ -68,6 +71,16 @@ src/assets/provider-logos/SOURCES.json records every source and checksum.
 
 The last nine come with no licence: each is its owner's trademark, shown
 only to name that provider in the list of providers the Router speaks.
+
+
+Pi's mark
+-------------------------------------------------------------------------
+
+Pi, the coding agent, has no mark in LobeHub Icons. The dashboard bundles
+the project's own file, byte-identical to its source:
+github.com/earendil-works/pi apps/p4-mac/App/AppIcon.icon/Assets/pi-logo.svg
+at 28a6bc4156470f36fe8e24b520aa355fceb010b3 (pi-logo.svg), MIT License.
+src/assets/harness-logos/SOURCES.json records its source and checksum.
 
 
 lucide-react (Lucide Icons)

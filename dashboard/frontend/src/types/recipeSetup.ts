@@ -65,9 +65,14 @@ export interface SetupDecision {
 export interface SetupHarness {
   id: string
   title: string
+  /** Its id in the Router's agent signal. */
+  router_id?: string
+  level?: 'supported' | 'preview'
   command: string
   undo?: string
   launch?: string
+  /** What the connect command writes. */
+  note?: string
   docs?: string
 }
 

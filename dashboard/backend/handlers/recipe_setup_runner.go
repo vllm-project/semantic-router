@@ -28,6 +28,8 @@ type RecipeSetupRunner interface {
 	// Compose returns the Router config a selection serves with the given
 	// models in each group, or a *RecipeSetupRejection.
 	Compose(ctx context.Context, request RecipeSetupComposeRequest) ([]byte, error)
+	// Harnesses returns the harnesses a setup document lists, with no recipe.
+	Harnesses(ctx context.Context) ([]byte, error)
 }
 
 // RecipeSetupComposeRequest is a recipe, its style and the live models of
@@ -85,6 +87,10 @@ func (runner *packagedRecipeSetupRunner) Compose(ctx context.Context, request Re
 		return nil, err
 	}
 	return runner.run(ctx, input, "compose")
+}
+
+func (runner *packagedRecipeSetupRunner) Harnesses(ctx context.Context) ([]byte, error) {
+	return runner.run(ctx, []byte("{}"), "harnesses")
 }
 
 func (runner *packagedRecipeSetupRunner) run(ctx context.Context, input []byte, operation string) ([]byte, error) {

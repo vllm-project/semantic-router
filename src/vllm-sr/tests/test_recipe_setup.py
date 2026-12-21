@@ -339,6 +339,37 @@ def test_the_dashboard_module_describes_and_composes(
     assert code == 0 and has_bound_model(yaml.safe_load(output))
 
 
+def test_the_dashboard_module_lists_the_setup_documents_harnesses_without_a_recipe(
+    setup, source, monkeypatch, capsys
+):
+    code, output = run_module("harnesses", {}, monkeypatch, capsys, source)
+    assert code == 0
+    listed = json.loads(output)["harnesses"]
+    assert listed == source.document(setup)["harnesses"]
+    files = sorted(
+        path.stem for path in (source.tree.root / "harnesses").glob("*.yaml")
+    )
+    assert sorted(harness["id"] for harness in listed) == files
+    order = source.tree.taxonomy["router_harnesses"]
+    assert [harness["router_id"] for harness in listed] == [
+        router_id
+        for router_id in order
+        if router_id in {harness["router_id"] for harness in listed}
+    ]
+    assert {harness["id"] for harness in listed if harness["level"] == "supported"} >= {
+        "claude-code",
+        "codex",
+        "opencode",
+        "openclaw",
+        "antigravity",
+        "deepseek-harness",
+        "pi",
+    }
+    for harness in listed:
+        assert harness["command"].startswith(f"vllm-sr connect {harness['id']} ")
+        assert harness["note"] and harness["docs"].startswith("https://")
+
+
 def test_the_dashboard_module_refuses_with_a_reason(source, monkeypatch, capsys):
     code, output = run_module(
         "describe",

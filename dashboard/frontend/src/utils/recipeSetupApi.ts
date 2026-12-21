@@ -6,6 +6,7 @@ import type {
   RecipeSetupConnectionResponse,
   RecipeSetupPreview,
   RecipeSetupView,
+  SetupHarness,
   SetupReadiness,
 } from '../types/recipeSetup'
 
@@ -84,3 +85,9 @@ export const activateRecipeSetup = () =>
 
 export const getRecipeSetupConnect = () =>
   fetch('/api/setup/recipe/connect').then((response) => read<RecipeSetupConnectInfo>(response))
+
+/** The harnesses the installed vllm-sr connects, as a recipe's setup lists them; no recipe needed. */
+export const getSetupHarnesses = () =>
+  fetch('/api/setup/harnesses').then((response) =>
+    read<{ harnesses: SetupHarness[] | null }>(response),
+  )

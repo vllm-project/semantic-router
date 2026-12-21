@@ -54,8 +54,10 @@ entrypoints:
 // fakeRecipeSetupRunner answers as the packaged CLI does, for a recipe with a
 // fast and a general level and a refusal.
 type fakeRecipeSetupRunner struct {
-	mu       sync.Mutex
-	composed []RecipeSetupComposeRequest
+	mu            sync.Mutex
+	composed      []RecipeSetupComposeRequest
+	harnessCalls  int
+	harnessOutput []byte
 }
 
 func (f *fakeRecipeSetupRunner) Describe(_ context.Context, selection recipesetup.Selection, style string) ([]byte, error) {

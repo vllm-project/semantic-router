@@ -149,6 +149,17 @@ var recipeSetupConnectOperation = apicontract.Operation{
 	}(),
 }
 
+var recipeSetupHarnessesOperation = apicontract.Operation{
+	ID:          "listSetupHarnesses",
+	Summary:     "The agent harnesses vllm-sr connect sets up",
+	Description: "Every harness the installed vllm-sr package connects, as a recipe's setup lists them, with its support level, connect command and a note on what it writes; with or without a recipe being set up.",
+	Responses: func() map[int]apicontract.Response {
+		responses := recipeSetupErrors(nil)
+		responses[http.StatusOK] = apicontract.JSONResponse[handlers.RecipeSetupHarnesses]("The harnesses")
+		return responses
+	}(),
+}
+
 func registerRecipeSetupRoutes(mux routeRegistrar, cfg *config.Config, setupResolver *setupmode.Resolver, store *recipe.Store) {
 	readonly := cfg.ReadonlyMode || !cfg.RuntimeConfigWritable
 	service := handlers.NewRecipeSetupService(
@@ -159,6 +170,8 @@ func registerRecipeSetupRoutes(mux routeRegistrar, cfg *config.Config, setupReso
 		Describe(http.MethodGet, recipeSetupViewOperation), service.View)
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/setup/recipe/connect", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet).
 		Describe(http.MethodGet, recipeSetupConnectOperation), service.Connect)
+	registerRouteFunc(mux, auth.ProtectedRoute("/api/setup/harnesses", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet).
+		Describe(http.MethodGet, recipeSetupHarnessesOperation), service.Harnesses)
 	for _, route := range []struct {
 		path, action string
 		permission   string

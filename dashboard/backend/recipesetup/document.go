@@ -152,12 +152,18 @@ type Step struct {
 
 // Harness is how an agent harness connects once the recipe is active.
 type Harness struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// RouterID is the harness's id in the Router's agent signal.
+	RouterID string `json:"router_id,omitempty"`
+	// Level is the harness's support level: supported or preview.
+	Level   string `json:"level,omitempty"`
 	Command string `json:"command"`
 	Undo    string `json:"undo,omitempty"`
 	Launch  string `json:"launch,omitempty"`
-	Docs    string `json:"docs,omitempty"`
+	// Note says what the connect command writes.
+	Note string `json:"note,omitempty"`
+	Docs string `json:"docs,omitempty"`
 }
 
 // Slot is one position of a group.

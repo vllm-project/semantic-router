@@ -46,6 +46,7 @@ type RecipeSetupService struct {
 	documentsMu sync.Mutex
 	documents   map[string]*recipesetup.Document
 	order       []string
+	harnesses   []recipesetup.Harness
 }
 
 // NewRecipeSetupService wires the service to the Dashboard's config, its

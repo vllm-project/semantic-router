@@ -4,6 +4,7 @@
 document: each level and pool with the style's recommendations, and each
 decision with its steps. ``compose`` reads the selection, the style and each
 group's live models, and prints the Router config the recipe serves with them.
+``harnesses`` prints the harnesses the setup document lists, with no recipe.
 A refused request prints its reason and exits with REJECTED_EXIT_CODE.
 """
 
@@ -15,7 +16,13 @@ import sys
 from typing import Any
 
 from cli.recipe_link import RecipeError
-from cli.recipe_setup import RecipeSetup, RecipeSource, bind_running_config, load_config
+from cli.recipe_setup import (
+    RecipeSetup,
+    RecipeSource,
+    bind_running_config,
+    harness_list,
+    load_config,
+)
 
 # EX_DATAERR, as cli.builtin_recipes_json reports a refused request.
 REJECTED_EXIT_CODE = 65
@@ -46,12 +53,19 @@ def compose(request: dict[str, Any], source: RecipeSource) -> str:
     return source.render(composed)
 
 
+def harnesses(source: RecipeSource) -> str:
+    return json.dumps({"harnesses": harness_list(source)}, indent=2, sort_keys=True)
+
+
 def main(argv: list[str] | None = None, source: RecipeSource | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("describe", "compose"))
+    parser.add_argument("operation", choices=("describe", "compose", "harnesses"))
     operation = parser.parse_args(argv).operation
     source = source or RecipeSource()
     try:
+        if operation == "harnesses":
+            sys.stdout.write(harnesses(source))
+            return 0
         request = json.load(sys.stdin)
         if not isinstance(request, dict):
             raise ValueError("The request is not a JSON object")

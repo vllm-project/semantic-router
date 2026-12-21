@@ -597,23 +597,44 @@ def _styles(tree: Any, recipe: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _harnesses(tree: Any) -> list[dict[str, Any]]:
-    """The harness layer's `vllm-sr connect` commands, one per harness."""
+    """The harness layer's `vllm-sr connect` commands, one per harness the
+    support contract lists (Supported or Preview), in the taxonomy's order of
+    the Router's harnesses, with the note on what connect writes."""
+    order = list(tree.taxonomy.get("router_harnesses") or [])
+
+    def rank(item: tuple[str, dict[str, Any]]) -> tuple[int, str]:
+        router_id = item[1].get("router_id")
+        return (order.index(router_id) if router_id in order else len(order), item[0])
+
     harnesses = []
-    for harness_id, harness in sorted(tree.harnesses.items()):
+    for harness_id, harness in sorted(tree.harnesses.items(), key=rank):
         connect = harness.get("connect") or {}
-        if not connect.get("command"):
+        level = tree.support_level(harness_id)
+        if not connect.get("command") or level is None:
             continue
         entry: dict[str, Any] = {
             "id": harness_id,
             "title": harness.get("title", harness_id),
+            "level": level,
         }
+        if harness.get("router_id"):
+            entry["router_id"] = harness["router_id"]
         for key in ("command", "undo", "launch"):
             if connect.get(key):
                 entry[key] = connect[key]
+        checks = (harness.get("support") or {}).get("checks") or {}
+        if (checks.get("connect") or {}).get("note"):
+            entry["note"] = checks["connect"]["note"]
         if harness.get("docs"):
             entry["docs"] = harness["docs"]
         harnesses.append(entry)
     return harnesses
+
+
+def harness_list(source: RecipeSource) -> list[dict[str, Any]]:
+    """Every harness `vllm-sr connect` sets up, as the setup document lists them,
+    for pages that connect an agent outside a recipe's setup."""
+    return _harnesses(source.tree)
 
 
 TRANSPORT_FIELDS = (
