@@ -164,6 +164,19 @@ No caller receives `x-vsr-trace` by default. On a local stack, set
 [Router headers](../api/headers).
 :::
 
+## Connect an agent
+
+```bash
+vllm-sr connect claude-code --check
+```
+
+Run where the stack started, `vllm-sr connect` reads the configuration there,
+or with none, the one the local Router serves now. It refuses until every
+route has a model that answers, and names those that don't. Then it shows the
+change to the agent's settings, writes it once you agree, and `--check` runs
+the agent once through the Router. [Connect an agent harness](agent-harness)
+covers Codex, Pi and the other agents.
+
 ## Operate the stack
 
 ```bash

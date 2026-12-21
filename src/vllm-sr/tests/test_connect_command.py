@@ -455,6 +455,10 @@ def test_undo_does_not_recreate_a_file_deleted_since(tmp_path):
     assert not path.exists()
 
 
+# Somewhere to send a model's calls: connect refuses a decision whose models have
+# none, as a recipe's recommended models have none until they are bound.
+SERVED = [{"name": "served", "provider": "vllm", "endpoint": "backend:8000"}]
+
 # the fallback the router check asks for, with room for a long agent call
 AGENT_FALLBACK = {
     "enabled": True,
@@ -473,7 +477,7 @@ def _router(
 ):
     """A configuration with one decision; reliable gives it what the reliability
     findings ask for: fallback to a second model, and no total timeout."""
-    model = {"name": "m"}
+    model = {"name": "m", "backend_refs": SERVED}
     if api_format:
         model["api_format"] = api_format
     models = [model]
@@ -608,9 +612,24 @@ def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
     codex = _router(["reasoning.signature"], session, plugins=max_tokens)
     assert rc.check_router_config(codex, "codex") == []
     assert rc.check_router_config(_router(["reasoning.signature"], session), "pi") == []
+    # protection per conversation, as the recipes run it, holds each session's too
+    conversation = {
+        **session,
+        "protection": {
+            "enabled": True,
+            "scope": "conversation",
+            "identity": {"synthesize": "conversation_start"},
+        },
+    }
+    assert (
+        rc.check_router_config(
+            _router(["tools.defer_loading"], conversation), "claude-code"
+        )
+        == []
+    )
     # without protection, the advice turns it on and names no identity headers
     (finding,) = rc.check_router_config(_router(["tools.defer_loading"]), "claude-code")
-    assert "scope: session" in finding.snippet and "identity" not in finding.snippet
+    assert "scope: conversation" in finding.snippet and "headers" not in finding.snippet
     # identity headers that name others replace the defaults, so the advice names
     # the harness's own
     other = _router(["tools.defer_loading"], _learning({"agent": "x-agent-id"}))
@@ -1497,10 +1516,10 @@ listeners:
 providers:
   defaults: {model: small}
   models:
-    - {name: small, api_format: chat_completions, context_window_size: 32768}
-    - {name: big, api_format: messages, context_window_size: 131072}
-    - {name: card, catalog: qwen/qwen3.8-27b, api_format: messages}
-    - {name: painter, api_format: images, context_window_size: 77}
+    - {name: small, api_format: chat_completions, context_window_size: 32768, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: big, api_format: messages, context_window_size: 131072, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: card, catalog: qwen/qwen3.8-27b, api_format: messages, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: painter, api_format: images, context_window_size: 77, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
 recipes:
   - name: default
     decisions:
@@ -2999,8 +3018,8 @@ REVIEW_DOC = {
     "providers": {
         "defaults": {"model": "session"},
         "models": [
-            {"name": "session", "context_window_size": 131072},
-            {"name": "reviewer", "context_window_size": 16384},
+            {"name": "session", "context_window_size": 131072, "backend_refs": SERVED},
+            {"name": "reviewer", "context_window_size": 16384, "backend_refs": SERVED},
         ],
     },
     "entrypoints": [
@@ -4455,8 +4474,16 @@ def test_pi_checks_only_the_models_its_entrypoint_reaches(
             {
                 "providers": {
                     "models": [
-                        {"name": "claude", "api_format": "messages"},
-                        {"name": "local", "api_format": "chat_completions"},
+                        {
+                            "name": "claude",
+                            "api_format": "messages",
+                            "backend_refs": SERVED,
+                        },
+                        {
+                            "name": "local",
+                            "api_format": "chat_completions",
+                            "backend_refs": SERVED,
+                        },
                     ]
                 },
                 "entrypoints": [
@@ -4480,8 +4507,14 @@ def _two_entrypoints(caller=False, limit=16384):
         "name": "local",
         "api_format": "chat_completions",
         "max_output_tokens": limit,
+        "backend_refs": SERVED,
     }
-    login = {"name": "login", "api_format": "responses", "max_output_tokens": 128000}
+    login = {
+        "name": "login",
+        "api_format": "responses",
+        "max_output_tokens": 128000,
+        "backend_refs": SERVED,
+    }
     if caller:
         login["backend_refs"] = [
             {
