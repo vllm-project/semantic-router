@@ -12,7 +12,7 @@ python3 recipes/tools/build.py bundles      # then run recipe conformance on .ag
 ```
 
 CI runs all of them, validates every recipe with every style it supports (`vllm-sr config validate` and the Router's
-own check), and runs each recipe's probes on CPU with its validated decision models.
+own check), and runs each recipe's probes on CPU with its default decision model.
 
 ## A routing recipe
 
@@ -23,8 +23,9 @@ own check), and runs each recipe's probes on CPU with its validated decision mod
   effort, the whole ladder for a decision that moves a session, or a pool.
 - Write a probe for every decision in the recipe's own domain, asserting the signals it reads. Probes go through
   Preview, so a move is checked as the decision it selects.
-- List in `decision_model.validated` only the decision models the probes pass with on CPU, and make the default one
-  of them.
+- Name a default decision model for a CPU and one for a GPU in `decision_model.default`; the probes run with them. Any
+  decision model that runs on the platform can be chosen in their place: probes check the recipe, they don't rank
+  decision models.
 - The model card keeps the sections in SCHEMA.md. Describe what the recipe does, not where it came from.
 - A change bumps `version` (a new route or a changed binding is a minor version; wording is a patch), adds a
   `CHANGELOG.md` section and sets `date_updated` to its date.

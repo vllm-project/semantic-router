@@ -60,8 +60,7 @@ packs:
   default: open-weights                  # the recommendation style the recipe opens with
   supported: [open-weights, closed-models, hybrid-ai]
 decision_model:
-  default: {cpu: vllm-sr/d3-mini, gpu: vllm-sr/d3-flash}   # gpu covers amd and nvidia
-  validated: [vllm-sr/d3-mini, vllm-sr/d3-flash]           # the decision models the probes pass with on CPU
+  default: {cpu: vllm-sr/vela3.1-fast, gpu: vllm-sr/d3-flash}   # gpu covers amd and nvidia
   judgment: agent-turn-reading           # the questions it answers: a judgment set
 ladder:                                  # the recipe's steps, cheapest first
   - {model: free}
@@ -82,6 +81,10 @@ recipe:                                  # a vLLM-SR recipe in the canonical con
 A renamed recipe keeps its old ids in `previous_ids`. `vllm-sr serve --recipe`, `vllm-sr recipe export` and the
 site's `/r/<old id>` links resolve one to the recipe, with a notice; an old id is never another recipe's id. A renamed
 style does the same, for a link's `style=<old id>`.
+
+`decision_model.default` names the decision model `serve --recipe` and the Dashboard start with: `cpu` on a CPU, `gpu`
+on AMD or NVIDIA. Any decision model with a `serving` entry for the platform can take its place. The probes check the
+recipe with the defaults; they don't rank decision models.
 
 A **slot** names a level's model in the style: `strong` is the level's first model, `strong.1` its second, and a slot
 past the end takes the level's last model. A **step** is a slot at an effort, with failover slots tried after it.
@@ -303,6 +306,6 @@ Nothing generated is committed but `recipe.dsl`, the judgment sets' samples and 
 | `build.py record SET --url URL --model ID --platform P` | A judgment set's sample, from a running Engine |
 
 `check.py` validates every file against its schema and checks the cross-references (levels, slots, styles, decision
-models, judgment sets), that probes reach every decision, that each default decision model is validated, that a
+models, judgment sets), that probes reach every decision, that each default decision model runs on its platforms, that a
 decision model sits under its provider with that provider's one block, that every recipe composes with every style it
 supports, and that nothing looks like an address, a mail address or a credential.

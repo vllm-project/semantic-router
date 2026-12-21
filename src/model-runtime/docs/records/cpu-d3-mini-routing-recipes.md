@@ -1,12 +1,10 @@
 # CPU: d3-mini deciding the routing recipes' instructions
 
-`vllm-sr/d3-mini` is the routing recipes' CPU decision model
-(`decision_model.default.cpu` in `recipes/routing/*/recipe.yaml`). This record
-measures how long its decision takes on a CPU for each instruction, with the
-questions the recipes ask: the Agent turn reading judgment set, six choice
-questions per instruction in one System One call
-(`recipes/judgments/agent-turn-reading`). It also checks whether a faster model
-decides the same.
+This record measures how long `vllm-sr/d3-mini`'s decision takes on a CPU for
+each of the routing recipes' instructions, with the questions the recipes ask:
+the Agent turn reading judgment set, six choice questions per instruction in one
+System One call (`recipes/judgments/agent-turn-reading`). It also checks how
+faster models decide the same probes.
 
 - **Date:** 2026-12-20.
 - **Device:** a two-socket AMD EPYC 9575F (Zen 5) host with 160 cores, shared
@@ -52,5 +50,5 @@ each would take alone.
 | d3-nano | 2.2B | 116 / 193 | 4.8 s | 10.6 s |
 | vela3-fast | 1.5B | 101 / 193 | 3.6 s | 8.0 s |
 
-None of them routes the recipes as d3-mini does, so none is a validated CPU
-decision model for them (`decision_model.validated`).
+None of them routes every probe as d3-mini does. The probes check the recipes
+with their default decision models; they don't rank decision models.

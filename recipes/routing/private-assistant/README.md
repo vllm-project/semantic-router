@@ -17,8 +17,8 @@ instruction, or one that follows a private one, never leaves the lower levels.
   recommendation style, the default, suggests open models for every level; the Hybrid AI style keeps the lower levels
   local and puts strong and max in the cloud. Any model can take a level's place.
 - **Decision model:** one System One call reads each user instruction (role, complexity, relation to the session,
-  feedback on the last answer, pace, and whether it carries private data); `vllm-sr/d3-mini` by default on a CPU
-  and `vllm-sr/d3-flash` on a GPU.
+  feedback on the last answer, pace, and whether it carries private data); `vllm-sr/vela3.1-fast` by default on a
+  CPU and `vllm-sr/d3-flash` on a GPU, and any decision model that runs there can take its place.
 - **License:** Apache-2.0.
 
 ## Intended use
@@ -87,8 +87,8 @@ Examples:
 - Models for its levels, from any provider or endpoint. The Open Weights style, the default, recommends open models
   served by vLLM for every level. The Hybrid AI style recommends them on your own machine for the free, fast and general
   levels (Gemma 4 E4B, Gemma 4 26B A4B, Qwen3.8 27B), and Claude or GPT for the strong and max levels.
-- A Decision 3.x model to read the instructions; `decision_model.validated` in `recipe.yaml` lists those the probes
-  pass with.
+- A decision model to read the instructions; `decision_model.default` in `recipe.yaml` names the one for a CPU and
+  the one for a GPU.
 
 ## Data handling and safety
 
@@ -111,7 +111,7 @@ work, keep or replace the recommended ones for each level, test them and activat
 ## Evaluation
 
 `probes.yaml` holds one probe for each route. CI composes the recipe with its default style and runs them on CPU
-with each validated decision model, and validates the configuration of every supported style.
+with its default decision model, and validates the configuration of every supported style.
 
 ## Limitations
 

@@ -196,17 +196,11 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                         },
                     ),
                     "decision_model": _obj(
-                        ["default", "validated", "judgment"],
+                        ["default", "judgment"],
                         {
                             "default": _obj(
                                 ["cpu", "gpu"], {"cpu": STRING, "gpu": STRING}
                             ),
-                            "validated": {
-                                "type": "array",
-                                "items": STRING,
-                                "minItems": 1,
-                                "uniqueItems": True,
-                            },
                             "judgment": ID,
                         },
                     ),

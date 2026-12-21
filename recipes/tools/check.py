@@ -139,15 +139,17 @@ def _routing(tree: compose.Recipes) -> list[str]:
             out.append(f"{where}: its default style must be supported")
         dm = recipe["decision_model"]
         defaults = dm["default"] if isinstance(dm["default"], dict) else {}
-        for model in dict.fromkeys([*defaults.values(), *dm["validated"]]):
+        for key, model in defaults.items():
             try:
-                tree.decision_model(model)
+                serving = tree.decision_model(model).get("serving") or {}
             except compose.RecipeError as error:
                 out.append(f"{where}: {error}")
-        for platform, model in defaults.items():
-            if model not in dm["validated"]:
+                continue
+            platforms = compose.GPU_PLATFORMS if key == "gpu" else (key,)
+            missing = [p for p in platforms if p not in serving]
+            if missing:
                 out.append(
-                    f"{where}: its {platform} decision model {model!r} must be validated"
+                    f"{where}: its {key} default {model} has no serving entry for {', '.join(missing)}"
                 )
         if not (tree.root / "judgments" / dm["judgment"] / "judgment.yaml").is_file():
             out.append(f"{where}: unknown judgment set {dm['judgment']!r}")

@@ -2,7 +2,7 @@
 # decision model and points routing_assets at the bundle. See recipes/SCHEMA.md.
 schema_version: v1
 name: software-engineering
-description: 'Routing probes for the software-engineering recipe: one request per decision, read by the recipe''s validated
+description: 'Routing probes for the software-engineering recipe: one request per decision, read by the recipe''s default
   decision model.'
 router_eval_endpoint: /api/v1/routing/preview
 evaluation:

@@ -39,11 +39,8 @@ packs:
   - hybrid-ai
 decision_model:
   default:
-    cpu: vllm-sr/d3-mini
+    cpu: vllm-sr/vela3.1-fast
     gpu: vllm-sr/d3-flash
-  validated:
-  - vllm-sr/d3-mini
-  - vllm-sr/d3-flash
   judgment: agent-turn-reading
 ladder:
 - model: free

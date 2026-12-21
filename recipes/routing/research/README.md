@@ -11,7 +11,7 @@ Experiment design and the reading of results over long papers go to a strong mod
 - **Entrypoint:** `vllm-sr/research`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
 - **Version:** 1.0.0.
 - **Levels:** free, fast, general, strong, max; a recommendation style suggests models for each (Open Weights by default).
-- **Decision model:** one System One call reads each user instruction (role, complexity, relation to the session, feedback on the last answer, pace); `vllm-sr/d3-mini` by default on a CPU and `vllm-sr/d3-flash` on a GPU.
+- **Decision model:** one System One call reads each user instruction (role, complexity, relation to the session, feedback on the last answer, pace); `vllm-sr/vela3.1-fast` by default on a CPU and `vllm-sr/d3-flash` on a GPU, and any decision model that runs there can take its place.
 - **License:** Apache-2.0.
 
 ## Intended use
@@ -69,7 +69,7 @@ Examples:
 ## Requirements
 
 - Models for its levels, from any provider or endpoint. The recommendation styles name them: Open Weights (open models served by vLLM, the default), Closed Models (Anthropic, OpenAI and Google) and Hybrid AI (local models, the cloud for hard work).
-- A Decision 3.x model to read the instructions; `decision_model.validated` in `recipe.yaml` lists those the probes pass with.
+- A decision model to read the instructions; `decision_model.default` in `recipe.yaml` names the one for a CPU and the one for a GPU.
 
 ## Data handling and safety
 
@@ -85,7 +85,7 @@ The Dashboard opens on the recipe's setup: connect your models, keep or replace 
 
 ## Evaluation
 
-`probes.yaml` holds one probe for each route. CI composes the recipe with its default style and runs them on CPU with each validated decision model, and validates the configuration of every supported style.
+`probes.yaml` holds one probe for each route. CI composes the recipe with its default style and runs them on CPU with its default decision model, and validates the configuration of every supported style.
 
 ## Limitations
 
