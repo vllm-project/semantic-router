@@ -660,18 +660,52 @@ only tools are hosted, as in Claude Code's WebSearch call, or its
   and the Replay record lists them in `route_diagnostics.passed_over`. No
   model is called for a candidate passed over, so it counts as no failure for
   its backend's circuit breaker or the session's failover.
-- **Answered as unavailable when none runs it.** The Router calls no model
-  and answers with a successful response in the client's own protocol, as a
-  search that ran and failed: for a Messages client, a `server_tool_use`
-  block and a `web_search_tool_result` whose content is a
-  `web_search_tool_result_error` with `error_code` `unavailable`; for a
-  Responses client, a `web_search_call` whose `status` is `failed`; then a
-  short text saying web search isn't available, buffered or streamed.
-  `x-vsr-response-path` is `search_unavailable`, and `x-vsr-warnings` names
-  the reason in a `search_unavailable` member, beside each `passed_over`
-  candidate. Claude Code 2.1.341 reports such a result to its model as
+- **A hosted tool executor when none runs it.** The request goes to the
+  first model of the decision's `hosted_tool_executors` that runs the tool,
+  as written or as the other vendor's web search, and passes the checks a
+  candidate passes. The executors after it are its fallback chain, when the
+  decision's fallback is on. Its answer reaches the client in the client's
+  own protocol, as a candidate's would. `x-vsr-warnings` names the executor
+  and why in a `hosted_tool_executor` member, for example
+  `hosted_tool_executor;model="claude-haiku-5-5";reason="no model of decision \"gemini-only\" runs the request's web search (web_search_20250305)"`,
+  beside each `passed_over` candidate. The Replay record has the same in
+  `route_diagnostics.hosted_tool_executor`, and its selected model is the
+  one that answered. The executor answers the call, not the session: it
+  never becomes the session's model.
+- **Answered as unavailable when nothing runs it.** With no executor that
+  runs it either, the Router calls no model and answers with a successful
+  response in the client's own protocol, as a search that ran and failed:
+  for a Messages client, a `server_tool_use` block and a
+  `web_search_tool_result` whose content is a `web_search_tool_result_error`
+  with `error_code` `unavailable`; for a Responses client, a
+  `web_search_call` whose `status` is `failed`; then a short text saying web
+  search isn't available, buffered or streamed. `x-vsr-response-path` is
+  `search_unavailable`, and `x-vsr-warnings` names the reason in a
+  `search_unavailable` member, beside each `passed_over` candidate. Claude
+  Code 2.1.341 reports such a result to its model as
   `Web search error: unavailable` and carries on. A request made for another
-  server tool, such as `web_fetch`, is still refused with HTTP 400.
+  server tool, such as `web_fetch`, goes to an executor that runs it too,
+  and is refused with HTTP 400 when none does.
+
+`global.router.hosted_tool_executors` names the executors by
+`providers.models[].name`, in order of preference. A recipe's
+`hosted_tool_executors` replaces the list for its decisions, and a
+decision's replaces its recipe's. An empty list names none, for a decision
+whose queries must stay with its own models:
+
+```yaml
+global:
+  router:
+    hosted_tool_executors: [claude-haiku-5-5, gpt-6-luna]
+recipes:
+  - name: agent
+    decisions:
+      - name: private
+        hosted_tool_executors: []   # answered as unavailable
+```
+
+A turn that merely carries a hosted tool, as every Codex call carries web
+search, never goes to an executor.
 
 ### Web search across vendors
 
@@ -803,8 +837,21 @@ global:
   `messages[].role`.
 - **Leading instructions on other backends are not merged.** Responses
   backends keep each leading instruction's role, and Messages backends receive
-  them in `system`. Messages backends receive later instructions as system
-  messages inside the conversation, with or without the opt-in.
+  them in `system`.
+- **Messages backends take later instructions where Anthropic does.** A
+  later instruction reaches a Messages backend as a system message inside
+  the conversation where Anthropic takes one: right after a user turn or tool
+  results, or after an assistant turn that ends in a server tool's result,
+  and right before an assistant turn or at the end. A system message that
+  only sets effort goes anywhere. Codex sends developer items right after an
+  assistant turn, and between two user turns after it compacts, where
+  Anthropic refuses a system message. With the opt-in, such an instruction
+  becomes user text opening the next user turn, or a user turn of its own
+  before an assistant turn or at the end. Instructions in a row are placed
+  together: where Anthropic takes them, they become one system message, with
+  the effort the last of them sets. Earlier turns are rewritten the same way
+  on every turn, so the cached prefix holds. Without the opt-in, it reaches
+  the backend where the client put it, and Anthropic refuses the request.
 
 Without the opt-in, Chat and Responses backends receive each system and
 developer message in its own role and position, except for instructions moved
@@ -948,9 +995,8 @@ A Chat Completions client asks the provider to keep the completion with
 
 Listing `store` in `global.router.allow_lossy_translation` sends such a
 request without `store` and reports a `dropped` diagnostic for `store` in
-`x-vsr-warnings`. Chat Completions backends still receive `store` as the
-client sent it. A Responses backend receives `store: false` unless the client
-set `store: true` itself (see [Responses state](#responses-state-custom-tools-and-verbosity)).
+`x-vsr-warnings`. Chat Completions and Responses backends still receive
+`store` as the client sent it (see [Responses state](#responses-state-custom-tools-and-verbosity)).
 
 ### Chat reasoning budgets
 
@@ -992,13 +1038,12 @@ not a requirement:
   current input follows the stored turns, so its developer and system items
   stay in their place there, at its start or later. The earlier request's
   top-level `instructions` are not carried over.
-- **No provider copy.** The Router keeps the conversation itself, in its
-  response store and in the history each call carries, so a Responses
-  backend, as the decision's choice, a fallback candidate or a shadow, is
-  sent `store: false` and keeps no copy of the call. This covers Codex's own
-  `store: false` and a request that leaves `store` unset. Only a client that
-  sets `store: true` itself has it passed through, except to a backend on a
-  person's login (see the security guide).
+- **`store` as sent.** A Responses backend, as the decision's choice or a
+  fallback candidate, gets the client's `store` as the client sent it, and
+  none when the client sent none. The Router keeps the conversation itself,
+  so a backend of another format gets no `store`. A shadow is sent
+  `store: false`, and so is a backend on a person's login, whatever the
+  client sent (see the security guide).
 - **Access to stored Responses.** Use the creation entrypoint's exact alias
   for every continuation, including requests with `store: false`. Two aliases
   that share a recipe or keys still have separate histories. Requests made
@@ -1039,8 +1084,21 @@ not a requirement:
 - **Custom tools.** Responses custom tools use `type: custom` with a flattened
   `format` object. Their `custom_tool_call` and `custom_tool_call_output`
   items keep free-form input, tool results and call IDs through Chat or
-  Responses backends, buffered and streaming. A Messages backend rejects them
-  with `unsupported_capability`.
+  Responses backends, buffered and streaming. Messages has only function
+  tools, so a Messages backend gets each custom tool as a function with one
+  string input, `input`, that carries the free-form input. A custom call in
+  the conversation goes as a `tool_use` of `{"input": …}`, its output as a
+  `tool_result`, and a forced custom tool as a forced tool. The backend's call
+  of one reaches the client as the custom call, buffered and streaming, with
+  the input's own text in each streamed delta. This applies to Chat clients'
+  custom tools too.
+  - A custom tool with the `text` format loses nothing.
+  - A grammar, such as that of Codex's `apply_patch`, goes in the input's
+    description, which the model reads but Messages cannot enforce. It reaches
+    a Messages backend only when `tools.custom.format` is listed in
+    `global.router.allow_lossy_translation`, or in the entrypoint's own list,
+    and is then reported as `approximated`. Otherwise the request is refused,
+    naming that setting.
 - **Verbosity.** Responses `text.verbosity` maps to the Chat `verbosity`
   field. Messages has no equivalent, so the Router drops this hint and reports
   `text.verbosity` in `x-vsr-warnings`.
@@ -1251,19 +1309,30 @@ tools or error translation.
   `reasoning.signature` for signed thinking in a response or in a Messages
   request's history (see signed reasoning above), `store` (see stored
   completions above), `reasoning_budget_tokens` (see Chat reasoning budgets
-  above), and `tools.web_search` for OpenAI's hosted web search tool (see
-  OpenAI hosted web search above). Every other lossy translation still fails
-  closed.
+  above), `tools.web_search` for OpenAI's hosted web search tool (see
+  OpenAI hosted web search above), and `tools.custom.format` for a custom
+  tool's grammar on a Messages backend (see custom tools above). Every other
+  lossy translation still fails closed.
   An entrypoint's own `allow_lossy_translation` replaces the global list for
   the requests that name it, and `[]` accepts no loss; see
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
-  successful model responses. A provider error body that is not a readable
-  error, such as an empty one, reaches the client with the provider's HTTP
-  status and a message that names the status and what came back; the body's
-  text is not repeated, since a provider may echo the prompt there, and Router
-  Replay keeps it when response capture is on.
+  successful model responses. A gateway in front of providers, such as
+  AMD's, may wrap the provider's error in an envelope of its own, with a
+  `statusCode` and the provider's error, Anthropic's or OpenAI's, in
+  `response`, as an object or a JSON string. The client gets that provider
+  error in its own protocol, without the gateway's own fields. A provider
+  error body that is not a readable error, such as an empty one, reaches the
+  client with the provider's HTTP status and a message that names the status
+  and what came back: its size and media type, and the error `type`, `code`
+  and `param` it names, else its top-level JSON keys, as in `the model service
+  answered HTTP 400 with a reply that is not a readable error (220 bytes of
+  application/json with keys message, statusCode)`. The body's text is not
+  repeated, since a provider may echo the prompt there, and Router Replay
+  keeps it when response capture is on. Every upstream error reply, readable
+  or not, is also recorded without its text in the record's
+  `route_diagnostics.upstream_error`.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
   interpreted as null with a bounded compatibility diagnostic. This applies to
   buffered Messages, `message_start.message`, and `message_delta.delta`.
@@ -1424,6 +1493,8 @@ The Router handles them as follows:
 | `client_metadata` | Accepted and not forwarded, because it carries Codex telemetry rather than model input. |
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |
+| `reasoning.context` | Forwarded to `responses` backends. Chat Completions and Messages can't choose which turns' reasoning a model reads, so a route to an `openai` Chat or `anthropic` backend omits it and reports `dropped`. The accepted values are `auto`, `current_turn`, and `all_turns`. Codex CLI sends it in [Responses lite mode](#responses-lite-additional_tools). |
+| `additional_tools` input items | Accepted. Codex CLI declares its tools in one in [Responses lite mode](#responses-lite-additional_tools). |
 | `text.format` with `strict: false` | Codex CLI's Approve for me review asks for its answer this way, with a schema that requires only some of its properties. Forwarded with the flag to `openai` and `responses` backends. Messages always enforces an output schema, so an `anthropic` backend receives the schema without the flag, and `x-vsr-warnings` reports `output_format.strict` as `approximated`. The same applies to a Chat `response_format`. |
 | Omitted `max_output_tokens` | Codex CLI sends no output limit, so a route to an `anthropic` backend gets `max_tokens: 4096` as described above. A reasoning model can spend all of it before it answers, which Codex CLI reports as `Incomplete response returned, reason: max_output_tokens`. Set a positive integer `request_params.default_max_tokens` on the decisions that send Codex CLI to an `anthropic` backend. |
 
@@ -1569,8 +1640,8 @@ checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
   buffered and streamed. Calls in the input history, including history
   retained behind `previous_response_id`, are sent to the backend under the
   flat name, or under their namespace to an OpenAI-hosted backend.
-- A custom tool inside a namespace follows the custom-tool rules above, so it
-  cannot reach a Messages backend.
+- A custom tool inside a namespace follows the custom-tool rules above. A
+  Messages backend gets it as a function under the flat name.
 - Tool filters, conversation signals and Router Replay see the flat name.
 
 A multi-agent child is a separate Codex request. Codex CLI 0.166.0 sends it with
@@ -1597,8 +1668,35 @@ copy its `gpt-5.5` entry, set `slug` and `display_name` to the Router model name
 and set `supports_search_tool` to `false`, because Codex otherwise replaces the
 namespaces with a `tool_search` tool, which the Router does not support. For a
 Messages backend, also set `apply_patch_tool_type` to `null`, because Codex
-otherwise sends `apply_patch` as a custom tool. The `gpt-6` entries send tools
-in an `additional_tools` input item with `reasoning.context`, which the Router
-rejects. `vllm-sr connect codex` writes such a catalog: the bundled entries and
+otherwise sends `apply_patch` as a custom tool with a grammar, which needs
+`tools.custom.format` (see custom tools above). The `gpt-6` entries run Codex in
+[Responses lite mode](#responses-lite-additional_tools). `vllm-sr connect codex`
+writes such a catalog: the bundled entries and
 one for the profile's model, with `apply_patch_tool_type` set to `null`
 whatever the backends; add an entry to it for each other name.
+
+### Responses lite: `additional_tools`
+
+For a model its catalog runs in Responses lite mode, such as the bundled
+`gpt-6` and `gpt-5.6` entries in Codex CLI 0.179.0, Codex declares no top-level
+tools. Its first input item is an `additional_tools` item that holds them: its
+code-mode `exec` and the other function tools in a namespace named
+`functions`. Its requests also set `reasoning.context`. This was checked with
+Codex CLI 0.179.0, whose `spawn_agent` started a subagent on `gpt-6.3-astra`.
+
+- The item's tools join the request's tools, after the top-level ones. A name
+  declared twice takes its later definition, so no backend receives a name
+  twice.
+- An OpenAI-hosted Responses backend receives the item as Codex sent it, in its
+  place in the input, as it receives namespaces.
+- Every other backend, a compatible Responses backend included, receives the
+  item's tools among the top-level tools, under the flat names above, such as
+  `functions__exec`. So does an OpenAI-hosted backend when a tool filter
+  removed one of them, or when the request continues history retained behind
+  `previous_response_id`.
+- Tool filters, conversation signals and Router Replay see the item's tools.
+- `exec` is a custom tool with a grammar and follows the custom-tool rules
+  above, so a request in Responses lite mode reaches a Messages backend only
+  where the operator accepts `tools.custom.format`.
+- `reasoning.context` reaches `responses` backends. Chat Completions and
+  Messages backends omit it and report `dropped` in `x-vsr-warnings`.

@@ -13,7 +13,7 @@ To hand off a multi-round study, select its receipts in execution order and give
 ```bash
 recipe-lab report \
   --background "Keep the baseline's task successes and reduce time on shared successes." \
-  --evidence ./speed-draft/manifest.json \
+  --evidence ./recipe-draft/manifest.json \
   --evidence "$DEVELOPMENT_EVIDENCE" \
   --evidence "$COMPARISON_EVIDENCE" \
   --out ./handoff.md
@@ -21,106 +21,59 @@ recipe-lab report \
 
 Use the receipts for the same study and identify the evaluated baseline. Include rejected and inconclusive rounds when they affected your choice. The report reads the files you select and requires no model calls. Static validation establishes configuration compatibility. Route probes establish behavior for the requests exercised. Whole-task comparisons support conclusions for the measured tasks, models and conditions. Use a frozen holdout when making claims about performance beyond development.
 
-## Draft a two-model Speed recipe
+## Draft a routing recipe with your models
 
-Use this entry point when you have two connected text models and no labeled
-dataset. Supply their aliases from your own canonical provider config. The
-strong model handles reasoning and the fast model handles routine requests.
-The tools lane needs an explicitly tool-capable backend. The manifest records
-the checks that ran. Business quality requires separate task-level evaluation.
+Use this entry point when you have connected models and no labeled dataset.
+A routing recipe's decisions take their models from groups: levels (free,
+fast, general, strong, max) and pools (free-tier, vision). Bind each group to
+models from your own canonical provider config, in the order a decision should
+try them. The manifest records the checks that ran. Business quality requires
+separate task-level evaluation.
 
-From the checkout root, using Python with PyYAML and the CLI and Router intended
-for deployment:
+From the checkout root, with the CLI and Router intended for deployment:
 
 ```bash
-python tools/recipe-lab/recipe_lab/speed_draft.py \
-  --providers providers.yaml --strong team/strong --fast team/fast \
+recipe-lab draft --recipe software-engineering --providers providers.yaml \
+  --bind free-tier=team/fast --bind free=team/fast --bind fast=team/fast \
+  --bind general=team/fast,team/strong --bind strong=team/strong \
+  --bind max=team/strong --bind vision=team/strong \
   --public-model my/assistant --vllm-sr /path/to/vllm-sr \
-  --router /path/to/router --out ./speed-draft
+  --router /path/to/router --out ./recipe-draft
 ```
 
-Use a new output directory. By default the generator assigns tool calls to
-the strong model. If the fast backend is the only one that supports tools,
-add `--tool-model team/fast`. The provider config must declare actual model
-capabilities and known input-context and output limits on `providers.models[]`.
-Use verified limits for the deployed endpoint. Use its existing secret references
+Use a new output directory. Every group must be bound; the error for one left
+out names the models its style recommends. `--style` picks another of the
+recipe's recommendation styles, and `--platform amd` or `nvidia` its GPU
+decision model instead of the CPU one. The provider config must declare actual
+model capabilities and known input-context and output limits on
+`providers.models[]`: a level's models call tools with a window of at least
+128K tokens (the free level 16K), and the vision pool's read images. Use
+verified limits for the deployed endpoint. Use its existing secret references
 and provide only configuration you are authorized to include in the output.
-The generator retains the provider definitions, including their connection
+The draft keeps your provider config's listeners, models and connection
 settings. It does not copy their external assets. Where local files are needed,
 use absolute paths that will resolve in the deployment. Use the deployment's
 CLI, catalog and Router together.
 
-The draft uses the installed `mom-v1/speed` policy. It preserves the policy's
-questions, priorities and fallback. Each lane has a preferred backend. If only
-one backend can accept tool requests, the generator adds it as the second
-candidate in the lane whose preferred backend lacks tools. SR filters candidates
-against the full request and then uses their configured order. A simple request
-can therefore select the fast lane and still reach the strong model when a
-client attaches tool definitions. This also permits fallback when another hard
-eligibility limit excludes the preferred candidate. If neither model qualifies,
-the gateway rejects the request. The decision model serving the template's
-questions is separate from the two generation models.
-
-If the caller omits its output limit, each lane uses the template's default
-bounded by the declared limits of every candidate in that lane. A shorter
-fallback model can reduce this default for the preferred model too. An explicit
-caller output limit is preserved and used in the eligibility check.
-
-For an agent such as DSH that may stream one response for several minutes, add
-`--agent-streaming` to the generation command. Each Speed decision then sets
-`reliability.total_timeout: 0s`. The gateway can keep an active call open past
-the listener's whole-call deadline. The configured idle timeout still closes a
-stalled stream. This policy applies to all calls on this public recipe, including
-non-streaming calls. Client cancellation, provider limits and task deadlines
-still apply. The manifest records the change.
+The recipes' composer (`recipes/tools/compose.py`) writes the recipe, its
+entrypoints and its decision model, as the Dashboard's recipe setup does.
+Every model call has no total timeout, since agent calls stream for minutes;
+the listener's idle timeout still closes a stalled stream.
 
 Review the resulting `config.yaml`, `bindings.yaml` and `manifest.json`.
 With your normal SR runtime available, start the stack using
-`vllm-sr serve --config ./speed-draft/config.yaml`. Test the public model name. Use
-`vllm-sr route preview` to inspect the decision and `vllm-sr route probe`
-to exercise the backend. For the fast and reasoning cases assert the selected
-decision and model and the completed backend response. For a tools deployment,
-actually execute a harmless tool and send its result back; separately send an
-input neither backend supports and verify no generation backend was invoked.
-When a signal reads tool output, send two otherwise identical histories through
-the public chat endpoint, one with a passing check and one with an outstanding
-change. Record the decision and actual backend for each. In Router revision
-`e50115865`, management preview counts tool results but omits their text from
-SystemOne classification. Replay representative agent histories through the public
-endpoint before using preview results to choose a recipe.
-For a semantic signal guarded by a tool-count threshold, measure classification
-time on requests below the threshold too. In this revision the Router evaluates
-referenced signals before it combines their predicates. A rarely selected branch
-can add classification time to most requests.
-
-When moving a Speed draft to the pinned `vllm-sr/vela3-fast` 3.0 package
-(`7cbefd4b`), check its `noul` questions. Put the meanings of yes and no
-in `question.instructions` and omit described `question.choices`. This
-package rejects descriptions on the individual binary options. Inspect the
-SystemOne answer for an actual score and check the backend reached by the
-public request. A successful chat response can hide a rejected classifier
-request if the recipe falls back to another decision. Recheck the existing
-thresholds with representative examples when switching models.
-Find request examples in the [maintained probes](../../config/recipes/built-in/latest/mom-v1/probes.yaml).
-Measure answer quality and task completion time against both direct deployments
+`vllm-sr serve --config ./recipe-draft/config.yaml`. Test the public model
+name. Use `vllm-sr route preview` to inspect the decision and
+`vllm-sr route probe` to exercise the backend: assert the selected decision,
+model and the completed backend response for a request of each kind your
+clients send. For a tools deployment, actually execute a harmless tool and send
+its result back; separately send an input neither backend supports and verify
+no generation backend was invoked. Find request examples in the recipe's
+[probes](../../recipes/routing/software-engineering/probes.yaml). Measure
+answer quality and task completion time against both direct deployments
 before claiming an improvement.
 
-Run the offline regression suite with `make test-calibration`. To exercise the
-generator's command-line path with your installed validator, set
-`RECIPE_LAB_V05_CLI` and `RECIPE_LAB_V05_ROUTER` to the respective executables,
-then run `python -m pytest tools/recipe-lab/tests/native_speed_draft.py`.
-
-For an isolated, live wiring check, use
-`python tools/recipe-lab/tests/live_speed_smoke.py --help`. Its `fixtures`
-and `probe` modes exercise the real gateway with two identifiable responders,
-including text streaming, a tool-result round trip and rejection before
-dispatch when neither backend qualifies. The separate `probe-optional-tools`
-mode checks OpenAI Chat backends where only the strong backend accepts tools.
-An available tool makes that backend eligible even when a greeting selects the
-fast lane. With `tool_choice: none`, these short requests go to the fast text
-backend. The probe checks that the backend receives no tool definitions,
-`tool_choice` or `parallel_tool_calls` and returns a complete text response.
-Run it on a dedicated stack so counts belong to the probe.
+Run the offline regression suite with `make test-calibration`.
 
 ## Optimize a deployed v0.5 recipe
 
@@ -196,7 +149,7 @@ recipe, provider limits, active routing decisions, signal dependencies and
 supported edits. This works before a dataset is available. An existing
 hand-tuned config can serve as the first reference to reproduce. Supply other
 configs with repeated `--reference` or inspect a repository catalog with
-`--reference-library /path/to/config/recipes`. Use `--reference-entry PUBLIC CONFIG`
+`--reference-library /path/to/configs`. Use `--reference-entry PUBLIC CONFIG`
 to disambiguate a multi-entry reference. A built-in template without providers
 is listed with its selected recipe, decisions and declared model slots.
 Its `bind_reference_template_models` status means you can inspect its structure;

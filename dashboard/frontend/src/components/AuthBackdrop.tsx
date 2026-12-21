@@ -81,10 +81,24 @@ export function AuthError({ children }: { children: ReactNode }) {
   )
 }
 
-/** Quiet full-screen frame shared by sign-in and invitation pages. */
-export default function AuthBackdrop({ children }: { children: ReactNode }) {
+/**
+ * Quiet full-screen frame shared by sign-in and invitation pages. *workspace* fits a work
+ * surface to the viewport between the header and the footer, from md up.
+ */
+export default function AuthBackdrop({
+  children,
+  workspace = false,
+}: {
+  children: ReactNode
+  workspace?: boolean
+}) {
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-hidden bg-background">
+    <div
+      className={cn(
+        'relative flex min-h-dvh flex-col overflow-hidden bg-background',
+        workspace && 'md:h-dvh md:min-h-[640px]',
+      )}
+    >
       <div
         aria-hidden="true"
         data-testid="login-motion-background"
@@ -106,10 +120,22 @@ export default function AuthBackdrop({ children }: { children: ReactNode }) {
           <ThemeToggle />
         </div>
       </header>
-      <main className="relative z-10 flex flex-1 items-start justify-center px-4 pb-8 pt-[clamp(1.5rem,14vh,9rem)]">
+      <main
+        className={cn(
+          'relative z-10 flex flex-1 justify-center px-4',
+          workspace
+            ? 'items-start pb-3 pt-1 md:min-h-0 md:items-stretch'
+            : 'items-start pb-8 pt-[clamp(1.5rem,14vh,9rem)]',
+        )}
+      >
         {children}
       </main>
-      <footer className="relative z-10 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-6 pb-6 text-xs text-subtle-foreground">
+      <footer
+        className={cn(
+          'relative z-10 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-6 text-xs text-subtle-foreground',
+          workspace ? 'pb-3' : 'pb-6',
+        )}
+      >
         <span>vLLM Semantic Router</span>
         <span aria-hidden="true">·</span>
         <a

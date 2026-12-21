@@ -6,6 +6,31 @@ import re
 from collections.abc import Callable, Iterable
 
 _ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+_ENTRYPOINT_KEY_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def valid_entrypoint_key_env_name(name: str) -> bool:
+    """An entrypoint key reference is a bare, case-sensitive variable name."""
+    return _ENTRYPOINT_KEY_ENV_NAME.fullmatch(name) is not None
+
+
+def entrypoint_key_env_names(document: object) -> set[str]:
+    """Collect named client key dependencies without reading their values."""
+    entries = document.get("entrypoints") if isinstance(document, dict) else None
+    if not isinstance(entries, list):
+        return set()
+    names = set()
+    for entry in entries:
+        auth = entry.get("client_auth") if isinstance(entry, dict) else None
+        refs = auth.get("api_key_envs") if isinstance(auth, dict) else None
+        if isinstance(refs, list):
+            names.update(
+                name
+                for name in refs
+                if isinstance(name, str) and valid_entrypoint_key_env_name(name)
+            )
+    return names
+
 
 # These names either expose process identity or control CLI/container lifecycle.
 # A user-authored config must not repurpose them as credentials or Recipe inputs.

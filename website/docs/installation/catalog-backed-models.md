@@ -218,6 +218,54 @@ Hallucination Rate, and HLE-Diamond pass@1 over all 1,000 questions. `low` and
 `high` stay unmeasured. These versioned benchmarks do not replace Intelligence
 1.0, and the scores are not local Router reproductions.
 
+## GLM-5.4
+
+`zai` maps `zai/glm-5.4` to the native model ID `glm-5.4` on
+[Chat Completions](https://docs.z.ai/api-reference/llm/chat-completion).
+This binding uses `thinking_object_effort` with the enabled-only `glm-5.3`
+reasoning family: an enabled decision sends `thinking: {type: "enabled"}` and
+top-level `reasoning_effort`. Z.ai supports `low`, `high`, and `max`, with
+`max` as the provider default; disabling thinking or selecting undeclared
+effort levels is rejected.
+
+```yaml
+version: v0.5
+providers:
+  models:
+    - name: glm54
+      catalog: zai/glm-5.4
+      backend_refs:
+        - name: primary
+          provider: zai
+          auth: {api_key_env: ZAI_API_KEY}
+recipes:
+  - name: default
+    decisions:
+      - name: glm54_max
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: glm54
+            use_reasoning: true
+            reasoning_effort: max
+```
+
+The card records GLM-5.4's multimodal input support (text, image, video, and
+document), 1,048,576-token context window, and 131,072-token output limit from
+the [GLM-5.4 guide](https://docs.z.ai/guides/llm/glm-5.4), along with Z.ai's
+published USD list pricing (`$1.40` input, `$0.26` cached input, and `$4.40`
+output per 1M tokens). The five imported
+[Artificial Analysis](https://artificialanalysis.ai/models/glm-5-4) records are
+the independent `max` run: GDP.pdf All-pass, Terminal-Bench 4.1 pass@1,
+AA-Briefcase v1.1 Elo with its 95% bounds, AA-Omniscience v1.1 Accuracy, Net
+Score, and Hallucination Rate, and HLE-Diamond pass@1 over all 1,000 questions.
+`low` and `high` are not imported in the catalog. The Model Hub's public
+comparisons show only benchmark profiles with enough models to compare. These
+versioned benchmarks do not replace Intelligence 1.0, and the scores are not
+local Router reproductions.
+
 ## Muse Wonder and Muse Ember
 
 Bind `meta/muse-wonder-1.0` or `meta/muse-ember-1.0` to the `meta` Provider.

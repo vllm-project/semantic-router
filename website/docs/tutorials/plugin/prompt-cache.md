@@ -72,6 +72,46 @@ the caller has taken ownership of cache placement. See Anthropic's
 [prompt caching documentation](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
 for the full provider-side contract.
 
+## A model's automatic breakpoints
+
+Marking the instructions and tools caches what every turn repeats, but not
+the conversation, which is most of an agent's prompt. A client that sends no
+`cache_control`, as every Chat Completions and Responses client does, then
+pays full input price for its whole history on every turn. For that, a model
+can have the Router place breakpoints the way Claude Code places its own:
+
+```yaml
+providers:
+  models:
+    - name: claude-sonnet
+      api_format: messages
+      prompt_cache:
+        automatic: true
+        ttl: 5m   # optional: 5m (the default) or 1h
+```
+
+On a request for that model over Anthropic Messages that carries no
+`cache_control`, the Router marks at most three blocks:
+
+- **The end of the tools and system prompt:** the last system text, which the
+  provider caches with the tools before it, or the last tool when there is no
+  system prompt.
+- **The end of the conversation:** the last block of the newest message that
+  can carry a breakpoint: text, an image, a document, a tool call or a tool
+  result, but not thinking.
+- **The end of the previous user turn,** past the first turn: where the
+  request before ended, so that request's cache is read however many blocks
+  the newest turn added.
+
+The switch belongs to the model, not a route: it applies to every request the
+Router sends the model, whichever route chose it, fallbacks included. A model
+with the switch takes over from a route's `prompt_cache` plugin: its
+placement and `ttl` apply and the plugin adds nothing. A request whose client
+placed any breakpoint keeps its own and gets none. The trace reports the
+outcome as `prompt_cache` with `reason=automatic`. A model the Router reaches
+over another API gets no breakpoints, and the Router warns with
+`prompt_cache_not_messages` when it loads that configuration.
+
 ## Runtime order
 
 Marker insertion runs after routing and after request, context, and tool
