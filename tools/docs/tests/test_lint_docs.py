@@ -4,15 +4,18 @@ skipped headings, orphans and broken links, and keeps its allowlist shrinking.""
 from __future__ import annotations
 
 import itertools
+import re
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import lint_docs  # noqa: E402
+import lint_docs
 
 CONFIG = {
     "docs": "website/docs",
@@ -406,10 +409,6 @@ class RepositoryConfigTest(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_every_smell_pattern_compiles_and_explains_itself(self):
-        import re
-
-        import yaml
-
         config = yaml.safe_load(
             (lint_docs.ROOT / lint_docs.CONFIG).read_text(encoding="utf-8")
         )

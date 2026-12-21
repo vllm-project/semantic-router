@@ -168,22 +168,22 @@ def parse_page(rel: str, text: str) -> Page:
     fence: str | None = None
     in_comment = False
     seen: dict[str, int] = {}
-    for offset, line in enumerate(lines):
+    for offset, raw_line in enumerate(lines):
         number = body_start + offset
-        marker = FENCE.match(line)
+        marker = FENCE.match(raw_line)
         if fence:
             closing = (
                 marker
                 and marker.group(1)[0] == fence[0]
                 and len(marker.group(1)) >= len(fence)
             )
-            if closing and not line.strip()[len(marker.group(1)) :].strip():
+            if closing and not raw_line.strip()[len(marker.group(1)) :].strip():
                 fence = None
             continue
         if marker and not in_comment:
             fence = marker.group(1)
             continue
-        line, in_comment = strip_comments(line, in_comment)
+        line, in_comment = strip_comments(raw_line, in_comment)
         if not line.strip() or MDX_STATEMENT.match(line):
             continue
         heading = HEADING.match(line)
