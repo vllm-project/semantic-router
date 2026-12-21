@@ -286,4 +286,76 @@ describe('recorded candidate estimates', () => {
     const [section] = buildRoutingExplanationSections(record)
     expect(section.fields[0].label).toBe('Recorded candidate estimates')
   })
+
+  it('names the candidate observe mode would have chosen with the estimates', () => {
+    const html = renderTrace(
+      { estimates: { ...estimates, applied: false, base_choice: beta, estimate_choice: high } },
+      beta.Model,
+    )
+    expect(html).toContain('Observe only')
+    expect(html).toContain('Chosen without estimates')
+    expect(html).toContain('Would be chosen with estimates')
+    expect(html).toContain('Reasoning on · Effort: high')
+  })
+
+  it('shows applied estimates and the estimated values the stages compared', () => {
+    const qualityStage: SelectionObjectiveStage = {
+      factor: 'quality',
+      tolerance: 0,
+      action: 'applied',
+      reason: 'tolerance_band',
+      available: 2,
+      total: 2,
+      candidates: [
+        { candidate: direct, value: 0.4, elimination_reason: 'outside_tolerance' },
+        { candidate: high, value: 0.86 },
+      ],
+    }
+    const costStage: SelectionObjectiveStage = { ...qualityStage, factor: 'cost' }
+    const html = renderTrace(
+      {
+        stages: [qualityStage, costStage],
+        final_survivors: [high],
+        estimates: {
+          ...estimates,
+          mode: 'apply',
+          applied: true,
+          base_choice: direct,
+          estimate_choice: high,
+        },
+      },
+      high.Model,
+    )
+    expect(html).toContain('Applied')
+    expect(html).toContain('The objective chose with them')
+    expect(html).not.toContain('did not change the selection')
+    expect(html).toContain('Chosen with estimates')
+    expect(html).toContain('Estimated success probability')
+    expect(html).toContain('Estimated request cost (USD)')
+    expect(html).toContain('Expected output length at configured rates')
+    expect(html).not.toContain('Configured-rate forecast')
+  })
+
+  it('says why apply mode fell back to the selection without estimates', () => {
+    const html = renderTrace(
+      {
+        stages: [latencyStage(2)],
+        final_survivors: [alpha],
+        estimates: {
+          ...estimates,
+          mode: 'apply',
+          applied: false,
+          fallback_reason: 'estimate_unavailable',
+          base_choice: alpha,
+        },
+      },
+      alpha.Model,
+    )
+    expect(html).toContain('Not applied')
+    expect(html).toContain(
+      'They were not applied because a candidate has no estimate, so the candidate was chosen as without estimates.',
+    )
+    expect(html).toContain('Chosen with estimates</dt><dd>None</dd>')
+    expect(html).not.toContain('Estimated success probability')
+  })
 })

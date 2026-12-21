@@ -6,6 +6,20 @@ ARG GO_IMAGE=library/golang:1.25-bookworm
 ARG ATTACHED_BASE_IMAGE=library/debian:trixie-slim
 ARG ROUTER_BUILD=router-build
 
+# The CLI's built-in catalog: its latest version is composed from recipes/, and the released snapshots are copied.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/python:3.12-slim-bookworm AS model-assets
+RUN pip install --no-cache-dir PyYAML==6.0.3 jsonschema==4.26.0
+WORKDIR /src
+COPY config/catalog/ config/catalog/
+COPY config/recipes/built-in/ config/recipes/built-in/
+COPY recipes/ recipes/
+COPY tools/catalog/ tools/catalog/
+COPY tools/release/stage_model_catalog_package.py tools/release/
+COPY src/vllm-sr/pyproject.toml src/vllm-sr/
+COPY src/vllm-sr/cli/__init__.py src/vllm-sr/cli/model_bundle.py src/vllm-sr/cli/
+COPY src/vllm-sr/cli/model_assets/__init__.py src/vllm-sr/cli/model_assets/
+RUN python3 tools/release/stage_model_catalog_package.py
+
 FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}${GO_IMAGE} AS router-build
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" = amd64 ] && [ "$(dpkg --print-architecture)" = arm64 ]; then \
@@ -40,7 +54,7 @@ COPY config/knowledge_bases/ /app/config/knowledge_bases/
 COPY config/config.yaml /app/config/config.yaml
 COPY src/vllm-sr/cli/ /app/cli/
 COPY src/semantic-router/pkg/configschema/router-config-v0.5.schema.json /app/cli/config_schema/router-config-v0.5.schema.json
-COPY config/recipes/built-in/ /app/cli/model_assets/
+COPY --from=model-assets /src/src/vllm-sr/cli/model_assets/ /app/cli/model_assets/
 COPY config/fragments/algorithm/selection/latency-aware.yaml /app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml
 COPY --chmod=0755 src/vllm-sr/start-router.sh /app/start-router.sh
 COPY --from=router-artifact /out/router /usr/local/bin/router

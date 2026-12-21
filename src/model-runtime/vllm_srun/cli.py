@@ -6,7 +6,6 @@ import argparse
 import json
 import logging
 import os
-import pwd
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -27,6 +26,10 @@ from .config import (
 )
 from .plugins import registry
 from .registry import builtin
+from .registry.artifacts import DIGEST_ENV
+
+if sys.platform != "win32":
+    import pwd
 
 log = logging.getLogger("vllm_srun")
 SERVE_DEFAULTS = ServeConfig()
@@ -188,6 +191,28 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--layer-yield-tokens",
+        type=int,
+        default=ENGINE_DEFAULTS.layer_yield_tokens,
+        help=(
+            "a batch of more tokens than this pauses between its backbone layers, so "
+            "waiting batches of at most this many tokens whose requests are expected "
+            "to finish first run before it continues; set it above the size of the "
+            "requests that should go first; models whose backbone cannot pause run "
+            "as before; 0 never pauses (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
+        "--batch-invariant",
+        action=argparse.BooleanOptionalAction,
+        default=ENGINE_DEFAULTS.batch_invariant,
+        help=(
+            "answer every row the same alone or in any batch: invariant kernel "
+            "variants where the device has them, else each row alone; needs "
+            "--dtype auto and no shared context (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
         "--media-workers",
         type=int,
         default=SERVE_DEFAULTS.media_workers,
@@ -222,7 +247,7 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         "--load-attempts",
         type=int,
         default=SERVE_DEFAULTS.load_attempts,
-        help="loads of a model before it stays failed; package and golden failures are never retried (default: %(default)s)",
+        help="loads of a model before it stays failed; package and golden failures and a --max-model-len above the package's limit are never retried (default: %(default)s)",
     )
     parser.add_argument(
         "--load-retry-seconds",
@@ -287,6 +312,15 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
             f"(default: ${AUTOTUNE_ENV})"
         ),
     )
+    parser.add_argument(
+        "--digest-cache",
+        default=os.environ.get(DIGEST_ENV),
+        help=(
+            "reuse a package file's SHA-256 recorded in this directory while the file's "
+            "device, inode, size, mtime and ctime are unchanged "
+            f"(default: ${DIGEST_ENV}; unset hashes every file at every start)"
+        ),
+    )
 
 
 def _engine_args(args: argparse.Namespace) -> EngineArgs:
@@ -298,6 +332,8 @@ def _engine_args(args: argparse.Namespace) -> EngineArgs:
             dtype=args.dtype,
             enable_shared_context=args.enable_shared_context,
             max_model_len=args.max_model_len,
+            layer_yield_tokens=args.layer_yield_tokens,
+            batch_invariant=args.batch_invariant,
         )
     except ValueError as exc:
         raise SystemExit(f"--{str(exc).replace('_', '-')}") from exc
@@ -316,7 +352,15 @@ def _models(
                 "--revision and --served-model-name apply to one MODEL argument"
             )
         try:
-            return load_models_file(args.models_file, engine_args)
+            return load_models_file(
+                args.models_file,
+                engine_args,
+                placement={
+                    "device": args.device,
+                    "engine": args.engine,
+                    "family": args.family,
+                },
+            )
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
     if not positional:
@@ -370,6 +414,7 @@ def config_from_args(args: argparse.Namespace) -> ServeConfig:
             accept_licences=tuple(args.accept_licence),
             log_level=args.log_level,
             autotune_cache=args.autotune_cache,
+            digest_cache=args.digest_cache,
             media_workers=args.media_workers,
             forward_timeout_seconds=args.forward_timeout_seconds,
             shutdown_grace_seconds=args.shutdown_grace_seconds,
@@ -423,8 +468,11 @@ def default_identity() -> None:
 
     PyTorch's compile caches name the user (``getpass.getuser``) and live under
     ``HOME``; without a passwd entry, ``USER`` or a writable ``HOME`` the first
-    model load fails. Set variables are kept.
+    model load fails. Set variables are kept. Windows has no passwd database;
+    ``getpass.getuser`` reads ``USERNAME`` there, so nothing is set.
     """
+    if sys.platform == "win32":
+        return
     try:
         pwd.getpwuid(os.getuid())
         return

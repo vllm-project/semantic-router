@@ -164,6 +164,11 @@ func (c *ValkeyCache) initializeIndex() error {
 	ctx := context.Background()
 
 	_, err := c.client.CustomCommand(ctx, []string{"FT.INFO", c.indexName})
+	// Only a missing-index response permits automatic index creation.
+	missingIndex := fmt.Sprintf("with name '%s' not found in database %d", c.indexName, c.config.Connection.Database)
+	if err != nil && !strings.Contains(err.Error(), missingIndex) {
+		return fmt.Errorf("failed to inspect index %s: %w", c.indexName, err)
+	}
 	indexExists := err == nil
 
 	if c.config.Development.DropIndexOnStartup && indexExists {

@@ -38,6 +38,7 @@ from cli.models import UserConfig
 from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
 from cli.runtime_env_names import (
     RESERVED_RUNTIME_ENV_NAMES,
+    entrypoint_key_env_names,
     expand_router_references,
     normalize_runtime_env_names,
 )
@@ -124,7 +125,7 @@ def config_env_references(config_path: Path | str | None) -> set[str]:
 
 
 def required_config_env_references(config_path: Path | str | None) -> set[str]:
-    """Return every environment name Router interpolation will consult.
+    """Return the environment names that the Router consults for a config.
 
     This parser mirrors Router's tokenization, which reads only uppercase
     names, then ``validate_config_recipe_env_bindings`` applies the
@@ -140,13 +141,19 @@ def required_config_env_references(config_path: Path | str | None) -> set[str]:
     except (OSError, yaml.YAMLError):
         return set()
 
-    names: set[str] = set()
+    names = entrypoint_key_env_names(document)
     pending: list[object] = [document]
     while pending:
         node = pending.pop()
         if isinstance(node, dict):
             # Runtime credentials may be named rather than interpolated.
-            for field in (API_KEY_ENV_FIELD, "key_env", "hmac_key_env", "password_env"):
+            for field in (
+                API_KEY_ENV_FIELD,
+                "key_env",
+                "hmac_key_env",
+                "password_env",
+                "bearer_token_env",
+            ):
                 named = node.get(field)
                 if isinstance(named, str) and named.strip():
                     names.add(named.strip())

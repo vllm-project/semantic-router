@@ -43,6 +43,15 @@ type Service struct {
 	// Extra origins accepted for state-changing requests. Written once during route
 	// setup, before the server serves, so it needs no lock.
 	allowedOrigins []string
+
+	// signup holds the sign-up policy and the in-memory sign-up and sign-in limits.
+	signup *signupState
+
+	// oidc is sign-in through an OpenID Connect provider, nil when off.
+	// passwordLoginOff turns every password endpoint away. Both are set once
+	// during route setup, before the server serves.
+	oidc             *oidcProvider
+	passwordLoginOff bool
 }
 
 // ErrBootstrapClosed is returned by BootstrapRegister when an admin already exists.
@@ -72,7 +81,7 @@ func NewService(store *Store, secret string, ttlHours int) *Service {
 		_, _ = rand.Read(b)
 		secret = base64.RawStdEncoding.EncodeToString(b)
 	}
-	return &Service{store: store, jwtSecret: []byte(secret), ttlDuration: time.Duration(ttlHours) * time.Hour}
+	return &Service{store: store, jwtSecret: []byte(secret), ttlDuration: time.Duration(ttlHours) * time.Hour, signup: newSignupState()}
 }
 
 // AddAuditLog records one authenticated control-plane action without exposing
@@ -103,6 +112,9 @@ func (s *Service) SetAllowedOrigins(origins []string) { s.allowedOrigins = origi
 // allowOpenBootstrap is checked first so an operator who enabled it does not pay
 // a config stat on every unauthenticated request.
 func (s *Service) OpenBootstrapEnabled() bool {
+	if s.passwordLoginOff {
+		return false
+	}
 	if s.allowOpenBootstrap {
 		return true
 	}

@@ -4,6 +4,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
 )
 
 type signalConversationHistory struct {
@@ -46,6 +47,12 @@ type signalConversationHistory struct {
 	lastUserAfterToolResult   bool
 	failedToolResults         int
 	invalidToolCalls          int
+	turnOutcome               classification.TurnOutcome
+	// turn is what the request shows of the current user turn, and
+	// startsInstruction whether it starts one, for the session's routing
+	// memory.
+	turn              sessionpolicy.Turn
+	startsInstruction bool
 }
 
 func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signalConversationHistory {
@@ -88,7 +95,24 @@ func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signal
 		lastUserAfterToolResult:   result.LastUserAfterToolResult,
 		failedToolResults:         result.ToolFailures.Failed,
 		invalidToolCalls:          result.InvalidToolCalls,
+		turnOutcome:               result.TurnOutcomes.Outcome(),
+		turn: sessionpolicy.Turn{
+			ToolResults: result.TurnToolResults, ToolFailures: result.TurnToolFailures,
+			Test: memoryTestResult(result.TurnOutcomes.LastTest()),
+		},
+		startsInstruction: result.StartsInstruction,
 	}
+}
+
+// memoryTestResult is a test run's status as the routing memory records it.
+func memoryTestResult(status classification.TestRunStatus) string {
+	switch status {
+	case classification.TestRunFailed:
+		return sessionpolicy.TestFail
+	case classification.TestRunPassed:
+		return sessionpolicy.TestPass
+	}
+	return ""
 }
 
 func signalConversationHistoryFromRequest(req *llmprotocol.Request, snapshot *requestSignalSnapshot) signalConversationHistory {

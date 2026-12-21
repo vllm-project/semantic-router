@@ -14,7 +14,12 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .models_predicates import NumericPredicate
-from .models_systemone import MAX_SYSTEMONE_PREVIOUS_TURNS, turnless_input_error
+from .models_systemone import (
+    MAX_SYSTEMONE_HISTORY_TURNS,
+    MAX_SYSTEMONE_PREVIOUS_TURNS,
+    Render,
+    turnless_input_error,
+)
 
 Stage = Literal["request", "response"]
 # What a jailbreak or pii rule reads as when its deployment gives no answer.
@@ -80,11 +85,24 @@ class FactCheck(ApplicationRule):
     predicate: NumericPredicate | None = None
 
 
+class UserFeedbackInput(BaseModel):
+    """Adds the last earlier instructions and says how the state goes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    history_turns: int | None = Field(
+        default=None, ge=0, le=MAX_SYSTEMONE_HISTORY_TURNS
+    )
+    render: Render | None = None
+    max_state_bytes: int | None = Field(default=None, ge=0)
+
+
 class UserFeedback(ApplicationRule):
     """The feedback a user turn gives about the previous answer."""
 
     labels: list[str] = Field(default_factory=list)
     predicate: NumericPredicate | None = None
+    input: UserFeedbackInput | None = None
 
 
 class JailbreakInput(BaseModel):
@@ -165,6 +183,12 @@ class TurnRelationInput(BaseModel):
     previous_turns: int | None = Field(
         default=None, ge=0, le=MAX_SYSTEMONE_PREVIOUS_TURNS
     )
+    # The last N earlier instructions, in place of the default previous turns.
+    history_turns: int | None = Field(
+        default=None, ge=0, le=MAX_SYSTEMONE_HISTORY_TURNS
+    )
+    render: Render | None = None
+    max_state_bytes: int | None = Field(default=None, ge=0)
 
 
 class TurnRelationRule(ApplicationRule):

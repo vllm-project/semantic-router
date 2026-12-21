@@ -37,6 +37,11 @@ type cluster struct {
 	clock    Clock
 	hosts    atomic.Pointer[hostSet]
 	refs     atomic.Int32
+	// holds keeps the cluster's names, and so its metric series: one hold
+	// for the Sets that reference the cluster and one per call in flight. A
+	// call that a Close cut off at its deadline still writes when it ends, so
+	// the names go only with the last hold.
+	holds atomic.Int32
 	// used is set once the cluster serves a request; health checks run on
 	// their no-traffic interval until then.
 	used atomic.Bool
@@ -69,10 +74,13 @@ func newCluster(spec ClusterSpec, sh *shared, rnd Rand, clock Clock) *cluster {
 	if spec.HealthCheck != nil {
 		c.checker = newHealthChecker(spec.HealthCheck.withDefaults(), endpoints)
 	}
+	// Hold the names before the first write, so an older cluster of the same
+	// name that closes meanwhile cannot drop the series this one publishes.
+	sh.retainNames(&c.spec)
+	c.holds.Store(1)
 	c.mu.Lock()
 	c.refreshHostsLocked()
 	c.mu.Unlock()
-	sh.retainName(spec.Name)
 	return c
 }
 
@@ -181,35 +189,70 @@ func (c *cluster) release() {
 	}
 	c.mu.Unlock()
 	c.shared.pools.release(c.pool)
-	c.shared.releaseName(c.spec.Name)
+	c.drop()
+}
+
+func (c *cluster) hold() { c.holds.Add(1) }
+
+// drop lets go of one hold and releases the cluster's names after the last.
+func (c *cluster) drop() {
+	if c.holds.Add(-1) == 0 {
+		c.shared.releaseNames(&c.spec)
+	}
 }
 
 // shared is the state a Set hands down to the Sets built from it.
 type shared struct {
 	pools *poolRegistry
 	mu    sync.Mutex
-	names map[string]int
+	names map[string]*nameUse
+}
+
+// nameUse counts the clusters that use one cluster name and, for each
+// endpoint name, how many of those clusters have that endpoint.
+type nameUse struct {
+	clusters  int
+	endpoints map[string]int
 }
 
 func newShared(pools *poolRegistry) *shared {
-	return &shared{pools: pools, names: map[string]int{}}
+	return &shared{pools: pools, names: map[string]*nameUse{}}
 }
 
-func (s *shared) retainName(name string) {
+func (s *shared) retainNames(spec *ClusterSpec) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.names[name]++
+	use := s.names[spec.Name]
+	if use == nil {
+		use = &nameUse{endpoints: map[string]int{}}
+		s.names[spec.Name] = use
+	}
+	use.clusters++
+	for i := range spec.Endpoints {
+		use.endpoints[spec.Endpoints[i].Name]++
+	}
 }
 
-// releaseName forgets a cluster name once no cluster uses it, and drops its
-// metric series with it.
-func (s *shared) releaseName(name string) {
+// releaseNames forgets a cluster name once no cluster uses it, and an
+// endpoint name once no cluster of that name has it, and drops their metric
+// series with them. A rebuild that removes one backend of a model replaces
+// the cluster under the same name, so only the endpoint count reaches zero.
+func (s *shared) releaseNames(spec *ClusterSpec) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.names[name]--
-	if s.names[name] > 0 {
+	use := s.names[spec.Name]
+	use.clusters--
+	if use.clusters == 0 {
+		delete(s.names, spec.Name)
+		metrics.DeleteUpstreamCluster(spec.Name)
 		return
 	}
-	delete(s.names, name)
-	metrics.DeleteUpstreamCluster(name)
+	for i := range spec.Endpoints {
+		name := spec.Endpoints[i].Name
+		use.endpoints[name]--
+		if use.endpoints[name] == 0 {
+			delete(use.endpoints, name)
+			metrics.DeleteUpstreamEndpoint(spec.Name, name)
+		}
+	}
 }

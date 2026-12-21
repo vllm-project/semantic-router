@@ -140,22 +140,15 @@ func (v *ValkeyBackend) CreateCollection(ctx context.Context, vectorStoreID stri
 	return nil
 }
 
-// DeleteCollection drops the FT index and deletes all associated hash keys.
-// Maps to: FT.DROPINDEX <index> followed by SCAN+DEL cleanup.
+// DeleteCollection removes the hashes before dropping the index so cleanup can be retried.
 func (v *ValkeyBackend) DeleteCollection(ctx context.Context, vectorStoreID string) error {
+	if err := v.deleteKeysByPrefix(ctx, v.keyPrefix(vectorStoreID)); err != nil {
+		return err
+	}
 	idxName := v.indexName(vectorStoreID)
-
-	// FT.DROPINDEX <name> — valkey-search does not support the DD flag.
-	// Associated hash keys remain but are no longer indexed.
-	_, err := v.client.CustomCommand(ctx, []string{"FT.DROPINDEX", idxName})
-	if err != nil {
+	if _, err := v.client.CustomCommand(ctx, []string{"FT.DROPINDEX", idxName}); err != nil {
 		return fmt.Errorf("failed to drop index %s: %w", idxName, err)
 	}
-
-	// Clean up hash keys that were under this index prefix.
-	prefix := v.keyPrefix(vectorStoreID)
-	v.deleteKeysByPrefix(ctx, prefix)
-
 	return nil
 }
 
