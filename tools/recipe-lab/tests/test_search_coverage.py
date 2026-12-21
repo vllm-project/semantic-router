@@ -62,12 +62,17 @@ def _observe(observer, rows, key, edits, recipe=None, n=0):
     }
 
 
-def test_first_delivery_uses_session_order_and_compares_with_scored_entries(tmp_path):
+@pytest.mark.parametrize("archived", [False, True])
+def test_first_delivery_uses_session_order_and_compares_with_scored_entries(
+    tmp_path, archived
+):
     parent, scope, rows = _traffic(
         ["small"] * 4, sessions=[("a", 2), ("b", 1), ("a", 1), ("b", 2)]
     )
     observer = Interventions(parent, scope)
     tried = _observe(observer, rows, "past", {2: "large"}, n=1)
+    if archived:
+        tried.update(n=0, prior_behavior=["past"])
     longer = _observe(observer, rows, "suffix", {0: "large", 2: "large"})
     other = _observe(observer, rows, "other", {0: "large", 1: "large"})
     target = _observe(observer, rows, "target", {2: "medium"})

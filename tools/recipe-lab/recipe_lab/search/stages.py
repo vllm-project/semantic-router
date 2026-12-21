@@ -111,6 +111,15 @@ def _comparison(events, stage):
 
 def _local(ledger, events, closed, stage, enrollment, summary):
     inputs = stage["inputs"]
+    prior = enrollment.get("exploration_history", ())
+    # Only the identical parent packet permits direct reuse of an entire
+    # behavior class. Distinct packets require independent confirmation.
+    same_packet = {
+        ref["candidate_sha256"]
+        for ref in prior
+        if ref["parent"]["config_sha256"] == stage["parent"]["config_sha256"]
+        and ref["packet"]["sha256"] == inputs["packet"]["sha256"]
+    }
     cards = [_read_pin(ref) for ref in inputs["release_cards"]]
     for ref in closed.values():
         if ref["stage_sha256"] == stage["stage_sha256"] or ref[
@@ -127,10 +136,10 @@ def _local(ledger, events, closed, stage, enrollment, summary):
         include_trial_prefixes=False,
         signal_evidence=_read_pin(inputs["packet"]),
         edit_spaces=[_read_pin(ref) for ref in inputs["spaces"]],
+        prior_configs=same_packet,
     )
     search_tree.require_sufficient_evidence(tree)
     visited = {e["parent"]["config_sha256"] for e in events}
-    prior = enrollment.get("exploration_history", ())
     comparison = _comparison(events, stage)
     if comparison.get("status") == "compared":
         first = events[0]["inputs"]["packet"]
@@ -164,7 +173,9 @@ def _local(ledger, events, closed, stage, enrollment, summary):
                 if c["config_sha256"] not in duplicates
                 and c["config_sha256"] not in tested
             ]
-            if remaining:
+            if node.get("prior_behavior"):
+                node["stage_exclusion"] = "previously_measured_behavior"
+            elif remaining:
                 node["coordinates"] = remaining
             elif coords:
                 node["coordinates"] = coords

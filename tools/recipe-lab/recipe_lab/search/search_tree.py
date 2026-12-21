@@ -1299,6 +1299,7 @@ def build(
     edit_spaces=(),
     legacy=False,
     include_trial_prefixes=True,
+    prior_configs=(),
 ):
     """Project the evidence bundle into one deterministic search tree."""
     loop = _loop()
@@ -1747,6 +1748,18 @@ def build(
 
     for node in classes:
         _aggregate(node)
+        if prior_configs:
+            matches = sorted(
+                {
+                    c["config_sha256"]
+                    for c in parameter_space.coordinates(node)
+                    if c.get("config_sha256") in prior_configs
+                }
+            )
+            if matches:
+                # A historical observation supplies coverage but no new visit,
+                # reward, direction bias, parameter cap or losing streak.
+                node["prior_behavior"] = matches
     if (exposure_summary or {}).get("sufficient"):
         _prune_zero_behavior(
             classes,

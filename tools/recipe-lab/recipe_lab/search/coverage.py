@@ -66,17 +66,18 @@ def annotate_margins(classes, parent, packet, packet_sha, scope, *, profiles=Non
         if node.get("parent") or node.get("consumed") is False:
             continue
         keys, partial = _deliveries(node, rows, ids)
+        observed = node.get("n") or node.get("prior_behavior")
         if keys and not partial:
             profile = (profiles or {}).get(node.get("route_digest"))
             if profile:
                 node["intervention"] = profile
-                if node.get("n"):
+                if observed:
                     studied.append(profile)
                 else:
                     untried.append((node, profile))
-            elif node.get("n"):
+            elif observed:
                 comparable = False
-        if node.get("n"):
+        if observed:
             if partial:
                 # Unknown past coverage cannot certify that an edit is new.
                 return

@@ -489,6 +489,9 @@ def test_prior_study_reuse_separates_exploration_and_scoring(
     choice = cli(*stage, "--decide")
     assert choice["mode"]["history"] == []
     assert (choice["receipt"]["selected"]["config_sha256"] == old) is scores_only
+    assert ("F2=1.0 (untried classes)" in choice["mode"]["basis"]) is scores_only
+    skipped = {x["reason"] for x in choice["receipt"]["excluded"]}
+    assert ("previously_measured_behavior" in skipped) is not scores_only
     assert cli(*stage)["trial_episodes"] == 0
 
 

@@ -1572,6 +1572,10 @@ Optional settings inside `stability` include
   prefix packets. Set `"prior_mode": "scores_only"` for independent searches
   that combine observations only for scoring. Neither mode imports old rewards,
   stop counters, or trial charges. An old study alone cannot win a new one.
+  On the identical parent and packet, all aliases of a measured edit share its
+  observed delivery and first-intervention coverage. On different packets,
+  exact configuration exclusions still apply. Behavioral exclusions require
+  matching replay evidence on two distinct packets.
 - `"confirmation_trials": 1` to allow a final slot for a full-cohort repeat
   when omitting a task changes the winner or removes all qualifiers, or a
   task's result has flipped. The default is zero. Confirmations use existing

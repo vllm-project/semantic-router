@@ -135,7 +135,12 @@ def build(tree, *, window=WINDOW, headroom=None):
         if item.get("consumed") is not False and (item.get("changed_requests") or 0) > 0
     ]
     if exposed:
-        untried = [item for item in exposed if item["n"] == 0]
+        untried = [
+            item
+            for item in exposed
+            if item["n"] == 0
+            and item.get("stage_exclusion") != "previously_measured_behavior"
+        ]
         f2 = _feature(
             round(len(untried) / len(exposed), 6),
             "high -> explore",
