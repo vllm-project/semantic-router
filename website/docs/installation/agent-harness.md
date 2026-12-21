@@ -178,12 +178,13 @@ decision model or hardware it lacks, is refused with "Upgrade vllm-sr (pip
 install -U vllm-sr)"; a link for an older version starts the one it has, and
 says so.
 
-On a CPU the decision model decides each instruction in about 7 seconds: d3-mini
-took a median of 7.3 s, and 9.5 s at the 95th percentile, over the recipes'
-probes on an AMD EPYC 9575F; an instruction of 80 KB takes about 33 s
-([measurement](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-d3-mini-routing-recipes.md)). Tool turns are held with no decision. That is enough to
-try a recipe, but slow for an interactive agent: for agents, run the decision
-model on a GPU, where the recipes' default is d3-flash.
+On a CPU the decision model decides each instruction in about 2 seconds:
+vela3.1-fast, the recipes' CPU default, took a median of 1.8 s, and 2.6 s at
+the 95th percentile, over the recipes' probes on an AMD EPYC 9575F; an
+instruction of 80 KB takes about 9 s
+([measurement](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-vela3.1-fast-routing-recipes.md)).
+Tool turns are held with no decision. On a GPU the recipes' default is
+d3-flash.
 
 For configuration as code, such as on Kubernetes, write the recipe's
 configuration as a file instead:
@@ -2327,8 +2328,8 @@ The [routing recipes](https://recipes.vllm-sr.ai) are a starting point: each
 recipe's decisions read every agent instruction and take their models from
 levels (fast, general, strong, max) that a recommendation style fills. Review a
 recipe's levels, decision-model questions and replay retention before using
-it. On a CPU its decision model takes about 7 seconds per instruction, so run
-it on a GPU for agents (see [Start from a recipe](#start-from-a-recipe)). Use
+it. On a CPU its default decision model takes about 2 seconds per instruction
+(see [Start from a recipe](#start-from-a-recipe)). Use
 the [recipe evaluation workflow](../benchmarking/agent-evaluation-loop) to test
 representative tasks before adopting a policy change.
 

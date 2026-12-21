@@ -125,7 +125,7 @@ Claude Code 发送 `x-claude-code-session-id` 而不是 `x-session-id`，Codex C
 
 在同一个入口背后[连接模型并发布配方](../tutorials/global/models-entrypoints-serving)。信号、决策和算法决定哪些模型合格以及它们如何运行。
 
-[路由配方](https://recipes.vllm-sr.ai)可以作为起点：每个配方的决策读取每条智能体指令，并从推荐风格填充的等级（fast、general、strong、max）中取用模型。使用前请检查配方的等级、决策模型问题和回放保留策略。在 CPU 上，决策模型对每条指令的决策约需 7 秒：在 AMD EPYC 9575F 上运行配方的 probe，d3-mini 的中位数为 7.3 秒，95 分位为 9.5 秒，80 KB 的指令约需 33 秒（[测量记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-d3-mini-routing-recipes.md)）。工具轮次直接保持，不做决策。这足以试用配方，但对交互式 Agent 来说偏慢：Agent 请在 GPU 上运行决策模型，配方在 GPU 上的默认值是 d3-flash。采用策略变更之前，请用[配方评估工作流](../benchmarking/agent-evaluation-loop)测试有代表性的任务。
+[路由配方](https://recipes.vllm-sr.ai)可以作为起点：每个配方的决策读取每条智能体指令，并从推荐风格填充的等级（fast、general、strong、max）中取用模型。使用前请检查配方的等级、决策模型问题和回放保留策略。在 CPU 上，决策模型对每条指令的决策约需 2 秒：在 AMD EPYC 9575F 上运行配方的 probe，配方在 CPU 上的默认决策模型 vela3.1-fast 的中位数为 1.8 秒，95 分位为 2.6 秒，80 KB 的指令约需 9 秒（[测量记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-vela3.1-fast-routing-recipes.md)）。工具轮次直接保持，不做决策。配方在 GPU 上的默认决策模型是 d3-flash。采用策略变更之前，请用[配方评估工作流](../benchmarking/agent-evaluation-loop)测试有代表性的任务。
 
 推理也要在决策中决定。对于有推理家族的模型（例如目录中的模型），由决策的 `modelRefs` 条目决定后端是否思考以及思考的强度，而不是 harness 自己的请求：
 
