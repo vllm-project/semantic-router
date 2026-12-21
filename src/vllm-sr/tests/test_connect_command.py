@@ -239,6 +239,9 @@ def gateway():
                 self.wfile.write(json.dumps(reply or {"error": "not_found"}).encode())
                 return
             for event in reply or [{"type": "error"}]:
+                if isinstance(event, str):  # an event framed by the test itself
+                    self.wfile.write(event.encode())
+                    continue
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -455,6 +458,10 @@ def test_undo_does_not_recreate_a_file_deleted_since(tmp_path):
     assert not path.exists()
 
 
+# Somewhere to send a model's calls: connect refuses a decision whose models have
+# none, as a recipe's recommended models have none until they are bound.
+SERVED = [{"name": "served", "provider": "vllm", "endpoint": "backend:8000"}]
+
 # the fallback the router check asks for, with room for a long agent call
 AGENT_FALLBACK = {
     "enabled": True,
@@ -473,7 +480,7 @@ def _router(
 ):
     """A configuration with one decision; reliable gives it what the reliability
     findings ask for: fallback to a second model, and no total timeout."""
-    model = {"name": "m"}
+    model = {"name": "m", "backend_refs": SERVED}
     if api_format:
         model["api_format"] = api_format
     models = [model]
@@ -608,9 +615,24 @@ def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
     codex = _router(["reasoning.signature"], session, plugins=max_tokens)
     assert rc.check_router_config(codex, "codex") == []
     assert rc.check_router_config(_router(["reasoning.signature"], session), "pi") == []
+    # protection per conversation, as the recipes run it, holds each session's too
+    conversation = {
+        **session,
+        "protection": {
+            "enabled": True,
+            "scope": "conversation",
+            "identity": {"synthesize": "conversation_start"},
+        },
+    }
+    assert (
+        rc.check_router_config(
+            _router(["tools.defer_loading"], conversation), "claude-code"
+        )
+        == []
+    )
     # without protection, the advice turns it on and names no identity headers
     (finding,) = rc.check_router_config(_router(["tools.defer_loading"]), "claude-code")
-    assert "scope: session" in finding.snippet and "identity" not in finding.snippet
+    assert "scope: conversation" in finding.snippet and "headers" not in finding.snippet
     # identity headers that name others replace the defaults, so the advice names
     # the harness's own
     other = _router(["tools.defer_loading"], _learning({"agent": "x-agent-id"}))
@@ -826,6 +848,39 @@ def test_probe_reads_chat_completions_for_pi(gateway):
     chat["result"] = [length]
     loop = rc.probe_gateway(url, "pi", "m", "t")[1]
     assert not loop.ok and f"{rc.PROBE_TOKENS}-token output limit" in loop.detail
+
+
+def _split_event(event: dict, newline: str) -> str:
+    """One server-sent event whose data spans two lines, split after the first comma."""
+    head, tail = json.dumps(event, separators=(",", ":")).split(",", 1)
+    return f"data: {head},{newline}data: {tail}{newline}{newline}"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("stage", ["tool", "result"])
+def test_probe_reads_an_event_split_across_data_lines(gateway, stage, newline):
+    url, seen, replies = gateway
+    responses = replies["/v1/responses"]
+    responses[stage] = [_split_event(responses[stage][0], newline)]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
+    # the plain reply, the tool call and the answer to its result
+    assert len(seen) == 3
+
+
+def test_probe_keeps_separate_events_apart_and_skips_comments(gateway):
+    url, _, replies = gateway
+    started = {"type": "response.created", "response": {"object": "response"}}
+    replies["/v1/responses"]["tool"] = [
+        ": keep-alive\n\n",
+        f"event: response.created\ndata: {json.dumps(started)}\n\n",
+        _split_event(RESPONSES_EVENTS[0], "\n"),
+        "data: [DONE]\n\n",
+    ]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
 
 
 def test_probe_answers_every_tool_call_and_says_when_none_came(gateway):
@@ -1497,10 +1552,10 @@ listeners:
 providers:
   defaults: {model: small}
   models:
-    - {name: small, api_format: chat_completions, context_window_size: 32768}
-    - {name: big, api_format: messages, context_window_size: 131072}
-    - {name: card, catalog: qwen/qwen3.8-27b, api_format: messages}
-    - {name: painter, api_format: images, context_window_size: 77}
+    - {name: small, api_format: chat_completions, context_window_size: 32768, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: big, api_format: messages, context_window_size: 131072, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: card, catalog: qwen/qwen3.8-27b, api_format: messages, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: painter, api_format: images, context_window_size: 77, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
 recipes:
   - name: default
     decisions:
@@ -2999,8 +3054,8 @@ REVIEW_DOC = {
     "providers": {
         "defaults": {"model": "session"},
         "models": [
-            {"name": "session", "context_window_size": 131072},
-            {"name": "reviewer", "context_window_size": 16384},
+            {"name": "session", "context_window_size": 131072, "backend_refs": SERVED},
+            {"name": "reviewer", "context_window_size": 16384, "backend_refs": SERVED},
         ],
     },
     "entrypoints": [
@@ -3146,7 +3201,7 @@ def test_status_reports_each_connection_and_what_changed_since(
     monkeypatch.delenv("VLLM_SR_API_KEY")
     result = CliRunner().invoke(main, ["connect", "status", "--json"])
     assert result.exit_code == 0, result.output
-    claude, codex, pi = json.loads(result.output)["connections"]
+    claude, codex, pi = json.loads(result.output)["connections"][:3]
     assert pi["connected"] is False
     assert claude["files"] == [
         {"path": str(settings), "state": "changed", "changed": ["ANTHROPIC_MODEL"]}
@@ -3269,7 +3324,7 @@ def test_status_names_the_project_settings_that_win_in_this_directory(
     assert f"overridden here {toml} sets model, once Codex trusts" in output
     result = CliRunner().invoke(main, ["connect", "status", "--json"])
     assert result.exit_code == 0, result.output
-    claude, codex, _ = json.loads(result.output)["connections"]
+    claude, codex, _ = json.loads(result.output)["connections"][:3]
     assert claude["overrides"] == [{"path": str(local), "keys": ["ANTHROPIC_MODEL"]}]
     assert codex["overrides"] == [{"path": str(toml), "keys": ["model"]}]
     assert claude["probe"]["state"] == "ok"
@@ -3277,7 +3332,7 @@ def test_status_names_the_project_settings_that_win_in_this_directory(
     # elsewhere the user settings hold
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(main, ["connect", "status", "--json"])
-    claude, codex, _ = json.loads(result.output)["connections"]
+    claude, codex, _ = json.loads(result.output)["connections"][:3]
     assert claude["overrides"] == codex["overrides"] == []
 
 
@@ -4455,8 +4510,16 @@ def test_pi_checks_only_the_models_its_entrypoint_reaches(
             {
                 "providers": {
                     "models": [
-                        {"name": "claude", "api_format": "messages"},
-                        {"name": "local", "api_format": "chat_completions"},
+                        {
+                            "name": "claude",
+                            "api_format": "messages",
+                            "backend_refs": SERVED,
+                        },
+                        {
+                            "name": "local",
+                            "api_format": "chat_completions",
+                            "backend_refs": SERVED,
+                        },
                     ]
                 },
                 "entrypoints": [
@@ -4480,8 +4543,14 @@ def _two_entrypoints(caller=False, limit=16384):
         "name": "local",
         "api_format": "chat_completions",
         "max_output_tokens": limit,
+        "backend_refs": SERVED,
     }
-    login = {"name": "login", "api_format": "responses", "max_output_tokens": 128000}
+    login = {
+        "name": "login",
+        "api_format": "responses",
+        "max_output_tokens": 128000,
+        "backend_refs": SERVED,
+    }
     if caller:
         login["backend_refs"] = [
             {
@@ -4986,6 +5055,31 @@ def test_a_codex_app_preview_shows_no_line_connect_does_not_own(
         ]
         diff = difflib.unified_diff(*lines, str(config), str(config), n=0)
         assert "".join(diff) in preview.output
+
+
+def test_a_codex_app_preview_shows_a_long_line_of_connects_whole(
+    tmp_path, gateway, harness_bin, monkeypatch
+):
+    url, _, _ = gateway
+    _homes(tmp_path, monkeypatch)
+    # a Codex home deep enough that the catalog path connect writes is longer
+    # than a whole file's preview shows of a line
+    home = tmp_path / ("codex-" + "h" * hc.SHOWN_LINE)
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir()
+    config = home / "config.toml"
+    before = 'model = "gpt-5"\n'
+    config.write_text(before)
+    args = ["connect", "codex", "--app", "--base-url", url, "--no-vsr"]
+    preview = CliRunner().invoke(main, [*args, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert CliRunner().invoke(main, [*args, "--yes"]).exit_code == 0
+    written = config.read_text()
+    (catalog,) = [x for x in written.splitlines() if x.startswith("model_catalog_json")]
+    assert len(catalog) > hc.SHOWN_LINE
+    lines = [text.splitlines(keepends=True) for text in (before, written)]
+    diff = difflib.unified_diff(*lines, str(config), str(config), n=0)
+    assert "".join(diff) in preview.output
 
 
 def test_codex_app_check_runs_codex_without_a_profile(

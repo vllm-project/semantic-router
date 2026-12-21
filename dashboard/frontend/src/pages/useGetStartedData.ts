@@ -5,6 +5,8 @@ import {
   collectResponseHeaders,
 } from '../components/chatRequestSupport'
 import { playgroundHTTPFailure } from '../components/playgroundErrorPresentation'
+import type { SetupHarness } from '../types/recipeSetup'
+import { getSetupHarnesses } from '../utils/recipeSetupApi'
 import { listRouterModels, type RouterModelOption } from '../utils/routerModelSelection'
 import type { SystemStatus } from '../utils/routerRuntime'
 import { withRoutingView } from './configPageCanonicalLayout'
@@ -31,6 +33,9 @@ export interface GetStartedData {
   setupSettled: boolean
   /** The chat models the router advertises now; null until it answers or when it cannot. */
   liveModels: RouterModelOption[] | null
+  /** The harnesses `vllm-sr connect` sets up, as the recipe setup lists them; null until they load. */
+  harnesses: SetupHarness[] | null
+  harnessesError: string | null
   replay: ReplayFacts
   latest: InsightsRecord | null
   loading: boolean
@@ -39,8 +44,9 @@ export interface GetStartedData {
 
 /**
  * What the Get started page reads: the configuration (listeners and public
- * models), the router status, the advertised models, and the newest recorded
- * request, which it polls so a first request shows up as it lands.
+ * models), the router status, the advertised models, the harnesses the
+ * installed vllm-sr connects, and the newest recorded request, which it polls
+ * so a first request shows up as it lands.
  */
 export function useGetStartedData(): GetStartedData {
   const [config, setConfig] = useState<RouterConfig | null>(null)
@@ -53,6 +59,8 @@ export function useGetStartedData(): GetStartedData {
   })
   const [setupSettled, setSetupSettled] = useState(false)
   const [liveModels, setLiveModels] = useState<RouterModelOption[] | null>(null)
+  const [harnesses, setHarnesses] = useState<SetupHarness[] | null>(null)
+  const [harnessesError, setHarnessesError] = useState<string | null>(null)
   const [replay, setReplay] = useState<ReplayFacts>({ state: 'loading', count: 0 })
   const [latest, setLatest] = useState<InsightsRecord | null>(null)
   const [loading, setLoading] = useState(true)
@@ -123,11 +131,25 @@ export function useGetStartedData(): GetStartedData {
         if (!cancelled) setLiveModels(listRouterModels(payload))
       })
       .catch(() => undefined)
-    void Promise.allSettled([loadConfig, loadStatus(), loadSetup, loadModels, loadReplay()]).then(
-      () => {
-        if (!cancelled) setLoading(false)
-      },
-    )
+    const loadHarnesses = getSetupHarnesses()
+      .then((value) => {
+        if (cancelled) return
+        setHarnesses(Array.isArray(value.harnesses) ? value.harnesses : [])
+        setHarnessesError(null)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setHarnessesError(error instanceof Error ? error.message : String(error))
+      })
+    void Promise.allSettled([
+      loadConfig,
+      loadStatus(),
+      loadSetup,
+      loadModels,
+      loadHarnesses,
+      loadReplay(),
+    ]).then(() => {
+      if (!cancelled) setLoading(false)
+    })
     return () => {
       cancelled = true
     }
@@ -165,6 +187,8 @@ export function useGetStartedData(): GetStartedData {
     publicRequiresKey: publicEndpoint.requiresKey,
     setupSettled,
     liveModels,
+    harnesses,
+    harnessesError,
     replay,
     latest,
     loading,

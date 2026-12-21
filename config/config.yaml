@@ -333,7 +333,7 @@ providers:
       tags: [multimodal, image]
     # Catalog-backed models do not need a handwritten routing.modelCards entry.
     - name: built-in-catalog-example
-      catalog: vllm-sr/mom-v1-lite
+      catalog: vllm-sr/private-assistant
 
     # A native alias names a deployment instead of a second endpoint and key:
     # a model_runtime deployment, or a systemone deployment whose remote API
