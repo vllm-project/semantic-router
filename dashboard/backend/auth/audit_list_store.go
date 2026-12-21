@@ -54,7 +54,7 @@ func normalizeAuditLogListOptions(options AuditLogListOptions) AuditLogListOptio
 		options.Order = "DESC"
 	}
 
-	options.Query = asciiLower(strings.TrimSpace(options.Query))
+	options.Query = strings.TrimSpace(options.Query)
 	options.UserID = strings.TrimSpace(options.UserID)
 	options.Action = strings.TrimSpace(options.Action)
 	options.Resource = strings.TrimSpace(options.Resource)
@@ -70,21 +70,26 @@ func auditLogListPredicate(options AuditLogListOptions) (string, []interface{}, 
 	predicates := make([]string, 0, 7)
 	args := make([]interface{}, 0, 16)
 	if options.Query != "" {
-		pattern := auditLogLikePattern(options.Query)
-		predicates = append(predicates, `(
-			LOWER(COALESCE(user_id, '')) LIKE ? ESCAPE '\' OR
-			LOWER(action) LIKE ? ESCAPE '\' OR
-			LOWER(resource) LIKE ? ESCAPE '\' OR
-			LOWER(method) LIKE ? ESCAPE '\' OR
-			LOWER(path) LIKE ? ESCAPE '\' OR
-			LOWER(ip) LIKE ? ESCAPE '\' OR
-			LOWER(user_agent) LIKE ? ESCAPE '\' OR
-			LOWER(extra_json) LIKE ? ESCAPE '\' OR
-			CAST(status_code AS TEXT) LIKE ? ESCAPE '\'
-		)`)
-		for range 9 {
-			args = append(args, pattern)
+		columns := []string{
+			"LOWER(COALESCE(user_id, ''))",
+			"LOWER(action)",
+			"LOWER(resource)",
+			"LOWER(method)",
+			"LOWER(path)",
+			"LOWER(ip)",
+			"LOWER(user_agent)",
+			"LOWER(extra_json)",
+			"CAST(status_code AS TEXT)",
 		}
+		terms := make([]string, 0, len(columns)*2)
+		for _, folding := range searchFoldings(options.Query) {
+			pattern := auditLogLikePattern(folding)
+			for _, column := range columns {
+				terms = append(terms, column+` LIKE ? ESCAPE '\'`)
+				args = append(args, pattern)
+			}
+		}
+		predicates = append(predicates, "("+strings.Join(terms, " OR ")+")")
 	}
 	for _, filter := range []struct{ column, values string }{
 		{"user_id", options.UserID},

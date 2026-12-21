@@ -134,10 +134,15 @@ func (s *Store) ListSignups(ctx context.Context, search string, page, limit int)
 	}
 	where := `FROM dashboard_signups s JOIN users u ON u.id = s.user_id`
 	args := []any{}
-	if search = asciiLower(strings.TrimSpace(search)); search != "" {
-		where += ` WHERE lower(u.email) LIKE ? OR lower(u.name) LIKE ? OR s.network_hash LIKE ?`
-		pattern := "%" + strings.NewReplacer("%", "", "_", "").Replace(search) + "%"
-		args = append(args, pattern, pattern, pattern)
+	search = strings.TrimSpace(search)
+	if search != "" {
+		terms := make([]string, 0, 6)
+		for _, folding := range searchFoldings(search) {
+			pattern := "%" + strings.NewReplacer("%", "", "_", "").Replace(folding) + "%"
+			terms = append(terms, "lower(u.email) LIKE ?", "lower(u.name) LIKE ?", "s.network_hash LIKE ?")
+			args = append(args, pattern, pattern, pattern)
+		}
+		where += " WHERE " + strings.Join(terms, " OR ")
 	}
 	list := SignupList{Signups: []Signup{}, Page: page, Limit: limit}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+where, args...).Scan(&list.Total); err != nil {
