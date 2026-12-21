@@ -290,7 +290,7 @@
     ]
   },
   "config/recipes/accuracy/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.2.0\", this build reads v0.5"
   },
   "config/recipes/agent/config.yaml": {
     "signals": {
@@ -305,7 +305,7 @@
     ]
   },
   "config/recipes/agent/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.3.0\", this build reads v0.5"
   },
   "config/recipes/amd-ai-pc/config.yaml": {},
   "config/recipes/amd-ai-pc/metadata.yaml": {
@@ -323,7 +323,7 @@
     ]
   },
   "config/recipes/balance/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.2.0\", this build reads v0.5"
   },
   "config/recipes/built-in/latest/catalog.yaml": {
     "error": "reasoning_families: removed_section: top-level reasoning_families belongs to the layout before config v0.3; run `vllm-sr config migrate` (its place in the v0.5 layout)"
@@ -343,7 +343,7 @@
     ]
   },
   "config/recipes/built-in/latest/mom-v1/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"4.0.0\", this build reads v0.5"
   },
   "config/recipes/built-in/v0.4/catalog.yaml": {
     "error": "reasoning_families: removed_section: top-level reasoning_families belongs to the layout before config v0.3; run `vllm-sr config migrate` (its place in the v0.5 layout)"
@@ -352,7 +352,7 @@
     "error": "version: invalid_value: config schema v0.3 is removed; run `vllm-sr config migrate` (version: v0.5)"
   },
   "config/recipes/built-in/v0.4/mom-v1/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"3.0.0\", this build reads v0.5"
   },
   "config/recipes/built-in/v0.5/catalog.yaml": {
     "error": "reasoning_families: removed_section: top-level reasoning_families belongs to the layout before config v0.3; run `vllm-sr config migrate` (its place in the v0.5 layout)"
@@ -372,7 +372,7 @@
     ]
   },
   "config/recipes/built-in/v0.5/mom-v1/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"4.0.0\", this build reads v0.5"
   },
   "config/recipes/feedback/config.yaml": {
     "signals": {
@@ -387,7 +387,7 @@
     ]
   },
   "config/recipes/feedback/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.2.0\", this build reads v0.5"
   },
   "config/recipes/knowledge/config.yaml": {
     "signals": {
@@ -398,7 +398,7 @@
     ]
   },
   "config/recipes/knowledge/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.2.0\", this build reads v0.5"
   },
   "config/recipes/multi-objective/config.yaml": {
     "signals": {
@@ -422,7 +422,7 @@
     ]
   },
   "config/recipes/multi-objective/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.3.0\", this build reads v0.5"
   },
   "config/recipes/privacy/config.yaml": {
     "signals": {
@@ -436,11 +436,11 @@
     ]
   },
   "config/recipes/privacy/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.2.0\", this build reads v0.5"
   },
   "config/recipes/standalone-greetings/config.yaml": {},
   "config/recipes/standalone-greetings/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.1.0\", this build reads v0.5"
   },
   "config/recipes/vela-amd/config.yaml": {
     "signals": {
@@ -479,7 +479,7 @@
     ]
   },
   "config/recipes/vela-amd/metadata.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+    "error": "version: unsupported \"0.1.0\", this build reads v0.5"
   },
   "config/runtime/vector-store/valkey.yaml": {
     "started": [
@@ -487,7 +487,7 @@
     ]
   },
   "deploy/helm/semantic-router/Chart.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: apiVersion, appVersion, dependencies, description, home, icon, keywords, maintainers, name, sources, type"
+    "error": "version: unsupported \"0.2.0\", this build reads v0.5"
   },
   "deploy/helm/semantic-router/values.yaml": {
     "signals": {
@@ -561,7 +561,7 @@
     ]
   },
   "deploy/kubernetes/dynamo/helm-chart/Chart.yaml": {
-    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: annotations, apiVersion, appVersion, dependencies, description, home, keywords, maintainers, name, sources, type"
+    "error": "version: unsupported \"0.1.0\", this build reads v0.5"
   },
   "deploy/kubernetes/dynamo/helm-chart/examples/values-multi-model.yaml": {
     "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"frontend\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"workers\" in top level"

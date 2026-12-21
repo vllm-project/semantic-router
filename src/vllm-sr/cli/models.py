@@ -3381,7 +3381,8 @@ class UserConfig(BaseModel):
         populate_by_name=True, extra="forbid", hide_input_in_errors=True
     )
 
-    version: str
+    # Optional like the Router gate (canonical_version.go), which treats absent as "".
+    version: str = ""
     listeners: List[Listener] = Field(default_factory=list)
     providers: Providers = Field(default_factory=Providers)
     evaluation: Optional[Evaluation] = None
