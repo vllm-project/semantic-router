@@ -291,6 +291,16 @@ export const workGroups: WorkGroup[] = [
         avatar: 'https://github.com/Sanchar127.png',
         profile: 'https://github.com/Sanchar127',
       },
+      {
+        name: 'darknight054',
+        avatar: 'https://github.com/darknight054.png',
+        profile: 'https://github.com/darknight054',
+      },
+      {
+        name: 'WEIXILIN',
+        avatar: 'https://github.com/WEIXILIN0307.png',
+        profile: 'https://github.com/WEIXILIN0307',
+      },
     ],
   },
   {

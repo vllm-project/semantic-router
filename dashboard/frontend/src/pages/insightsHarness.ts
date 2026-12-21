@@ -13,6 +13,8 @@ import kimiLogo from '@lobehub/icons-static-svg/icons/kimi-color.svg'
 import openClawLogo from '@lobehub/icons-static-svg/icons/openclaw-color.svg'
 import openCodeLogo from '@lobehub/icons-static-svg/icons/opencode.svg'
 import rooCodeLogo from '@lobehub/icons-static-svg/icons/roocode.svg'
+// LobeHub Icons has no mark for Pi; assets/harness-logos/SOURCES.json records its source and license.
+import piLogo from '../assets/harness-logos/pi-logo.svg'
 
 /**
  * The agent harnesses the Router names in `agent.harness` of a replay record
@@ -62,6 +64,7 @@ const HARNESSES: Record<string, HarnessEntry> = {
     logo: antigravityLogo,
     aliases: ['agy', 'antigravity_cli', 'google_antigravity'],
   },
+  pi: { label: 'Pi', logo: piLogo, aliases: ['pi_coding_agent'] },
   gemini_cli: { label: 'Gemini CLI', logo: geminiCliLogo, aliases: ['geminicli', 'gemini'] },
   cline: { label: 'Cline', logo: clineLogo, monochrome: true },
   roo_code: { label: 'Roo Code', logo: rooCodeLogo, monochrome: true, aliases: ['roocode', 'roo'] },
@@ -86,6 +89,7 @@ export const PRIMARY_HARNESSES = [
   'openclaw',
   'deepseek_harness',
   'antigravity',
+  'pi',
 ] as const
 
 /** The agent signals a harness can give the Router, as the Requests page's signals table names them. */

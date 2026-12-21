@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -17,7 +18,8 @@ import (
 // A session's view names its client's protocol, and each turn what failed
 // over in it, the tool requests protection held, and why the policy scored
 // no action: as its trace recorded it, the session's first instruction on an
-// older trace, or what led a turn its first record has no trace for.
+// older trace, or what led a turn its first record has no trace for. A
+// subagent's call and a title request run inside the main agent's turn.
 func TestTheRoutingMemoryNamesFailoversHoldsAndUnscoredTurns(t *testing.T) {
 	start := time.Now().Add(-10 * time.Minute).UTC()
 	var records []routerreplay.RoutingRecord
@@ -58,7 +60,7 @@ func TestTheRoutingMemoryNamesFailoversHoldsAndUnscoredTurns(t *testing.T) {
 
 	view := (&OpenAIRouter{}).buildRoutingMemoryView("s", records)
 	require.Equal(t, string(llmprotocol.AnthropicMessagesV1), view.Summary.ClientProtocol)
-	require.Len(t, view.Turns, 8)
+	require.Len(t, view.Turns, 6)
 	reasons := make([]string, len(view.Turns))
 	held := make([]int, len(view.Turns))
 	for index, turn := range view.Turns {
@@ -69,9 +71,10 @@ func TestTheRoutingMemoryNamesFailoversHoldsAndUnscoredTurns(t *testing.T) {
 	}
 	require.Equal(t, []string{
 		sessionpolicy.UnscoredFirstInstruction, "", sessionpolicy.UnscoredNoHeldStep, "",
-		routingMemoryUnscoredToolTurn, routingMemoryUnscoredSubagent, routingMemoryUnscoredSideRequest, routingMemoryUnscoredPolicyOff,
+		routingMemoryUnscoredToolTurn, routingMemoryUnscoredPolicyOff,
 	}, reasons)
-	require.Equal(t, []int{1, 0, 0, 0, 1, 0, 0, 0}, held)
+	require.Equal(t, []int{1, 0, 0, 0, 1, 0}, held)
+	require.Equal(t, 3, view.Turns[4].Requests, "the subagent's call and the title request count in the turn they ran in")
 	require.Equal(t, &routerreplay.RoutingMemoryTurnFailover{
 		Moved:            &routerreplay.RoutingMemoryFailoverMove{Vendor: "anthropic", From: "sonnet", To: "gpt"},
 		FallbackRequests: 1, ServedBy: "gpt", RetriedSameModel: true,
@@ -81,6 +84,69 @@ func TestTheRoutingMemoryNamesFailoversHoldsAndUnscoredTurns(t *testing.T) {
 	encoded, err := json.Marshal(view)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "attempts", "the view carries no execution record")
+}
+
+// A climb is one switch: a subagent's calls, a compaction, a title request
+// and a Looper hop on other models run inside the main agent's turns, which
+// alone are the session's turns, steps and switches.
+func TestTheRoutingMemoryCountsOnlyTheMainAgentsTurns(t *testing.T) {
+	start := time.Now().Add(-10 * time.Minute).UTC()
+	var records []routerreplay.RoutingRecord
+	add := func(turn int, model string, edit func(*routerreplay.RoutingRecord)) {
+		record := routerreplay.RoutingRecord{
+			ID: fmt.Sprintf("r%02d", len(records)), SessionID: "s", TurnIndex: turn, Timestamp: start.Add(time.Duration(len(records)) * time.Second),
+			SelectedModel: model, Agent: &store.AgentIdentity{Harness: store.HarnessClaudeCode},
+		}
+		if edit != nil {
+			edit(&record)
+		}
+		records = append(records, record)
+	}
+	subagent := func(r *routerreplay.RoutingRecord) {
+		r.Agent = &store.AgentIdentity{Harness: store.HarnessClaudeCode, ID: "5f1e", RequestClass: config.AgentRequestClassSubagent}
+	}
+	add(0, "haiku", func(r *routerreplay.RoutingRecord) { r.RequestKind = store.RequestKindSessionTitle })
+	add(1, "sonnet", nil)
+	add(1, "sonnet", nil)
+	add(0, "haiku", subagent)
+	add(1, "haiku", subagent)
+	add(1, "sonnet", nil)
+	add(2, "haiku", func(r *routerreplay.RoutingRecord) { r.RequestKind = store.RequestKindCompaction })
+	add(2, "haiku", func(r *routerreplay.RoutingRecord) {
+		r.Agent = &store.AgentIdentity{Harness: store.HarnessClaudeCode, RequestClass: config.AgentRequestClassCompaction}
+	})
+	add(2, "opus", nil)
+	add(2, "gpt", func(r *routerreplay.RoutingRecord) { r.ParentRequestID = "r08" })
+	add(0, "haiku", subagent)
+	add(2, "opus", nil)
+
+	view := (&OpenAIRouter{}).buildRoutingMemoryView("s", records)
+	steps := make([]string, 0, len(view.Turns))
+	requests := make([]int, 0, len(view.Turns))
+	for _, turn := range view.Turns {
+		steps, requests = append(steps, turn.Step.Model), append(requests, turn.Requests)
+	}
+	require.Equal(t, []string{"sonnet", "opus"}, steps)
+	require.Equal(t, []int{8, 4}, requests, "every call counts in the turn it ran in, the title request in the first")
+	require.Equal(t, "r01", view.Turns[0].ReplayIDs[0], "a turn starts with its main agent's call")
+	require.Equal(t, 1, view.Summary.Switches)
+	require.Zero(t, view.Summary.Flaps)
+	require.Equal(t, 2, view.Summary.Turns)
+	require.Equal(t, 12, view.Summary.Requests)
+}
+
+// A window that holds no call of the main agent's turns, only a subagent's
+// and a title request, still shows them, each with why no action was scored.
+func TestTheRoutingMemoryShowsASessionWithoutMainTurns(t *testing.T) {
+	start := time.Now().Add(-10 * time.Minute).UTC()
+	records := []routerreplay.RoutingRecord{
+		{ID: "sub", SessionID: "s", TurnIndex: 0, Timestamp: start, SelectedModel: "haiku", Agent: &store.AgentIdentity{ID: "0a1b2c3d"}},
+		{ID: "title", SessionID: "s", TurnIndex: 1, Timestamp: start.Add(time.Second), SelectedModel: "haiku", RequestKind: store.RequestKindSessionTitle},
+	}
+	view := (&OpenAIRouter{}).buildRoutingMemoryView("s", records)
+	require.Len(t, view.Turns, 2)
+	require.Equal(t, routingMemoryUnscoredSubagent, view.Turns[0].UnscoredReason)
+	require.Equal(t, routingMemoryUnscoredSideRequest, view.Turns[1].UnscoredReason)
 }
 
 // The serving Router records why the policy scored no action: the session's
@@ -147,4 +213,38 @@ func TestAReplayRunLinksItsRoutingMemory(t *testing.T) {
 	for _, summary := range runs.Data {
 		require.Equal(t, routingMemorySessionRef(summary.SessionID), summary.RoutingMemoryRef)
 	}
+}
+
+// A response-cache hit made no provider call: its turn costs nothing, reads
+// and saves nothing from a provider's prompt cache and is no counterfactual
+// regret, though it stays one of the turn's requests. The turn after it is
+// priced as before.
+func TestTheRoutingMemoryCountsNoSpendForAResponseCacheHit(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
+		"sonnet": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 1, CachedInputPer1M: 0.1, CompletionPer1M: 1000}},
+	}}}}
+	tokens := func(n int) *int { return &n }
+	free, start := 0.0, time.Now().Add(-time.Minute).UTC()
+	records := []routerreplay.RoutingRecord{
+		{
+			ID: "hit", SessionID: "s", TurnIndex: 0, Timestamp: start, Recipe: "agent", Decision: "work", SelectedModel: "sonnet",
+			FromCache: true, ActualCost: &free, PromptTokens: tokens(1000), CachedPromptTokens: tokens(500), CompletionTokens: tokens(1000),
+		},
+		{
+			ID: "paid", SessionID: "s", TurnIndex: 1, Timestamp: start.Add(time.Second), Recipe: "agent", Decision: "work", SelectedModel: "sonnet",
+			PromptTokens: tokens(1000), CompletionTokens: tokens(1),
+		},
+	}
+
+	view := router.buildRoutingMemoryView("s", records)
+
+	require.Len(t, view.Turns, 2)
+	hit := view.Turns[0]
+	require.Zero(t, hit.Cost.Total)
+	require.Zero(t, hit.Counterfactual.AlwaysKeep.Cost)
+	require.Equal(t, 1, hit.Requests)
+	require.InDelta(t, 0.002, view.Turns[1].Cost.Total, 1e-12)
+	require.InDelta(t, 0.002, view.Summary.CostUSD.Actual, 1e-12)
+	require.Zero(t, view.Summary.Cache.ReadTokens)
+	require.Zero(t, view.Summary.Cache.SavingsUSD)
 }

@@ -140,13 +140,13 @@ spec:
         - name: VLLM_SR_RECIPE_STORE_DIR
           value: "/app/data/recipe-store"
         {{- end }}
-        {{- with .Subcharts.prometheus }}
+        {{- if .Subcharts.prometheus }}
         - name: TARGET_PROMETHEUS_URL
-          value: "http://{{ include "semantic-router.prometheus.host" (dict "chart" . "clientNamespace" (include "semantic-router.namespace" $)) }}:80"
+          value: {{ include "semantic-router.prometheus.url" (dict "root" . "clientNamespace" (include "semantic-router.namespace" .)) | quote }}
         {{- end }}
         {{- if .Subcharts.grafana }}
         - name: TARGET_GRAFANA_URL
-          value: "http://{{ include "semantic-router.grafana.host" . }}:80"
+          value: {{ include "semantic-router.grafana.url" . | quote }}
         {{- end }}
         {{- if .Subcharts.jaeger }}
         - name: TARGET_JAEGER_URL

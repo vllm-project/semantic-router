@@ -214,11 +214,15 @@ class ObservabilityNamespaceTest(unittest.TestCase):
                 {
                     "prometheus": {
                         "forceNamespace": "metrics",
-                        "server": {"fullnameOverride": "metrics-api"},
+                        "server": {
+                            "fullnameOverride": "metrics-api",
+                            "service": {"servicePort": 8088},
+                        },
                     },
                     "grafana": {
                         "namespaceOverride": "monitoring",
                         "fullnameOverride": "graphs",
+                        "service": {"port": 3001},
                     },
                     "jaeger": {"fullnameOverride": "traces"},
                 },

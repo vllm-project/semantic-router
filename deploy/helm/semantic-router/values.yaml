@@ -725,6 +725,10 @@ dependencies:
         name: "semantic_cache_idx"
         prefix: "doc:"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Redis cache index. 0 takes the
+        # semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "COSINE"
         indexType: "HNSW"
         params:
@@ -751,6 +755,10 @@ dependencies:
         name: "semantic_cache"
         description: "Semantic cache for LLM request-response pairs"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Milvus cache collection. 0 takes
+        # the semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "IP"
         index:
           type: "HNSW"
@@ -789,9 +797,8 @@ dependencies:
     prometheus:
       enabled: false
     grafana:
+      # -- Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`.
       enabled: false
-      adminUser: "admin"
-      adminPassword: "admin"
 semantic-cache-redis:
   architecture: standalone
   auth:

@@ -15,7 +15,7 @@ data:
       - name: Prometheus
         type: prometheus
         access: proxy
-        url: http://{{ include "semantic-router.prometheus.host" (dict "chart" .Subcharts.prometheus "clientNamespace" $namespace) }}:80
+        url: {{ include "semantic-router.prometheus.url" (dict "root" . "clientNamespace" $namespace) }}
         isDefault: true
         editable: true
 {{- end }}
