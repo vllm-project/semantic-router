@@ -32,10 +32,11 @@
 #                   MODE=template requires the spec's template/models with
 #                   capabilities/providers_config/bootstrap sections
 #   MODE            template (default) or legacy    (sub-issue-8 §2.5)
-#   VLLM_SR_BIN     vllm-sr binary for recipe builtin list/init and config
-#                   validate                        (default: $VALIDATE_BIN)
-#   MODEL_NAME      public entrypoint name of the generated config (default:
-#                   vllm-sr/recipe-lab; template mode)
+#   VLLM_SR_BIN     vllm-sr binary for config validate (default: $VALIDATE_BIN)
+#   RECIPES_ROOT    the recipes tree the template recipe comes from
+#                   (default: this checkout's recipes/; template mode)
+#   MODEL_NAME      public model name the generated configs add to the
+#                   recipe's entrypoint (default: vllm-sr/recipe-lab; template mode)
 #   MODEL_EVAL_DIR  model_eval checkout             (default: $REPO/src/training/model_eval)
 #   MOCK_BACKEND    mock backend script             (default: examples/smoke/mock_backend.py)
 #   LAMBDAS         bindings/bootstrap lambda grid  (default: 0,0.1,0.2,0.3)
@@ -44,8 +45,6 @@
 #   CLASSIFICATION_CONFIG  maintained source config the legacy C2 seed and every
 #                   candidate take their classification sections from
 #                   (default: $REPO/config/config.yaml; legacy mode only)
-#   EXCLUDE_LANES   space-separated lanes for bindings --exclude-decision
-#                   (template mode, e.g. "vision long_context")
 #   VALIDATE_BIN    config validator binary invoked as
 #                   '<bin> config validate --offline --config <path>' by
 #                   bindings/bootstrap and bundle (default: vllm-sr)
@@ -236,7 +235,8 @@ fi
 
 # ---- phase B: observe, profile, generate candidates, bank, replay ranking --
 # Requires SPEC. MODE=template observes lanes (sub-issue-8 §2.2) and
-# generates candidates via `recipe builtin init`; MODE=legacy observes the
+# composes candidates from the template recipe with the recipes' composer;
+# MODE=legacy observes the
 # domain labels and runs the result_to_config scaffold. Model accuracy,
 # token costs and reasoning deltas come from model_eval; the answer bank is
 # converted from the profile's dev judged output, so no extra endpoint runs.
@@ -254,7 +254,7 @@ if [ "$MODE" = "template" ]; then
   for split in $OBSERVE_SPLITS; do
     # shellcheck disable=SC2086  # OBSERVE_FLAGS carries whole CLI flags
     "$RL/recipe-lab" observe-lanes --spec "$SPEC" --split "$split" \
-      --out "$WORK/observe-lanes" --vllm-sr-bin "$VLLM_SR_BIN" \
+      --out "$WORK/observe-lanes" ${RECIPES_ROOT:+--recipes-root "$RECIPES_ROOT"} \
       --model-name "$MODEL_NAME" \
       --router-bin "$ROUTER_BIN" --mock-backend "$MOCK_BACKEND" \
       --python-bin "$PYBIN" --hf-home "$HF_HOME" --backend-port "$BACKEND_PORT" \
@@ -264,13 +264,9 @@ if [ "$MODE" = "template" ]; then
   "$RL/recipe-lab" profile --spec "$SPEC" --lanes "$WORK/observe-lanes" \
     --splits calib,dev --out "$WORK/profile" \
     --model-eval-dir "$MODEL_EVAL_DIR" --python-bin "$PYBIN" ${PROFILE_FLAGS:-} || exit 1
-  EXCLUDE_ARGS=""
-  for lane in ${EXCLUDE_LANES:-}; do
-    EXCLUDE_ARGS="$EXCLUDE_ARGS --exclude-decision $lane"
-  done
   # shellcheck disable=SC2086
   "$RL/recipe-lab" bindings --spec "$SPEC" --profile "$WORK/profile" \
-    --lambdas "$LAMBDAS" $EXCLUDE_ARGS \
+    --lambdas "$LAMBDAS" ${RECIPES_ROOT:+--recipes-root "$RECIPES_ROOT"} \
     --vllm-sr-bin "$VLLM_SR_BIN" --model-name "$MODEL_NAME" \
     --out "$WORK/cands" ${BINDINGS_FLAGS:-} > "$WORK/candidates.json" || exit 1
   GROUPING_DIR="$WORK/observe-lanes"

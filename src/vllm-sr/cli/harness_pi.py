@@ -114,7 +114,9 @@ def connections(manifest_dir: Path) -> list[dict[str, Any]]:
     found = []
     for item in record.get("files") or []:
         written = (item["keys"].get(OWNED) or {}).get("written")
-        if item["kind"] != "json" or not isinstance(written, dict):
+        # OpenCode's opencode.json holds a provider under the same key
+        mine = item["kind"] == "json" and item["path"].endswith("models.json")
+        if not mine or not isinstance(written, dict):
             continue
         model = (written.get("models") or [{}])[0]
         api_key = str(written.get("apiKey") or "")

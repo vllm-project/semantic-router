@@ -18,20 +18,26 @@ const (
 	promptCacheReasonCallerMarkers     = "caller_markers"
 	promptCacheReasonNoEligibleTarget  = "no_eligible_target"
 	promptCacheReasonUnsupportedTarget = "unsupported_target"
+	promptCacheReasonAutomatic         = "automatic"
 
 	promptCacheErrorTargetUnsupported = "prompt_cache_target_unsupported"
 )
 
+// applyPromptCachePolicy runs the route's prompt_cache plugin on a request
+// for model in targetFormat. A model that places its own breakpoints
+// (providers.models[].prompt_cache.automatic) takes over from the plugin, in
+// applyAutomaticPromptCache.
 func (r *OpenAIRouter) applyPromptCachePolicy(
 	request *llmprotocol.Request,
 	ctx *RequestContext,
 	targetFormat llmprotocol.WireFormat,
+	model string,
 ) error {
 	if request == nil || ctx == nil {
 		return nil
 	}
 	plugin := config.PromptCachePluginOf(requestPlugins(r.Config, ctx))
-	if plugin == nil || !plugin.Enabled {
+	if plugin == nil || !plugin.Enabled || r.automaticPromptCache(model, targetFormat) != nil {
 		return nil
 	}
 
@@ -134,6 +140,48 @@ func (r *OpenAIRouter) promptCacheTargetSupported(format llmprotocol.WireFormat)
 	}
 	capabilities, ok := r.codecCapabilitiesForFormat(format)
 	return ok && capabilities.Supports(llmprotocol.CapabilityCacheDirectives)
+}
+
+// automaticPromptCache is model's prompt_cache when it has the Router place
+// breakpoints in the requests it sends the model in format, else nil.
+func (r *OpenAIRouter) automaticPromptCache(model string, format llmprotocol.WireFormat) *config.ModelPromptCache {
+	if r == nil || r.Config == nil || model == "" {
+		return nil
+	}
+	settings := r.Config.ModelConfig[model].PromptCache
+	if !settings.Automatic || !r.promptCacheTargetSupported(format) {
+		return nil
+	}
+	return &settings
+}
+
+// applyAutomaticPromptCache places prompt-cache breakpoints in a request the
+// Router sends model in format, when the model asks for them and the client
+// sent none. It runs on the request as the backend receives it, after every
+// projection, so each breakpoint marks a block the encoder sends.
+func (r *OpenAIRouter) applyAutomaticPromptCache(
+	request *llmprotocol.Request,
+	ctx *RequestContext,
+	format llmprotocol.WireFormat,
+	model string,
+) {
+	settings := r.automaticPromptCache(model, format)
+	if request == nil || ctx == nil || settings == nil {
+		return
+	}
+	start := time.Now()
+	if preserved := countPromptCacheMarkers(*request); preserved > 0 {
+		recordPromptCacheReceipt(ctx, promptCacheActionPreserved, promptCacheReasonCallerMarkers, 0, preserved, time.Since(start))
+		return
+	}
+	marked, inserted := llmprotocol.PlaceCacheBreakpoints(*request, *promptCacheDirective(settings.EffectiveTTL()))
+	if inserted == 0 {
+		recordPromptCacheReceipt(ctx, promptCacheActionSkipped, promptCacheReasonNoEligibleTarget, 0, 0, time.Since(start))
+		return
+	}
+	marked.Generation++
+	*request = marked
+	recordPromptCacheReceipt(ctx, promptCacheActionInserted, promptCacheReasonAutomatic, inserted, 0, time.Since(start))
 }
 
 func injectInstructionPromptCacheMarker(

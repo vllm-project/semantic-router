@@ -60,17 +60,26 @@ func ReplaceSessionMemo(name, key string, expected, value []byte, ttl time.Durat
 // GetSessionMemo reads a memo from the shared state store; a miss, an error or
 // no shared store all read as absent.
 func GetSessionMemo(name, key string, ttl time.Duration) ([]byte, bool) {
+	value, found, _ := LookupSessionMemo(name, key, ttl)
+	return value, found
+}
+
+// LookupSessionMemo reads a memo from the shared state store as
+// GetSessionMemo does, and says whether a store answered: answered is false
+// without a published store that keeps memos, or when the read failed, so
+// found is false either way.
+func LookupSessionMemo(name, key string, ttl time.Duration) (value []byte, found, answered bool) {
 	store, release, ok := acquireMemoStore()
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	defer release()
 	value, found, err := store.GetMemo(name, key, ttl)
 	if err != nil {
 		logging.ComponentWarnEvent("router", "session_memo_read_failed", map[string]interface{}{"memo": name, "error": err.Error()})
-		return nil, false
+		return nil, false, false
 	}
-	return value, found
+	return value, found, true
 }
 
 // DropSessionMemo forgets a memo in the shared state store.

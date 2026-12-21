@@ -32,6 +32,7 @@ import {
   loadMonitoringPage,
   loadPlaygroundPage,
   loadRoutingMemoryPage,
+  loadSelfEvolutionPage,
   loadSetupWizardPage,
   loadStatusPage,
   loadTopologyPage,
@@ -66,6 +67,9 @@ const shellPageElements: Record<ShellRoutePage, React.ReactElement> = {
   projections: configSection('projections', 'Projections'),
   topology: <RecoverableLazyRoute loader={loadTopologyPage} routeLabel="Topology" />,
   editor: <RecoverableLazyRoute loader={loadEditorPage} routeLabel="Config editor" />,
+  'self-evolution': (
+    <RecoverableLazyRoute loader={loadSelfEvolutionPage} routeLabel="Self-Evolution" />
+  ),
   backends: configSection('models', 'Backend models'),
   'decision-models': (
     <RecoverableLazyRoute loader={loadDecisionModelsWorkspace} routeLabel="Decision models" />

@@ -18,7 +18,7 @@ Install the CLI and a matching Router image using the
 | CPU | Candle | Native weights | The example below |
 | CPU | ONNX Runtime | ONNX | Use `provider: ort`, `device: cpu` |
 | OpenVINO device | OpenVINO-enabled build | Exported IR | [OpenVINO models](openvino.md) |
-| AMD GPU | ONNX Runtime with ROCm or MIGraphX | ONNX | [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md) |
+| AMD GPU | ONNX Runtime with ROCm or MIGraphX | ONNX | [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md) |
 | NVIDIA GPU | Candle CUDA build | Native weights | Use `provider: candle`, `device: cuda:0`; validate on your GPU |
 | Apple GPU | Candle Metal build | Compatible native weights | Use `provider: candle`, `device: metal:0`; check model compatibility |
 
@@ -163,13 +163,13 @@ capacity when windowing is enabled, so these limits are displayed separately.
 
 ## Run Vela on AMD
 
-Use the [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
+Use the [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)
 for all ten task models, including embeddings and RAG reranking. It supplies
 the model revisions, graph selections, device settings, and Preview examples.
 
 ```bash
 curl -fL -o vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.4.0/config/recipes/vela-amd/config.yaml
 vllm-sr config validate --config vela-amd.yaml
 vllm-sr serve --platform amd --config vela-amd.yaml
 ```

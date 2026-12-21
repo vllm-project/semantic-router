@@ -1,0 +1,161 @@
+{
+  "cases": [
+    {
+      "name": "codex_responses_lite",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "You are a coding agent.",
+              "role": "developer"
+            },
+            {
+              "content": "List the files.",
+              "role": "user"
+            },
+            {
+              "id": "fc_1",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": "{\"cmd\":\"ls\"}",
+                    "name": "functions__exec_command"
+                  },
+                  "id": "call_1",
+                  "type": "function"
+                }
+              ]
+            },
+            {
+              "content": "README.md",
+              "role": "tool",
+              "tool_call_id": "call_1"
+            }
+          ],
+          "model": "routed-model",
+          "reasoning_effort": "low",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "function": {
+                "description": "Tools in the functions namespace.\n\nRun a command in a terminal.",
+                "name": "functions__exec_command",
+                "parameters": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cmd": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "cmd"
+                  ],
+                  "type": "object"
+                },
+                "strict": false
+              },
+              "type": "function"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "reasoning.context",
+            "action": "dropped"
+          }
+        ]
+      }
+    },
+    {
+      "name": "later_definition_wins",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "Look up apple.",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "function": {
+                "description": "Look a word up, newer.",
+                "name": "lookup",
+                "parameters": {
+                  "properties": {
+                    "word": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "function"
+            },
+            {
+              "function": {
+                "description": "Define a word.",
+                "name": "define",
+                "parameters": {
+                  "properties": {
+                    "word": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "function"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "item_in_history",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "Hello.",
+              "role": "user"
+            },
+            {
+              "content": "Hi.",
+              "role": "assistant"
+            },
+            {
+              "content": "Look up apple.",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "function": {
+                "description": "Look a word up.",
+                "name": "lookup",
+                "parameters": {
+                  "properties": {
+                    "word": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "function"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
