@@ -4,7 +4,9 @@ An ID names a routing recipe, `software-engineering`, and may carry a link's
 query: `software-engineering?style=open-weights`. A link is the site's recipe
 page, `https://recipes.vllm-sr.ai/r/<recipe>?<query>`. Only its path and query
 are read, so the host is never contacted, and a preview of the site resolves
-the same. The query picks what runs, never an endpoint or a credential:
+the same. An ID or link with a renamed recipe's previous id resolves to the
+recipe, with a note. The query picks what runs, never an endpoint or a
+credential:
 
 - `style`, the recommendation style: the model pack whose models the setup
   preselects and `recipe export` writes;
@@ -239,6 +241,15 @@ class RecipeCatalog:
         return found
 
     @cached_property
+    def renamed(self) -> dict[str, str]:
+        """Each previous id of a renamed recipe, to the recipe's id now."""
+        return {
+            previous: recipe
+            for recipe, header in self.recipes.items()
+            for previous in header.get("previous_ids") or []
+        }
+
+    @cached_property
     def styles(self) -> list[str]:
         return sorted(path.stem for path in (self.root / "packs").glob("*.yaml"))
 
@@ -348,11 +359,16 @@ def resolve(
     if isinstance(selection, str):
         selection = parse(selection)
     catalog = catalog or RecipeCatalog.find()
+    notes = []
+    current = catalog.renamed.get(selection.recipe)
+    if current and selection.recipe not in catalog.recipes:
+        title = catalog.recipes[current].get("title") or current
+        notes.append(f"{selection.recipe} is now {current} ({title}); using {current}.")
+        selection = replace(selection, recipe=current)
     header = catalog.recipes.get(selection.recipe)
     if header is None:
         raise _newer(selection, f"recipe {selection.recipe}", sorted(catalog.recipes))
     have = str(header.get("version") or "0")
-    notes = []
     if selection.version:
         if _version_key(selection.version) > _version_key(have):
             raise RecipeTooNewError(

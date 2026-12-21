@@ -255,7 +255,7 @@ def test_an_older_link_starts_the_version_this_vllm_sr_has(catalog):
 @pytest.mark.parametrize(
     "text, what",
     [
-        ("https://recipes.vllm-sr.ai/r/hybrid-ai", "recipe hybrid-ai"),
+        ("https://recipes.vllm-sr.ai/r/private-assistant", "recipe private-assistant"),
         (f"{LINK}?style=frontier-max", "style frontier-max"),
         (f"{LINK}?decision_model=d4-turbo", "decision model d4-turbo"),
         (f"{LINK}?hardware=mi455x", "hardware mi455x"),
@@ -270,9 +270,38 @@ def test_a_link_to_what_this_vllm_sr_lacks_says_to_upgrade(catalog, text, what):
 
 def test_a_typed_id_it_lacks_lists_what_it_has(catalog):
     with pytest.raises(rl.RecipeError) as found:
-        rl.resolve("hybrid-ai")
+        rl.resolve("private-assistant")
     assert not isinstance(found.value, rl.RecipeTooNewError)
     assert "it has broken, software-engineering" in str(found.value)
+
+
+def test_a_renamed_recipes_previous_id_resolves_to_it_with_a_note(catalog):
+    _write(
+        catalog.root / "routing" / "private-assistant" / "recipe.yaml",
+        {
+            "id": "private-assistant",
+            "title": "Private Assistant",
+            "previous_ids": ["hybrid-ai"],
+            "version": "1.0.0",
+            "packs": {"default": "frontier-api", "supported": ["frontier-api"]},
+            "decision_model": {
+                "default": {"cpu": "vllm-sr/d3-lite", "gpu": "vllm-sr/d3-turbo"},
+                "validated": ["vllm-sr/d3-lite"],
+            },
+        },
+    )
+    renamed = rl.RecipeCatalog(catalog.root)
+    for text in ("hybrid-ai", "https://recipes.vllm-sr.ai/r/hybrid-ai?v=1.0.0"):
+        resolved = rl.resolve(text, catalog=renamed)
+        assert resolved.recipe == "private-assistant"
+        assert resolved.notes == [
+            "hybrid-ai is now private-assistant (Private Assistant); using"
+            " private-assistant."
+        ]
+        assert resolved.selection.url.startswith(
+            "https://recipes.vllm-sr.ai/r/private-assistant?"
+        )
+        assert _choices(resolved) == "frontier-api vllm-sr/d3-lite None"
 
 
 def test_a_composer_failure_is_said(catalog):
@@ -361,6 +390,20 @@ def test_export_of_a_real_recipe_has_no_yaml_anchors():
     assert result.exit_code == 0, result.stderr
     assert "&id" not in result.stdout and "*id" not in result.stdout
     assert yaml.safe_load(result.stdout)["recipes"]
+
+
+@needs_repository
+def test_a_link_to_hybrid_ai_still_reaches_private_assistant():
+    result = CliRunner().invoke(
+        main,
+        ["recipe", "export", "https://recipes.vllm-sr.ai/r/hybrid-ai", "-o", "-"],
+    )
+    assert result.exit_code == 0, result.stderr
+    assert (
+        "hybrid-ai is now private-assistant (Private Assistant); using"
+        " private-assistant." in result.stderr
+    )
+    assert yaml.safe_load(result.stdout)["recipes"][0]["name"] == "private-assistant"
 
 
 def test_export_says_an_upgrade_is_needed(catalog, tmp_path):
