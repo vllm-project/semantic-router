@@ -135,8 +135,8 @@ func (s *Store) ListSignups(ctx context.Context, search string, page, limit int)
 	where := `FROM dashboard_signups s JOIN users u ON u.id = s.user_id`
 	args := []any{}
 	if search = strings.ToLower(strings.TrimSpace(search)); search != "" {
-		where += ` WHERE lower(u.email) LIKE ? OR lower(u.name) LIKE ? OR s.network_hash LIKE ?`
-		pattern := "%" + strings.NewReplacer("%", "", "_", "").Replace(search) + "%"
+		where += ` WHERE lower(u.email) LIKE ? ESCAPE '\' OR lower(u.name) LIKE ? ESCAPE '\' OR s.network_hash LIKE ? ESCAPE '\'`
+		pattern := auditLogLikePattern(search)
 		args = append(args, pattern, pattern, pattern)
 	}
 	list := SignupList{Signups: []Signup{}, Page: page, Limit: limit}
