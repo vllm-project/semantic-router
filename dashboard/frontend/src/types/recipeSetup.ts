@@ -269,6 +269,8 @@ export interface RoutingSignal {
   type: string
   name: string
   confidence: number
+  /** False when the signal matched without reporting a confidence. */
+  confidenceAvailable?: boolean
   reason?: string
 }
 

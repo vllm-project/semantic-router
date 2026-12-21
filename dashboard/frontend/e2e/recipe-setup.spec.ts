@@ -265,7 +265,10 @@ function recipeSetupBackend({ gateway = false }: { gateway?: boolean } = {}) {
         kind: 'fresh',
         steps: document.decisions[0].steps,
         state: readiness().decisions[0],
-        signals: [],
+        signals: [
+          { type: 'context', name: 'quick-context', confidence: 0, confidenceAvailable: false },
+          { type: 'systemone', name: 'role:ask', confidence: 0.91, confidenceAvailable: true },
+        ],
         why: ['systemone:role:ask'],
         latency_ms: 40,
       }),
@@ -371,6 +374,10 @@ test.describe('Recipe setup', () => {
     await page.getByLabel('Prompt to route').fill('What does this regex match?')
     await page.getByTestId('recipe-setup-route').click()
     await expect(page.getByTestId('recipe-setup-route-result')).toContainText('systemone:role:ask')
+    await expect(page.getByTestId('recipe-setup-route-readings').getByRole('listitem')).toHaveText([
+      'role:ask0.91',
+      'context: quick-context',
+    ])
 
     await page.getByRole('button', { name: 'Continue' }).click()
     await expect(page.getByTestId('recipe-setup-readiness')).toContainText(

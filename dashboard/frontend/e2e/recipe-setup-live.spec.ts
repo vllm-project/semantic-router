@@ -184,6 +184,7 @@ test('a gateway that answers every name: listed models, replaced recommendations
     await expect(page.getByTestId('recipe-setup-route-result')).toContainText(
       'gateway/vllm-sr/auto',
     )
+    await expect(page.getByTestId('recipe-setup-route-readings')).toContainText(/0\.\d\d/)
     decisions.push((await page.getByTestId('recipe-setup-route-decision').textContent()) ?? '')
     await shot(page, `12-try-routing-${index + 1}`)
   }

@@ -20,6 +20,7 @@ import {
   recommendedCoverage,
   recommendedVendors,
   replacementSlots,
+  routingReadings,
   singleModelDecisions,
   skippedPositions,
   slotLabel,
@@ -295,6 +296,20 @@ describe('recipe setup support', () => {
     expect(
       positionReason({ slot: 'fast.0', state: 'not_on_source', detail: 'Gateway does not list m' }),
     ).toBe('Gateway does not list m')
+  })
+
+  it("reads a preview's signals with the decision model's first, confidences where reported", () => {
+    expect(
+      routingReadings([
+        { type: 'context', name: 'quick-free-context', confidence: 0, confidenceAvailable: false },
+        { type: 'systemone', name: 'role:plan', confidence: 0.912, confidenceAvailable: true },
+        { type: 'keyword', name: 'cue-wrong', confidence: 1, confidenceAvailable: true },
+      ]),
+    ).toEqual([
+      { label: 'role:plan', confidence: 0.912, model: true },
+      { label: 'context: quick-free-context', confidence: undefined, model: false },
+      { label: 'keyword: cue-wrong', confidence: 1, model: false },
+    ])
   })
 
   it('names the vendors a style recommends once each, from their catalog cards', () => {

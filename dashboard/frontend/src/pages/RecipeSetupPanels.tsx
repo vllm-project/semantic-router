@@ -83,6 +83,7 @@ import {
   recommendationLabel,
   recommendedCoverage,
   recommendedVendors,
+  routingReadings,
   singleModelDecisions,
   skippedPositions,
   slotLabel,
@@ -913,6 +914,30 @@ export function RecipeSetupRoutingPanel({ view }: { view: RecipeSetupView }) {
                         </li>
                       )
                     })}
+                  </ul>
+                </div>
+              ) : null}
+              {result.signals.length ? (
+                <div className="mt-3">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Readings: what the decision model and the recipe&apos;s signals read
+                  </p>
+                  <ul
+                    className="mt-1 flex flex-wrap gap-1.5"
+                    data-testid="recipe-setup-route-readings"
+                  >
+                    {routingReadings(result.signals).map((reading) => (
+                      <li key={reading.label}>
+                        <Badge tone={reading.model ? 'brand' : 'outline'}>
+                          {reading.label}
+                          {reading.confidence !== undefined ? (
+                            <span className="tabular opacity-70">
+                              {reading.confidence.toFixed(2)}
+                            </span>
+                          ) : null}
+                        </Badge>
+                      </li>
+                    ))}
                   </ul>
                 </div>
               ) : null}

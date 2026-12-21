@@ -7,6 +7,7 @@ import type {
   PositionReadiness,
   PositionState,
   RecipeSetupView,
+  RoutingSignal,
   SetupBinding,
   SetupConnection,
   SetupDocument,
@@ -129,6 +130,26 @@ export function styleProviders(
       (left, right) =>
         right.positions - left.positions || left.provider.localeCompare(right.provider),
     )
+}
+
+/**
+ * A routing preview's matched signals as readings: the decision model's (systemone) first, named
+ * without their type, then the recipe's other signals as type: name. A confidence shows only where
+ * the signal reported one.
+ */
+export function routingReadings(
+  signals: RoutingSignal[],
+): Array<{ label: string; confidence?: number; model: boolean }> {
+  return [...signals]
+    .sort((left, right) => Number(right.type === 'systemone') - Number(left.type === 'systemone'))
+    .map((signal) => ({
+      label: signal.type === 'systemone' ? signal.name : `${signal.type}: ${signal.name}`,
+      confidence:
+        signal.confidenceAvailable !== false && signal.confidence > 0
+          ? signal.confidence
+          : undefined,
+      model: signal.type === 'systemone',
+    }))
 }
 
 export interface ModelVendor {
