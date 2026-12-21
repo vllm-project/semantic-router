@@ -65,6 +65,11 @@ func ProjectResponsesReasoning(request Request, target WireFormat, openAIHosted 
 		}
 	}
 	if withheld && target == OpenAIResponsesV1 {
+		projected := request
+		projected.Messages = messages
+		projected, searches := withoutReplayedSearches(projected, target)
+		messages = projected.Messages
+		diagnostics = append(diagnostics, searches...)
 		clearResponsesItemIDs(messages)
 	}
 	if len(diagnostics) == 0 {
@@ -73,6 +78,23 @@ func ProjectResponsesReasoning(request Request, target WireFormat, openAIHosted 
 	request.Messages = messages
 	request.Generation++
 	return request, diagnostics
+}
+
+// withoutReplayedSearches sends a Responses backend that does not receive the
+// encrypted reasoning the history without its hosted tool items, such as a
+// web_search_call. OpenAI refuses an item a reasoning model returned when the
+// reasoning item that produced it is missing ("provided without its required
+// 'reasoning' item"), and unlike the other items, a hosted tool item cannot go
+// without its id. The answer that used the results stays in the history,
+// with its URL citations, which name their URLs.
+func withoutReplayedSearches(request Request, target WireFormat) (Request, Diagnostics) {
+	projected, dropped := ProjectServerToolHistory(request, target, func(content Content) bool {
+		return content.ServerToolFormat() != OpenAIResponsesV1
+	})
+	for index := range dropped {
+		dropped[index].Reason = "hosted tool calls left out for a backend that does not receive the encrypted reasoning they belong to"
+	}
+	return projected, dropped
 }
 
 // clearResponsesItemIDs sends the other items without their ids once the

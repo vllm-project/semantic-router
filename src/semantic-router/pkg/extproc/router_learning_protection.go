@@ -697,7 +697,7 @@ func (r *OpenAIRouter) protectionIdentity(
 	if sideClass != "" {
 		components = append(components, "class", sideClass)
 	}
-	return routerLearningIdentity{
+	identity := routerLearningIdentity{
 		sessionID:           sessionID,
 		conversationID:      conversationID,
 		conversationDerived: conversationDerived,
@@ -710,7 +710,9 @@ func (r *OpenAIRouter) protectionIdentity(
 		agentID:             agentID,
 		agentHeader:         agentHeader,
 		sideClass:           sideClass,
-	}, true
+	}
+	r.continueCompactedConversation(ctx, &identity)
+	return identity, true
 }
 
 func (r *OpenAIRouter) protectionSelectionContext(
@@ -719,6 +721,7 @@ func (r *OpenAIRouter) protectionSelectionContext(
 	identity routerLearningIdentity,
 ) *selection.SelectionContext {
 	learningReqCtx := *ctx
+	learningReqCtx.responseThread = nil
 	learningReqCtx.SessionID = identity.sessionID
 	learningReqCtx.PreviousModel = ""
 	learningReqCtx.SessionIdleKnown = false

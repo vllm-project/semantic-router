@@ -90,6 +90,15 @@ type RequestContext struct {
 	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
 	// so llm_translation_lossy_total does not count them.
 	protectionReleaseWarnings llmprotocol.Diagnostics
+	// hostedToolPassOvers are the candidates selection passed over for one
+	// that runs the request's hosted tools, for x-vsr-warnings and Replay.
+	hostedToolPassOvers []hostedToolPassOver
+	// searchUnavailableReason is why a call made for a hosted web search was
+	// answered with the search's failure, for x-vsr-warnings.
+	searchUnavailableReason string
+	// hostedToolExecution is why a hosted tool executor answers the request,
+	// for x-vsr-warnings and Replay; nil when a candidate does.
+	hostedToolExecution *hostedToolExecution
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
@@ -255,6 +264,10 @@ type RequestContext struct {
 	SessionIdleSeconds  float64 // Seconds since the last locally observed turn for this session
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
 
+	// responseThread holds only the base selector's observations. Protocol
+	// state and Protection keep their own session identities.
+	responseThread *responseThread
+
 	// HistoryTokenCount is the estimated token count of conversation history,
 	// excluding the current turn. Source priority: the newest retained
 	// response's billed usage (InputTokens + OutputTokens) > char/4 text
@@ -365,6 +378,9 @@ type RequestContext struct {
 	// toolTurnHold is the decision and model a tool-loop continuation reuses
 	// instead of evaluating signals (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
+	// compactionContinuity is the conversation a compacted start continues,
+	// resolved once for the request.
+	compactionContinuity *compactionContinuity
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove
@@ -481,7 +497,7 @@ type RequestContext struct {
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
 	// contentHold is what a stream sends its client before the model's first
-	// content; nil until the stream's first part.
+	// answer; nil until the stream's first part.
 	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.

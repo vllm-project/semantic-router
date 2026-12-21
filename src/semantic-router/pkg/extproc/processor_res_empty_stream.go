@@ -13,22 +13,38 @@ import (
 )
 
 // A gateway can end a Chat Completions stream at once with finish_reason
-// content_filter and no content, while it answers the same request in full
-// when it is not streamed, as one does today for a whole model family. The
-// Router holds what such a stream sends its client until the model's first
-// content. A stream that ends filtered before any content is asked of the
+// content_filter and no answer, while it answers the same request in full
+// when it is not streamed, as one does today for a whole model family; some
+// of its models stream their reasoning first. The Router holds what such a
+// stream sends its client until the model's first answer: text, a tool call
+// or an image. A stream that ends filtered before any answer is asked of the
 // same model again, unstreamed, and the client reads that answer as its
-// stream. A stream whose content reached the client is never asked again.
+// stream, with none of the reasoning held. A stream whose answer reached the
+// client is never asked again.
 
 // contentHold is the client frames of a stream before the model's first
-// content, held until that content arrives or the stream ends.
+// answer, its reasoning included, held until that answer arrives or the
+// stream ends.
 type contentHold struct {
 	frames   []byte
 	released bool
+	// quiet is when the client last got bytes of the held stream, or when
+	// the hold began.
+	quiet time.Time
 }
 
+// holdKeepaliveInterval is how long a held stream stays quiet before its
+// client gets an SSE comment. A model can reason for minutes before it
+// answers, and clients and proxies give a silent response up: an agent
+// client may wait 60 s for the headers, which a proxy can send with the
+// first body bytes, and nginx reads for 60 s by default.
+const holdKeepaliveInterval = 15 * time.Second
+
+// holdKeepalive is the comment a held stream sends; an SSE client ignores it.
+var holdKeepalive = []byte(": keep-alive\n\n")
+
 // holdsBeforeContent reports whether a stream's frames wait for its first
-// content: a client's stream from a Chat Completions backend, which the
+// answer: a client's stream from a Chat Completions backend, which the
 // Router can ask again because the request names its candidate.
 func holdsBeforeContent(ctx *RequestContext) bool {
 	return ctx.IsStreamingResponse && ctx.TargetFormat == llmprotocol.OpenAIChatV1 &&
@@ -37,38 +53,57 @@ func holdsBeforeContent(ctx *RequestContext) bool {
 }
 
 // startContentHold decides, at a stream's first part, whether its frames wait
-// for its first content.
+// for its first answer.
 func startContentHold(ctx *RequestContext) {
 	if ctx.contentHold == nil {
 		ctx.contentHold = &contentHold{released: !holdsBeforeContent(ctx)}
 	}
 }
 
-// pass is what the client receives for one part of a stream: nothing while
-// the stream has no content yet, then every frame held with the part's own,
-// once the content arrives, the stream fails or it ends.
+// pass is what the client receives for one part of a stream: nothing but a
+// keepalive while the stream has no answer yet, then every frame held with
+// the part's own, once the answer arrives, the stream fails or it ends.
 func (hold *contentHold) pass(ctx *RequestContext, response *ext_proc.ProcessingResponse, part []byte, endOfStream bool) *ext_proc.ProcessingResponse {
 	if hold == nil || hold.released {
 		return response
 	}
 	hold.frames = append(hold.frames, clientStreamBytes(response, part)...)
-	if !endOfStream && !ctx.StreamingAborted && (ctx.SemanticStreamState == nil || !ctx.SemanticStreamState.sawContent) {
-		return heldStreamPart(nil)
+	if !endOfStream && !ctx.StreamingAborted && (ctx.SemanticStreamState == nil || !ctx.SemanticStreamState.sawAnswer) {
+		return heldStreamPart(hold.keepalive(ctx, time.Now()))
 	}
 	frames := hold.frames
 	hold.frames, hold.released = nil, true
 	return heldStreamPart(frames)
 }
 
+// keepalive is what a held stream sends its client at now: an SSE comment
+// once it has been quiet for holdKeepaliveInterval, else nothing.
+func (hold *contentHold) keepalive(ctx *RequestContext, now time.Time) []byte {
+	switch ctx.SourceFormat {
+	case llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1:
+	default:
+		return nil
+	}
+	if hold.quiet.IsZero() {
+		hold.quiet = now
+		return nil
+	}
+	if now.Sub(hold.quiet) < holdKeepaliveInterval {
+		return nil
+	}
+	hold.quiet = now
+	return holdKeepalive
+}
+
 // replayFilteredEmptyStream asks the model again, unstreamed, for the answer
-// of a held stream that ended content_filter with no content, settles the
+// of a held stream that ended content_filter with no answer, settles the
 // stream with that answer and returns it as the client's stream. It returns
 // nil, and settles nothing, for any other stream or when the second call
 // gives no answer: the client then receives the stream as it was.
 func (r *OpenAIRouter) replayFilteredEmptyStream(ctx *RequestContext, streamErr error) []byte {
 	hold, state := ctx.contentHold, ctx.SemanticStreamState
 	if hold == nil || hold.released || streamErr != nil || ctx.StreamingAborted ||
-		state == nil || state.sawContent || !state.delivered() || state.stop != llmprotocol.StopContentFilter {
+		state == nil || state.sawAnswer || !state.delivered() || state.stop != llmprotocol.StopContentFilter {
 		return nil
 	}
 	started := time.Now()
@@ -168,11 +203,15 @@ func (r *OpenAIRouter) encodeUnstreamedRequest(dispatch *providerDispatch, ctx *
 	if policyErr := r.applyPromptCachePolicy(&request, ctx, format); policyErr != nil {
 		return nil, policyErr
 	}
-	request, _, err = r.projectRequestForBackendWithDiagnostics(ctx, request, dispatch.effectiveBackendModel(), format)
+	model := dispatch.effectiveBackendModel()
+	request, _, err = r.projectRequestForBackendWithDiagnostics(ctx, request, model, format)
 	if err != nil {
 		return nil, err
 	}
-	r.requestUnstoredOnCallerLogin(format, &request)
+	if err = r.fitOutputLimit(selectionRequestContext(ctx), &request, format, r.contextWindowSize(model), r.requestTokenizer(ctx, model)); err != nil {
+		return nil, err
+	}
+	r.requestClientStore(ctx, format, &request)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err

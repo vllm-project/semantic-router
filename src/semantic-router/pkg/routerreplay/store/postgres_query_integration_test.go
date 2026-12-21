@@ -319,7 +319,7 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 			record.SessionPolicy = map[string]interface{}{"identity": map[string]interface{}{"source": "header"}}
 			record.ToolTrace = &ToolTrace{Steps: []ToolTraceStep{{Type: "user_input", APIType: "openai.chat.v1", Text: "Fixture text."}}}
 		case 2:
-			record.SessionPolicy, record.PreviousResponseID = nil, "resp_1"
+			record.SessionPolicy, record.PreviousResponseID, record.ParentRequestID = nil, "resp_1", "rm-0"
 		}
 		if _, err := postgres.Add(ctx, record); err != nil {
 			t.Fatal(err)
@@ -392,13 +392,13 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 			narrow.SessionID, narrow.TurnIndex, narrow.Timestamp, narrow.Recipe, narrow.Decision, narrow.SelectedModel,
 			narrow.PromptTokens, narrow.CachedPromptTokens, narrow.CacheWriteTokens, narrow.CompletionTokens, narrow.ActualCost,
 			policy, narrow.Agent, narrow.ReasoningEffort, narrow.RequestKind, narrow.SelectionMethod, action, fallback,
-			narrow.ClientProtocol, narrow.PreviousResponseID, narrow.ToolTrace,
+			narrow.ClientProtocol, narrow.PreviousResponseID, narrow.ParentRequestID, narrow.ToolTrace,
 		}
 		expected := []any{
 			want.SessionID, want.TurnIndex, want.Timestamp, want.Recipe, want.Decision, want.SelectedModel,
 			want.PromptTokens, want.CachedPromptTokens, want.CacheWriteTokens, want.CompletionTokens, want.ActualCost,
 			wantPolicy, want.Agent, want.ReasoningEffort, want.RequestKind, want.SelectionMethod, wantAction, wantFallback,
-			wantProtocol, written[narrow.ID].PreviousResponseID, (*ToolTrace)(nil),
+			wantProtocol, written[narrow.ID].PreviousResponseID, want.ParentRequestID, (*ToolTrace)(nil),
 		}
 		if !reflect.DeepEqual(got, expected) {
 			return fmt.Errorf("record %s: routing-memory fields %+v, want %+v", narrow.ID, got, expected)
@@ -463,5 +463,45 @@ func TestPostgresRunListIntegration(t *testing.T) {
 	}
 	if prompts, err = postgres.RecordPrompts(ctx, nil); err != nil || len(prompts) != 0 {
 		t.Fatalf("no ids read %v, %v", prompts, err)
+	}
+}
+
+// A list page keeps of each trace's steps the tool calls the response asked
+// for, by type, source and name, as routerreplay.ListSummaryRecord does: the
+// call that spawned a subagent keeps its spawn, a later call whose history
+// repeats it doesn't.
+//
+// StorageIntegration: postgres
+func TestPostgresListPageKeepsTheToolCallsTheResponseAskedForIntegration(t *testing.T) {
+	postgres := openPostgresReviewStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now().UTC().Add(-time.Hour)
+	spawn := ToolTraceStep{Type: "assistant_tool_call", ToolName: "Agent", ToolCallID: "call-1", Arguments: `{"prompt":"x"}`}
+	asked, spawning := spawn, spawn
+	asked.Source, spawning.Source = "request", "response"
+	result := ToolTraceStep{Type: "client_tool_result", Source: "request", ToolName: "Agent", ToolCallID: "call-1", Output: "done"}
+	read := ToolTraceStep{Type: "assistant_tool_call", Source: "response", ToolName: "Read", ToolCallID: "call-2"}
+	for index, steps := range [][]ToolTraceStep{{spawning}, {asked, result, read}, {asked, result}} {
+		record := postgresMetadataFixture()
+		record.ID, record.SessionID, record.Timestamp = fmt.Sprintf("summary-%d", index), "summary", start.Add(time.Duration(index)*time.Second)
+		record.ToolTrace = &ToolTrace{Flow: "client", Steps: steps}
+		if _, err := postgres.Add(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := postgres.QueryPage(ctx, QueryFilters{SessionID: "summary"}, 10, 0, false)
+	if err != nil || len(page.Records) != 3 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	want := map[string][]ToolTraceStep{
+		"summary-0": {{Type: "assistant_tool_call", Source: "response", ToolName: "Agent"}},
+		"summary-1": {{Type: "assistant_tool_call", Source: "response", ToolName: "Read"}},
+		"summary-2": nil,
+	}
+	for _, record := range page.Records {
+		if record.ToolTrace == nil || !reflect.DeepEqual(record.ToolTrace.Steps, want[record.ID]) {
+			t.Fatalf("%s: summary trace %+v, want steps %+v", record.ID, record.ToolTrace, want[record.ID])
+		}
 	}
 }
