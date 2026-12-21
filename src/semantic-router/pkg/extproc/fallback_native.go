@@ -13,7 +13,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -220,6 +219,7 @@ func (f *sessionFallback) prepare(
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
 	call.Started = s.candidateStarted(candidate)
+	candidate.trackInflight(ctx)
 	f.current, f.sent = candidate, now
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
@@ -338,10 +338,6 @@ func (f *sessionFallback) beginResponse(status int) {
 	}
 	f.current, f.primary = nil, nil
 	ctx := f.session.ctx
-	if ctx.InflightToken != 0 {
-		inflight.End(ctx.InflightModel, ctx.InflightToken)
-		ctx.InflightToken = 0
-	}
 	ctx.SemanticRequest = candidate.request
 	ctx.responseGroundingRequest = candidate.projectedRequest
 	// A candidate's request carries its output format: only the primary

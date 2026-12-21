@@ -14,6 +14,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
@@ -84,6 +85,37 @@ func TestNativeFallbackPreparesTheNextCandidate(t *testing.T) {
 	require.Len(t, ctx.FallbackRecord.Attempts, 1)
 	require.Equal(t, "upstream returned status 503: unavailable", ctx.FallbackRecord.Attempts[0].ErrorMessage)
 	require.False(t, ctx.FallbackAuditRecorded)
+}
+
+func TestNativeFallbackTracksInflightUntilStreamCloses(t *testing.T) {
+	const primary, first, second = "model-primary", "model-fallback-1", "model-fallback-2"
+	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), primary, first, second)
+	streamRequested(session.ctx)
+	session.ctx.InflightModel, session.ctx.InflightToken = primary, inflight.Begin(primary)
+	defer session.Close(context.Canceled)
+	other := inflight.Begin(second)
+	defer inflight.End(second, other)
+
+	chain := session.Fallback()
+	step, err := chain.Next(context.Background(), failedWith(http.StatusServiceUnavailable, "busy"))
+	require.NoError(t, err)
+	require.NotNil(t, step.Call)
+	require.Zero(t, inflight.Get(primary))
+	require.Equal(t, 1, inflight.Get(first))
+
+	step, err = chain.Next(context.Background(), failedWith(http.StatusBadGateway, "unavailable"))
+	require.NoError(t, err)
+	require.NotNil(t, step.Call)
+	require.Zero(t, inflight.Get(first))
+	require.Equal(t, 2, inflight.Get(second))
+
+	_, err = session.ResponseHeaders(routing.Header{
+		{Name: ":status", Value: "200"}, {Name: "content-type", Value: "text/event-stream"},
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, 2, inflight.Get(second))
+	session.Close(context.Canceled)
+	require.Equal(t, 1, inflight.Get(second))
 }
 
 func TestNativeFallbackRecordsSuccessOnlyAfterAcceptingTheBody(t *testing.T) {
