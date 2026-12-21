@@ -13,6 +13,7 @@ package inflight
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -220,6 +221,23 @@ func TestMoveKeepsOtherRequestsAndRejectsStaleTokens(t *testing.T) {
 	if len(Snapshot()) != 0 {
 		t.Fatalf("requests left after cleanup: %v", Snapshot())
 	}
+}
+
+func TestMovePreservesAdmissionAge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		Reset()
+		defer Reset()
+		token := Begin("a")
+		time.Sleep(DefaultMaxAge - time.Second)
+		moved := Move("a", "b", token)
+		if Get("b") != 1 {
+			t.Fatal("fallback missing before expiry")
+		}
+		time.Sleep(2 * time.Second)
+		if Get("b") != 0 || Move("b", "c", moved) != 0 {
+			t.Fatal("fallback extended or revived an expired admission")
+		}
+	})
 }
 
 func TestConcurrentMovesKeepTheSnapshotTotal(t *testing.T) {

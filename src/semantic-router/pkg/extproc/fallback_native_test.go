@@ -87,6 +87,24 @@ func TestNativeFallbackPreparesTheNextCandidate(t *testing.T) {
 	require.False(t, ctx.FallbackAuditRecorded)
 }
 
+func TestNativeFallbackCanceledBeforeDispatch(t *testing.T) {
+	const primary, next = "model-primary", "model-fallback-1"
+	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), primary, next)
+	session.ctx.InflightModel, session.ctx.InflightToken = primary, inflight.Begin(primary)
+	defer session.Close(context.Canceled)
+	other := inflight.Begin(next)
+	defer inflight.End(next, other)
+
+	step, err := session.Fallback().Next(context.Background(), failedWith(http.StatusServiceUnavailable, "busy"))
+	require.NoError(t, err)
+	require.NotNil(t, step.Call)
+	require.Equal(t, 2, inflight.Get(next))
+
+	session.Close(context.Canceled)
+	require.Zero(t, inflight.Get(primary))
+	require.Equal(t, 1, inflight.Get(next))
+}
+
 func TestNativeFallbackTracksInflightUntilStreamCloses(t *testing.T) {
 	const primary, first, second = "model-primary", "model-fallback-1", "model-fallback-2"
 	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), primary, first, second)

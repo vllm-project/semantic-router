@@ -208,16 +208,12 @@ type RequestContext struct {
 	TTFTRecorded bool
 	TTFTSeconds  float64
 
-	// InflightToken is the handle returned by inflight.Begin when this request
-	// was admitted to the in-flight tracker after model selection. Zero means
-	// the request was never admitted (rejected pre-selection, cache hit, etc.)
-	// and inflight.End on it is a no-op.
+	// InflightToken identifies the current admission. Zero means there is
+	// no active admission to release.
 	InflightToken uint64
 
-	// InflightModel is the model key whose bucket InflightToken was taken
-	// from. It travels with the token so every End site releases the exact
-	// bucket Begin admitted, even if the routing model is later rewritten
-	// (fallback candidates) or the request errors out before dispatch.
+	// InflightModel follows the token across fallback attempts, even before
+	// the candidate's response updates the selected model.
 	InflightModel string
 
 	// Session-aware transition metadata
