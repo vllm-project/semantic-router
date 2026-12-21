@@ -27,19 +27,13 @@ var (
 func parseResults(page string, maxResults int, logf func(string, ...any)) []Result {
 	var results []Result
 
-	linkMatches := linkPattern.FindAllStringSubmatch(page, -1)
-	snippetMatches := snippetPattern.FindAllStringSubmatch(page, -1)
-	if len(snippetMatches) == 0 {
-		snippetMatches = snippetAltPattern.FindAllStringSubmatch(page, -1)
-	}
+	linkMatches := linkPattern.FindAllStringSubmatchIndex(page, -1)
 
 	for i := 0; i < len(linkMatches) && len(results) < maxResults; i++ {
-		if len(linkMatches[i]) < 3 {
-			continue
-		}
-		title := cleanExtraWhitespace(html.UnescapeString(strings.TrimSpace(linkMatches[i][2])))
+		match := linkMatches[i]
+		title := cleanExtraWhitespace(html.UnescapeString(strings.TrimSpace(page[match[4]:match[5]])))
 
-		actualURL := extractActualURL(linkMatches[i][1])
+		actualURL := extractActualURL(page[match[2]:match[3]])
 		if actualURL == "" {
 			continue
 		}
@@ -51,10 +45,13 @@ func parseResults(page string, maxResults int, logf func(string, ...any)) []Resu
 			continue
 		}
 
-		snippet := ""
-		if i < len(snippetMatches) && len(snippetMatches[i]) > 1 {
-			snippet = cleanExtraWhitespace(html.UnescapeString(cleanHTMLTags(snippetMatches[i][1])))
+		// A result's snippet sits between its link and the next result's link,
+		// so a result without one gets "" rather than its neighbour's.
+		end := len(page)
+		if i+1 < len(linkMatches) {
+			end = linkMatches[i+1][0]
 		}
+		snippet := extractSnippet(page[match[1]:end])
 
 		results = append(results, Result{
 			Title:   title,
@@ -112,6 +109,19 @@ func parseSimpleResults(page string, maxResults int) []Result {
 		}
 	}
 	return results
+}
+
+// extractSnippet reads the first snippet in one result's part of the page,
+// trying the primary pattern before the looser alternate one.
+func extractSnippet(segment string) string {
+	snippetMatch := snippetPattern.FindStringSubmatch(segment)
+	if snippetMatch == nil {
+		snippetMatch = snippetAltPattern.FindStringSubmatch(segment)
+	}
+	if len(snippetMatch) < 2 {
+		return ""
+	}
+	return cleanExtraWhitespace(html.UnescapeString(cleanHTMLTags(snippetMatch[1])))
 }
 
 // extractActualURL unwraps DuckDuckGo's redirect form
