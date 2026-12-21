@@ -12,7 +12,7 @@ meta:
   provider: vLLM Semantic Router
   description: A 2B Decision 3.0 model for your own questions about text, images and video.
   date_added: '2026-10-10'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
@@ -39,7 +39,6 @@ serving:
     device: rocm:0
     replicas: true
     validated_on:
-    - mi300x
     - mi325x
   nvidia:
     args:

@@ -12,7 +12,7 @@ meta:
   provider: vLLM Semantic Router
   description: A 4B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-mini.
   date_added: '2026-10-10'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
@@ -39,7 +39,6 @@ serving:
     device: rocm:0
     replicas: true
     validated_on:
-    - mi300x
     - mi325x
   nvidia:
     args:
@@ -58,7 +57,6 @@ records:
   hardware:
   - cpu
   - mi325x
-- source: src/model-runtime/docs/records/npu-bf16-ascend950dt.md
 - source: src/model-runtime/docs/records/cpu-d3-mini-routing-recipes.md
   platforms:
   - cpu

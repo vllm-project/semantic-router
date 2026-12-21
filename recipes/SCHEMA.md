@@ -203,16 +203,18 @@ model:
     pip: {command: pip install vllm-sr}
 serving:                                 # per platform: the Engine command's flags
   cpu: {args: [--platform, cpu]}
-  amd: {args: [--platform, rocm], device: "rocm:0", replicas: true, validated_on: [mi300x, mi325x]}
+  amd: {args: [--platform, rocm], device: "rocm:0", replicas: true, validated_on: [mi325x]}
 variants:
   default: {precision: bf16}
-records:                                 # where the numbers come from, and what each record measured on
+records:                                 # the runs behind its claims and numbers, and what each ran on
   - {source: src/model-runtime/docs/records/decision3-parity.md, platforms: [cpu, amd], hardware: [cpu, mi325x]}
 ```
 
-A platform is `verified` only when the runtime has recorded reference answers for that device class. A record's
-optional `platforms` and `hardware` (taxonomy ids) say what it measured on, so a page can link the record behind each
-claim; a record on hardware outside the taxonomy names only its platform.
+A platform is `verified` only when the runtime has reference answers for that device class and every hardware it
+claims (its `validated_on`, or every hardware of the platform when it lists none) is listed by a record of a run of the
+model on that hardware. A record's `platforms` and `hardware` (taxonomy ids) say what it ran on, and its text names the
+model and each hardware it lists; a record on hardware outside the taxonomy names only its platform. A claim that no
+record backs stays unverified.
 
 On a given hardware id a decision model is in one of three states:
 
@@ -224,7 +226,7 @@ On a given hardware id a decision model is in one of three states:
 
 The model's facts (revision, parameters, backbone, device memory, question types, modalities, span heads) aren't
 written here: `build.py facts` reads them from the runtime's catalogs, the way the Supported models pages do, and adds
-`docs_page`, the model's page under `/docs/` (its Hardware section lists the reference answers behind each claim).
+`docs_page`, the model's page under `/docs/`.
 
 Engine mode serves it with `vllm-sr serve <model_id> -e <serving args>`, adding `-dp <n> --device-ids ...` for
 replicas where `replicas` is true.
@@ -306,5 +308,6 @@ Nothing generated is committed but `recipe.dsl` and the docs' support table.
 
 `check.py` validates every file against its schema and checks the cross-references (levels, slots, styles, decision
 models, judgment sets), that probes reach every decision, that each default decision model runs on its platforms, that a
-decision model sits under its provider with that provider's one block, that every recipe composes with every style it
-supports, and that nothing looks like an address, a mail address or a credential.
+decision model sits under its provider with that provider's one block, that each hardware a decision model claims as
+verified has a record of a run on it, that every recipe composes with every style it supports, and that nothing looks
+like an address, a mail address or a credential.

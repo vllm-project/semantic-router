@@ -13,7 +13,7 @@ meta:
   description: 'A CPU-friendly encoder that reads images: it answers choice and noul questions about a state and up to three
     images. It answers no span or score questions, and needs PyTorch 2.12 or newer.'
   date_added: '2026-10-21'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
@@ -41,7 +41,6 @@ serving:
     replicas: true
     validated_on:
     - mi300x
-    - mi325x
   nvidia:
     args:
     - --platform
@@ -69,3 +68,8 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/cuda-vela3-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200

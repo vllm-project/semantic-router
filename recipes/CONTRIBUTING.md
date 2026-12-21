@@ -46,8 +46,10 @@ own check), and runs each recipe's probes on CPU with their reader, the decision
 - File it under its provider, the org in its model id: `decision-models/<provider>/<slug>.yaml`, with the provider
   block every file of that directory shares (name, logo, homepage). A new provider adds its directory, its logo and
   its families in `taxonomy.yaml`.
-- Mark a platform `verified` only when the runtime has recorded reference answers for that device class, and give
-  `validated_on` only hardware it was measured on. Every number links a record under `src/model-runtime/docs/records/`.
+- Mark a platform `verified` only when the runtime has reference answers for that device class, and give
+  `validated_on` only hardware the model ran on: list the record of that run under `records`, with the hardware and its
+  platform. A claim that no record backs stays unverified. Every number links a record under
+  `src/model-runtime/docs/records/`.
 - Don't copy facts the runtime's catalogs hold (revision, parameters, memory, question types, modalities); the build
   reads them.
 

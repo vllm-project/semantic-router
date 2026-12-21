@@ -13,11 +13,11 @@ meta:
   description: A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads
     a request's input once and answers every question from that reading.
   date_added: '2026-11-12'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
-    cpu: verified
+    cpu: unverified
     amd: verified
     nvidia: unverified
 model:
@@ -41,7 +41,6 @@ serving:
     replicas: true
     validated_on:
     - mi300x
-    - mi325x
   nvidia:
     args:
     - --platform

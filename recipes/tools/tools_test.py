@@ -44,7 +44,7 @@ def test_the_tree_keeps_its_own_rules():
     tree = compose.default()
     assert check._routing(tree) == []
     assert check._styles(tree) == []
-    assert check._decision_model_providers(tree) == []
+    assert check._decision_models(tree) == []
 
 
 def test_a_renamed_recipe_names_its_new_id():
@@ -158,6 +158,53 @@ def test_a_decision_model_sits_under_the_org_that_publishes_it(tree):
     assert any(
         p.startswith("decision-models/vllm-sr/d3-nano: its provider block differs")
         for p in problems
+    )
+
+
+def test_a_verified_hardware_needs_a_record_of_a_run_on_it(tree):
+    models = tree.root / "decision-models" / "vllm-sr"
+    edit(
+        models / "d3-flash.yaml",
+        lambda doc: doc["serving"]["amd"]["validated_on"].append("mi355x"),
+    )
+    edit(
+        models / "d3-edge.yaml",
+        lambda doc: doc["meta"]["hardware"].update(nvidia="verified"),
+    )
+    problems = check._decision_models(tree())
+    assert (
+        "decision-models/vllm-sr/d3-flash: amd claims mi355x verified, but no record of a run on it is listed"
+        in problems
+    )
+    assert (
+        "decision-models/vllm-sr/d3-edge: nvidia claims h200 verified, but no record of a run on it is listed"
+        in problems
+    )
+
+
+def test_a_record_names_its_model_and_the_hardware_it_lists(tree):
+    records = "src/model-runtime/docs/records"
+    edit(
+        tree.root / "decision-models" / "vllm-sr" / "d3-lite.yaml",
+        lambda doc: (
+            doc["records"][0]["hardware"].append("mi300x"),
+            doc["records"].append(
+                {
+                    "source": f"{records}/rocm-d3.1-nano.md",
+                    "platforms": ["amd"],
+                    "hardware": ["mi300x"],
+                }
+            ),
+        ),
+    )
+    problems = check._decision_models(tree())
+    assert (
+        f"decision-models/vllm-sr/d3-lite: record {records}/decision3-parity.md lists mi300x, but its text doesn't name it"
+        in problems
+    )
+    assert (
+        f"decision-models/vllm-sr/d3-lite: record {records}/rocm-d3.1-nano.md doesn't name d3-lite"
+        in problems
     )
 
 

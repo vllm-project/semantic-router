@@ -252,22 +252,35 @@ def _styles(tree: compose.Recipes) -> list[str]:
 
 
 def _decision_models(tree: compose.Recipes) -> list[str]:
+    """A verified platform has the runtime's reference answers for its device class, and each hardware it claims (its
+    validated_on, else every hardware of the platform) is listed by a record of a run of the model on that
+    hardware."""
     out = _decision_model_providers(tree)
     runtime = build.facts(tree)
     hardware = tree.taxonomy["hardware"]
     for slug, doc in tree.decision_models.items():
         where = f"decision-models/{doc['provider']['id']}/{slug}"
-        recorded = set(runtime[slug]["reference_device_classes"])
+        references = set(runtime[slug]["reference_device_classes"])
+        records = doc.get("records") or []
         for platform, status in doc["meta"]["hardware"].items():
-            has = PLATFORM_CLASSES[platform] in recorded
-            if status == "verified" and not has:
+            if status != "verified":
+                continue
+            if PLATFORM_CLASSES[platform] not in references:
                 out.append(
-                    f"{where}: {platform} is marked verified, but the runtime records no reference answers for it"
+                    f"{where}: {platform} is marked verified, but the runtime has no reference answers for it"
                 )
-            if status == "unverified" and has:
-                out.append(
-                    f"{where}: {platform} has recorded reference answers; mark it verified"
-                )
+            claimed = (doc["serving"].get(platform) or {}).get("validated_on") or [
+                hw for hw, spec in hardware.items() if spec["platform"] == platform
+            ]
+            for hw in claimed:
+                if not any(
+                    platform in (r.get("platforms") or [])
+                    and hw in (r.get("hardware") or [])
+                    for r in records
+                ):
+                    out.append(
+                        f"{where}: {platform} claims {hw} verified, but no record of a run on it is listed"
+                    )
         for platform, serving in doc["serving"].items():
             for hw in serving.get("validated_on") or []:
                 if hardware[hw]["platform"] != platform:
@@ -279,16 +292,40 @@ def _decision_models(tree: compose.Recipes) -> list[str]:
                 out.append(
                     f"{where}: {platform} names validated hardware but isn't verified"
                 )
-        for record in doc.get("records") or []:
-            if not (build.REPO / record["source"]).is_file():
+        for record in records:
+            source = build.REPO / record["source"]
+            if not source.is_file():
                 out.append(f"{where}: record {record['source']} doesn't exist")
+                continue
+            text = source.read_text(encoding="utf-8", errors="replace")
+            if not _names(text, slug):
+                out.append(f"{where}: record {record['source']} doesn't name {slug}")
             for hw in record.get("hardware") or []:
                 platform = (hardware.get(hw) or {}).get("platform")
                 if platform not in (record.get("platforms") or []):
                     out.append(
                         f"{where}: record {record['source']} names {hw} but not its platform"
                     )
+                if not _names_hardware(text, hardware.get(hw) or {}):
+                    out.append(
+                        f"{where}: record {record['source']} lists {hw}, but its text doesn't name it"
+                    )
     return out
+
+
+def _names(text: str, slug: str) -> bool:
+    """Whether a record names a model by its slug, not only inside a longer name (d3 inside d3-mini or d3.1-nano)."""
+    return (
+        re.search(rf"(?<![\w.-]){re.escape(slug)}(?![\w-]|\.\d)", text, re.I)
+        is not None
+    )
+
+
+def _names_hardware(text: str, spec: dict) -> bool:
+    if spec.get("platform") == "cpu":
+        return re.search(r"\bCPUs?\b", text) is not None
+    name = spec.get("display_name", "")
+    return bool(name) and re.search(re.escape(name), text, re.I) is not None
 
 
 def _decision_model_providers(tree: compose.Recipes) -> list[str]:

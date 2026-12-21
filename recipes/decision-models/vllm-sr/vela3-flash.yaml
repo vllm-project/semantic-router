@@ -12,13 +12,13 @@ meta:
   provider: vLLM Semantic Router
   description: 'Vela 3.0 on d3-flash: a 9B decision model with trained adapters for the built-in questions and spans.'
   date_added: '2026-10-18'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
     cpu: unverified
-    amd: verified
-    nvidia: verified
+    amd: unverified
+    nvidia: unverified
 model:
   model_id: vllm-sr/vela3-flash
   family: vela-3
@@ -38,17 +38,12 @@ serving:
     - rocm
     device: rocm:0
     replicas: true
-    validated_on:
-    - mi300x
-    - mi325x
   nvidia:
     args:
     - --platform
     - cuda
     device: cuda:0
     replicas: true
-    validated_on:
-    - h200
 variants:
   default:
     precision: bf16
@@ -56,7 +51,5 @@ records:
 - source: src/model-runtime/docs/records/vela3-d3-parity.md
   platforms:
   - cpu
-  - nvidia
   hardware:
   - cpu
-  - rtx_pro_6000

@@ -13,12 +13,12 @@ meta:
   description: 'Vela 3.0 on d3-turbo, the largest Vela: it answers each request on d3-turbo''s state-once path, then asks
     the router questions again with their adapters on.'
   date_added: '2026-10-21'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
     cpu: unverified
-    amd: verified
+    amd: unverified
     nvidia: unverified
 model:
   model_id: vllm-sr/vela3-turbo
@@ -39,9 +39,6 @@ serving:
     - rocm
     device: rocm:0
     replicas: true
-    validated_on:
-    - mi300x
-    - mi325x
   nvidia:
     args:
     - --platform
@@ -54,13 +51,6 @@ variants:
 records:
 - source: src/model-runtime/docs/records/vela3-d3-parity.md
   platforms:
-  - cpu
   - nvidia
   hardware:
-  - cpu
   - rtx_pro_6000
-- source: src/model-runtime/docs/records/state-once.md
-  platforms:
-  - amd
-  hardware:
-  - mi325x

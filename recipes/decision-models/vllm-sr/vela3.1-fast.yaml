@@ -42,7 +42,6 @@ serving:
     replicas: true
     validated_on:
     - mi300x
-    - mi325x
   nvidia:
     args:
     - --platform

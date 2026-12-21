@@ -12,7 +12,7 @@ meta:
   provider: vLLM Semantic Router
   description: A 9B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-flash.
   date_added: '2026-10-10'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
@@ -58,3 +58,8 @@ records:
   hardware:
   - cpu
   - mi325x
+- source: src/model-runtime/docs/records/decision3-graphs.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x
