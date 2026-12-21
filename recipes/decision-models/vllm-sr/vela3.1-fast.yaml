@@ -55,6 +55,11 @@ variants:
   default:
     precision: fp32
 records:
+- source: src/model-runtime/docs/records/cpu-vela3.1-fast-routing-recipes.md
+  platforms:
+  - cpu
+  hardware:
+  - cpu
 - source: src/model-runtime/docs/records/cuda-vela3-parity.md
   platforms:
   - nvidia

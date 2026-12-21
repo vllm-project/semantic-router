@@ -7,8 +7,8 @@ System One call (`recipes/judgments/agent-turn-reading`). It also checks how
 faster models decide the same probes.
 
 - **Date:** 2026-12-20.
-- **Device:** a two-socket AMD EPYC 9575F (Zen 5) host with 160 cores, shared
-  with other jobs (load average 25 to 40).
+- **Device:** 64 CPUs of a two-socket AMD EPYC 9575F (Zen 5) host with 160
+  cores, shared with other jobs (load average 25 to 40).
 - **Stack:** vllm-srun 0.2.0 and PyTorch 2.14.1+cpu with the runtime's
   defaults on CPU: BF16, every core, no zentorch (opt-in, see
   [cpu-zentorch-d3.md](cpu-zentorch-d3.md)).
@@ -52,3 +52,5 @@ each would take alone.
 
 None of them routes every probe as d3-mini does. The probes check the recipes
 with their default decision models; they don't rank decision models.
+vela3.1-fast, the recipes' default on a CPU, measured alone:
+[cpu-vela3.1-fast-routing-recipes.md](cpu-vela3.1-fast-routing-recipes.md).
