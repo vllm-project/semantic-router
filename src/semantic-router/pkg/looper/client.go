@@ -544,7 +544,7 @@ func classifyToolCallChars(text string) []bool {
 	semantic := make([]bool, len(text))
 
 	depth := 0
-	argsDepth := -1 // depth of the "arguments" object; -1 = not inside
+	argsDepth := -1 // depth of the "arguments" value's container; -1 = not inside
 	inString := false
 	escaped := false
 	expectingValue := false
@@ -617,9 +617,6 @@ func classifyToolCallChars(text string) []bool {
 
 		case ':':
 			expectingValue = true
-			if lastKey == "arguments" && argsDepth < 0 {
-				argsDepth = depth
-			}
 
 		case '{':
 			depth++
@@ -634,6 +631,9 @@ func classifyToolCallChars(text string) []bool {
 		case '[':
 			depth++
 			depthIsArray[depth] = true
+			if expectingValue && lastKey == "arguments" && argsDepth < 0 {
+				argsDepth = depth
+			}
 			// Don't clear expectingValue — first array element is a value
 
 		case '}':
@@ -649,6 +649,9 @@ func classifyToolCallChars(text string) []bool {
 		case ']':
 			if inArgValue {
 				inArgValue = false
+			}
+			if argsDepth > 0 && depth == argsDepth {
+				argsDepth = -1
 			}
 			delete(depthIsArray, depth)
 			depth--
