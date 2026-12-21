@@ -5057,6 +5057,31 @@ def test_a_codex_app_preview_shows_no_line_connect_does_not_own(
         assert "".join(diff) in preview.output
 
 
+def test_a_codex_app_preview_shows_a_long_line_of_connects_whole(
+    tmp_path, gateway, harness_bin, monkeypatch
+):
+    url, _, _ = gateway
+    _homes(tmp_path, monkeypatch)
+    # a Codex home deep enough that the catalog path connect writes is longer
+    # than a whole file's preview shows of a line
+    home = tmp_path / ("codex-" + "h" * hc.SHOWN_LINE)
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir()
+    config = home / "config.toml"
+    before = 'model = "gpt-5"\n'
+    config.write_text(before)
+    args = ["connect", "codex", "--app", "--base-url", url, "--no-vsr"]
+    preview = CliRunner().invoke(main, [*args, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert CliRunner().invoke(main, [*args, "--yes"]).exit_code == 0
+    written = config.read_text()
+    (catalog,) = [x for x in written.splitlines() if x.startswith("model_catalog_json")]
+    assert len(catalog) > hc.SHOWN_LINE
+    lines = [text.splitlines(keepends=True) for text in (before, written)]
+    diff = difflib.unified_diff(*lines, str(config), str(config), n=0)
+    assert "".join(diff) in preview.output
+
+
 def test_codex_app_check_runs_codex_without_a_profile(
     tmp_path, gateway, checked_harness, monkeypatch
 ):
