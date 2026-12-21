@@ -1,22 +1,22 @@
 package router
 
 import (
-	"context"
 	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/config"
+	"github.com/vllm-project/semantic-router/dashboard/backend/handlers"
 	"github.com/vllm-project/semantic-router/dashboard/backend/middleware"
 	"github.com/vllm-project/semantic-router/dashboard/backend/observability"
 	"github.com/vllm-project/semantic-router/dashboard/backend/proxy"
 	"github.com/vllm-project/semantic-router/dashboard/backend/routerauth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/routercontract"
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
 
 // The Referer of a request made from a page whose URL carried ?authToken= holds a live
@@ -72,6 +72,7 @@ func registerProxyRoutes(
 	}
 	attachPlaygroundReplayTracking(proxies.envoy, feedbackStore)
 	registerRouterAPIProxy(mux, cfg, proxies.envoy, feedbackStore, setupResolver, provider)
+	registerPlaygroundModels(mux, cfg, proxies.envoy)
 	proxies.grafanaStatic = registerGrafanaRoutes(mux, cfg)
 	proxies.jaegerAPI, proxies.jaegerStatic = registerJaegerRoutes(mux, cfg)
 
@@ -93,15 +94,24 @@ func configureEnvoyProxy(cfg *config.Config) *httputil.ReverseProxy {
 	envoyProxy.Director = func(request *http.Request) {
 		originalDirector(request)
 		routerauth.StripBrowserCredentials(request)
-		target, targetErr := resolveDynamicEnvoyTarget(cfg.EnvoyURL, cfg.AbsConfigPath)
-		if targetErr != nil {
+		dispatch, ok := request.Context().Value(playgroundDispatchKey{}).(playgroundDispatch)
+		if !ok {
 			request.URL.Scheme = ""
 			request.URL.Host = ""
 			return
 		}
-		request.URL.Scheme = target.Scheme
-		request.URL.Host = target.Host
-		request.Host = target.Host
+		request.URL.Scheme = dispatch.target.Scheme
+		request.URL.Host = dispatch.target.Host
+		request.Host = dispatch.target.Host
+		if dispatch.key != "" {
+			request.Header.Del(headers.VSRSkipProcessing)
+			request.Header.Set("Authorization", "Bearer "+dispatch.key)
+		}
+	}
+	modifyResponse := envoyProxy.ModifyResponse
+	envoyProxy.ModifyResponse = func(response *http.Response) error {
+		markPlaygroundUpstreamResponse(response)
+		return modifyResponse(response)
 	}
 	log.Printf("Envoy proxy configured: %s → /api/router/v1/chat/completions", cfg.EnvoyURL)
 	return envoyProxy
@@ -131,7 +141,7 @@ func registerRouterAPIProxy(
 		serveRouterAPIProxy(w, r, cfg, envoyProxy, routerAPIProxy, feedbackStore, setupResolver, credentialProvider)
 	})
 	contracts := managementRouteContracts()
-	contracts = append(contracts, auth.ProxyMutationRoute("/api/router/v1/chat/completions", auth.PermInferenceRun, "inference.chat", auth.SensitivitySecret, auth.ResourceOwnerInference, 16<<20, http.MethodPost))
+	contracts = append(contracts, auth.ProxyMutationRoute(playgroundChatPath, auth.PermInferenceRun, "inference.chat", auth.SensitivitySecret, auth.ResourceOwnerInference, playgroundBodyLimit, http.MethodPost))
 	registerRouteGroup(mux, contracts, routerHandler)
 	log.Printf("Router API proxy configured: %s (excluding /api/router/config/*)", cfg.RouterAPIURL)
 	return routerAPIProxy
@@ -161,7 +171,11 @@ func serveRouterAPIProxy(
 		http.NotFound(w, r)
 		return
 	}
-	if routeRouterTrafficToEnvoy(w, r, envoyProxy) || middleware.HandleCORSPreflight(w, r) {
+	if r.URL.Path == playgroundChatPath && envoyProxy != nil {
+		servePlaygroundChat(w, r, cfg, envoyProxy)
+		return
+	}
+	if middleware.HandleCORSPreflight(w, r) {
 		return
 	}
 	if !routerManagementProxyRouteAllowed(r.Method, r.URL.Path) {
@@ -181,7 +195,9 @@ func serveRouterAPIProxy(
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/router/api/v1/observability/replays") {
 		// Let the proxy transport negotiate decompression so replay JSON can
-		// be redacted safely for read-only Dashboard principals.
+		// be redacted safely for read-only Dashboard principals; the answer
+		// is compressed again for the browser once redacted.
+		r = withReplayGzip(r)
 		r.Header.Del("Accept-Encoding")
 	}
 	if err := routerauth.RewriteAuthorization(r, credentialProvider); err != nil {
@@ -221,33 +237,6 @@ func writeRouterStandbyResponse(w http.ResponseWriter, r *http.Request) {
 func routerManagementProxyRouteAllowed(method, path string) bool {
 	_, ok := routercontract.LookupManagement(method, path)
 	return ok
-}
-
-func routeRouterTrafficToEnvoy(
-	w http.ResponseWriter,
-	r *http.Request,
-	envoyProxy *httputil.ReverseProxy,
-) bool {
-	if envoyProxy == nil {
-		return false
-	}
-
-	if r.URL.Path == "/api/router/v1/chat/completions" && (r.Method == http.MethodPost || r.Method == http.MethodOptions) {
-		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api/router")
-		log.Printf("Proxying chat completions to Envoy: %s %s", r.Method, r.URL.Path)
-		if middleware.HandleCORSPreflight(w, r) {
-			return true
-		}
-		if policy, ok := auth.RoutePolicyFromContext(r); ok && policy.ProxyUpstream && policy.Permission == auth.PermInferenceRun {
-			proxy.ServeWithLiveAuthorization(w, r, envoyProxy, func(ctx context.Context) error {
-				return auth.RevalidateRequest(r.WithContext(ctx))
-			}, 250*time.Millisecond)
-		} else {
-			envoyProxy.ServeHTTP(w, r)
-		}
-		return true
-	}
-	return false
 }
 
 func registerGrafanaRoutes(mux routeRegistrar, cfg *config.Config) *httputil.ReverseProxy {
@@ -312,9 +301,14 @@ func registerJaegerRoutes(
 	mux routeRegistrar,
 	cfg *config.Config,
 ) (*httputil.ReverseProxy, *httputil.ReverseProxy) {
+	registerRouteFunc(mux,
+		auth.ProtectedRoute(observability.TraceSummariesPath, auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead).
+			Describe(http.MethodGet, traceSummariesOperation),
+		handlers.TraceSummariesHandler(cfg.JaegerURL),
+	)
 	if cfg.JaegerURL == "" {
 		registerRouteFunc(mux,
-			auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet),
+			auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead),
 			serviceUnavailableHTMLHandler("Jaeger", "TARGET_JAEGER_URL", "http://localhost:16686"),
 		)
 		log.Printf("Info: Jaeger URL not configured (optional)")
@@ -336,13 +330,13 @@ func registerJaegerRoutes(
 	if err != nil {
 		log.Fatalf("jaeger proxy error: %v", err)
 	}
-	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), func(w http.ResponseWriter, r *http.Request) {
+	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), func(w http.ResponseWriter, r *http.Request) {
 		if middleware.HandleCORSPreflight(w, r) {
 			return
 		}
 		jaegerProxy.ServeHTTP(w, r)
 	})
-	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), func(w http.ResponseWriter, r *http.Request) {
+	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), func(w http.ResponseWriter, r *http.Request) {
 		if middleware.HandleCORSPreflight(w, r) {
 			return
 		}
@@ -383,7 +377,7 @@ func registerSmartAPIRouter(mux routeRegistrar, proxies dashboardProxySet) {
 	})
 	for _, prefix := range []string{"/api/services", "/api/traces", "/api/operations", "/api/dependencies"} {
 		for _, path := range []string{prefix, prefix + "/"} {
-			registerRouteFunc(mux, auth.ProtectedRoute(path, auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), func(w http.ResponseWriter, r *http.Request) {
+			registerRouteFunc(mux, auth.ProtectedRoute(path, auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), func(w http.ResponseWriter, r *http.Request) {
 				if middleware.HandleCORSPreflight(w, r) {
 					return
 				}

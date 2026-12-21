@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"syscall"
 	"testing"
 	"time"
@@ -382,6 +383,18 @@ func TestOrchestrator(t *testing.T) {
 		if eligibleModels[candIdx] != "model-fallback-2" {
 			t.Errorf("expected candidate model-fallback-2 (skipping open model-fallback-1), got %s", eligibleModels[candIdx])
 		}
+		want := []SkippedCandidate{{Model: "model-fallback-1", Reason: "circuit_open"}}
+		if !reflect.DeepEqual(exec.Skipped, want) {
+			t.Errorf("expected the open candidate recorded as skipped, got %+v", exec.Skipped)
+		}
+
+		exec.VisitedModels = append(exec.VisitedModels, "model-fallback-2")
+		if _, err := orchWithCB.SelectNextCandidateIndex(exec, len(eligibleModels), func(i int) string { return eligibleModels[i] }, resolver); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("expected the chain to end circuit_open, got %v", err)
+		}
+		if exec.FinalStatus != "circuit_open" || !reflect.DeepEqual(exec.Skipped, want) {
+			t.Errorf("expected one skip and status circuit_open, got %+v and %q", exec.Skipped, exec.FinalStatus)
+		}
 	})
 
 	t.Run("connection failure triggers connection trigger class", func(t *testing.T) {
@@ -659,5 +672,93 @@ func TestOrchestrator_EvaluateAttempt_2xxWithErrorIsFailedAttempt(t *testing.T) 
 	}
 	if len(exec.Attempts) != 1 || !exec.Attempts[0].Discarded {
 		t.Errorf("failed attempt must be marked Discarded")
+	}
+}
+
+// One person's refused login or spent plan says nothing about the backend: with
+// per-user credentials a 429 never opens the breaker other requests share,
+// while a 503 still does.
+func TestPerUserRefusalsLeaveTheSharedBreakerClosed(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.RetryableStatusCodes = append(policy.RetryableStatusCodes, 401, 403, 429)
+	policy.CircuitBreaker = CircuitBreakerConfig{ConsecutiveFailures: 1, CooldownPeriod: time.Minute, HalfOpenProbes: 1}
+	safe := CommitState{}
+	for _, status := range []int{401, 403, 429} {
+		orch := NewOrchestrator(policy.ForPerUserCredentials(), nil)
+		exec := orch.NewExecutionRecord("req", "route", "claude")
+		orch.EvaluateAttempt(context.Background(), exec, AttemptOutcome{AttemptID: "a", Ordinal: 1, Model: "claude", Backend: "anthropic", StatusCode: status}, safe)
+		if state := orch.circuitBreaker.GetState("anthropic"); state != StateClosed {
+			t.Fatalf("%d opened the shared breaker: %s", status, state)
+		}
+	}
+	shared := NewOrchestrator(policy, nil)
+	shared.EvaluateAttempt(context.Background(), shared.NewExecutionRecord("req", "route", "m"), AttemptOutcome{AttemptID: "a", Ordinal: 1, Model: "m", Backend: "b", StatusCode: 429}, safe)
+	if state := shared.circuitBreaker.GetState("b"); state != StateOpen {
+		t.Fatalf("a server-key 429 left the breaker %s", state)
+	}
+	perUser := NewOrchestrator(policy.ForPerUserCredentials(), nil)
+	perUser.EvaluateAttempt(context.Background(), perUser.NewExecutionRecord("req", "route", "m"), AttemptOutcome{AttemptID: "a", Ordinal: 1, Model: "m", Backend: "b", StatusCode: 503}, safe)
+	if state := perUser.circuitBreaker.GetState("b"); state != StateOpen {
+		t.Fatalf("a 503 left the per-user breaker %s", state)
+	}
+}
+
+// The session failover's retry of the routed model is no candidate's call: a
+// chain allowed one attempt per candidate still falls back after the retry
+// fails, and stops once its other candidate fails too.
+func TestTheRoutedModelsRetrySpendsNoAttempt(t *testing.T) {
+	policy := DefaultEnabledPolicy()
+	policy.MaxAttempts = 2
+	orch := NewOrchestrator(policy, nil)
+	exec := orch.NewExecutionRecord("req", "decision", "routed")
+	fail := func(model string, retry bool) EvaluationResult {
+		return orch.EvaluateAttempt(context.Background(), exec, AttemptOutcome{
+			Model: model, Backend: model, StatusCode: 503, RetrySameModel: retry,
+		}, CommitState{BodyReplayable: true})
+	}
+	if result := fail("routed", false); !result.CanFallback {
+		t.Fatalf("the routed model's failure ended the chain: %+v", result)
+	}
+	if result := fail("routed", true); !result.CanFallback {
+		t.Fatalf("the failed retry ended the chain: %+v", result)
+	}
+	if result := fail("other", false); result.CanFallback || !errors.Is(result.Err, ErrMaxAttemptsExceeded) {
+		t.Fatalf("the other candidate's failure: %+v", result)
+	}
+	if exec.FinalStatus != "max_attempts_exceeded" || len(exec.Attempts) != 3 {
+		t.Fatalf("record = %s with %d attempts", exec.FinalStatus, len(exec.Attempts))
+	}
+}
+
+// A failed answer to a request that moved up its ladder falls back though the
+// policy does not list its status, and a client's cancellation still ends the
+// request.
+func TestAnEscalationFailureFallsBackWhateverThePolicyLists(t *testing.T) {
+	policy := DefaultEnabledPolicy()
+	orch := NewOrchestrator(policy, NewBackendCircuitBreaker(policy.CircuitBreaker))
+	commit := CommitState{BodyReplayable: true}
+
+	for _, test := range []struct {
+		name       string
+		attempt    AttemptOutcome
+		ctx        context.Context
+		fallsBack  bool
+		wantReason string
+	}{
+		{"a 500 the policy does not list", AttemptOutcome{Model: "top", Backend: "b1", StatusCode: 500, Error: errors.New("upstream returned status 500")}, context.Background(), false, ""},
+		{"the same 500 on an escalation", AttemptOutcome{Model: "top", Backend: "b2", StatusCode: 500, Error: errors.New("upstream returned status 500"), EscalationFailure: true}, context.Background(), true, "escalation_internal_server_error"},
+		{"an escalation the client canceled", AttemptOutcome{Model: "top", Backend: "b3", StatusCode: 500, Error: context.Canceled, EscalationFailure: true}, context.Background(), false, ""},
+	} {
+		exec := orch.NewExecutionRecord("req", "decision", "top")
+		result := orch.EvaluateAttempt(test.ctx, exec, test.attempt, commit)
+		if result.CanFallback != test.fallsBack {
+			t.Errorf("%s: can fall back %v (%s), want %v", test.name, result.CanFallback, result.Reason, test.fallsBack)
+		}
+		if test.wantReason != "" && exec.Attempts[0].TriggerClass != TriggerClass5xx {
+			t.Errorf("%s: trigger %q", test.name, exec.Attempts[0].TriggerClass)
+		}
+		if test.wantReason != "" && !exec.Attempts[0].Retryable {
+			t.Errorf("%s: attempt not retryable", test.name)
+		}
 	}
 }

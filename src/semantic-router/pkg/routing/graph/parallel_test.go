@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -140,6 +141,170 @@ func TestParallelSkipKeepsTheSuccesses(t *testing.T) {
 	var callErr *CallError
 	if !errors.Is(err, ErrTooFewResults) || !errors.As(err, &callErr) || callErr.Result.Status != 503 {
 		t.Fatalf("too few: %v", err)
+	}
+}
+
+func TestParallelVoteIgnoresResultsWithoutAnswerText(t *testing.T) {
+	reasoningOnly := func(model string) *HopResponse {
+		body, _ := json.Marshal(map[string]any{
+			"object": "chat.completion",
+			"model":  model,
+			"choices": []map[string]any{{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": nil},
+				"finish_reason": "length",
+			}},
+			"usage": map[string]any{"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1},
+		})
+		return &HopResponse{Status: 200, Header: routing.Header{{Name: "content-type", Value: "application/json"}}, Body: body}
+	}
+	whitespaceOnly := func(model string) *HopResponse { return completion(model, " \n\t", 1) }
+	failed := func(_ string) *HopResponse {
+		return &HopResponse{Status: 502, Body: []byte("bad gateway")}
+	}
+
+	tests := []struct {
+		name      string
+		responses map[string]*HopResponse
+		want      string
+		wantErr   error
+	}{
+		{
+			name: "majority answer",
+			responses: map[string]*HopResponse{
+				"a": completion("a", " yes", 1),
+				"b": completion("b", "yes ", 1),
+				"c": completion("c", "no", 1),
+			},
+			want: " yes",
+		},
+		{
+			name: "empty answers cannot outvote a complete answer",
+			responses: map[string]*HopResponse{
+				"a": completion("a", "complete", 1),
+				"b": reasoningOnly("b"),
+				"c": whitespaceOnly("c"),
+			},
+			want: "complete",
+		},
+		{
+			name: "failed calls cannot outvote a complete answer",
+			responses: map[string]*HopResponse{
+				"a": completion("a", "complete", 1),
+				"b": failed("b"),
+				"c": failed("c"),
+			},
+			want: "complete",
+		},
+		{
+			name: "no answer text is no success",
+			responses: map[string]*HopResponse{
+				"a": reasoningOnly("a"),
+				"b": whitespaceOnly("b"),
+			},
+			wantErr: ErrNoSuccess,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var models []string
+			for _, model := range []string{"a", "b", "c"} {
+				if _, ok := test.responses[model]; ok {
+					models = append(models, model)
+				}
+			}
+			caller := &fakeCaller{answer: func(_ context.Context, req *HopRequest) (*HopResponse, error) {
+				return test.responses[req.Model], nil
+			}}
+			program := &Program{Steps: Sequence{
+				parallel("panel", &Parallel{Branches: branchesOf(models...), OnError: OnErrorSkip}),
+				aggregate("vote", Vote{}),
+				respond(),
+			}}
+			outcome, err := run(t, program, caller)
+			if test.wantErr != nil {
+				if !errors.Is(err, test.wantErr) {
+					t.Fatalf("err = %v, want %v", err, test.wantErr)
+				}
+				if outcome == nil || outcome.Response != nil {
+					t.Fatalf("outcome = %+v, want no response", outcome)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := answerText(t, outcome); got != test.want {
+				t.Fatalf("answer = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestParallelVoteBreaksTiesByFirstAppearance(t *testing.T) {
+	answers := map[string]string{"a": " yes", "b": "no", "c": "no", "d": "yes "}
+	caller := &fakeCaller{answer: func(_ context.Context, req *HopRequest) (*HopResponse, error) {
+		if req.Model == "failed" {
+			return &HopResponse{Status: 503}, nil
+		}
+		return completion(req.Model, answers[req.Model], 1), nil
+	}}
+	program := &Program{Steps: Sequence{
+		parallel("panel", &Parallel{Branches: branchesOf("failed", "a", "b", "c", "d"), OnError: OnErrorSkip}),
+		aggregate("vote", Vote{}),
+		respond(),
+	}}
+	outcome, err := run(t, program, caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "no" reaches two votes first, but "yes" appeared first in branch order.
+	if got := answerText(t, outcome); got != " yes" {
+		t.Fatalf("got %q, want model a's original answer %q", got, " yes")
+	}
+}
+
+func TestParallelSkipCannotHideRunCeilings(t *testing.T) {
+	tests := []struct {
+		name     string
+		limits   Limits
+		pricing  Pricing
+		wantErr  error
+		wantHops int
+	}{
+		{name: "token", limits: Limits{MaxTokens: 1}, wantErr: ErrTokenLimit, wantHops: 1},
+		{name: "cost", limits: Limits{MaxCost: 1}, pricing: pricePerToken{"first": 1, "second": 1}, wantErr: ErrCostLimit, wantHops: 1},
+		{name: "unknown cost", limits: Limits{MaxCost: 10}, pricing: pricePerToken{"first": 1}, wantErr: ErrCostUnknown, wantHops: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			program := &Program{
+				Steps: Sequence{
+					parallel("outer", &Parallel{
+						Branches: []Sequence{
+							{call("first", "first")},
+							{parallel("inner", &Parallel{Branches: branchesOf("second")})},
+						},
+						MaxConcurrency: 1,
+						MinSuccess:     1,
+						OnError:        OnErrorSkip,
+					}),
+					aggregate("join", Concat{Separator: ","}),
+					respond(),
+				},
+				Limits: tt.limits,
+			}
+			outcome, err := run(t, program, &fakeCaller{}, func(o *Options) { o.Pricing = tt.pricing })
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err %v, want %v", err, tt.wantErr)
+			}
+			if outcome.Response != nil {
+				t.Fatalf("response %+v", outcome.Response)
+			}
+			if outcome.Hops != tt.wantHops || outcome.Usage.TotalTokens != int64(tt.wantHops) {
+				t.Fatalf("hops %d usage %+v", outcome.Hops, outcome.Usage)
+			}
+		})
 	}
 }
 

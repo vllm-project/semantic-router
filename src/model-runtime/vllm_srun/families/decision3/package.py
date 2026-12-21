@@ -194,6 +194,10 @@ def verify_files(
     return actual
 
 
+def is_state_once(decision_config: dict[str, Any]) -> bool:
+    return decision_config.get("attention_mode", "causal") in STATE_ONCE_MODES
+
+
 def check_decision_config(config: Any) -> dict[str, Any]:
     """The released runtime's checks of ``decision_config.json``; returns it."""
     if not isinstance(config, dict):
@@ -314,6 +318,15 @@ def check_config(config: Any) -> dict[str, Any]:
     ):
         raise PackageError("config.json vision_config must be a qwen3_5_vision config")
     return config
+
+
+def input_limit(decision: dict[str, Any], config: dict[str, Any]) -> int:
+    limit = decision.get("max_length") or config["text_config"].get(
+        "max_position_embeddings"
+    )
+    if type(limit) is not int or limit < MIN_INPUT_TOKENS:
+        raise PackageError("the package declares no usable input limit")
+    return limit
 
 
 def tensor_groups(
@@ -489,11 +502,6 @@ def verify(root: Path) -> tuple[Decision3Package, str]:
             processor = check_processor(read_json(root / IMAGE_FILES[0]))
         if processor is not None and VIDEO_FILES[0] in names:
             video = check_video_processor(read_json(root / VIDEO_FILES[0]))
-    limit = decision.get("max_length") or config["text_config"].get(
-        "max_position_embeddings"
-    )
-    if type(limit) is not int or limit < MIN_INPUT_TOKENS:
-        raise PackageError("the package declares no usable input limit")
     details = Decision3Package(
         root=root,
         manifest=manifest,
@@ -505,6 +513,6 @@ def verify(root: Path) -> tuple[Decision3Package, str]:
         processor_config=processor,
         video_config=video,
         model_sha256=model_sha256,
-        max_input_tokens=limit,
+        max_input_tokens=input_limit(decision, config),
     )
     return details, manifest_sha256

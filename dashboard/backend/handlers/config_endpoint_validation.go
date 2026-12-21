@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -83,18 +84,23 @@ func validateEndpointAddress(address string) error {
 	return nil
 }
 
+// validateCanonicalEndpointRefs checks each backend endpoint's shape as the
+// Router reads it: host:port, path optional, with the backend's protocol, or a
+// full http(s) URL, path included. A key never travels in the URL.
 func validateCanonicalEndpointRefs(configData routerconfig.CanonicalConfig) error {
 	for modelIndex, model := range configData.Providers.Models {
 		for backendIndex, backend := range model.BackendRefs {
 			endpoint := strings.TrimSpace(backend.Endpoint)
-			if endpoint == "" {
+			if endpoint == "" || !strings.Contains(endpoint, "://") {
 				continue
 			}
-			if strings.Contains(endpoint, "://") {
-				return fmt.Errorf("providers.models[%d].backend_refs[%d].endpoint %q must not include a protocol prefix", modelIndex, backendIndex, endpoint)
+			field := fmt.Sprintf("providers.models[%d].backend_refs[%d].endpoint %q", modelIndex, backendIndex, endpoint)
+			parsed, err := url.Parse(endpoint)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				return fmt.Errorf("%s must be an http or https URL", field)
 			}
-			if strings.Contains(endpoint, "/") {
-				return fmt.Errorf("providers.models[%d].backend_refs[%d].endpoint %q must not include a path", modelIndex, backendIndex, endpoint)
+			if parsed.User != nil {
+				return fmt.Errorf("%s must not carry credentials; the key comes from auth.api_key_env or auth.api_key_file", field)
 			}
 		}
 	}
@@ -103,21 +109,25 @@ func validateCanonicalEndpointRefs(configData routerconfig.CanonicalConfig) erro
 }
 
 func currentGlobalDefaults(configPath string) (*routerconfig.CanonicalGlobal, error) {
-	defaults := routerconfig.DefaultCanonicalGlobal()
 	configData, err := readPersistedDashboardConfig(configPath)
 	if err != nil {
+		defaults := routerconfig.DefaultCanonicalGlobal()
 		return &defaults, nil
 	}
+	return globalDefaultsOf(configData), nil
+}
 
-	parsed, err := routerconfig.ParseYAMLBytes(configData)
+// globalDefaultsOf is the global block a config's bytes set, over the
+// defaults.
+func globalDefaultsOf(configData []byte) *routerconfig.CanonicalGlobal {
+	defaults := routerconfig.DefaultCanonicalGlobal()
+	readable, _ := readableRouterConfig(configData)
+	parsed, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(readable)
 	if err != nil {
-		return &defaults, nil
+		return &defaults
 	}
-
-	global := routerconfig.CanonicalGlobalFromRouterConfig(parsed)
-	if global == nil {
-		return &defaults, nil
+	if global := routerconfig.CanonicalGlobalFromRouterConfig(parsed); global != nil {
+		return global
 	}
-
-	return global, nil
+	return &defaults
 }

@@ -10,7 +10,7 @@ The public concepts are:
 
 - `global.router.learning.adaptation`: online model-choice learning.
 - `global.router.learning.protection`: session and conversation stability.
-- `routing.decisions[].adaptations`: per-decision apply, observe, or bypass
+- `recipes[].decisions[].adaptations`: per-decision apply, observe, or bypass
   controls.
 - Router Replay: optional diagnostics and outcomes for offline recipe learning;
   persistence requires a durable replay backend.
@@ -58,7 +58,7 @@ When configuration omits a setting, the defaults are:
 | `adaptation.enabled` and `protection.enabled` | `true`, subject to the master switch. |
 | `adaptation.candidate_set` | `decision` |
 | `protection.scope` | `conversation` |
-| Protection identity headers | `x-session-id` and `x-conversation-id` |
+| Protection identity headers | The session the request pins, else Codex's `session-id`; `x-conversation-id`; the agent Claude Code (`x-claude-code-agent-id`) or Codex (`thread-id`) sends. See [session identification](../../api/session-identification#choose-the-identity-you-need). |
 
 Initializing a built-in recipe with `vllm-sr recipe builtin init` enables
 conversation protection and leaves online adaptation off unless your base
@@ -66,9 +66,11 @@ configuration already sets these values. Existing settings, including explicit
 `false` values, custom identity headers, and tuning, are preserved. These are
 configuration-wide defaults; decision-level `bypass` controls still apply.
 
-Clients must send stable session and conversation identities for protection to
-retain a model. Missing identities leave routing unprotected and produce a
-diagnostic. See [session identification](../../api/session-identification).
+Clients must send a stable session identity for protection to retain a model;
+under `scope: conversation`, a request without a conversation identity is held
+per conversation, named by how it starts. A missing session identity leaves
+routing unprotected and produces a diagnostic. See
+[session identification](../../api/session-identification).
 
 The reference `config/config.yaml` enables both components. To also enable online
 adaptation and share protection state across replicas, configure:
@@ -106,6 +108,26 @@ global:
 The shared store is optional. Request-time reads use a strict timeout and fail
 open to the bounded local store. Response-side updates write the same snapshot
 to Redis so another replica can recover conversation protection state.
+
+The shared store also keeps what a Router remembers of the replies it handed a
+session's client: the provider id behind each short tool-call id, the model
+that signed each block of reasoning, a held turn's failover, the model that
+last served each `prompt_cache_key`, and the conversation a compacted start
+continues. Every Router writes these through, so a session's next request can
+reach any replica.
+
+- What never changes once written, an id's provider id or a block's signer, a
+  Router reads from its own copy, and from the store on a miss.
+- What changes or goes during the session, a Router reads from the store: a
+  held turn's failover, which the next instruction drops on whichever Router
+  serves it, and the model that last served a `prompt_cache_key`. Its own copy
+  stands in only when the store doesn't answer.
+- The conversation in flight, which a compaction continues, is whichever of
+  the store's and the Router's own copy the later request left.
+
+`address` may be left to the shared connection,
+[`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection),
+which can follow a Sentinel primary.
 
 After an upgrade from an older Redis snapshot format, each session establishes
 a new protection baseline on its next routed request. Use a durable Replay
@@ -146,13 +168,11 @@ whether exploration or switching is safe now.
 
 ## Header And Replay
 
-The `x-vsr-learning-*` header family is intentionally compact:
+The `learning` member of `x-vsr-trace` is intentionally compact: each method
+with its `action`, `scope` and `reason`.
 
 ```http
-x-vsr-learning-methods: adaptation,protection
-x-vsr-learning-actions: adaptation=propose_switch,protection=allow_switch
-x-vsr-learning-scopes: protection=conversation
-x-vsr-learning-reasons: adaptation=sampled_win,protection=switch_allowed
+x-vsr-trace: learning=(adaptation;action=propose_switch;reason=sampled_win protection;action=allow_switch;scope=conversation;reason=switch_allowed)
 ```
 
 When Router Replay is enabled, detailed fields such as base model, proposal
