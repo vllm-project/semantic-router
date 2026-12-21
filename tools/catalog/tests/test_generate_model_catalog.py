@@ -1056,7 +1056,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
         self.assertEqual(
             provider["presentation"],
-            {"logo": "monogram", "monogram": "Cf", "monochrome": False},
+            {"logo": "package:cloudflare", "monogram": "Cf", "monochrome": False},
         )
         self.assertEqual(
             provider["conformance"],
