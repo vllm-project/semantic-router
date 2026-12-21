@@ -10,7 +10,7 @@ import torch
 
 from ..engines.native.encoder import graph_module
 from ..plugins.base import Accelerator, DeviceInfo
-from . import npu_fla, npu_fused, npu_soc
+from . import npu_aclnn, npu_fla, npu_fused, npu_soc
 from .kernels import Kernel, KernelSet, reference_kernels
 
 log = logging.getLogger(__name__)
@@ -81,6 +81,36 @@ class NPUAccelerator(Accelerator):
         if soc is not None and soc in npu_fused.MEASURED_EXACT:
             for name, fn in npu_fused.available_wrappers().items():
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=True))
+        # Exact FP32 block-recursive doubling chunk gated-delta kernel (eliminates
+        # slow NPU solve_triangular while keeping FP32 recurrence exactness for
+        # span heads and exact-only callers), followed by native CANN ACLNN BF16
+        # chunk op for consented approximate decision forwards.
+        if soc is not None and npu_aclnn.measured(soc):
+            kernels.register(
+                Kernel(
+                    "chunk_gated_delta_rule",
+                    npu_aclnn.chunk_gated_delta_rule_exact,
+                    "torch-npu-block-fp32",
+                    exact=True,
+                )
+            )
+            if npu_aclnn.available():
+                problem = npu_aclnn.self_test(device.index)
+                if problem is None:
+                    kernels.register(
+                        Kernel(
+                            "chunk_gated_delta_rule",
+                            npu_aclnn.chunk_gated_delta_rule,
+                            "torch-npu-aclnn",
+                            exact=False,
+                        )
+                    )
+                else:
+                    log.info(
+                        "torch-npu-aclnn: the chunk slot stays on exact on %s: %s",
+                        device.label,
+                        problem,
+                    )
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
         # the reference; per-call divergence at the BF16 GDN floor). Off by
         # default everywhere: the released BF16 decision packages keep exact

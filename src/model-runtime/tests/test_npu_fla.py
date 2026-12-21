@@ -73,8 +73,15 @@ def test_chunk_registers_approximate_where_measured(fake_wrapper, monkeypatch, n
     kernels = accelerator.kernels(device(name))
     assert kernels.preferred_source("chunk_gated_delta_rule") == "fla-npu-ascendc"
     assert kernels.available["chunk_gated_delta_rule"][0].exact is False
-    # without the family's consent the slot serves the reference (dormant)
-    assert kernels.select("chunk_gated_delta_rule").source == "torch-reference"
+    # without the family's consent the slot serves an exact kernel (dormant)
+    expected_exact = (
+        "torch-npu-block-fp32"
+        if name in ("Ascend910B1", "Ascend910B2")
+        else "torch-reference"
+    )
+    selected = kernels.select("chunk_gated_delta_rule")
+    assert selected.source == expected_exact
+    assert selected.exact is True
 
 
 def test_chunk_stays_off_by_default(fake_wrapper, monkeypatch):

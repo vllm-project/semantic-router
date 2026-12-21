@@ -989,16 +989,45 @@ class NativeEngineModel(EngineModel):
         ids, mask = pad_batch(input_ids, pad_token_id, self.device)
 
         def run() -> list[list[int]]:
-            with self.gate.on(None), torch.inference_mode(), self.autocast():
-                return greedy(
-                    backbone,
-                    weight,
-                    ids,
-                    mask,
-                    max_new_tokens,
-                    eos_token_id,
-                    pad_token_id,
-                )
+            # Greedy label-definition generation runs only once per unseen open
+            # span label and is cached; run exact reference GDN so an approximate
+            # kernel tie-break cannot alter generated prompt text.
+            from ...accel.kernels import Kernel, chunk_gated_delta_rule_ref
+
+            kernels = getattr(self, "kernels", None)
+            prev_approx = kernels.allow_approximate if kernels is not None else False
+            prev_gdn = (
+                kernels.available.get("chunk_gated_delta_rule")
+                if kernels is not None
+                else None
+            )
+            if kernels is not None:
+                kernels.allow_approximate = False
+                if prev_gdn is not None:
+                    kernels.available["chunk_gated_delta_rule"] = [
+                        Kernel(
+                            "chunk_gated_delta_rule",
+                            chunk_gated_delta_rule_ref,
+                            "torch-reference",
+                            exact=True,
+                        )
+                    ]
+            try:
+                with self.gate.on(None), torch.inference_mode(), self.autocast():
+                    return greedy(
+                        backbone,
+                        weight,
+                        ids,
+                        mask,
+                        max_new_tokens,
+                        eos_token_id,
+                        pad_token_id,
+                    )
+            finally:
+                if kernels is not None:
+                    kernels.allow_approximate = prev_approx
+                    if prev_gdn is not None:
+                        kernels.available["chunk_gated_delta_rule"] = prev_gdn
 
         # Decoding is not a forward: the thread resolver does not time it.
         with self._backbone_lock:
