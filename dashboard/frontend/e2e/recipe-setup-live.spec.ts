@@ -71,13 +71,26 @@ test('a gateway that answers every name: listed models, replaced recommendations
 
   await page.getByRole('button', { name: 'Connect your sources' }).click()
   await expect(page.getByRole('heading', { name: 'Connections', exact: true })).toBeVisible()
-  await page.getByTestId('recipe-setup-add-connection').click()
-  await page.getByPlaceholder(/Search \d+ providers/).fill('vLLM')
-  await page.getByRole('option', { name: 'vLLM', exact: true }).click()
-  await page.locator('#recipe-setup-connection-name').fill('Gateway')
-  await page.locator('#recipe-setup-connection-url').fill(gatewayURL)
-  await page.locator('#recipe-setup-connection-key').fill(gatewayKey)
-  await page.getByTestId('recipe-setup-save-connection').click()
+  // The source as an OpenAI Compatible gateway. A wrong key is refused when
+  // the source lists its models, before any test call.
+  const addGateway = async (key: string) => {
+    await page.getByTestId('recipe-setup-add-connection').click()
+    await page.getByPlaceholder(/Search \d+ providers/).fill('OpenAI Compatible')
+    await page.getByRole('option', { name: 'OpenAI Compatible', exact: true }).click()
+    await page.locator('#recipe-setup-connection-name').fill('Gateway')
+    await page.locator('#recipe-setup-connection-url').fill(gatewayURL)
+    await page.locator('#recipe-setup-connection-key').fill(key)
+    await page.getByTestId('recipe-setup-save-connection').click()
+    await expect(page.getByTestId('connection-gateway')).toBeVisible()
+  }
+  await addGateway('sk-not-the-gateway-key')
+  await expect(page.getByTestId('connection-gateway')).toContainText(
+    'The source refused to list its models (HTTP 401); check the key.',
+  )
+  await shot(page, '02a-connections-wrong-key')
+  await page.getByRole('button', { name: 'Remove Gateway' }).click()
+  await expect(page.getByTestId('connection-gateway')).toHaveCount(0)
+  await addGateway(gatewayKey)
   const notice = page.getByTestId('recipe-setup-connection-notice')
   await expect(notice).toContainText(/Gateway lists 12 models, none of the \d+ recommended/)
 
@@ -176,4 +189,33 @@ test('a gateway that answers every name: listed models, replaced recommendations
     'vllm-sr/software-engineering',
   )
   await shot(page, '11-connect-your-agent')
+
+  // 6. The Dashboard after Activate, as `vllm-sr serve` runs it by default
+  // (standalone): every service up and no Envoy, and the Playground's prompt
+  // answered through the Router's own listener.
+  await page.getByRole('button', { name: 'Open the Dashboard' }).click()
+  const services = page.getByTestId('home-services')
+  await expect(services).toContainText('3 of 3 operational', { timeout: 60000 })
+  await expect(services).toContainText('Routing access')
+  await expect(services).not.toContainText('Envoy')
+  await services.scrollIntoViewIfNeeded()
+  await shot(page, '12-home-services')
+
+  await page.goto(`${dashboard}/playground`)
+  const message = page.getByRole('textbox', { name: 'Message' })
+  await expect(message).toBeVisible({ timeout: 60000 })
+  await message.fill('Draft a limitation-of-liability clause for a SaaS agreement')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  await expect(page.getByTestId('chat-transcript')).toContainText('A mock answer', {
+    timeout: 120000,
+  })
+  await expect(page.getByText('Router management mutation')).toHaveCount(0)
+  await shot(page, '13-playground-answer')
+
+  await page.goto(`${dashboard}/observe/status`)
+  await expect(page.getByTestId('status-page')).toContainText('3 of 3 operational', {
+    timeout: 60000,
+  })
+  await expect(page.getByTestId('status-services-section')).not.toContainText('Envoy')
+  await shot(page, '14-status')
 })

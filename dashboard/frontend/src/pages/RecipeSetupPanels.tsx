@@ -210,7 +210,12 @@ export function RecipeSetupConnectionsPanel({
     connection?: SetupConnection
     provider?: string
   } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; replace: boolean } | null>(null)
+  const [notice, setNotice] = useState<{
+    text: string
+    tone: 'success' | 'warning'
+    title: string
+    replace: boolean
+  } | null>(null)
   const recommended = styleProviders(view.document)
   const selfHosted = view.document.groups.flatMap((group) =>
     group.positions.filter((position) => position.serve?.hf_id).map((position) => position),
@@ -231,10 +236,13 @@ export function RecipeSetupConnectionsPanel({
       ? recommendedCoverage(response.document, connection)
       : { served: 0, total: 0 }
     const missing = coverage.total - coverage.served
+    const refused = connection?.list_error
     const parts = [
       listed
         ? `${request.name} lists ${listed} model${listed === 1 ? '' : 's'}, ${coverage.served ? `${coverage.served} of the ${coverage.total} recommended` : `none of the ${coverage.total} recommended`}.`
-        : `Saved ${request.name}. It lists no models, so enter a model's ID when you bind it.`,
+        : refused
+          ? `Saved ${request.name}, but it lists no models: ${refused}`
+          : `Saved ${request.name}. It lists no models, so enter a model's ID when you bind it.`,
     ]
     if (bound.length)
       parts.push(
@@ -242,7 +250,16 @@ export function RecipeSetupConnectionsPanel({
       )
     if (listed && missing)
       parts.push(`Replace the ${missing} it doesn't list with models it lists on the Models step.`)
-    setNotice({ text: parts.join(' '), replace: Boolean(listed && missing) })
+    setNotice({
+      text: parts.join(' '),
+      tone: refused || (listed && missing) ? 'warning' : 'success',
+      title: refused
+        ? 'Connection saved, but it lists no models'
+        : listed && missing
+          ? 'Connection saved: some models need replacing'
+          : 'Connection saved',
+      replace: Boolean(listed && missing),
+    })
     if (bound.length) void test(bound)
     return true
   }
@@ -251,12 +268,7 @@ export function RecipeSetupConnectionsPanel({
     <div className="flex flex-col gap-6">
       {notice ? (
         <div data-testid="recipe-setup-connection-notice">
-          <Alert
-            tone={notice.replace ? 'warning' : 'success'}
-            title={
-              notice.replace ? 'Connection saved: some models need replacing' : 'Connection saved'
-            }
-          >
+          <Alert tone={notice.tone} title={notice.title}>
             {notice.text}
             {testing ? ' Testing…' : ''}
             {notice.replace ? (

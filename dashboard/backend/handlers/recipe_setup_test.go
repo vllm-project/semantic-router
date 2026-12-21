@@ -379,6 +379,9 @@ func TestAFailingSourceKeepsItsDecisionsWaiting(t *testing.T) {
 	if len(view.Tests) != 1 || view.Tests[0].OK || view.Tests[0].Reply.Code != "provider_rejected" {
 		t.Fatalf("tests = %+v, want one failed reply", view.Tests)
 	}
+	if want := "The source refused the key (HTTP 401): edit the connection and enter its key again."; view.Tests[0].Reply.Message != want {
+		t.Fatalf("reply message = %q, want %q", view.Tests[0].Reply.Message, want)
+	}
 	for _, decision := range view.Readiness.Decisions {
 		if decision.Name == "quick" && decision.State != recipesetup.DecisionFailing {
 			t.Fatalf("quick = %+v, want failing", decision)

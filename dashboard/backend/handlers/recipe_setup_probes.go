@@ -187,7 +187,13 @@ func withProbeDeadline[T any](ctx context.Context, probe func(context.Context) (
 func probeFailure(err error) recipesetup.ProbeOutcome {
 	var failure *modelVerificationError
 	if errors.As(err, &failure) {
-		return recipesetup.ProbeOutcome{Code: failure.code, Message: failure.message}
+		message := failure.message
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			if failure.code == "provider_rejected" && strings.Contains(message, fmt.Sprintf("HTTP %d", status)) {
+				message = fmt.Sprintf("The source refused the key (HTTP %d): edit the connection and enter its key again.", status)
+			}
+		}
+		return recipesetup.ProbeOutcome{Code: failure.code, Message: message}
 	}
 	return recipesetup.ProbeOutcome{Code: "verification_failed", Message: "The test call could not be completed."}
 }
