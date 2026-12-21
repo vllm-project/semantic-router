@@ -261,15 +261,17 @@ func (s *ClassificationAPIServer) currentReplayRuntime() (routerruntime.ReplayRu
 }
 
 // writeReplayUnavailableResponse distinguishes the startup window, where the
-// serving configuration enables Replay but no router generation has published
-// a runtime yet, from Replay being disabled. A client can retry a 503 but a
-// 404 means the feature is off and no retry will help.
+// serving configuration opens a Replay recorder but no router generation has
+// published a runtime yet, from Replay being disabled. A client can retry a
+// 503 but a 404 means the feature is off and no retry will help. The stores
+// are the ones the Router opens recorders for, so a config that turns Replay
+// off in the default recipe alone is not left waiting for a runtime.
 func (s *ClassificationAPIServer) writeReplayUnavailableResponse(w http.ResponseWriter) {
 	cfg := s.servingConfig()
 	if cfg == nil {
 		cfg = s.currentConfig()
 	}
-	if cfg != nil && cfg.UsesRouterReplay() {
+	if cfg != nil && len(cfg.RouterReplayMemoryStores()) > 0 {
 		w.Header().Set("Retry-After", "1")
 		s.writeErrorResponse(w, http.StatusServiceUnavailable, "REPLAY_STARTING", "router replay is starting; retry shortly")
 		return

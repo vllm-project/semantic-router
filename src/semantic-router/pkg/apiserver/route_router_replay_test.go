@@ -239,6 +239,22 @@ func TestRouterReplayManagementRouteUnavailableResponses(t *testing.T) {
 			code:   "REPLAY_UNAVAILABLE",
 		},
 		{
+			// No recorder is opened when only the default recipe turns Replay
+			// off, so the Router will never publish a runtime to wait for.
+			name: "disabled by the default recipe",
+			cfg: &config.RouterConfig{
+				ManagementAPI: management,
+				IntelligentRouting: config.IntelligentRouting{
+					DefaultPlugins: []config.DecisionPlugin{{
+						Type:          config.DecisionPluginRouterReplay,
+						Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false}),
+					}},
+				},
+			},
+			status: http.StatusNotFound,
+			code:   "REPLAY_UNAVAILABLE",
+		},
+		{
 			name: "starting",
 			cfg: &config.RouterConfig{
 				ManagementAPI: management,
