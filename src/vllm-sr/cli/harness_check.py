@@ -185,6 +185,56 @@ def agy_argv(model: str) -> list[str]:
     ]
 
 
+def copilot_argv(model: str) -> list[str]:
+    """copilot in prompt mode with its JSON events, allowed to run only the
+    command, with no custom instructions, update check or question to you."""
+    return [
+        "copilot",
+        "-p",
+        PROMPT.format(tool="bash"),
+        "--model",
+        model,
+        "--allow-tool",
+        f"shell({COMMAND})",
+        "--output-format",
+        "json",
+        "--no-auto-update",
+        "--no-custom-instructions",
+        "--no-ask-user",
+    ]
+
+
+def cursor_argv(model: str) -> list[str]:
+    """cursor-agent-local in print mode with its event stream, trusting the
+    check's directory. It has no allowlist for one command on the command line,
+    so, as Pi, it runs what the model asks for, in a directory that holds only
+    the check's file."""
+    return [
+        "cursor-agent-local",
+        "-p",
+        PROMPT.format(tool="Shell"),
+        "--model",
+        model,
+        "--output-format",
+        "stream-json",
+        "--force",
+        "--trust",
+    ]
+
+
+# Where to get a harness whose name alone does not say how to install it.
+INSTALL_HINTS = {
+    "cursor-agent-local": "Cursor's local CLI build; install it as"
+    " https://vllm-sr.ai/docs/installation/agent-harness#cursor-cli shows",
+}
+
+
+def missing(binary: str) -> str:
+    """Why a harness cannot start: it is not on PATH, and where to get it."""
+    hint = INSTALL_HINTS.get(binary)
+    return f"{binary} is not on PATH" + (f" ({hint})" if hint else "")
+
+
 def run(
     harness: str,
     argv: list[str],
@@ -202,7 +252,7 @@ def run(
         later.append(Row("Approval review", "not run"))
     found = shutil.which(argv[0], path=env.get("PATH"))
     if found is None:
-        return [Row("Harness", "failed", f"{argv[0]} is not on PATH"), *later]
+        return [Row("Harness", "failed", missing(argv[0])), *later]
     harness_row = Row("Harness", "ok", f"{_version(found, env) or argv[0]} at {found}")
     before = _reviews(management, review_model) if review_model else None
     token = _token()
@@ -227,6 +277,8 @@ def run(
         "openclaw": _openclaw_rows,
         "deepseek-harness": _dsh_rows,
         "antigravity": _agy_rows,
+        "copilot-cli": _copilot_rows,
+        "cursor": _cursor_rows,
     }.get(harness, _codex_rows)
     login, tool = rows_of(events, token)
     if login.state == "failed" and not login.detail:
@@ -425,6 +477,12 @@ def _exit_row(name: str, events: list[dict], err: str, code: int, timed_out) -> 
         if e.get("event") == "result"
         and isinstance(e.get("result"), dict)
         and e["result"].get("status") != "SUCCESS"
+    ]
+    # Copilot CLI reports a failed model call as a session error
+    failures += [
+        (e.get("data") or {}).get("message") or "error"
+        for e in events
+        if e.get("type") == "session.error"
     ]
     # Pi ends a failed turn with an assistant message and exits 0
     ended = [
@@ -625,6 +683,76 @@ def _agy_rows(events: list[dict], token: str) -> tuple[Row, Row]:
     final = result.get("status") == "SUCCESS" and token in str(result.get("response"))
     output = (done[0].get("tool_info") or {}).get("output") if done else None
     return login, _tool_row(bool(runs), ran, final, output)
+
+
+def _copilot_rows(events: list[dict], token: str) -> tuple[Row, Row]:
+    """From copilot -p --output-format json: an assistant message, and the bash
+    call, its output and the message after it."""
+    data = [(e.get("type"), e.get("data") or {}) for e in events]
+    if not any(kind == "assistant.message" for kind, _ in data):
+        why = next(
+            (d.get("message") for kind, d in reversed(data) if kind == "session.error"),
+            "",
+        )
+        return Row("Login", "failed", why or ""), Row("Tool round trip", "not run")
+    login = Row("Login", "ok", "the gateway answered")
+    calls = {
+        d.get("toolCallId")
+        for kind, d in data
+        if kind == "tool.execution_start"
+        and d.get("toolName") == "bash"
+        and WORD in json.dumps(d.get("arguments"))
+    }
+    called = bool(calls)
+    done = [
+        (index, d)
+        for index, (kind, d) in enumerate(data)
+        if kind == "tool.execution_complete" and d.get("toolCallId") in calls
+    ]
+    ran = next(
+        (
+            i
+            for i, d in done
+            if d.get("success") and token in json.dumps(d.get("result"))
+        ),
+        None,
+    )
+    final = ran is not None and any(
+        index > ran and kind == "assistant.message" and token in str(d.get("content"))
+        for index, (kind, d) in enumerate(data)
+    )
+    output = (done[0][1].get("result") or {}).get("content") if done else None
+    return login, _tool_row(called, ran is not None, final, output)
+
+
+def _cursor_rows(events: list[dict], token: str) -> tuple[Row, Row]:
+    """From cursor-agent-local -p --output-format stream-json: an assistant
+    message or tool call, the Shell call, its output and the result after it."""
+    result = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    if not any(e.get("type") in ("assistant", "tool_call") for e in events):
+        why = str(result.get("result") or "") if result.get("is_error") else ""
+        return Row("Login", "failed", why), Row("Tool round trip", "not run")
+    login = Row("Login", "ok", "the gateway answered")
+    shells = [
+        ((e.get("tool_call") or {}).get("shellToolCall") or {}, e.get("subtype"))
+        for e in events
+        if e.get("type") == "tool_call"
+    ]
+    called = any(WORD in str((s.get("args") or {}).get("command")) for s, _ in shells)
+    outputs = [
+        (s.get("result") or {}).get("success") or {}
+        for s, kind in shells
+        if kind == "completed" and WORD in str((s.get("args") or {}).get("command"))
+    ]
+    ran = any(o.get("exitCode") == 0 and token in str(o.get("stdout")) for o in outputs)
+    final = (
+        ran
+        and result.get("subtype") == "success"
+        and not result.get("is_error")
+        and token in str(result.get("result"))
+    )
+    output = outputs[0].get("stdout") if outputs else None
+    return login, _tool_row(called, ran, final, output)
 
 
 def _tool_row(called: bool, ran: bool, final: bool, output) -> Row:

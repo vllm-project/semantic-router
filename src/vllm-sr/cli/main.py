@@ -10,6 +10,8 @@ from cli.commands.completion import completion
 from cli.commands.connect import connect
 from cli.commands.connect_agy import antigravity as connect_antigravity
 from cli.commands.connect_dsh import deepseek_harness as connect_dsh
+from cli.commands.connect_envfile import copilot_cli as connect_copilot_cli
+from cli.commands.connect_envfile import cursor as connect_cursor
 from cli.commands.connect_openclaw import openclaw as connect_openclaw
 from cli.commands.connect_opencode import opencode as connect_opencode
 from cli.commands.connect_pi import pi as connect_pi
@@ -42,6 +44,8 @@ connect.add_command(connect_opencode)
 connect.add_command(connect_openclaw)
 connect.add_command(connect_dsh)
 connect.add_command(connect_antigravity)
+connect.add_command(connect_copilot_cli)
+connect.add_command(connect_cursor)
 
 REGISTERED_COMMANDS = (
     serve,

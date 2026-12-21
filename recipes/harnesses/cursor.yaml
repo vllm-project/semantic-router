@@ -1,0 +1,82 @@
+# How Cursor's terminal agent connects to a Router: the local build, cursor-agent-local, in its authless mode, from a shell file, on Chat Completions, with no Cursor sign-in. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: cursor
+router_id: null
+title: Cursor CLI
+vendor: Cursor
+homepage: https://cursor.com/cli
+protocol: chat
+identity: >-
+  Its chat in x-agent-id. Known by its User-Agent, Cursor-CLI/<version>. The Router does not read it yet.
+connect:
+  command: vllm-sr connect cursor --check
+  undo: vllm-sr connect cursor --undo
+  launch: vllm-sr connect cursor --launch
+  then: . ~/.cursor/vllm-sr.env && cursor-agent-local --model vllm-sr/auto
+docs: https://vllm-sr.ai/docs/installation/agent-harness#cursor-cli
+verified_with: [Cursor CLI 2026.12.15]
+# What it needs from the Router: connect's configuration check reads it, and the
+# recipes' composer satisfies it.
+router:
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect:
+      status: done
+      note: CURSOR_LOCAL_AGENT_* in ~/.cursor/vllm-sr.env, a shell file it loads, which reads the key from $VLLM_SR_API_KEY when loaded and holds none; shown, written all or nothing and undone; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[cursor]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#cursor-cli
+        versions: [Cursor CLI 2026.12.15]
+    self-check:
+      status: done
+      note: the probes; --check runs cursor-agent-local -p in a home of its own; --launch with the variables, writing nothing.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_launch_runs_the_harness_through_the_gateway_and_writes_nothing[cursor]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#cursor-cli
+        versions: [Cursor CLI 2026.12.15]
+    limits:
+      status: done
+      note: Cursor CLI has no setting for a model's window or output; its authless mode calls no Cursor service, so no Cursor tool needs one.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_cursor_runs_authless_and_takes_no_window
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#cursor-cli
+        versions: [Cursor CLI 2026.12.15]
+    identity:
+      status: open
+      note: the Router does not name Cursor CLI or read its session header yet.
+    session:
+      status: open
+      note: the Router does not name Cursor CLI or read its session header yet.
+    subagents:
+      status: open
+      note: the Router does not name Cursor CLI or read its session header yet.
+    housekeeping:
+      status: open
+      note: the Router does not name Cursor CLI or read its session header yet.
+    harness-turns:
+      status: open
+      note: the Router does not name Cursor CLI or read its session header yet.
+    compaction:
+      status: open
+      note: the Router does not name Cursor CLI or read its session header yet.
+    api:
+      status: done
+      note: connect's probes speak Chat Completions through the gateway, a basic reply then a streamed tool loop with its tool result. The Router translates Chat Completions to Responses and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go).
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[cursor]
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [Cursor CLI 2026.12.15]
+    recipes:
+      status: open
+      note: the recipe matrix runs connect's Router check once the Router recognizes the harness.
+    recording:
+      status: open
+      note: a recording needs a compaction, a turn the harness writes itself and a subagent.

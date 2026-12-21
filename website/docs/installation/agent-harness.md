@@ -341,8 +341,8 @@ vllm-sr connect status
 with the settings the command wrote, `codex exec --profile vllm-sr`, or
 `pi --mode json --provider vllm-sr` ([Pi](#pi)), and with `--dry-run` the
 settings it would write, given for that run only. OpenCode, OpenClaw,
-DeepSeek Harness and Antigravity run their own headless modes, as their
-sections below say. The
+DeepSeek Harness, Antigravity, Copilot CLI and Cursor CLI run their own
+headless modes, as their sections below say. The
 harness works in a temporary directory, where the check writes `vsr-check.txt`
 with a token new for each run, is asked to run `cat vsr-check.txt` with its
 shell tool, named as the harness names it (`Bash` in Claude Code,
@@ -387,7 +387,8 @@ writes its own copy, marks its run; the check of a written provider is listed.
 `vllm-sr connect status` reads the undo records beside Claude Code's user and
 project settings, in the Codex home, in Pi's agent directory, and beside the
 configuration of each harness below: OpenCode, OpenClaw, every DeepSeek
-Harness profile, and Antigravity. For each
+Harness profile, Antigravity, and the shell file in Copilot CLI's and Cursor
+CLI's homes. For each
 connection it shows the files written, the gateway, the entrypoint, the review and memory models (Codex), the context
 window and the login, whether each file still holds what connect wrote
 (`as written`, `changed` with the keys that differ, or `missing`; tables Codex
@@ -2082,16 +2083,52 @@ sends one `x-session-id`, and no `x-conversation-id`.
 
 ## Copilot CLI
 
-Copilot CLI reaches the gateway as a bring-your-own-key provider. It sends
-Chat Completions requests and needs a model that supports tool calling and
-streaming. Its automatic model selection does not apply to a provider you add,
-so name the model with `--model`.
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>   # leave unset when it has none
+vllm-sr connect copilot-cli --check
+. ~/.copilot/vllm-sr.env
+copilot --model vllm-sr/auto
+```
 
-Add the provider to `providers.json` in the Copilot home (`$COPILOT_HOME`, by
-default `~/.copilot`). Copilot CLI does not add `/v1` to `baseUrl`, and it
-reads `apiKey` as literal text, not as the name of a variable. Write the key
-itself and keep the file private, or leave `apiKey` out when the listener has
-no `api_keys`:
+Copilot CLI reaches the gateway as a bring-your-own-key provider over Chat
+Completions. With `COPILOT_PROVIDER_BASE_URL` set it uses that provider, needs
+no GitHub sign-in, and ignores a saved `providers.json`. Its automatic model
+selection does not apply to a provider you add, so name the model with
+`--model`. The command writes the provider variables to `vllm-sr.env` in the
+Copilot home (`$COPILOT_HOME`, by default `~/.copilot`). Load it in the shell
+that starts `copilot`, or add the `.` line to your shell's startup file.
+`--launch` starts Copilot CLI with the variables for one session instead, and
+sends that session as `x-vsr-session-id` in `COPILOT_PROVIDER_HEADERS`.
+
+```bash
+export COPILOT_PROVIDER_BASE_URL=http://localhost:8899/v1
+export COPILOT_MODEL=vllm-sr/auto
+export COPILOT_PROVIDER_TYPE=openai
+export COPILOT_PROVIDER_WIRE_API=completions
+export COPILOT_PROVIDER_MAX_OUTPUT_TOKENS=32000
+export COPILOT_PROVIDER_MAX_PROMPT_TOKENS=99072
+unset COPILOT_PROVIDER_API_KEY
+COPILOT_PROVIDER_API_KEY="${VLLM_SR_API_KEY}"
+export COPILOT_PROVIDER_API_KEY
+```
+
+- The file holds no key. It reads `$VLLM_SR_API_KEY` when it is loaded, and a
+  listener without keys gets no key line. It first unsets the key variable, so
+  a key an earlier file left in the shell never reaches this gateway.
+- For a model it does not know, Copilot CLI assumes 128,000 prompt tokens. The
+  command sets the output limit to the one it gives the other harnesses, or a
+  quarter of the context window when that is lower, and the prompt limit to
+  the rest of the window. Copilot CLI's opening request alone took 14,266
+  tokens with Qwen3-32B, and it sends nothing when its system prompt and tools
+  do not fit the prompt limit.
+
+`--check` runs `copilot -p` once with its JSON events, allowed to run only the
+check's command, with no custom instructions, in a Copilot home of the
+check's own.
+
+To keep the provider in `providers.json` instead, add it there yourself.
+Copilot CLI does not add `/v1` to `baseUrl`, and it reads `apiKey` as literal
+text, not as the name of a variable, so the file then holds the key:
 
 ```json
 {
@@ -2109,25 +2146,10 @@ no `api_keys`:
 }
 ```
 
-Restart Copilot CLI, then run `copilot --model vllm-sr/auto`. `--model` takes
-the provider name and the entry's `id`, so `id` is `auto` and `wireModel` is the
-public model ID that goes to the gateway.
-
-To keep the key out of the file, set the provider in the environment for one
-run; Copilot CLI then reads the key from your shell:
-
-```bash
-COPILOT_PROVIDER_BASE_URL=http://localhost:8899/v1 \
-COPILOT_PROVIDER_API_KEY="$VLLM_SR_API_KEY" \
-COPILOT_MODEL=vllm-sr/auto \
-copilot
-```
-
-For a model it does not know, Copilot CLI assumes 128,000 prompt tokens. Set
-`maxPromptTokens` and `maxOutputTokens` on the entry to the smallest limits
-across the recipe's models, as
-[Set budgets before running a task](#set-budgets-before-running-a-task)
-explains. There is no `vllm-sr connect` target for Copilot CLI yet.
+`--model` then takes the provider name and the entry's `id`, so `id` is `auto`
+and `wireModel` is the public model ID that goes to the gateway. Set
+`maxPromptTokens` and `maxOutputTokens` on the entry as the command sets the
+variables above. These settings were checked with Copilot CLI 1.0.129.
 
 ### The vSR plugin
 
@@ -2179,6 +2201,84 @@ lists every setting.
 These settings were checked with Copilot CLI 1.0.114: the provider against a
 mocked Chat Completions server, the plugin against a `vllm-srun` decision
 model. The listener path was checked only against a mocked listener.
+
+## Cursor CLI
+
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>   # leave unset when it has none
+vllm-sr connect cursor --check
+. ~/.cursor/vllm-sr.env
+cursor-agent-local --model vllm-sr/auto
+```
+
+Cursor's terminal agent calls the gateway itself when it runs as its local
+build, `cursor-agent-local` (Cursor's `agent-cli-local` package). The `agent`
+that `curl https://cursor.com/install | bash` installs is the other build,
+which sends every call through Cursor's servers. Install the local build
+beside it, with the version that installer names in its `DOWNLOAD_URL`:
+
+```bash
+V=2026.12.15-99da7c2
+OS=$(uname -s | tr A-Z a-z); ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+URL=https://downloads.cursor.com/lab/$V/$OS/$ARCH/agent-cli-local-package.tar.gz
+DIR=~/.local/share/cursor-agent-local/$V
+mkdir -p "$DIR" ~/.local/bin
+cd "$(mktemp -d)"
+curl -fsSL "$URL" -o pkg.tar.gz
+curl -fsSL "$URL.sha256" | sed 's/ .*/  pkg.tar.gz/' | sha256sum -c -
+tar -xzf pkg.tar.gz --strip-components=1 -C "$DIR"
+ln -sf "$DIR/cursor-agent-local" ~/.local/bin/cursor-agent-local
+```
+
+On macOS use `shasum -a 256 -c -` in place of `sha256sum -c -`. In its
+authless mode, `CURSOR_ENABLE_AUTHLESS=1`, it signs in to no Cursor account
+and sends nothing to Cursor's servers. The command writes its variables to
+`vllm-sr.env` in `~/.cursor`. Load it in the shell that starts
+`cursor-agent-local`, or add the `.` line to your shell's startup file.
+`--launch` starts it with the variables for one session instead, and sends
+that session as `x-vsr-session-id` in `CURSOR_LOCAL_AGENT_HEADERS`.
+
+```bash
+export CURSOR_LOCAL_AGENT_BASE_URL=http://localhost:8899/v1
+export CURSOR_MODEL=vllm-sr/auto
+export CURSOR_ENABLE_AUTHLESS=1
+unset CURSOR_LOCAL_AGENT_API_KEY
+CURSOR_LOCAL_AGENT_API_KEY="${VLLM_SR_API_KEY}"
+export CURSOR_LOCAL_AGENT_API_KEY
+```
+
+The file holds no key, as for Copilot CLI. Cursor CLI has no setting for a
+model's context window, so the command takes no `--context-window`.
+`--check` runs `cursor-agent-local -p` once with its event stream, in a home
+of the check's own and a directory that holds only the check's file. It has
+no allowlist for one command, so the check runs it with `--force`, as the Pi
+check runs Pi. These settings were checked with `cursor-agent-local`
+2026.12.15 against Qwen3-32B through the Router.
+
+### The Cursor desktop app
+
+The desktop app takes a gateway in its own settings, which `vllm-sr connect`
+does not write. Its calls come from Cursor's servers, with
+`User-Agent: Cursor/<version>`, so the gateway needs a public HTTPS URL that
+they can reach, and the listener should require `api_keys`. It needs a paid
+Cursor plan: on a free plan the app stops at "Cursor Subscription Required"
+before any request leaves. In **Settings > Models**:
+
+1. Under **API Keys > OpenAI API Key**, turn on **Override OpenAI Base URL**
+   and set **Base URL** to the gateway's public URL with `/v1`, for example
+   `https://gateway.example.com/v1`.
+2. Set **API Key** to the listener's key, then turn on **Use OpenAI API Key**
+   and confirm.
+3. In **Add or search model**, choose **Add Custom Model** and add
+   `vllm-sr/auto`.
+4. Pick `vllm-sr/auto` in the chat's model picker.
+
+The app sends `vllm-sr/auto` as the model. To also send the models Cursor
+lists of its own through the gateway, route the ones the listener does not
+serve with `unserved_models`, as
+[Model names the harness picks itself](#model-names-the-harness-picks-itself)
+shows. This was checked with the desktop app 3.35.11: an Agent turn that
+wrote a file through the Router to Qwen3-32B.
 
 ## Set budgets before running a task
 

@@ -196,7 +196,10 @@ class Change:
 SECRET_NAME = re.compile(
     r"token|secret|password|passwd|api[_-]?key|authorization|credential", re.I
 )
-SETTING_LINE = re.compile(r'(\s*"?([\w.-]+)"?\s*[=:]\s*)(.*?)(,?\s*)$')
+SETTING_LINE = re.compile(r'(\s*(?:export\s+)?"?([\w.-]+)"?\s*[=:]\s*)(.*?)(,?\s*)$')
+# The key line connect writes in a shell file, which names the variable the key
+# is read from when the file is loaded and holds none
+SHELL_REFERENCE = re.compile(r'"\$\{\w+\}"')
 
 
 # Characters of a line a preview shows; Codex's model catalog holds its base
@@ -254,7 +257,13 @@ def hide_secrets(text: str) -> str:
         shown = line
         if found and not found.group(2).lower().endswith("env_key"):
             name, value = found.group(2), found.group(3)
-            if SECRET_NAME.search(name) or "bearer " in value.lower():
+            # where the key comes from, or a token limit
+            shown_as_is = SHELL_REFERENCE.fullmatch(value) or (
+                name.lower().endswith("_tokens") and value.isdigit()
+            )
+            if (
+                SECRET_NAME.search(name) or "bearer " in value.lower()
+            ) and not shown_as_is:
                 shown = f'{found.group(1)}"<hidden>"{found.group(4)}'
         body = shown.rstrip("\n")
         if len(body) > SHOWN_LINE:

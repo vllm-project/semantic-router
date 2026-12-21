@@ -27,6 +27,7 @@ ho = importlib.import_module("cli.harness_opencode")
 hw = importlib.import_module("cli.harness_openclaw")
 hd = importlib.import_module("cli.harness_dsh")
 ha = importlib.import_module("cli.harness_agy")
+he = importlib.import_module("cli.harness_envfile")
 hs = importlib.import_module("cli.harness_session")
 
 SERVED = [{"name": "served", "provider": "vllm", "endpoint": "backend:8000"}]
@@ -273,6 +274,39 @@ def test_agy_holds_the_key_and_shows_it_as_its_variable(tmp_path):
     assert found["login"] == "gateway key" and "sk-secret-key" not in json.dumps(found)
 
 
+def test_copilot_gets_the_window_as_prompt_and_output():
+    """Copilot CLI assumes 128,000 prompt tokens for a model it does not know, and
+    its opening request alone took 14,266, so output gets a quarter."""
+    values = he.settings(he.COPILOT, "http://gw:8899/", "vllm-sr/auto", 40960, 32000)
+    assert values["COPILOT_PROVIDER_BASE_URL"] == "http://gw:8899/v1"
+    assert values["COPILOT_PROVIDER_MAX_OUTPUT_TOKENS"] == "10240"
+    assert values["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] == "30720"
+    body = he.text(he.COPILOT, values, "VLLM_SR_API_KEY")
+    lines = body.splitlines()
+    # a key an earlier file left in the shell never reaches this gateway
+    assert lines.index("unset COPILOT_PROVIDER_API_KEY") < lines.index(
+        'COPILOT_PROVIDER_API_KEY="${VLLM_SR_API_KEY}"'
+    )
+    shown = hc.hide_secrets(body)
+    assert "<hidden>" not in shown and "=10240" in shown
+    assert he.written(body)["key_env"] == "VLLM_SR_API_KEY"
+    keyless = he.text(he.COPILOT, values, None)
+    assert "COPILOT_PROVIDER_API_KEY=" not in keyless
+
+
+def test_cursor_runs_authless_and_takes_no_window(homes, gateway):
+    _, config = homes
+    values = he.settings(he.CURSOR, "http://gw:8899", "vllm-sr/auto", 40960, 32000)
+    assert values == {
+        "CURSOR_LOCAL_AGENT_BASE_URL": "http://gw:8899/v1",
+        "CURSOR_MODEL": "vllm-sr/auto",
+        "CURSOR_ENABLE_AUTHLESS": "1",
+    }
+    args = ["connect", "cursor", "--config", str(config), "--base-url", gateway[0]]
+    wide = CliRunner().invoke(main, [*args, "--context-window", "9"])
+    assert wide.exit_code == 2 and "no --context-window" in wide.output
+
+
 # --- reading each harness's run for --check ------------------------------------
 
 TOKEN = "vsr-check-1234abcd"
@@ -359,6 +393,67 @@ def test_agy_events_give_each_row_and_a_failed_result_fails_the_exit():
     assert hk._exit_row("agy", failed, "", 0, False).state == "failed"
 
 
+def test_copilot_events_give_each_row_and_a_session_error_fails_the_exit():
+    """copilot -p --output-format json (1.0.129), trimmed."""
+    start = {
+        "type": "tool.execution_start",
+        "data": {
+            "toolCallId": "t1",
+            "toolName": "bash",
+            "arguments": {"command": "cat vsr-check.txt"},
+        },
+    }
+    done = {
+        "type": "tool.execution_complete",
+        "data": {"toolCallId": "t1", "success": True, "result": {"content": TOKEN}},
+    }
+    events = [
+        {"type": "session.start", "data": {"sessionId": "s1"}},
+        {"type": "assistant.message", "data": {"content": "", "toolRequests": [{}]}},
+        start,
+        done,
+        {"type": "assistant.message", "data": {"content": TOKEN}},
+        {"type": "result"},
+    ]
+    login, tool = hk._copilot_rows(events, TOKEN)
+    assert (login.state, tool.state) == ("ok", "ok")
+    other = {**done, "data": {**done["data"], "toolCallId": "t2"}}
+    failed = {"type": "tool.execution_complete", "data": {"toolCallId": "t1"}}
+    _, tool = hk._copilot_rows([*events[:3], failed, other, events[4]], TOKEN)
+    assert tool.state == "failed"
+    error = [{"type": "session.error", "data": {"message": "HTTP 401"}}]
+    assert hk._copilot_rows(error, TOKEN)[0].detail == "HTTP 401"
+    exit_row = hk._exit_row("copilot", error, "", 0, False)
+    assert exit_row.state == "failed" and "HTTP 401" in exit_row.detail
+
+
+def test_cursor_events_give_each_row_and_a_missing_cli_says_where_to_get_it():
+    """cursor-agent-local -p --output-format stream-json (2026.12.15), trimmed."""
+    shell = {"args": {"command": "cat vsr-check.txt"}}
+    ran = {**shell, "result": {"success": {"exitCode": 0, "stdout": TOKEN + "\n"}}}
+    events = [
+        {"type": "system", "subtype": "init", "model": "vllm-sr/auto"},
+        {
+            "type": "tool_call",
+            "subtype": "started",
+            "tool_call": {"shellToolCall": shell},
+        },
+        {
+            "type": "tool_call",
+            "subtype": "completed",
+            "tool_call": {"shellToolCall": ran},
+        },
+        {
+            "type": "assistant",
+            "message": {"content": [{"type": "text", "text": TOKEN}]},
+        },
+        {"type": "result", "subtype": "success", "is_error": False, "result": TOKEN},
+    ]
+    login, tool = hk._cursor_rows(events, TOKEN)
+    assert (login.state, tool.state) == ("ok", "ok")
+    assert "agent-harness#cursor-cli" in hk.missing("cursor-agent-local")
+
+
 # --- the commands, against a stub gateway --------------------------------------
 
 
@@ -429,6 +524,7 @@ def homes(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(name, str(value))
     monkeypatch.delenv("OPENCLAW_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("COPILOT_HOME", raising=False)
     monkeypatch.setattr("shutil.which", lambda *_, **__: None)
     monkeypatch.chdir(tmp_path)
     config = tmp_path / "router.yaml"
@@ -455,8 +551,17 @@ def _sha(path: Path) -> str:
             "home/.gemini/config/config.json",
             '{"caCertPath": "/ca.pem"}\n',
         ),
+        ("copilot-cli", "home/.copilot/vllm-sr.env", "# mine\n"),
+        ("cursor", "home/.cursor/vllm-sr.env", "# mine\n"),
     ],
-    ids=["opencode", "openclaw", "deepseek-harness", "antigravity"],
+    ids=[
+        "opencode",
+        "openclaw",
+        "deepseek-harness",
+        "antigravity",
+        "copilot-cli",
+        "cursor",
+    ],
 )
 def test_connect_writes_probes_reports_and_undoes(
     harness, path, before, homes, gateway
@@ -525,8 +630,8 @@ def launch_bin(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     record = tmp_path / "ran.json"
-    handed = (ho.CONTENT_VARIABLE, ha.VARIABLES, hs.SESSION_ENV)
-    for name in ("opencode", "dsh", "agy"):
+    handed = (ho.CONTENT_VARIABLE, ha.VARIABLES, hs.SESSION_ENV, "COPILOT_", "CURSOR_")
+    for name in ("opencode", "dsh", "agy", "copilot", "cursor-agent-local"):
         script = bin_dir / name
         script.write_text(
             f"#!{sys.executable}\n"
@@ -554,8 +659,10 @@ def launch_bin(tmp_path, monkeypatch):
         ("opencode", ["run", "hi"], "config/opencode/opencode.json"),
         ("deepseek-harness", ["--json", "hi"], "dsh/profiles/web/cordis.patch.yml"),
         ("antigravity", ["-p", "hi"], "home/.gemini/config/config.json"),
+        ("copilot-cli", ["-p", "hi"], "home/.copilot/vllm-sr.env"),
+        ("cursor", ["-p", "hi"], "home/.cursor/vllm-sr.env"),
     ],
-    ids=["opencode", "deepseek-harness", "antigravity"],
+    ids=["opencode", "deepseek-harness", "antigravity", "copilot-cli", "cursor"],
 )
 def test_launch_runs_the_harness_through_the_gateway_and_writes_nothing(
     homes, gateway, launch_bin, harness, args, written
@@ -577,9 +684,15 @@ def test_launch_runs_the_harness_through_the_gateway_and_writes_nothing(
         assert ran["args"][:2] == ["--profile", "web"]
         assert f"{url}/v1" in ran["patch"] and session in ran["patch"]
         assert not Path(ran["args"][ran["args"].index("--patch") + 1]).exists()
-    else:
+    elif harness == "antigravity":
         assert ran["env"][f"{ha.VARIABLES}URL"] == url
         assert ran["env"][f"{ha.VARIABLES}API_KEY"] == "sk-gateway-secret"
+    else:
+        spec = he.SPECS[harness]
+        assert ran["args"][:2] == ["--model", "vllm-sr/auto"]
+        assert ran["env"][spec.url] == f"{url}/v1"
+        assert ran["env"][spec.key] == "sk-gateway-secret"
+        assert ran["env"][spec.headers] == f"{hs.SESSION_HEADER}: {session}"
     assert not (tmp_path / written).exists()
 
 
