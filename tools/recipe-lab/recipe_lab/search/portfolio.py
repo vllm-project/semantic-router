@@ -157,7 +157,9 @@ def _proposal(decision, info):
             "exclusions": sorted({e["reason"] for e in r.get("excluded", [])}),
         }
     c = r["candidates"][0]
-    coverage = c.get("exploration_tie", {}).get("marginal_coverage", {})
+    coverage = c.get("independent_intervention") or c.get("exploration_tie", {}).get(
+        "marginal_coverage", {}
+    )
     cost = c.get("intervention_cost") or {}
     change = c.get("reversion") or {}
     return {
@@ -171,34 +173,42 @@ def _proposal(decision, info):
     }
 
 
-def _choose(proposals, remaining):
+def frontier(options, fields):
     """Compare only shared evidence, never local PUCT values or a weighted sum."""
-    options = [p for p in proposals if p["state"] == "available"]
-    fields = [
-        ("paired", 1),
-        ("new_first_tasks", 1),
-        ("added_strong_calls", -1),
-        ("restored_fraction", -1),
+    shared = [
+        (k, sign) for k, sign in fields if all(p.get(k) is not None for p in options)
     ]
-    shared = [(k, sign) for k, sign in fields if all(p[k] is not None for p in options)]
 
     def dominates(a, b):
         deltas = [sign * (a[k] - b[k]) for k, sign in shared]
-        return min(deltas) >= 0 and max(deltas) > 0
+        return bool(deltas) and min(deltas) >= 0 and max(deltas) > 0
 
-    frontier = [a for a in options if not any(dominates(b, a) for b in options)]
+    return [a for a in options if not any(dominates(b, a) for b in options)], shared
+
+
+def _choose(proposals, remaining):
+    options = [p for p in proposals if p["state"] == "available"]
+    choices, shared = frontier(
+        options,
+        [
+            ("paired", 1),
+            ("new_first_tasks", 1),
+            ("added_strong_calls", -1),
+            ("restored_fraction", -1),
+        ],
+    )
     for p in options:
-        p["on_frontier"] = p in frontier
-    if not frontier:
+        p["on_frontier"] = p in choices
+    if not choices:
         return None
     if remaining == 1:
         # There is no value in unlocking descendants after the final slot.
         return max(
-            frontier, key=lambda p: (p["main"], *(p[k] * sign for k, sign in shared))
+            choices, key=lambda p: (p["main"], *(p[k] * sign for k, sign in shared))
         )
     # Give neglected, non-dominated alternatives a turn. The order of
     # registration breaks ties, including a newly opened child's first turn.
-    return min(frontier, key=lambda p: p["last_trial"])
+    return min(choices, key=lambda p: p["last_trial"])
 
 
 def allocate(summary, decisions):

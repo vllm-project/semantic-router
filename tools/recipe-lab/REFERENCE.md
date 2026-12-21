@@ -1763,6 +1763,10 @@ losses stops that stage in the single-parent workflow. New portfolios check
 for independent delivery changes before stopping a branch after a losing
 streak or a failed repeat. Invalid environments and outstanding evidence
 repairs retain priority. A local advance clears the branch's losing streak.
+The allocator checks all legal exploration and refinement proposals for
+new delivery opportunities. It compares task coverage, new first changes,
+additional strong calls and reversions on shared evidence. The selected
+proposal and its coverage are recorded together in the decision receipt.
 
 ### Score one deployed candidate
 

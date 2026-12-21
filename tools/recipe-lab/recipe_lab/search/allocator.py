@@ -691,6 +691,19 @@ def select(tree, state, mode, *, reversions=None):
     _rank_candidates(
         scored, classes, explore=current == "EXPLORE", reversions=reversions
     )
+    opportunity = mode.get("untried_coverage", {})
+    if opportunity.get("proposal_mode") and not insufficient:
+        # Bind the receipt to the actual independent proposal from the preview.
+        chosen = next(
+            (x for x in scored if x["class_id"] == opportunity["class_id"]), None
+        )
+        check(
+            chosen and current == opportunity["proposal_mode"],
+            "stale intervention preview",
+        )
+        scored.remove(chosen)
+        scored.insert(0, chosen)
+        chosen["independent_intervention"] = opportunity
     selected = scored[0] if scored else None
     if insufficient:
         # A packet that does not cover the measured traffic cannot rank

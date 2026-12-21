@@ -262,6 +262,33 @@ class DeliveryEvidenceTest(unittest.TestCase):
         recovered = decide([*confirmed, event("c", status="advance", score=0)])
         assert not recovered["overrides"]
 
+    def test_independent_intervention_beyond_first_is_the_executed_edit(self):
+        suffix = intervention("suffix", "old", 1, new=0)
+        fresh = intervention("other", "new", 3)
+        suffix["exploration_coverage"]["new_tasks"] = 1
+        view = replay_tree([suffix, fresh])
+        assert (
+            allocator.select(view, state(), mode("EXPLORE"))["selected"]["class_id"]
+            == "suffix"
+        )
+        losses = [
+            dict(study=str(i), mode="EXPLORE", decision="revise", reward=0)
+            for i in range(3)
+        ]
+        plan = mode_control.diagnose(state(), losses, tree=view, adaptive=True)
+        assert plan["untried_coverage"]["class_id"] == "other"
+        receipt = allocator.select(view, state(), plan)
+        assert (
+            receipt["selected"]["class_id"]
+            == receipt["candidates"][0]["class_id"]
+            == "other"
+        )
+        fresh["stage_exclusion"] = "previously_measured_behavior"
+        assert (
+            mode_control.diagnose(state(), losses, tree=view, adaptive=True)["mode"]
+            == "STOP"
+        )
+
     def test_repeat_guard_requires_a_verified_independent_candidate(self):
         history = [
             {

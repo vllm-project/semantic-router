@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from recipe_lab.search import allocator, search_tree
+from recipe_lab.search import allocator, portfolio, search_tree
 
 SCHEMA = "recipe-lab-mode-v1"
 MISSES_BEFORE_REPEAT = 2
@@ -160,20 +160,70 @@ def _deferred_target(history, deferred):
     return None
 
 
+def _independent(gain):
+    if not gain or not gain.get("new_requests"):
+        return False
+    if "new_first_tasks" in gain:
+        return gain["new_first_tasks"] > 0
+    return gain.get("new_tasks") or gain.get("overlap_requests") == 0
+
+
+def _alternatives(tree, state, reversions):
+    """Keep normal eligibility, then compare independent edits across both modes."""
+    margins = {
+        n["class_id"]: n.get("exploration_coverage")
+        for family in tree["root"]["families"]
+        for n in family["classes"]
+    }
+    options = []
+    for mode in ("EXPLORE", "EXPLOIT"):
+        preview = allocator.select(tree, state, {"mode": mode}, reversions=reversions)
+        if not preview["selected"] or preview["effective_mode"] != mode:
+            continue
+        for item in preview["candidates"]:
+            gain = margins[item["behavior_class_id"]]
+            if item["partial"] or not _independent(gain):
+                continue
+            options.append(
+                {
+                    **gain,
+                    "class_id": item["class_id"],
+                    "proposal_mode": mode,
+                    "added_strong_calls": (item.get("intervention_cost") or {}).get(
+                        "added_strong_calls"
+                    ),
+                    "restored_fraction": (item.get("reversion") or {}).get("ratio"),
+                }
+            )
+    choices, _ = portfolio.frontier(
+        options,
+        [
+            ("new_tasks", 1),
+            ("new_failed_tasks", 1),
+            ("new_first_tasks", 1),
+            ("added_strong_calls", -1),
+            ("restored_fraction", -1),
+        ],
+    )
+    # Preserve the allocator's order among non-dominated interventions.
+    return choices[0] if choices else None
+
+
 def _fresh_exploration(tree, state, history, *, adaptive=False, reversions=None):
     """Only a legal, independent intervention can postpone a scored repeat."""
     recent = history[-MISSES_BEFORE_REPEAT:]
     if tree is None:
         return None
-    if not adaptive and (
-        len({e.get("candidate_sha256") for e in recent}) != MISSES_BEFORE_REPEAT
-        or not all(
-            e.get("candidate_sha256")
-            and e.get("mode") in ("EXPLORE", "EXPLOIT")
-            and e.get("decision") == "drop"
-            and e.get("baseline_acceptance") == "not_met"
-            for e in recent
-        )
+    if adaptive:
+        return _alternatives(tree, state, reversions)
+    if len(
+        {e.get("candidate_sha256") for e in recent}
+    ) != MISSES_BEFORE_REPEAT or not all(
+        e.get("candidate_sha256")
+        and e.get("mode") in ("EXPLORE", "EXPLOIT")
+        and e.get("decision") == "drop"
+        and e.get("baseline_acceptance") == "not_met"
+        for e in recent
     ):
         return None
     # Apply the real stage, budget, direction and eligibility rules. An
@@ -183,14 +233,7 @@ def _fresh_exploration(tree, state, history, *, adaptive=False, reversions=None)
         return None
     winner = preview["candidates"][0]
     gain = winner.get("exploration_tie", {}).get("marginal_coverage")
-    if not gain or not gain["new_requests"]:
-        return None
-    if "new_first_tasks" in gain:
-        # A longer suffix at an already studied entry cannot earn another slot.
-        independent = gain["new_first_tasks"] > 0
-    else:
-        independent = gain["new_tasks"] or not gain["overlap_requests"]
-    if independent:
+    if _independent(gain):
         return {"class_id": winner["class_id"], **gain}
     return None
 
@@ -277,7 +320,9 @@ def diagnose(state, previous=(), *, tree=None, adaptive=False, reversions=None):
             overrides.append(
                 "explore a new development intervention before confirmation"
             )
-            rules.insert(0, ("EXPLORE", overrides[-1]))
+            rules.insert(
+                0, (opportunity.get("proposal_mode", "EXPLORE"), overrides[-1])
+            )
     mode, reason = rules[0]
     measurement = None
     if mode == "MEASURE":
