@@ -386,9 +386,7 @@ func TestEmbeddingsForwardsAListedRequestExtension(t *testing.T) {
 		if _, inFields := request.Embeddings.Fields["truncate_prompt_tokens"]; inFields {
 			t.Fatal("an extension must not become an embeddings option")
 		}
-		if err := swapEmbeddingsModel(&request); err != nil {
-			t.Fatal(err)
-		}
+		request.Model = embeddingsBackendModel
 		encoded, err := engine.EncodeRequest(llmprotocol.OpenAIEmbeddingsV1, request, envelope)
 		if err != nil {
 			t.Fatalf("EncodeRequest: %v", err)
