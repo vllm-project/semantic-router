@@ -146,7 +146,7 @@ var registerEcho = sync.OnceValue(func() error {
 		Build: func(_ *Builder, _ At, payload any) (Node, error) {
 			text := payload.(*echoConfig).Text
 			return nodeFunc(func(_ context.Context, _ *Exec, st *State) error {
-				body, _ := composeCompletion("echo", []string{text}, Usage{})
+				body, _ := composeCompletion("echo", []composedChoice{{Text: text}}, Usage{})
 				st.Results = []*Result{composedResult("echo", body, Usage{})}
 				return nil
 			}), nil

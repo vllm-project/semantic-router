@@ -548,6 +548,31 @@ recipes:
     )
 
 
+def test_validate_command_accepts_the_image_edits_api_format(tmp_path):
+    config_path = _write_config(
+        tmp_path,
+        """
+version: v0.5
+listeners: []
+providers:
+  models:
+    - name: painter
+      api_format: image_edits
+      backend_refs:
+        - provider: vllm
+          endpoint: backend:8000
+recipes:
+  - name: default
+""",
+    )
+
+    result = CliRunner().invoke(
+        main, ["config", "validate", "--config", str(config_path)]
+    )
+
+    assert result.exit_code == 0, result.output
+
+
 def test_validate_command_names_the_router_replay_stores(tmp_path):
     config_path = _write_config(
         tmp_path,

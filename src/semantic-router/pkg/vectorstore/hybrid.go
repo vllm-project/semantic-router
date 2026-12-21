@@ -19,6 +19,7 @@ package vectorstore
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -74,6 +75,38 @@ type HybridSearchConfig struct {
 
 	// NgramSize is the character n-gram size for Jaccard similarity (default 3).
 	NgramSize int `json:"ngram_size,omitempty"`
+
+	// bm25K1Explicit and bm25BExplicit record whether bm25_k1 and bm25_b
+	// were present in the decoded request. Zero is a valid value for both
+	// (k1 = 0 ignores term frequency, b = 0 turns off length normalization),
+	// so applyDefaults must not replace an explicit zero with the default.
+	bm25K1Explicit bool
+	bm25BExplicit  bool
+}
+
+// UnmarshalJSON records whether bm25_k1 and bm25_b were given, so that an
+// explicit zero is kept instead of being treated as an omitted field.
+func (c *HybridSearchConfig) UnmarshalJSON(data []byte) error {
+	type plain HybridSearchConfig
+	var wire struct {
+		plain
+		BM25K1 *float64 `json:"bm25_k1"`
+		BM25B  *float64 `json:"bm25_b"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+
+	*c = HybridSearchConfig(wire.plain)
+	c.bm25K1Explicit = wire.BM25K1 != nil
+	c.bm25BExplicit = wire.BM25B != nil
+	if wire.BM25K1 != nil {
+		c.BM25K1 = *wire.BM25K1
+	}
+	if wire.BM25B != nil {
+		c.BM25B = *wire.BM25B
+	}
+	return nil
 }
 
 // The BM25 parameters a query is scored with when its search sets none.
@@ -94,10 +127,10 @@ func (c *HybridSearchConfig) applyDefaults() {
 	if c.RRFConstant <= 0 {
 		c.RRFConstant = 60
 	}
-	if c.BM25K1 == 0 {
+	if c.BM25K1 == 0 && !c.bm25K1Explicit {
 		c.BM25K1 = DefaultBM25K1
 	}
-	if c.BM25B == 0 {
+	if c.BM25B == 0 && !c.bm25BExplicit {
 		c.BM25B = DefaultBM25B
 	}
 	if c.NgramSize <= 0 {

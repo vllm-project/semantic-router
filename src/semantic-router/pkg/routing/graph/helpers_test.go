@@ -51,11 +51,16 @@ func modelOf(req *HopRequest) string {
 
 // completion is a chat completion answer reporting tokens of usage.
 func completion(model, content string, tokens int64) *HopResponse {
+	return finishedCompletion(model, content, "stop", tokens)
+}
+
+// finishedCompletion is a completion whose choice finished for reason.
+func finishedCompletion(model, content, reason string, tokens int64) *HopResponse {
 	body, _ := json.Marshal(map[string]any{
 		"object": "chat.completion",
 		"model":  model,
 		"choices": []map[string]any{{
-			"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": "stop",
+			"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": reason,
 		}},
 		"usage": map[string]any{"prompt_tokens": tokens, "completion_tokens": 0, "total_tokens": tokens},
 	})
